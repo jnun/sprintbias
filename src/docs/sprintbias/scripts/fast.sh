@@ -5,7 +5,7 @@
 #   fast on     write FAST=on  to docs/sprintbias/config.local
 #   fast off    write FAST=off to docs/sprintbias/config.local (steady)
 #
-# The switch is per machine: config.local is gitignored and never ships, so
+# The switch is per machine: config.local is gitignored, so
 # the tracked config stays untouched. Scripts read the mode through
 # sprintbias_fast_on (lib.sh).
 

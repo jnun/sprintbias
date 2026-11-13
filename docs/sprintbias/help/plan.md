@@ -4,42 +4,36 @@ with fast on it can run `plan start` and `work` and build a missing piece
 itself (see `help chat`).
 
 **plan think [id] [--model <id>]** — think a plan into alignment. Two
-collaborating leaders (Platform Architect + Experience Officer) evaluate the
-plan through three lenses — best practice, elegant design / coding standards,
-antifragility. Before rewriting anything it **reality-checks each unstarted
-member against the code**: is the problem real, is it already solved, and does
-the work serve the plan's Goal? Each gets a verdict — KEEP, TRIM (scope creep cut
-in place), or DONE ALREADY / NOT REAL / OFF GOAL (taken out of the plan, with
-file:line evidence; the task file stays). It then **applies** the improved plan to the plan file (Goal, Why,
+collaborating leaders (Platform Architect + Experience Officer) shape the plan
+by the five steps in `docs/sprintbias/guides/build.md`. First it **reality-checks
+each unstarted member against the code**: is the problem real, already solved,
+on Goal? Each gets a verdict — KEEP, TRIM (scope creep cut in place), or DONE
+ALREADY / NOT REAL / OFF GOAL (taken out of the plan with file:line evidence;
+the task file stays). It then **applies** the improved plan (Goal, Why,
 members, order) and **rewrites the Problem/Done when of each unstarted member**
-(backlog/next) to fit it, appending a ## Plan Think note per member. A finished
-member (doing/review/done) is trusted as completed-as-defined and never
-reopened; if the plan needs more from it, a new delta task is filed with
-`newtask` (starting from the current code state) and added to the plan.
-Plan-level analysis lands in docs/tmp/plan-think-<id>.md. When the pass ends —
-complete, partial, or failed — it prints a **Changes** list: every plan and task
-file it created, edited, moved, or deleted, with `+N −M` lines and a one-line
-summary, then the members it left alone. The same report is kept in
-docs/tmp/plan-think-<id>-changes.md. It decides and applies
-every finding with a reasonable pick and lists each call under `## Decided` in
-the plan file (`- Decided: X, because Y`; change one with
-`./sprint.sh newtask "<the change you want>"`). Only a question whose answer
-changes the plan's goal is held, not applied, in docs/tmp/plan-<id>_discuss.md.
-When the pass finishes it opens `chat plan <id>` (on a terminal; otherwise it
-prints that command), which raises those one at a time with a suggested option
-and acts on each pick. It
-never runs `plan start` and never moves task files — commitment stays with
-`plan start`.
-Bare `plan think` picks a plan.
+(backlog/next) to fit, with a ## Plan Think note per member. A finished member
+(doing/review/done) is never reopened; when the plan needs more from it, a new
+delta task is filed with `newtask` and added to the plan.
+
+Analysis lands in docs/tmp/plan-think-<id>.md. At the end it prints a
+**Changes** list (every file created, edited, moved or deleted, with `+N −M`
+and one line each; also kept in docs/tmp/plan-think-<id>-changes.md), then a
+**Deleted** list: each member, part, step or requirement it removed, and why. Every
+call is decided, applied and listed under `## Decided` in the plan file
+(`- Decided: X, because Y`; change one with `./sprint.sh newtask "<the change
+you want>"`). A call that changes a word people read, a stored or public name,
+or what a person can do is a `- Consequence: X, was Y, because Z` line, listed
+first in the report. Only a question that changes the plan's goal is held, in
+docs/tmp/plan-<id>_discuss.md; the pass then opens `chat plan <id>` (on a
+terminal; otherwise it prints that command) to raise them one at a time.
+`plan think` moves no task files; commitment stays with `plan start`. Bare
+`plan think` picks a plan.
 
 **plan start [id] [--commit-only] [--model <id>]** — gate, then commit that
-plan's members into `next/` (the sprint). Promotes **every workable** listed
-member — no hard cap on plan size. A soft warning prints when the plan has more
-than 10 members; the start still continues and gates/promotes all workable ones.
-`next/` IS the sprint, so workability is decided BEFORE a member is runnable:
-each backlog member is run through the shared workability gate (the same review
-`./sprint.sh gate` runs), and only what grades READY sits in `next/` stamped
-for `work`. Location-aware:
+plan's members into `next/` (the sprint). Every workable member is promoted, at
+any plan size (a soft warning past 10). Each member goes through the shared
+workability gate (the review `./sprint.sh gate` runs), and only what grades
+READY sits in `next/`. By location:
 
   backlog/  → gate in place, then:
                 READY   → stamp + move to next/
@@ -59,9 +53,8 @@ when every prerequisite is already in `next/` or `doing/`, finished
 (`review/` / `done/`), or co-promoted in this same start. A dependency still in
 `backlog/` or `blocked/` that is not itself being promoted makes the dependent
 **unworkable** — it stays in `backlog/` (or is demoted from `next/`) with a hold
-message naming the missing dep. Definition clarity alone is not enough; bring
-the dep into the sprint first (add it to this plan, start its plan, or finish
-it). Co-members that depend on each other may enter `next/` together.
+message naming the missing dep: add it to this plan, start its plan, or finish
+it. Co-members that depend on each other may enter `next/` together.
 
 A member sitting in `blocked/` is gated with the others, so one blocked
 member never stops the plan. The gate takes any suggested answers; a member
@@ -69,81 +62,108 @@ that can start now joins `next/`, and one that still cannot (no reasonable
 reading, or access only you hold) stays in `blocked/` and the summary names its
 command: `./sprint.sh chat <id>`.
 
-`--commit-only` skips the AI gate and does the pure, deterministic
-`backlog → next` move — for power users, tests, and non-AI environments.
-Members are NOT AI-vetted, but the dependency workability filter still runs.
-Unstamped `next/` members are still demoted to `backlog/` (healed), but not
-re-promoted without a gate.
+`--commit-only` skips the AI gate and does the plain `backlog → next` move (for
+members already READY, tests, or no AI). The dependency filter still runs;
+unstamped `next/` members are demoted to `backlog/` and not re-promoted.
 
-Bare `plan start` lists plans (id, name, DRAFT/READY/STARTED) and asks which to
-start. Plan-file **Status:** READY is separate from the task-level READY the
-gate stamps on each member:
+Bare `plan start` lists plans (id, name, and the DRAFT/READY/STARTED record)
+and asks which to start. The plan file's **Status:** line is plan start's
+record, not a state; its READY is separate from the task-level READY the gate
+stamps on each member:
 
-  READY    → proceed
-  STARTED  → check members (heal misplaced next/, gate remaining; no prompt)
-  DRAFT/…  → interactive: auto-mark READY (explicit start is the confirm),
-             then gate members; non-interactive (e.g. loop --refill) requires
-             **Status:** READY
+  **Status:** READY    → proceed
+  **Status:** STARTED  → check members (heal misplaced next/, gate remaining;
+                         no prompt)
+  **Status:** DRAFT/…  → interactive: auto-mark READY (explicit start is the
+                         confirm), then gate members; non-interactive (e.g.
+                         loop --refill) requires **Status:** READY
 
-A successful start latches the plan file to `**Status:** STARTED` — a one-way
-switch. STARTED means "members committed to `next/`," not "members currently in
-`next/`"; the status does not flip back as members flow on through
-`doing/review/done`. A STARTED plan is not re-refilled by `loop --refill`
-(refill selects READY plans only).
+A successful start sets the plan file to `**Status:** STARTED`, once ("members
+committed", not "members in `next/`"); `loop --refill` picks READY plans only.
 
-The run ends with a summary — ready → next/, blocked, done counts — and the next
-step is `./sprint.sh work`. When the plan or any member lists `## Signoff
-(human)` items, the start also makes the plan's **human test**: one
-`**Owner**: human` task in `review/`, listed last in the plan, holding every
-person-only check. Agents never work or wait on it; you run it once the plan
-lands, and `promote plan:N` refreshes it and turns its failures into fix tasks. Lifecycle moves use `git mv SRC DEST || mv SRC DEST`
-(git mv first; plain mv finishes when untracked). The developer owns commits.
+The run ends with ready / blocked / done counts and `Next: ./sprint.sh work`.
+When the plan or any member lists `## Signoff (human)` items, the start also
+makes the plan's **human test**: one `**Owner**: human` task in `review/`,
+listed last, holding every person-only check. Agents never work or wait on it;
+you run it once the plan lands, and `promote plan:N` refreshes it and turns its
+failures into fix tasks.
 
-**plan check [id]** — read-only plan health report. Pure shell, **no AI, no
-moves** — the inverse of `plan start` (gates + moves) and `plan done` (retires).
-It reads the plan and its members and prints one glance at where the plan stands,
-changing nothing:
+**plan check [id]** — passive plan health report: it reads the files, changes
+none, and calls no AI:
 
-  - **Plan state** — computed from the folders, never stamped into the plan
-    file (its **Status:** latch stays DRAFT/READY/STARTED): `STARTED` (work
-    open) · `LANDED` (every member landed: in `review/` with a **Proof**: line,
-    ready for the full suite and sign-off; the human test, which only you
-    run, never holds it) · `SIGNED OFF` (every member and the human test in
-    `done/` — the point `plan done` would retire it). `not started` while the
-    latch is not STARTED and no member has moved past `next/`.
+  - **Plan state** — the word and note bare `plan check` prints for this plan
+    (backlog, next, doing, blocked, review, done; defined below), computed
+    from the folders, never stamped: `review` once every member landed (in
+    `review/` with a **Proof**: line; the human test, which only you run,
+    never holds it), `done` once every member and the human test are in
+    `done/`, the point `plan done` would retire it.
   - **Counts** — open (`backlog/next/doing/blocked`) · landed (`review/` with
     proof) · signed off (`done/`). Flags name each `review/` member without
     proof (in review, unproven), each held original (`review/` with proof and a
     `**Held**:` fix not yet landed, shown `held: fix #N`) and each open fix task
-    (`**Fixes**: #N`); any of them keeps the plan out of LANDED.
+    (`**Fixes**: #N`); any of them keeps the plan out of review.
   - **Lifecycle** — which folder each member sits in
     (`backlog/next/doing/blocked/review/done`), plus a count rollup so the
     spread is visible at a glance. A member listed in the plan with no task file
     is reported `missing`, not silently dropped.
-  - **Definition** — how well-formed each member is: `undefined` (not fully
-    defined — placeholder success criteria, open `### Questions for the
-    developer`, or sitting in `blocked/`) · `defined` (real success criteria, no
-    open questions — and every worked member in `review/`/`done/`, which was
-    necessarily defined enough to run) · `in process` (a live `doing/` claim) ·
-    `abandoned` (a stale `doing/` claim left with a failure stamp — the state
-    `work` reclaims).
+  - **Definition** — `undefined` (placeholder Done when, open `### Questions
+    for the developer`, or in `blocked/`) · `defined` (real Done when, no open
+    questions, or already worked) · `in process` (a live `doing/` claim) ·
+    `abandoned` (a stale `doing/` claim with a failure stamp, which `work`
+    reclaims).
 
-Bare `plan check` reports the sole plan; with several it lists them and asks
-which to check — Enter checks them all (without a terminal it checks them all). Use it
-any time to see a plan's standing without spending AI budget or moving a file.
+  - **Blocked** — one line per cause, `#ID  cause: evidence`, with the
+    command that clears it. The causes: `failed` (its last run crashed; the
+    why is in its log), `stalled` (a `doing/` claim no run or session holds,
+    with no stamp, untouched for an hour: `SPRINTBIAS_STALL_MIN`, 60),
+    `sent-back` (sent back twice or more), `blocked` (in `blocked/`; a budget
+    stop reads doing, paused, instead), `missing` (no task file), `unproven`
+    (in `review/` with no proof).
+  - **Why it is not landed** — one line for each other member not yet landed
+    or signed off, read from its files, with the command that clears it: the
+    open question (`chat <id>`), the placeholder Done when, the prerequisite
+    it waits on and that one's folder, the `## Rework` reason it was sent back
+    with, a paused claim and the `## Outcome` stamp its last run left
+    (`work <id>`), a run or session that has it now, or the fix a held member
+    waits on. A wait carries no command; its prerequisite's line does.
+
+Each report ends with one result line and `Next: ./sprint.sh …`: the first
+cause's command while it reads blocked, `work plan N` while members are open,
+`promote plan:N` once it reads review, `plan done N` once it reads done.
+
+Bare `plan check` prints one line per plan, the same line `status` prints,
+`plan N  <word>  <title>  (note)`, in the lifecycle folder words:
+
+  backlog   scoped, not in the sprint; `(draft)` while its **Status:** record
+            is DRAFT
+  next      started, nothing worked yet
+  doing     work begun, nothing wrong: `(K of T open, running)` while a live
+            run or session holds a member, else `(K of T open, paused)`; a
+            budget stop (a member in `blocked/` stamped `budget`), a
+            dependency wait and a held fix read doing
+  blocked   something went wrong; the note names the first cause. blocked
+            outranks every other word
+  review    every member landed; sign-off next
+  done      every member signed off
+
+Its Next goes to the plan most in need: blocked (`plan check N`), then doing
+and paused (`work plan N`), review (`promote plan:N`), next (`work plan N`),
+backlog (`plan start N`, or `chat plan N` for a draft).
+
+Exit codes: `0` nothing reads blocked, or no plans yet · `1` misuse (a bad
+id, an extra argument, no plan with that id) · `3` a plan reads blocked: a
+member whose last run `failed`, a stalled `doing/` claim, a member sent back twice or more, a member
+in `blocked/` (not a budget stop), a member with no task file, or one in
+`review/` with no proof.
+Bare `plan check` exits 3 when any plan reads blocked. A script that runs it
+under `set -e` reads 3 as a finding, not a crash: `plan check 4 || rc=$?`.
 
 **plan polish [id] [--force] [--model <id>]** — excellence-judge the plan's
-finished work. Runs the same deep-judge as `polish <id>` (one shared unit) over
-every member that has reached `review/` or `done/` — the plan-scoped equivalent
-of polishing one task.
-Each finished member is judged against a higher bar than "it runs": it never
-edits product code and never reopens the task, appends a `## Excellence` section,
-and files any enhancements as new `backlog/` tasks. Members still in
-`backlog/next/doing/blocked` are skipped with a notice (not finished yet), and a
-member already carrying a `## Excellence` section is skipped as already-judged —
-`--force` re-judges it. Bare `plan polish` picks a plan. This is the quality pass
-for a plan's completed body of work; `plan think` critiques the plan as a unit,
-and the reopen sweep / `--code` audit stay on `polish` itself.
+finished work: the same deep-judge as `polish <id>`, over every member in
+`review/` or `done/`. It appends a `## Excellence` section to each and files
+enhancements as new `backlog/` tasks; it never edits product code or reopens a
+task. Unfinished members are skipped, and so is a member already judged
+(`--force` re-judges). Bare `plan polish` picks a plan.
 
 **plan done [id]** — retire a finished plan. When every member task is in
 `docs/tasks/done/`, retires the plan into a history record: it writes
@@ -159,7 +179,8 @@ groups them into the next plan: `./sprint.sh newplan "… — follow-ups" from:N
 Usage:
   ./sprint.sh plan think  [id] [--model <id>]
   ./sprint.sh plan start  [id] [--commit-only] [--model <id>]
-  ./sprint.sh plan check  [id]              # read-only health report (no AI, no moves)
+  ./sprint.sh plan check                    # one line per plan: backlog / next / doing / blocked / review / done
+  ./sprint.sh plan check  [id]              # passive report: each blocked cause, why each member is stuck
   ./sprint.sh plan polish [id] [--force] [--model <id>]
   ./sprint.sh plan done   [id]
   ./sprint.sh plan              # prints this usage (no auto-planner)
@@ -185,15 +206,9 @@ Family order:
      ./sprint.sh plan start [id] --commit-only   # pure backlog→next, no AI gate
   5. ./sprint.sh work · loop        # members land in review/ with a proof line
   6. ./sprint.sh plan polish [id]    # optional: excellence-judge finished members (review/ + done/)
-  7. ./sprint.sh promote plan:[id]   # LANDED → full suite once, one approval → done/
+  7. ./sprint.sh promote plan:[id]   # review → full suite once, one approval → done/
   8. ./sprint.sh plan done [id]      # all members in done/ → history record, plan file removed
 
-  Anytime: ./sprint.sh plan check [id]   # read-only "where does this stand?" — no AI, no moves
+  Anytime: ./sprint.sh plan check [id]   # passive "where does this stand, and why?" — no moves, no AI
 
-Use default `plan start` when members need the workability gate. Use
-`--commit-only` when members are already READY-stamped, for tests, or when AI
-is unavailable — the move is deterministic and unvetted.
-
-`loop --refill` runs `plan start` on the next READY plan (lowest id) — the gate
-runs as part of the start, so the sprint refills with vetted work. Only
-human-authored plans refill the queue.
+`loop --refill` runs `plan start` on the next READY plan (lowest id).

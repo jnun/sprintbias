@@ -1,0 +1,366 @@
+#!/usr/bin/env bash
+# Test: a plan's human test reads as one walkthrough a person works top to
+# bottom, and a refresh keeps every line where it is.
+#
+#   1. A new human test: opening line, Before you start paragraph, one numbered
+#      bold step per member with checks (prerequisites first, landed members
+#      too), each check tagged, then The whole plan.
+#   2. Refresh: a new check lands after its tag's last line ('#ID assumed:'
+#      shares '#ID'; untagged after the last untagged check), else under
+#      New since the last pass; a re-run with nothing new writes nothing.
+#   3. An older flat human test and a hand-arranged one keep their order.
+#   4. Step lines and the paragraph are never read as checks; ## Results
+#      '- fail:' filing still works.
+#   5. Edges: a wrapped check, a checked box, a reworded check, a dependency
+#      cycle, a member with no checks, no plan-level checks.
+#
+# Sandboxed: real lib, no AI. Discovered by run-all.sh.
+
+set -euo pipefail
+
+PASS=0
+FAIL=0
+REPO="$(cd "$(dirname "$0")/../.." && pwd)"
+SRC="$REPO/docs/sprintbias"
+export NO_COLOR=1 SPRINTBIAS_TODAY=2026-10-25
+
+ok()  { echo "  PASS: $1"; PASS=$((PASS + 1)); }
+bad() { echo "  FAIL: $1"; FAIL=$((FAIL + 1)); }
+has()   { if grep -qF -- "$3" <<<"$2"; then ok "$1"; else bad "$1 (missing: $3)"; fi; }
+lacks() { if grep -qF -- "$3" <<<"$2"; then bad "$1 (found: $3)"; else ok "$1"; fi; }
+is() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (expected '$3', got '$2')"; fi; }
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+B=""
+board() {
+    B="$TMP/b$RANDOM$RANDOM"
+    mkdir -p "$B"/docs/tasks/{backlog,next,doing,review,blocked,done} "$B/docs/plans"
+    cp -R "$SRC" "$B/docs/sprintbias"
+    rm -f "$B/docs/sprintbias/config.local" "$B/docs/project.md"
+    cp "$REPO/docs/tasks/.TEMPLATE-task.md" "$B/docs/tasks/"
+}
+# member ID DIR TITLE DEPENDS [SIGNOFF_LINES] [ASSUMPTION_LINES]
+member() {
+    {
+        printf '# Task %s: %s\n\n**Depends on**: %s\n\n## Problem\n\nx\n\n' "$1" "$3" "$4"
+        [ -n "${5:-}" ] && printf '## Signoff (human)\n\n%s\n\n' "$5"
+        [ -n "${6:-}" ] && printf '## Completed\n\n### Assumptions\n%s\n\n**Proof**: 2026-10-25 · bash t.sh · pass\n' "$6"
+        true
+    } > "$B/docs/tasks/$2/$1-m.md"
+}
+plan() {   # plan ID MEMBER_IDS... (plan-level checks via $PLAN_CHECKS)
+    local id="$1"; shift
+    { printf '# Plan %s: Walk\n\n**Status:** STARTED\n\n## Member tasks\n\n' "$id"
+      for m in "$@"; do printf -- '- #%s — m\n' "$m"; done
+      [ -n "${PLAN_CHECKS:-}" ] && printf '\n## Signoff (human)\n\n%s\n' "$PLAN_CHECKS"
+      true
+    } > "$B/docs/plans/$id-walk.md"
+}
+lib() { (cd "$B" && source docs/sprintbias/lib.sh && "$@") 2>&1 || true; }
+ensure() { lib sprintbias_plan_ensure_human_test "docs/plans/$1-walk.md"; }
+signoff() { awk '/^## Signoff \(human\)/{s=1;next} s&&/^## /{exit} s' "$B/$1"; }
+items() { lib _sprintbias_items "$1" signoff; }
+line_of() { { grep -nxF -- "$2" "$B/$1" || true; } | head -1 | cut -d: -f1; }
+before() { local a b; a=$(line_of "$2" "$3"); b=$(line_of "$2" "$4")
+    if [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]; then ok "$1"; else bad "$1 ('$3' at ${a:-none}, '$4' at ${b:-none})"; fi; }
+
+echo "=== test-human-test.sh ==="
+
+echo "1. a new human test is one walkthrough"
+board
+# Listed out of order: 12 needs 13, 11 needs 12. 13 has landed (review/).
+member 11 next "Pair the speaker" 12 "- [ ] The speaker pairs"
+member 12 next "Play a tone" 13 "- [ ] The tone sounds right"
+member 13 review "Wire the board" none "- [ ] The LED lights" "- The board runs on 5V"
+member 14 next "Refactor" none
+PLAN_CHECKS="- [ ] Walk the whole flow once" plan 7 11 12 13 14
+ht="$(ensure 7)"
+is "one human test in review/" "$(ls "$B"/docs/tasks/review/*-human-test-* | wc -l | tr -d ' ')" "1"
+body="$(signoff "$ht")"
+is "opens with the one line" "$(printf '%s\n' "$body" | grep -m1 .)" "Work top to bottom: each step sets up the next."
+has "then Before you start" "$body" "**Before you start.** Work top to bottom and check each line that works; for"
+has "…which names - fail: under Results" "$body" 'add one `- fail:` line under Results below.'
+has "step 1 is the landed prerequisite, titled by its task" "$body" "**1. Wire the board.**"
+has "step 2 its dependent" "$body" "**2. Play a tone.**"
+has "step 3 the last in the chain" "$body" "**3. Pair the speaker.**"
+has "the plan's own checks close as The whole plan" "$body" "**4. The whole plan.**"
+lacks "a member with no checks gets no step" "$body" "Refactor"
+before "steps run in dependency order" "$ht" "**1. Wire the board.**" "**3. Pair the speaker.**"
+before "a check sits under its step" "$ht" "**2. Play a tone.**" "- [ ] #12: The tone sounds right"
+before "…before the next step" "$ht" "- [ ] #12: The tone sounds right" "**3. Pair the speaker.**"
+has "a member check keeps its tag" "$body" "- [ ] #11: The speaker pairs"
+has "an assumption keeps its tag" "$body" "- [ ] #13 assumed: The board runs on 5V"
+has "a plan check stays a check" "$body" "- [ ] Walk the whole flow once"
+is "step lines sit between blank lines" \
+    "$(awk '/^\*\*[0-9]+\./ { getline n; if (n != "" || p != "") bad++ } { p = $0 } END { print bad + 0 }' "$B/$ht")" "0"
+is "only the checks are read as checks" "$(items "$ht" | wc -l | tr -d ' ')" "5"
+lacks "the paragraph is never read as a check" "$(items "$ht")" "Before you start"
+lacks "a step line is never read as a check" "$(items "$ht")" "Wire the board"
+has "## Results follows" "$(cat "$B/$ht")" "## Results"
+
+echo "2. refresh places each new check, never moves one"
+snap="$(cat "$B/$ht")"
+ensure 7 >/dev/null
+is "a re-run with nothing new writes nothing" "$(cat "$B/$ht")" "$snap"
+printf '\n## Completed\n\n### Assumptions\n- The tone is 440 Hz\n- Decided: one tone, because it is simpler\n' >> "$B/docs/tasks/next/12-m.md"
+printf -- '- [ ] Pair a second speaker\n' > "$TMP/add"
+member 15 next "Late add" none "- [ ] The late thing works"
+lib sprintbias_plan_add_member docs/plans/7-walk.md 15 >/dev/null
+printf '\n- [ ] Unplug it and nothing breaks\n' >> "$B/docs/plans/7-walk.md"
+ensure 7 >/dev/null
+after="$(cat "$B/$ht")"
+is "no existing line moved or changed" "$(diff <(printf '%s\n' "$snap") <(printf '%s\n' "$after") | grep -c '^<' || true)" "0"
+before "#ID assumed: lands after its tag's last line" "$ht" "- [ ] #12: The tone sounds right" "- [ ] #12 assumed: The tone is 440 Hz"
+before "…inside its own step" "$ht" "- [ ] #12 assumed: The tone is 440 Hz" "**3. Pair the speaker.**"
+lacks "a Decided: call is not a check" "$after" "one tone"
+before "an untagged check lands after the last untagged check" "$ht" "- [ ] Walk the whole flow once" "- [ ] Unplug it and nothing breaks"
+has "a new member's check goes under New since the last pass" "$after" "**New since the last pass.**"
+before "…which comes last" "$ht" "- [ ] Unplug it and nothing breaks" "**New since the last pass.**"
+before "…holding the check" "$ht" "**New since the last pass.**" "- [ ] #15: The late thing works"
+before "…before ## Results" "$ht" "- [ ] #15: The late thing works" "## Results"
+snap="$(cat "$B/$ht")"
+ensure 7 >/dev/null
+is "a second refresh writes nothing" "$(cat "$B/$ht")" "$snap"
+member 16 next "Later still" none "- [ ] The later thing works"
+lib sprintbias_plan_add_member docs/plans/7-walk.md 16 >/dev/null
+ensure 7 >/dev/null
+is "New since the last pass is made once" "$(grep -c 'New since the last pass' "$B/$ht")" "1"
+before "a later new check joins it" "$ht" "- [ ] #15: The late thing works" "- [ ] #16: The later thing works"
+is "every check listed once" "$(items "$ht" | sort | uniq -d | wc -l | tr -d ' ')" "0"
+
+echo "3. older and hand-arranged human tests keep their order"
+board
+member 21 next "A" none "- [ ] a works"
+member 22 next "B" none "- [ ] b works"
+plan 8 21 22 23
+printf '# Task 23: Human test for plan 8\n\n**Owner**: human\n**Plan**: 8\n\n## Signoff (human)\n\n- [ ] #22: b works\n- [ ] #21: a works\n\n## Results\n' > "$B/docs/tasks/review/23-ht.md"
+ensure 8 >/dev/null
+is "an older flat list with nothing new is untouched" "$(cat "$B/docs/tasks/review/23-ht.md")" \
+    "$(printf '# Task 23: Human test for plan 8\n\n**Owner**: human\n**Plan**: 8\n\n## Signoff (human)\n\n- [ ] #22: b works\n- [ ] #21: a works\n\n## Results')"
+printf '\n## Completed\n\n### Assumptions\n- a runs offline\n' >> "$B/docs/tasks/next/21-m.md"
+member 24 next "D" none "- [ ] d works"
+lib sprintbias_plan_add_member docs/plans/8-walk.md 24 >/dev/null
+ensure 8 >/dev/null
+f=docs/tasks/review/23-ht.md
+lacks "the flat list is not rewritten into steps" "$(cat "$B/$f")" "Work top to bottom"
+before "its order is kept" "$f" "- [ ] #22: b works" "- [ ] #21: a works"
+before "a tagged new check lands after its tag" "$f" "- [ ] #21: a works" "- [ ] #21 assumed: a runs offline"
+before "others under New since the last pass" "$f" "**New since the last pass.**" "- [ ] #24: d works"
+is "the flat file's list is blank-separated from the new step" \
+    "$(sed -n "$(( $(line_of "$f" '**New since the last pass.**') - 1 ))p" "$B/$f")" ""
+
+board
+member 31 next "A" none "- [ ] a works
+- [ ] a works again"
+member 32 next "B" none "- [ ] b works"
+plan 9 31 32 33
+cat > "$B/docs/tasks/review/33-ht.md" <<'EOF'
+# Task 33: Human test for plan 9
+
+**Owner**: human
+**Plan**: 9
+
+## Signoff (human)
+
+Work top to bottom: each step sets up the next.
+
+**Before you start.** Open the app on the phone, signed in as the test user. Check each line that works.
+
+**1. Start on the phone.**
+
+- [x] #32: b works
+
+**2. Then the web.**
+
+- [ ] #31: a works
+
+## Results
+
+- fail: the button is grey
+EOF
+printf '\n## Completed\n\n### Assumptions\n- b keeps state\n' >> "$B/docs/tasks/next/32-m.md"
+ensure 9 >/dev/null
+f=docs/tasks/review/33-ht.md
+has "the agent's Before you start is kept" "$(cat "$B/$f")" "Open the app on the phone, signed in as the test user."
+before "hand order kept" "$f" "**1. Start on the phone.**" "**2. Then the web.**"
+before "a ticked check still anchors its tag" "$f" "- [x] #32: b works" "- [ ] #32 assumed: b keeps state"
+before "…in its step" "$f" "- [ ] #32 assumed: b keeps state" "**2. Then the web.**"
+before "a second check of a tag follows the first" "$f" "- [ ] #31: a works" "- [ ] #31: a works again"
+before "…before Results" "$f" "- [ ] #31: a works again" "## Results"
+is "a ticked check is not re-added" "$(grep -c '#32: b works' "$B/$f")" "1"
+lacks "no New since step when every tag has a home" "$(cat "$B/$f")" "New since"
+
+echo "4. Results filing still works"
+is "the - fail: line is read" "$(lib sprintbias_human_test_failures "$f")" "- fail: the button is grey"
+is "steps are not failures" "$(lib sprintbias_human_test_failures "$f" | wc -l | tr -d ' ')" "1"
+n="$(lib sprintbias_human_test_file_failures "$f" 2>/dev/null)"
+is "one fix task filed" "$(printf '%s' "$n" | tail -c 1)" "1"
+has "…and the line marked filed" "$(cat "$B/$f")" "- filed #"
+lacks "no fix task from a step line" "$(ls "$B/docs/tasks/backlog")" "start-on-the-phone"
+
+echo "5. edges"
+board
+member 41 next "Loop A" 42 "- [ ] a works when the screen is
+  rotated mid-flow"
+member 42 next "Loop B" 41 "- [ ] b works"
+plan 4 41 42
+ht="$(ensure 4)"
+body="$(signoff "$ht")"
+has "a cycle keeps member list order" "$body" "**1. Loop A.**"
+has "…and lists both" "$body" "**2. Loop B.**"
+lacks "no plan checks: no The whole plan step" "$body" "The whole plan"
+has "a wrapped check is joined into one line" "$body" "- [ ] #41: a works when the screen is rotated mid-flow"
+# A reworded check is added beside its tag, never in place of the old one.
+sed -i.bak 's/#42: b works/#42: b works well/' "$B/$ht" && rm -f "$B/$ht.bak"
+ensure 4 >/dev/null
+before "a reworded check: the source text comes back after its tag" "$ht" "- [ ] #42: b works well" "- [ ] #42: b works"
+board
+member 51 next "Only" none ""
+plan 5 51
+is "a plan with no checks gets no human test" "$(ensure 5)" ""
+is "…and none is made" "$(ls "$B/docs/tasks/review" | wc -l | tr -d ' ')" "0"
+board
+member 52 next "Only" none ""
+PLAN_CHECKS="- [ ] Walk it" plan 6 52
+ht="$(ensure 6)"
+has "only plan checks: one step, The whole plan" "$(signoff "$ht")" "**1. The whole plan.**"
+member 54 next "Help me." none "- [ ] it helps"
+plan 3 54
+ht="$(ensure 3)"
+has "a title ending in a period gets no second one" "$(signoff "$ht")" "**1. Help me.**"
+
+echo "6. hand and editor edits never make a check read as new"
+board
+member 61 next "A" none "- [ ] a has a trailing space
+- [ ] a plain"
+member 62 next "B" none "- [ ] b plain"
+plan 2 61 62
+ht="$(ensure 2)"
+sed -i.bak 's/[[:space:]]*$//' "$B/$ht" && rm -f "$B/$ht.bak"   # editor trims on save
+ensure 2 >/dev/null
+is "trimmed trailing space: no duplicate" "$(grep -c 'trailing space' "$B/$ht")" "1"
+sed -i.bak 's/$/'$'\r''/' "$B/$ht" && rm -f "$B/$ht.bak"         # saved with CRLF
+snap="$(cat "$B/$ht")"
+ensure 2 >/dev/null
+is "CRLF line ends: a refresh writes nothing" "$(cat "$B/$ht")" "$snap"
+# An agent arranges steps with no blank line between a check and the next step.
+cat > "$B/$ht" <<'EOF'
+# Task 63: Human test for plan 2
+
+**Owner**: human
+**Plan**: 2
+
+## Signoff (human)
+
+Work top to bottom: each step sets up the next.
+**Before you start.** Open it.
+**1. First.**
+- [ ] #61: a has a trailing space
+- [ ] #61: a plain
+**2. Then.**
+- [ ] #62: b plain
+
+## Results
+EOF
+snap="$(cat "$B/$ht")"
+ensure 2 >/dev/null
+is "steps with no blank lines: a refresh writes nothing" "$(cat "$B/$ht")" "$snap"
+lacks "…and a step line never joins a check" "$(items "$ht")" "Then."
+printf '\n## Completed\n\n### Assumptions\n- a works offline\n' >> "$B/docs/tasks/next/61-m.md"
+ensure 2 >/dev/null
+before "…a new check lands after its tag" "$ht" "- [ ] #61: a plain" "- [ ] #61 assumed: a works offline"
+before "…before the next step" "$ht" "- [ ] #61 assumed: a works offline" "**2. Then.**"
+
+echo "8. a deferred human test: the plan closes now, the test runs later"
+board
+export SPRINTBIAS_BREAK=off
+landed() {  # landed ID SIGNOFF — a member in review/ with a proof line
+    printf '# Task %s: Landed\n\n**Depends on**: none\n**Tests**: none\n\n## Problem\n\nx\n\n## Signoff (human)\n\n%s\n\n## Completed\n\n**Proof**: 2026-10-25 · bash t.sh · pass\n' \
+        "$1" "$2" > "$B/docs/tasks/review/$1-m.md"
+}
+promote() { (cd "$B" && bash docs/sprintbias/scripts/promote.sh "$@" 2>&1) || true; }
+humans() { grep -l '^\*\*Owner\*\*: human' "$B"/docs/tasks/*/*.md 2>/dev/null | grep -c . || true; }
+landed 71 "- [ ] a works"
+plan 9 71
+ht="$(ensure 9)"
+hid="${ht##*/}"; hid="${hid%%-*}"
+out="$(promote plan:9 --test-later <<< "y")"
+has "--test-later says the test is set aside" "$out" "Human test #$hid set aside for later"
+lacks "the test is off the plan's member list" "$(lib sprintbias_plan_member_ids docs/plans/9-walk.md)" "$hid"
+dht="docs/tasks/review/${ht##*/}"
+is "it stays in review/" "$([ -f "$B/$dht" ] && echo yes)" "yes"
+has "**Plan**: none" "$(cat "$B/$dht")" "**Plan**: none"
+has "**From plan**: 9" "$(cat "$B/$dht")" "**From plan**: 9"
+has "a dated note says how to close it" "$(cat "$B/$dht")" "**Deferred**: 2026-10-25 — plan 9 closes without this test"
+is "the member closes without it" "$([ -f "$B/docs/tasks/done/71-m.md" ] && echo yes)" "yes"
+lacks "the test did not close with the plan" "$(ls "$B/docs/tasks/done")" "${ht##*/}"
+lib sprintbias_is_deferred_human_test "$dht" >/dev/null && ok "it reads as a deferred human test" || bad "it reads as a deferred human test"
+member 73 next "Late" none "- [ ] c works"
+lib sprintbias_plan_add_member docs/plans/9-walk.md 73 >/dev/null
+is "a later refresh makes no second test (prints nothing)" "$(ensure 9)" ""
+is "still one human test" "$(humans)" "1"
+has "the deferred test gains the new check" "$(cat "$B/$dht")" "- [ ] #73: c works"
+snap="$(cat "$B/$dht")"
+ensure 9 >/dev/null
+is "a re-run with nothing new writes nothing" "$(cat "$B/$dht")" "$snap"
+out="$(cd "$B" && bash docs/sprintbias/scripts/plan-start.sh 9 --commit-only 2>&1 || true)"
+is "plan start makes no second test" "$(humans)" "1"
+lacks "plan start does not name it as the plan's test" "$out" "Human test: $dht"
+lacks "it is no follow-up of plan 9" "$(lib sprintbias_plan_followups 9)" "$hid"
+out="$(cd "$B" && bash docs/sprintbias/scripts/plan-check.sh 9 2>&1 || true)"
+lacks "plan check does not ask to run it" "$out" "Run the human test"
+has "promote <id> names the close" "$(promote "$hid")" "promote --accept $hid"
+printf -- '- fail: c is broken\n' >> "$B/$dht"
+has "--accept --dry-run counts the fix tasks" "$(promote --accept "$hid" --dry-run)" "1 failure(s) under ## Results would become fix tasks"
+out="$(promote --accept "$hid")"
+has "--accept files each failure" "$out" "Filed 1 fix task(s)"
+is "…and the test stays open" "$([ -f "$B/$dht" ] && echo yes)" "yes"
+has "…marked filed" "$(cat "$B/$dht")" "- filed #"
+fix="$(grep -l '^\*\*Fixes\*\*: #'"$hid" "$B"/docs/tasks/*/*.md | head -1)"
+[ -n "$fix" ] && ok "a fix task names the test" || bad "a fix task names the test"
+has "--accept waits while the fix is open" "$(promote --accept "$hid")" "held"
+mv "$fix" "$B/docs/tasks/done/"
+has "--accept closes it once the fix is done" "$(promote --accept "$hid")" "deferred human test → done/"
+is "…in done/" "$([ -f "$B/docs/tasks/done/${ht##*/}" ] && echo yes)" "yes"
+board
+landed 75 "- [ ] e works"
+plan 11 75
+ht="$(ensure 11)"; hid="${ht##*/}"; hid="${hid%%-*}"
+promote plan:11 --test-later <<< "y" >/dev/null
+has "--accept with no failures moves it straight to done/" "$(promote --accept "$hid")" "deferred human test → done/"
+has "--test-later needs plan:N" "$(promote --test-later)" "--test-later applies to plan:N only"
+unset SPRINTBIAS_BREAK
+
+echo "9. a check reworded in its task replaces the old line"
+board
+git -C "$B" init -q && git -C "$B" config user.email t@t && git -C "$B" config user.name t
+member 81 next "Light" none "- [ ] the light turns green"
+plan 12 81
+ht="$(ensure 12)"
+git -C "$B" add -A >/dev/null && git -C "$B" commit -qm one
+member 81 next "Light" none "- [ ] the light turns green within a second"
+ensure 12 >/dev/null
+has "the new wording is in" "$(cat "$B/$ht")" "- [ ] #81: the light turns green within a second"
+lacks "the old wording is gone" "$(grep -xF -- '- [ ] #81: the light turns green' "$B/$ht" || true)" "green"
+is "one line for the check" "$(grep -c '#81:' "$B/$ht")" "1"
+sed -i.bak 's/^- \[ \] #81: .*/- [x] #81: the light turns green within a second/' "$B/$ht" && rm -f "$B/$ht.bak"
+git -C "$B" add -A >/dev/null && git -C "$B" commit -qm two
+member 81 next "Light" none "- [ ] the light turns green within one second"
+ensure 12 >/dev/null
+has "a reworded check is unchecked again" "$(cat "$B/$ht")" "- [ ] #81: the light turns green within one second"
+member 81 next "Light" none "- [ ] the light turns green within one second
+- [ ] the buzzer sounds"
+ensure 12 >/dev/null
+has "a new check beside it is added" "$(cat "$B/$ht")" "- [ ] #81: the buzzer sounds"
+is "…and nothing else changed" "$(grep -c '#81:' "$B/$ht")" "2"
+
+echo "7. prompts and manual"
+has "task-creation names the layout" "$(cat "$SRC/ai/task-creation.md")" "**Before you start.**"
+has "task-creation puts go-live steps in the person-only task" "$(tr '\n' ' ' < "$SRC/ai/task-creation.md")" "nothing in a person-only task joins the human test"
+has "manual glossary says walkthrough" "$(grep -A1 -F '**human test**' "$REPO/DOCUMENTATION.md")" "walkthrough"
+
+echo ""
+echo "Results: $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ] && exit 0 || exit 1

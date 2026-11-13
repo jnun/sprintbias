@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """
-SprintBias — dry-run first, then clear stale scratch files from docs/tmp/.
+SprintBias — look first, then clear stale scratch files from docs/tmp/.
 
 A pretend, cinematic run: docs/tmp/ is full of stale AI logs and scratch
-files after many runs. Bare `cleanup` is a dry run — it lists what would go
-and keeps recent files. Opting into `--delete` would confirm, then remove only
-the stale set. Pure theater: it touches nothing in your project — no files
-deleted, no disk changed, no network.
+files after many runs. Bare `cleanup` lists what is stale and what is recent,
+then asks y/N before deleting the stale set; no answer means no. `--force`
+skips the question for scripts and CI. Recent files always stay. Pure
+theater: it touches nothing in your project — no files deleted, no disk
+changed, no network.
 
 No dependencies. Just:  python3 cleanup.py
 Flags:  --fast (no delays)   --no-color   -h/--help
@@ -111,7 +112,7 @@ def banner():
     print()
     line(f"   {BOLD}{WHITE}Sprint{BLUE}Bias{RESET}   {DIM}clear the scratch pile safely{RESET}", delay=0)
     print()
-    line(f"   {DIM}a pretend run — dry-run first, delete only when you ask{RESET}")
+    line(f"   {DIM}a pretend run — see the list, then say yes{RESET}")
     if not FAST:
         line(f"   {DIM}(run with --fast to skip the pauses){RESET}")
     print()
@@ -121,86 +122,89 @@ def banner():
     print()
     nap(1.0)
 
-def act1():
-    act("ACT 1  ·  look before you sweep",
-        "bare cleanup is a dry run — list stale scratch, keep what is still fresh.")
+STALE = [
+    ("log-work-71.json", "12 days ago"),
+    ("log-work-74.json", "9 days ago"),
+    ("audit-deps-raw.20260301-143022.8841.md", "14 days ago"),
+    ("gate-session-old.json", "8 days ago"),
+]
+RECENT = [
+    ("notes-draft.md", "today"),
+    ("audit-deps-raw.20260328-091102.2201.md", "2 days ago"),
+]
 
-    beat("After a busy week, docs/tmp/ holds AI session logs and old audit dumps. "
-         "Default is safe: show what would go, delete nothing.")
-    prompt_and_type("./sprint.sh cleanup")
-    print()
+def show_list():
     line(f"  {CYAN}=== docs/tmp/ cleanup ==={RESET}")
     print()
-    spinner("classifying scratch files", ticks=8, done="4 stale · 2 recent")
+    line(f"  {RED}Stale ({len(STALE)} files):{RESET}", delay=0.1)
+    for name, age in STALE:
+        bad(f"{name} {DIM}({age}){RESET}")
     print()
-    line(f"  {RED}Stale (4 files):{RESET}", delay=0.1)
-    bad(f"log-work-71.json {DIM}(12 days ago){RESET}")
-    bad(f"log-work-74.json {DIM}(9 days ago){RESET}")
-    bad(f"audit-deps-raw.20260301-143022.8841.md {DIM}(14 days ago){RESET}")
-    bad(f"gate-session-old.json {DIM}(8 days ago){RESET}")
+    line(f"  {GREEN}Recent ({len(RECENT)} files — keeping):{RESET}", delay=0.1)
+    for name, age in RECENT:
+        ok(f"{name} {DIM}({age}){RESET}")
     print()
-    line(f"  {GREEN}Recent (2 files — keeping):{RESET}", delay=0.1)
-    ok(f"log-work-80.json {DIM}(today){RESET}")
-    ok(f"audit-deps-raw.20260328-091102.2201.md {DIM}(2 days ago){RESET}")
-    print()
-    line(f"  {DIM}Dry run — nothing was deleted.{RESET}")
-    line(f"  Run with {CYAN}--delete{RESET} to remove stale files, "
-         f"or {CYAN}--all{RESET} to clear everything.")
-    nap(0.5)
-    beat("Stale means older than seven days, or always-stale session logs. "
-         "Recent files stay until you choose --all.")
-    nap(0.7)
 
-def act2():
-    act("ACT 2  ·  opt in to delete (theater)",
-        "--delete would confirm; this demo answers y and only pretends to remove.")
+def show_deletes():
+    for name, _ in STALE:
+        line(f"  {DIM}[sim]{RESET} {RED}Deleted{RESET} {name}")
+    print()
+    ok(f"{BOLD}Cleared {len(STALE)} files from docs/tmp/{RESET}  "
+       f"{GREY}— simulated, nothing removed{RESET}")
 
-    beat("You reviewed the list. Stale can go. Real life prompts y/N — here we "
-         "show a yes, then only simulate the deletes.")
-    prompt_and_type("./sprint.sh cleanup --delete")
+def act1():
+    act("ACT 1  ·  look, then say yes",
+        "bare cleanup lists stale and recent files, then asks before deleting.")
+
+    beat("After a busy week, docs/tmp/ holds AI session logs and old audit dumps. "
+         "Stale means a session log, or anything older than seven days.")
+    prompt_and_type("./sprint.sh cleanup")
     print()
-    line(f"  {CYAN}=== docs/tmp/ cleanup ==={RESET}  "
-         f"{DIM}(simulated — nothing will be removed){RESET}")
+    spinner("sorting scratch files", ticks=8,
+            done=f"{len(STALE)} stale · {len(RECENT)} recent")
     print()
-    line(f"  {RED}Stale (4 files):{RESET}", delay=0.08)
-    bad(f"log-work-71.json {DIM}(12 days ago){RESET}")
-    bad(f"log-work-74.json {DIM}(9 days ago){RESET}")
-    bad(f"audit-deps-raw.20260301-143022.8841.md {DIM}(14 days ago){RESET}")
-    bad(f"gate-session-old.json {DIM}(8 days ago){RESET}")
-    print()
-    # Simulated confirmation — never real stdin for delete.
-    line(f"  Delete 4 stale files? [y/N] {CYAN}y{RESET}  {DIM}(simulated answer){RESET}")
+    show_list()
+    # Simulated answer: the demo never reads real stdin.
+    line(f"  Delete {len(STALE)} stale files? [y/N] {CYAN}y{RESET}  {DIM}(simulated answer){RESET}")
     nap(0.3)
     print()
-    line(f"  {DIM}[sim] would delete{RESET} log-work-71.json")
-    line(f"  {DIM}[sim] would delete{RESET} log-work-74.json")
-    line(f"  {DIM}[sim] would delete{RESET} audit-deps-raw.20260301-143022.8841.md")
-    line(f"  {DIM}[sim] would delete{RESET} gate-session-old.json")
-    print()
-    ok(f"{BOLD}Would clear 4 files from docs/tmp/{RESET}  "
-       f"{GREY}— not deleted in this demo{RESET}")
+    show_deletes()
     nap(0.4)
-    beat("No human at the keyboard? Real life has `--force` for CI and scripts "
-         "— same stale set, no y/N prompt.")
-    note("--force is --delete without confirmation (for scripts and CI)")
-    nextstep("./sprint.sh cleanup            # dry run again anytime")
+    beat("Anything but y keeps everything, and so does no answer at all. "
+         "Recent files are never on the list, so a yes cannot touch them.")
+    nap(0.6)
+
+def act2():
+    act("ACT 2  ·  no one at the keyboard",
+        "--force clears the same stale set without asking: for scripts and CI.")
+
+    beat("A nightly job cannot answer y/N. --force deletes exactly what the "
+         "question would have, and nothing more.")
+    prompt_and_type("./sprint.sh cleanup --force")
+    print()
+    show_list()
+    show_deletes()
+    nap(0.4)
+    beat("A mistyped flag stops before any file is touched; cleanup takes only --force.")
+    note("To wipe everything, recent files too: rm -rf docs/tmp/")
+    nextstep("./sprint.sh cleanup            # look again anytime")
     nap(0.6)
 
 def outro():
     print()
     rule("═")
-    line(f"{BOLD}{GREEN}  done — default is dry-run; delete is opt-in.{RESET}")
+    line(f"{BOLD}{GREEN}  done — look first; only stale files ever go.{RESET}")
     print()
     line(f"  {DIM}the through-line:{RESET}")
-    line(f"    {PURPLE}•{RESET} {WHITE}bare cleanup is safe{RESET}   "
-         f"{GREY}lists stale scratch; writes nothing{RESET}")
-    line(f"    {PURPLE}•{RESET} {WHITE}delete is deliberate{RESET}  "
-         f"{GREY}--delete confirms; --force for unattended CI{RESET}")
-    line(f"    {PURPLE}•{RESET} {WHITE}this demo is theater{RESET}  "
-         f"{GREY}no files removed from docs/tmp/ — ever{RESET}")
+    line(f"    {PURPLE}•{RESET} {WHITE}bare cleanup asks{RESET}     "
+         f"{GREY}lists the piles; no answer deletes nothing{RESET}")
+    line(f"    {PURPLE}•{RESET} {WHITE}--force for machines{RESET}  "
+         f"{GREY}same stale set, no question{RESET}")
+    line(f"    {PURPLE}•{RESET} {WHITE}recent always stays{RESET}   "
+         f"{GREY}a week of scratch is kept every time{RESET}")
     print()
     line(f"  {DIM}what you just watched:{RESET} "
-         f"{CYAN}cleanup → cleanup --delete{RESET}  {DIM}(simulated){RESET}")
+         f"{CYAN}cleanup → cleanup --force{RESET}  {DIM}(simulated){RESET}")
     print()
     line(f"   {GREEN}▪{RESET} {WHITE}Simulation complete. Nothing in your project was touched.{RESET}")
     print()

@@ -1,34 +1,38 @@
 # Crew: Core
 
-**Role**: Owns plan state: lib.sh standing and plan check / status
-**Lead**: no
+**Role**: Owns the engine: lib.sh and the scripts that run work, gate, polish, promote and crew
+**Orcha**: no
 
 ## Job
 
-Owns how plan state is computed and shown: the standing of each member task, plan check, and the plans part of status. Keeps those three in agreement.
+Builds and fixes how SprintBias runs a task from next/ to done/: the prompts
+each phase sends, the gate, the breaker and proof loop, promote, and the
+project-map helpers in lib.sh. Most plans run through this lane, so it lands
+each task whole and moves to the next the moment its proof passes.
 
 ## Reads first
 
-docs/sprintbias/project.md
-docs/plans/28-enhance-crews-and-efficiency.md (Policy)
-docs/sprintbias/scripts/plan-check.sh
-docs/tests/test-plan-lifecycle.sh
+docs/project.md
+The task's own file, its ## Grounding first
+docs/guides/running-tests.md (the unit-script contract)
+docs/sprintbias/lib.sh: only the functions the task's References name
 
 ## May touch
 
-- docs/sprintbias/lib.sh: the standing and plan rollup functions
-- docs/sprintbias/scripts/plan-check.sh, sprint.sh status_plans
-- docs/tests/test-plan-lifecycle.sh
-- promote.sh is owned by signoff: read it, ask signoff to change it
+- docs/sprintbias/lib.sh, except the profile check functions (profile owns them)
+- docs/sprintbias/scripts/: work.sh, gate-lib.sh, polish.sh, promote.sh,
+  crew.sh, plan-check.sh, loop.sh, and any script no other lane names
+- New and existing docs/tests/ scripts for these, and docs/tests/fixtures/
+- Every other surface its task's Done when names (shipped guides, manual,
+  help pages, CHANGELOG.md), so the task lands whole; its **Touching:** line
+  takes turns with any member on the same file
 
 ## Reports
 
 Fills its task's ## Completed with the proof line, moves the task to review/,
-then tells the lead in one line: the task id and its proof. When stuck, tells
-the lead what it needs and takes its next task.
+then tells the orcha in one line: the task id and its proof. When stuck, tells
+the orcha what it needs and takes its next task.
 
 <!-- sb:hint
 AI: Crew rules are in DOCUMENTATION.md → Crew. Keep it plain text.
-Not sure what crew to build? ./sprint.sh crew setup proposes one and fills
-these files.
 -->

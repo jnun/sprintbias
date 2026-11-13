@@ -11,7 +11,7 @@
 #   2. --model <id> flag            (per-run lever a spine command exports as
 #                                    SPRINTBIAS_MODEL_DEFAULT for one invocation)
 #   3. config.local MODEL_<ROLE>    (semi-permanent LOCAL pin; wins over config,
-#                                    never shipped/committed)
+#                                    gitignored)
 #   4. config      MODEL_<ROLE>     (per-role pin in docs/sprintbias/config)
 #   5. config.local / config MODEL_DEFAULT   (global pin; local wins)
 # and, when all are empty on an orchestration tier, a strong tier default
@@ -28,7 +28,7 @@ source "$(cd "$SCRIPTS_DIR/.." && pwd)/lib.sh"
 # The known role suffixes — one per MODEL_<ROLE> key in docs/sprintbias/config.
 # `set` refuses any key outside this set (plus DEFAULT) so a typo can never
 # invent a dead config key that no script reads.
-KNOWN_ROLES="WORK CHAT GATE FEATURE IDEA SPLIT SPRINT PROFILE CODE_AUDIT EXCELLENCE POLISH ACCEPT AUDIT DEPS TRIAGE PLAN_THINK DRIFT"
+KNOWN_ROLES="WORK CHAT GATE FEATURE IDEA SPLIT PROFILE CODE_AUDIT BREAK EXCELLENCE POLISH ACCEPT AUDIT DEPS TRIAGE PLAN_THINK DRIFT"
 
 usage() {
   cat <<'EOF'
@@ -109,7 +109,7 @@ cmd_show() {
 
   echo ""
   if [ -f "$SPRINTBIAS_CONFIG_LOCAL_FILE" ]; then
-    echo -e "${DIM}Local overlay: docs/sprintbias/config.local (wins over config; never shipped)${NC}"
+    echo -e "${DIM}Local overlay: docs/sprintbias/config.local (wins over config; gitignored)${NC}"
   fi
   echo -e "${DIM}Set one with:  ./sprint.sh model set <role> <model>${NC}"
   echo -e "${DIM}Local pin:     add MODEL_<ROLE>=<model> to docs/sprintbias/config.local${NC}"

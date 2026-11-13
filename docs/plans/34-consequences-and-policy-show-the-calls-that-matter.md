@@ -1,46 +1,35 @@
-# Plan 34: Consequences and policy: show the calls that matter, stop re-deciding settled ones
+# Plan 34: Consequences first: the calls that change the product lead every report
 
 **Created**: 2026-10-12
-**Status:** READY
+**Status:** STARTED
 **Crew**: none
 
 ## Goal
 
-The person sees, first and in plain words, every call an agent made that
-changes what people read, what is stored or published, or what a person can do
-(Consequences), and every project can write its settled practices down once as
-strict Policy that agents apply without spending thinking on them again. A
-Consequence the person accepts at sign-off becomes Policy, so the same call is
-never re-decided. Every command that edits plan or task files ends with the same
-Changes report, Consequences on top. SprintBias ships its own default Policy,
-and a correction the person gives an agent becomes a Policy line.
+G1. A call that changes what people read, what is stored or published, or what
+a person can do is written as a `- Consequence:` line where the call is made,
+and every end report lists those lines first. (#452)
 
 ## Why
 
-Agents decide by default now (plan 32), and plan 69 in heavymetal showed the
-cost: "Holder", a new product word, was recorded only in one task's Notes, and
-the plan's 16 calls mixed product changes with transaction details. Leaning
-into agent bias means a strict policy for what is already known to work, so
-compute goes to what is new.
+A product owner should see the few calls that change the product before the
+many technical ones, and change one with one command. Requirement owner: jnun.
 
 ## Member tasks
 
 <!-- One "- #ID — short title" line per task; [x] means the task is in done/.
      IDs are references — resolve each against docs/tasks/*/ for location. -->
 
-- #452 — Plan think, work and crew surface Consequences: calls that change words, data keys or what people can do
-- #453 — Project map Policy: settled practices agents apply without re-deciding
-- #438 — plan start, polish and chat plan end with a change report (sprintbias_change_snapshot) instead of git diff advice
-- #454 — SprintBias ships a default Policy and turns a person's corrections into Policy lines
+- #452 — A product-facing call is a Consequence line, listed first in every end report
+- #539 — Human test for plan 34
 
 ## Decided
 
-- Decided: order is 452 (the Consequence line and where it shows), then 453
-  (Policy, which reads and writes Consequences) and 438 (Changes report, which
-  opens with them), because both later members build on 452's format.
-- Decided: add #454 after 453, because a shipped default Policy and corrections
-  that become Policy are what let a project with no instruction file or memory
-  start from SprintBias's way of building.
+- Decided: a person's call ends `Owner: <name>` and an agent's stays a plain
+  `- Decided:` line, because step 1 ties each requirement to a named person
+  and the plain form is pinned across the prompts and tests.
+- Decided: each member's manual change is one sentence, offset by trims,
+  because the manual is at its 3,900-word cap.
 
 ## Signoff (human)
 
@@ -49,9 +38,15 @@ compute goes to what is new.
      member's Signoff (human) into one human test, run once the plan lands.
      Agents never wait on it. Leave empty when tests prove everything. -->
 
+- [ ] Run `./sprint.sh plan think` on an open plan: its final message lists
+  any Consequence first.
+
 <!--
 AI: Full plan guidance is in DOCUMENTATION.md → Plans. A plan is a relational
 index, not a container: Status is DRAFT | READY | STARTED, and members stay in
 their own lifecycle folders. Keep it plain text — no emoji, color, or ASCII art.
 See docs/sprintbias/guides/doc-style.md
 -->
+
+Touched by plan 41: #452 — routed to the docs member in plan 41's first wave, because #454 and #545 wait on it; it stays a plan 34 member.
+Touched by plan 41: #553 — checker fix on #452 (refine.md and task-creation.md get the Consequence rule), built by plan 41's docs member after #454.

@@ -232,6 +232,74 @@ else
     PASS=$((PASS + 1))
 fi
 
+# ── Plan state reads in the folder words (plan 38, task 510) ─────────
+# The old plan-state words STARTED, LANDED and SIGNED OFF are gone from the
+# shipped surface: case-sensitive, whole-word, so GETSTARTED.md, LANDED_STAGES
+# and the task-level "landed" / "signed off" pass. Allowed: the **Status:**
+# line's latch forms, plan start's own record — "**Status:** STARTED", the
+# DRAFT | READY | STARTED (or /, →) record list, "latches STARTED", the
+# "STARTED latch", a quoted "STARTED" compared against it, plan-start.sh's case
+# label and its "Plan already STARTED" print.
+PLAN_WORD_FILES=()
+for f in docs/sprintbias/scripts/* docs/sprintbias/help/* docs/sprintbias/guides/* \
+         docs/sprintbias/ai/* docs/sprintbias/learning/*.py docs/sprintbias/*.sh \
+         docs/sprintbias/cli/* docs/sprintbias/shell/* docs/sprintbias/config \
+         docs/sprintbias/*.md sprint.sh DOCUMENTATION.md GETSTARTED.md \
+         docs/*/.TEMPLATE-* docs/guides/command-matrix.md; do
+    [ -f "$f" ] && PLAN_WORD_FILES+=("$f")
+done
+_latch_strip='s/\*\*Status:\*\* ?STARTED//g; s/DRAFT ?(\||\/|→) ?READY ?(\||\/|→) ?STARTED//g;
+    s/latch(es|ed)? STARTED//g; s/STARTED latch//g; s/"STARTED"//g;
+    s/^\s*STARTED\)//; s/Plan already STARTED//g'
+_plan_word_hits=$(for f in "${PLAN_WORD_FILES[@]}"; do
+        perl -ne "$_latch_strip; print \"$f:\$.: \$_\" if /\\b(STARTED|LANDED)\\b|\\bSIGNED OFF\\b/" "$f"
+    done)
+if [ -z "$_plan_word_hits" ]; then
+    echo "  PASS: no old plan-state word (STARTED, LANDED, SIGNED OFF) on the shipped surface"
+    PASS=$((PASS + 1))
+else
+    echo "  FAIL: old plan-state words on the shipped surface (use backlog, next, doing, blocked, review, done):"
+    printf '%s\n' "$_plan_word_hits" | sed 's/^/        /'
+    FAIL=$((FAIL + 1))
+fi
+
+# "not started" as a plan state, over the files that taught it. The backlog/
+# folder row ("planned, not started") names a task folder and stays.
+_not_started_hits=$(grep -nH 'not started' DOCUMENTATION.md \
+        docs/sprintbias/help/{plan,status,promote,crew,chat,newplan}.md docs/sprintbias/help/_registry \
+        docs/sprintbias/guides/crew.md docs/sprintbias/ai/crew-setup.md docs/guides/command-matrix.md \
+        docs/sprintbias/scripts/{promote,plan-check,crew,chat-folder,edges}.sh docs/sprintbias/lib.sh \
+        docs/sprintbias/learning/{work,team-signoff,crew,status}.py 2>/dev/null \
+    | grep -v 'planned, not started' || true)
+if [ -z "$_not_started_hits" ]; then
+    echo "  PASS: no \"not started\" plan state in the manual, help, guides, scripts or demos"
+    PASS=$((PASS + 1))
+else
+    echo "  FAIL: \"not started\" as a plan state (a plan not yet started reads backlog):"
+    printf '%s\n' "$_not_started_hits" | sed 's/^/        /'
+    FAIL=$((FAIL + 1))
+fi
+
+# The manual names the **Status:** line as plan start's record, never a state,
+# and keeps a plan that reads blocked apart from a task in blocked/: a budget
+# stop sits in blocked/ while its plan reads doing (… paused).
+# Matched on the manual joined into one line, whitespace squeezed, so a
+# rewrap of the prose never fails it.
+_manual_flat=$(tr '\n' ' ' < DOCUMENTATION.md | tr -s '[:space:]' ' ')
+_manual_ok=1
+for want in "line is only plan start's record" "never a state" \
+            "A plan that reads blocked needs" "a task in \`blocked/\` cannot start yet" \
+            "spent its budget cap (a budget stop: its plan reads \`doing (… paused)\`, not blocked)" \
+            "sits in \`blocked/\` stamped \`budget\` while its plan reads \`doing (… paused)\`"; do
+    case "$_manual_flat" in *"$want"*) ;; *) false ;; esac || { echo "  FAIL: DOCUMENTATION.md says: $want"; _manual_ok=0; }
+done
+if [ "$_manual_ok" -eq 1 ]; then
+    echo "  PASS: the manual keeps plan start's record, a blocked plan and a blocked/ task apart"
+    PASS=$((PASS + 1))
+else
+    FAIL=$((FAIL + 1))
+fi
+
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] && exit 0 || exit 1

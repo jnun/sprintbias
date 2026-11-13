@@ -195,6 +195,13 @@ TARGET_PATH="$(cd "$TARGET_PATH" 2>/dev/null && pwd)" || {
     exit 1
 }
 
+# A new project has nothing to map yet: only dotfiles, a README, or a LICENSE
+# before we install. It changes the wording of the profile offer at the end.
+SB_NEW_PROJECT=true
+if find "$TARGET_PATH" -mindepth 1 -maxdepth 1 ! -name '.*' ! -iname 'README*' ! -iname 'LICENSE*' 2>/dev/null | grep -q .; then
+    SB_NEW_PROJECT=false
+fi
+
 echo ""
 echo "Target directory: $TARGET_PATH"
 echo ""
@@ -607,7 +614,7 @@ Managed by scripts in \`docs/sprintbias/scripts/\` and by \`setup.sh\`. Safe to 
 if you need to fix a counter — the field lines below are what scripts parse.
 
 Fields:
-- \`sprint_VERSION\`   — installed product version (from \`src/VERSION\` via setup/ship)
+- \`sprint_VERSION\`   — installed SprintBias version (written by setup.sh)
 - \`sprint_TASK_ID\`   — highest task ID used; next task = this + 1
 - \`sprint_BUG_ID\`    — highest bug ID used; next bug = this + 1
 - \`sprint_PLAN_ID\`   — highest plan ID used; next plan = this + 1
@@ -645,7 +652,7 @@ Managed by scripts in \`docs/sprintbias/scripts/\` and by \`setup.sh\`. Safe to 
 if you need to fix a counter — the field lines below are what scripts parse.
 
 Fields:
-- \`sprint_VERSION\`   — installed product version (from \`src/VERSION\` via setup/ship)
+- \`sprint_VERSION\`   — installed SprintBias version (written by setup.sh)
 - \`sprint_TASK_ID\`   — highest task ID used; next task = this + 1
 - \`sprint_BUG_ID\`    — highest bug ID used; next bug = this + 1
 - \`sprint_PLAN_ID\`   — highest plan ID used; next plan = this + 1
@@ -708,7 +715,7 @@ FILES_COPIED=0
 # >>> SprintBias detection helpers (unit-tested) >>>
 SPRINT_README_MARKER='managed by [SprintBias]'                               # in readme_block
 SPRINT_README_MARKER_LEGACY='managed by [sprint.md]'                         # pre-rebrand pointer
-SPRINT_AI_MARKER='single source of truth for how this project is organized' # in every AI pointer + AI_FALLBACK
+SPRINT_AI_MARKER='manages its work with SprintBias'                     # in every AI pointer + AI_FALLBACK
 SPRINT_GITIGNORE_MARKER='# === SprintBias Recommended Entries ==='            # header written into .gitignore
 SPRINT_GITIGNORE_MARKER_LEGACY='# === sprint.md Recommended Entries ==='     # pre-rebrand header
 
@@ -887,7 +894,7 @@ _in_list() {
 }
 
 # Fallback content if source AI templates not found
-AI_FALLBACK='Read `DOCUMENTATION.md` before making any changes. It is the single source of truth for how this project is organized, how tasks are managed, and how to use the SprintBias system.'
+AI_FALLBACK='This project manages its work with SprintBias. Read `DOCUMENTATION.md` before making any changes; it explains how tasks are planned, tracked, and worked with `./sprint.sh`.'
 
 # setup_ai_file "source_template" "target_path" "display_name" [create]
 # - If target doesn't exist and create=yes, create it (no prompt)
@@ -974,7 +981,7 @@ classify_target() {
 # Points at $MANUAL_FILE, which is DOCUMENTATION.md unless the user already owns
 # one, in which case our manual installs as SPRINTDOCUMENTATION.md.
 pointer_block() {
-    printf '<!-- SprintBias v%s -->\nRead `%s` before making any changes. It is the single source of truth for how this project is organized, how tasks are managed, and how to use the SprintBias system.\n<!-- end SprintBias -->' \
+    printf '<!-- SprintBias v%s -->\nThis project manages its work with SprintBias. Read `%s` before making any changes; it explains how tasks are planned, tracked, and worked with `./sprint.sh`.\n<!-- end SprintBias -->' \
         "$CURRENT_VERSION" "$MANUAL_FILE"
 }
 
@@ -1622,6 +1629,39 @@ if [ -d "docs/epics" ]; then
     fi
 fi
 
+# ── Project map → docs/project.md (the framework folder holds only the framework)
+# >>> SprintBias project-map migration
+migrate_project_map() {
+    local old="docs/sprintbias/project.md" new="docs/project.md"
+    [ -f "$old" ] || return 0
+    if [ -e "$new" ] || [ -L "$new" ]; then
+        msg_warning "Kept $new (the project map); $old is an older copy — compare and delete it"
+    elif [ -L "$old" ]; then
+        # a symlinked map: a relative target is re-based one folder up
+        local t; t="$(readlink "$old")"
+        case "$t" in /*) ;; *) t="sprintbias/$t" ;; esac
+        if ln -s "$t" "$new" 2>/dev/null; then
+            if git ls-files --error-unmatch "$old" >/dev/null 2>&1; then
+                git rm -q --cached "$old" >/dev/null 2>&1; git add "$new" >/dev/null 2>&1
+            fi
+            rm -f "$old"
+            msg_step "Moved $old → $new (the project map, still a link)"
+        else
+            msg_warning "Could not move $old to $new"
+        fi
+    elif git rev-parse --is-inside-work-tree >/dev/null 2>&1 \
+         && git ls-files --error-unmatch "$old" >/dev/null 2>&1 \
+         && git mv "$old" "$new" 2>/dev/null; then
+        msg_step "git mv $old → $new (the project map)"
+    elif mv "$old" "$new" 2>/dev/null; then
+        msg_step "Moved $old → $new (the project map)"
+    else
+        msg_warning "Could not move $old to $new"
+    fi
+}
+# <<< SprintBias project-map migration
+migrate_project_map
+
 # ── Retired framework files (safe to delete) ─────────────────────────
 RETIRED_FRAMEWORK_FILES=(
     # talk → chat
@@ -1668,6 +1708,8 @@ RETIRED_FRAMEWORK_FILES=(
     "docs/sprintbias/ai/sprint-review.md"
     "docs/sprintbias/ai/.gitkeep"
     "docs/sprintbias/theory/feynman-method.md"
+    # maintainer-only check, now kept in the SprintBias repo
+    "docs/sprintbias/tests/learn-sandbox.sh"
     # obsolete INDEX.md orientation pages
     "docs/INDEX.md"
     "docs/tasks/INDEX.md"
@@ -1694,7 +1736,7 @@ done
 if [ "$_retired_removed" -gt 0 ]; then
     msg_success "Pruned $_retired_removed retired framework file(s)"
 fi
-rmdir "docs/sprintbias/theory" 2>/dev/null || true
+rmdir "docs/sprintbias/theory" "docs/sprintbias/tests" 2>/dev/null || true
 
 # ── Prior-docs leftovers (5DayDocs overlay) ──────────────────────────
 # Framework-owned only: launcher, old framework tree, undotted templates,
@@ -1767,6 +1809,31 @@ if [ -f "docs/sprintbias/config" ]; then
     unset _dead_keys _cfg_tmp _dead_re
 fi
 
+# ── Old shipped budget caps → no cap (the current default) ───────────
+# Earlier versions shipped BUDGET_WORK/BUDGET_AUDIT(/BUDGET_BREAK) set, and an
+# update keeps the user's config, so those caps would outlive the change. A
+# config still holding an exact shipped set is cleared; any other value is the
+# project's own ceiling and stays.
+if [ -f "docs/sprintbias/config" ]; then
+    _bw="$(grep '^BUDGET_WORK=' docs/sprintbias/config | tail -1 | cut -d= -f2-)"
+    _ba="$(grep '^BUDGET_AUDIT=' docs/sprintbias/config | tail -1 | cut -d= -f2-)"
+    _bb="$(grep '^BUDGET_BREAK=' docs/sprintbias/config | tail -1 | cut -d= -f2-)"
+    case "$_bw|$_ba|$_bb" in
+        "10.00|5.00|2.00"|"10.00|5.00|"|"5.00|3.00|")
+            _cfg_tmp="$(mktemp "docs/sprintbias/config.XXXXXX")" || _cfg_tmp=""
+            if [ -n "$_cfg_tmp" ] \
+               && sed -E 's/^(BUDGET_WORK|BUDGET_AUDIT|BUDGET_BREAK)=.*/\1=/' docs/sprintbias/config > "$_cfg_tmp" \
+               && cat "$_cfg_tmp" > docs/sprintbias/config; then
+                rm -f "$_cfg_tmp"
+                msg_step "Cleared the old shipped budget caps (no cap is the default now; set BUDGET_WORK=5.00 for a ceiling)"
+            else
+                rm -f "$_cfg_tmp" 2>/dev/null
+            fi
+            ;;
+    esac
+    unset _bw _ba _bb _cfg_tmp
+fi
+
 # ============================================================================
 # AI CLI CONFIG — write the door's choice into config
 # ============================================================================
@@ -1802,7 +1869,7 @@ if [ -f "$CONFIG_FILE" ]; then
     # (or reverse) switch never leaves MODEL_GATE=opus against CLI=grok.
     # Runtime also coerces foreign ids (sprintbias_coerce_model); this cleans
     # the file so config stays honest.
-    _model_keys="MODEL_DEFAULT MODEL_FEATURE MODEL_IDEA MODEL_CHAT MODEL_GATE MODEL_SPLIT MODEL_SPRINT MODEL_WORK MODEL_PROFILE MODEL_CODE_AUDIT MODEL_EXCELLENCE MODEL_POLISH MODEL_AUDIT MODEL_DEPS MODEL_TRIAGE MODEL_PLAN_THINK MODEL_DRIFT"
+    _model_keys="MODEL_DEFAULT MODEL_FEATURE MODEL_IDEA MODEL_CHAT MODEL_GATE MODEL_SPLIT MODEL_WORK MODEL_PROFILE MODEL_CODE_AUDIT MODEL_BREAK MODEL_EXCELLENCE MODEL_POLISH MODEL_ACCEPT MODEL_AUDIT MODEL_DEPS MODEL_TRIAGE MODEL_PLAN_THINK MODEL_DRIFT"
     _cleared=0
     for _mk in $_model_keys; do
         _mv=""
@@ -1982,6 +2049,91 @@ if ! $UPDATE_MODE; then
 fi
 
 # ============================================================================
+# OPTIONAL: AI status line (Claude Code / Grok Build)
+# ============================================================================
+# Offer the status line from `./sprint.sh shell install --statusline`: session,
+# machine, context used, cost, last reply time. It is per machine, so it is
+# offered only when an AI tool's settings folder exists and the line is not
+# already set up. Needs a terminal (no input never changes files) and python3.
+# --yes skips shell.sh's second "Go ahead?" and keeps a status line the person
+# already has; `./sprint.sh shell install --statusline` can replace it later.
+
+sb_statusline_on() {
+    grep -qF "sprintbias/shell/statusline.sh" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" 2>/dev/null \
+        || grep -qF "sprintbias/shell/statusline.sh" "${GROK_HOME:-$HOME/.grok}/config.toml" 2>/dev/null
+}
+# Offerable: an AI tool's settings folder exists, python3 is here, the
+# installed shell.sh knows --statusline, and the line is not set up yet.
+sb_statusline_offerable() {
+    { [ -d "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" ] || [ -d "${GROK_HOME:-$HOME/.grok}" ]; } \
+        && command -v python3 >/dev/null 2>&1 \
+        && grep -qF -- "--statusline" "$TARGET_PATH/docs/sprintbias/scripts/shell.sh" 2>/dev/null \
+        && ! sb_statusline_on
+}
+sb_statusline_install() {
+    (cd "$TARGET_PATH" && bash docs/sprintbias/scripts/shell.sh install --statusline --yes) || true
+    if sb_statusline_on; then
+        msg_success "AI status line set up — restart your AI session to see it"
+    else
+        msg_step "AI status line not added — to add or replace it later: ./sprint.sh shell install --statusline"
+    fi
+}
+
+if ! $UPDATE_MODE && [ -t 0 ]; then
+    if sb_statusline_on; then
+        msg_step "AI status line already set up on this machine"
+    elif sb_statusline_offerable; then
+        echo ""
+        echo "The AI status line shows session, machine, context used, cost, and last reply time"
+        echo "in Claude Code / Grok Build windows."
+        prompt_yes_no SB_STATUSLINE_CHOICE "Include useful status details with AI?" "yes"
+        if [ "$SB_STATUSLINE_CHOICE" = "yes" ]; then
+            sb_statusline_install
+        else
+            msg_step "Skipped AI status line — add it any time: ./sprint.sh shell install --statusline"
+        fi
+    fi
+fi
+
+# ============================================================================
+# UPDATE: offer new features this machine does not have yet
+# ============================================================================
+# One question for everything new and optional; Enter adds them, d is done.
+# Add a feature here by giving it an offerable check and an install step.
+
+if $UPDATE_MODE && [ -t 0 ]; then
+    SB_NEW_FEATURES=()
+    sb_statusline_offerable && SB_NEW_FEATURES+=("statusline")
+    if [ ${#SB_NEW_FEATURES[@]} -gt 0 ]; then
+        echo ""
+        echo "New features you can add on this machine:"
+        for _f in "${SB_NEW_FEATURES[@]}"; do
+            case "$_f" in
+                statusline) echo "  • AI status line: session, machine, context used, cost, last reply time" ;;
+            esac
+        done
+        while true; do
+            echo "[Enter] add new features   [d] done"
+            if ! read -r _sb_feat_answer; then _sb_feat_answer=d; fi
+            case "$_sb_feat_answer" in
+                ""|a|A|add) _sb_feat_answer=add; break ;;
+                d|D|done)   _sb_feat_answer=done; break ;;
+                *) echo "Press Enter to add them, or d for done." ;;
+            esac
+        done
+        if [ "$_sb_feat_answer" = "add" ]; then
+            for _f in "${SB_NEW_FEATURES[@]}"; do
+                case "$_f" in
+                    statusline) sb_statusline_install ;;
+                esac
+            done
+        else
+            msg_step "Skipped — add them any time: ./sprint.sh shell install --statusline"
+        fi
+    fi
+fi
+
+# ============================================================================
 # SUMMARY
 # ============================================================================
 
@@ -2037,14 +2189,8 @@ else
     echo "AI CLI/model config at docs/sprintbias/config (edit to change CLI or models)"
     echo ""
     echo "Get started:"
-    echo "  ./sprint.sh profile                          # Prepare this system for your stack and design choices"
-    echo "  ./sprint.sh newtask 'short task descriptor'  # Create a new task"
-    echo "  ./sprint.sh newidea 'concept name'           # Outline a new concept"
-    echo "  ./sprint.sh newfeature                       # Explain a feature you'd like to build or explain"
-    echo ""
-    echo "  ./sprint.sh help                             # Show all commands"
-    echo ""
-    echo "  Tip: type 'sprint' instead of './sprint.sh' — see docs/sprintbias/guides/sprint_command.md"
+    echo "  Read GETSTARTED.md — the first run and the everyday loop, one page"
+    echo "  Type ./sprint.sh and press Enter to see every command"
 fi
 
 echo ""
@@ -2052,4 +2198,32 @@ echo ""
 # Exit with error code if there were errors
 if [ ${#ERRORS[@]} -gt 0 ]; then
     exit 1
+fi
+
+# ============================================================================
+# OPTIONAL: start the project map now (fresh install, last step)
+# ============================================================================
+# profile takes over the terminal, so it runs after the summary. A project
+# with code gets mapped; a new project has nothing to map yet, so profile
+# helps the person choose the stack and tools first and records the choices.
+
+if ! $UPDATE_MODE && [ -t 0 ] && command -v "${SELECTED_CLI:-claude}" >/dev/null 2>&1; then
+    if $SB_NEW_PROJECT; then
+        echo "Nothing to map yet. The AI can help you choose your stack, tools, and where it runs,"
+        echo "then record those choices so every agent follows them."
+        prompt_yes_no SB_PROFILE_CHOICE "Set up your project's environment now?" "yes"
+    else
+        echo "The project map tells every agent your stack, commands, and sources of truth."
+        prompt_yes_no SB_PROFILE_CHOICE "Map this project now?" "yes"
+    fi
+    if [ "$SB_PROFILE_CHOICE" = "yes" ]; then
+        cd "$TARGET_PATH" && exec ./sprint.sh profile
+    fi
+    echo "  Any time later: ./sprint.sh profile"
+    echo ""
+else
+    if ! $UPDATE_MODE; then
+        echo "Next: ./sprint.sh profile — maps your project (or helps you choose a stack) so agents follow it"
+        echo ""
+    fi
 fi

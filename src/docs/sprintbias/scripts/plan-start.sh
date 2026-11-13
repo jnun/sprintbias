@@ -29,8 +29,8 @@
 # items gather into one **Owner**: human task in review/, listed last in the
 # plan (sprintbias_plan_ensure_human_test). Only a plan with such items gets one.
 #
-# Plan-file Status: interactive DRAFT auto-marks READY; STARTED re-runs without
-# a prompt; non-interactive requires READY (loop --refill). Moves use move_file
+# Plan-file Status: interactive DRAFT auto-marks READY; **Status:** STARTED re-runs
+# without a prompt; non-interactive requires READY (loop --refill). Moves use move_file
 # (git mv || mv); developer owns commits.
 
 set -euo pipefail
@@ -85,17 +85,17 @@ unset _arg _next_is_model
 # ── Plan helpers ─────────────────────────────────────────────────────
 
 list_plans() { sprintbias_list_plans; }
-find_plan() { sprintbias_find_plan "$1"; }
+find_plan() { sprintbias_pick_plan "$1"; }
 
 plan_status() {
   grep -m1 -E '^\*\*Status:\*\*' "$1" 2>/dev/null \
     | sed 's/.*\*\*Status:\*\*[[:space:]]*//' | tr -d '[:space:]' || true
 }
 
-# STARTED latch: set-or-replace the **Status:** line to STARTED (one-way).
+# The one-way STARTED latch: set-or-replace the line to **Status:** STARTED.
 # Idempotent — re-running plan start just re-stamps the single status line; it
 # never appends a duplicate. Set regardless of how many members moved this run,
-# because STARTED means "this plan has been committed to the sprint," not
+# because **Status:** STARTED means "this plan has been committed to the sprint," not
 # "members moved just now." Only DRAFT | READY are ever replaced here.
 stamp_started() {
   local f="$1"
@@ -103,7 +103,7 @@ stamp_started() {
     sed_inplace 's/^\*\*Status:\*\*.*/**Status:** STARTED/' "$f"
   else
     # No status line at all (malformed plan) — append one; plan_status reads the
-    # first match, so a single appended line still reports STARTED.
+    # first match, so a single appended line still reports **Status:** STARTED.
     printf '\n**Status:** STARTED\n' >> "$f"
   fi
 }
@@ -170,7 +170,7 @@ resolve_member() {
 if [ -z "$PLAN_ID" ]; then
   echo "▸ plan start — pick a plan to commit into next/"
   echo ""
-  if ! ls "$PLANS_DIR"/*.md >/dev/null 2>&1; then
+  if [ -z "$(sprintbias_plan_files 2>/dev/null)" ]; then
     echo "No plans yet. Author one first:"
     echo "  ./sprint.sh newplan \"<name>\""
     echo "  ./sprint.sh chat plan <id>"
@@ -214,7 +214,7 @@ echo ""
 
 # Plan-file **Status:** READY is the autonomy latch for loop --refill.
 # Explicit plan start always means "commit this plan":
-#   STARTED  → re-run is safe (heal misplaced next/, gate remaining backlog)
+#   **Status:** STARTED  → re-run is safe (heal misplaced next/, gate remaining backlog)
 #   READY    → proceed
 #   DRAFT/…  → interactive: auto-mark READY (start *is* the confirm);
 #              non-interactive: refuse (loop only starts READY plans)
@@ -242,7 +242,7 @@ esac
 # ── Collect members ──────────────────────────────────────────────────
 # Every listed member is in scope — no hard cap. Soft warn only when large.
 
-MEMBER_IDS=$(grep -oE '^- (\[[ xX]\] )?#[0-9]+' "$PLAN_FILE" 2>/dev/null | grep -oE '[0-9]+' | awk '!seen[$0]++' || true)
+MEMBER_IDS=$(sprintbias_plan_member_ids "$PLAN_FILE")
 if [ -z "$MEMBER_IDS" ]; then
   echo "Plan $PLAN_ID has no member tasks."
   echo "Add members with: ./sprint.sh chat plan $PLAN_ID"
@@ -279,7 +279,14 @@ for id in $MEMBER_IDS; do
   fpath="${hit%%$'\t'*}"
   stage="${hit##*$'\t'}"
   name=$(basename "$fpath")
-  # The plan's human test is the person's; it never enters the sprint.
+  # The plan's human test is the person's; it never enters the sprint. Nor
+  # does person-only work (Owner: human): it stays where it is for the person.
+  if sprintbias_is_person_task "$fpath"; then
+    case "$stage" in done) ;; *)
+      echo "  · yours (**Owner**: human), stays in $stage/: #$id $name → done it? ./sprint.sh promote --accept $id" ;;
+    esac
+    continue
+  fi
   sprintbias_is_human_task "$fpath" && continue
   case "$stage" in
     backlog)
@@ -506,6 +513,7 @@ declare -a BLOCKED_GATED=()   # ids the gate left in blocked/ (summary names eac
 COMPLETE_CT=0  # graded COMPLETE, landed in review/
 ERR_CT=0        # gate errored, member left in backlog/
 EMITTED=0       # a review prompt was emitted for the surrounding agent to run
+PERSON_CT=0     # graded person work (Owner: human), kept in backlog/
 
 if [ "$COMMIT_ONLY" -eq 1 ]; then
   # Pure filesystem promote — no AI, no vetting.
@@ -552,6 +560,9 @@ elif [ ${#MOVE_PATHS[@]} -gt 0 ]; then
       case "$SPRINTBIAS_GATE_VERDICT" in
         EMIT)    EMITTED=1 ;;
         READY)   READY_MOVED=$((READY_MOVED + 1)); echo "  ✓ READY → next/: $name" ;;
+        PERSON)  PERSON_CT=$((PERSON_CT + 1))
+                 echo "  ⊘ yours → stays in backlog/: $name (**Owner**: human, only you can do it)"
+                 echo "    Done it? → ./sprint.sh promote --accept ${name%%-*}" ;;
         BLOCKED) BLOCKED_CT=$((BLOCKED_CT + 1)); BLOCKED_GATED+=("${name%%-*}")
                  echo "  ⊘ BLOCKED → blocked/: $name" ;;
         COMPLETE) COMPLETE_CT=$((COMPLETE_CT + 1)); echo "  ✓ COMPLETE → review/: $name" ;;
@@ -575,6 +586,7 @@ elif [ "$COMMIT_ONLY" -eq 1 ]; then
   [ "$DEMOTED" -gt 0 ] && echo "  (demoted $DEMOTED unstamped next/ → backlog/)"
 else
   echo "▸ Plan $PLAN_ID started ($MEMBER_COUNT members): $READY_MOVED ready → next/, $BLOCKED_CT blocked, $COMPLETE_CT complete"
+  [ "$PERSON_CT" -gt 0 ] && echo "  ($PERSON_CT yours — person work kept in backlog/; close each with ./sprint.sh promote --accept <id>)"
   [ "$DEMOTED" -gt 0 ] && echo "  (demoted $DEMOTED unstamped next/ → backlog/ before gate)"
   [ "$ERR_CT" -gt 0 ] && echo "  ($ERR_CT gate error(s), left in place; logs above) → retry: ./sprint.sh plan start $PLAN_ID"
 fi

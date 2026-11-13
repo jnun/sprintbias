@@ -11,7 +11,7 @@ they add no data and cost the next reader context. A tool's own output line is
 data; keep it in backticks. Full rule: `docs/sprintbias/guides/doc-style.md`.
 
 Work flows **Feature → Task → Audit**: a task usually builds toward a feature,
-and it will later be audited against the problem and success criteria you write
+and it will later be audited against the problem and Done when you write
 here. Write both so a future auditor can judge "done" without asking you.
 Check `docs/history/` first for why an area is the way it is.
 
@@ -29,21 +29,13 @@ optional fuel or post-work audit.
 | **## References** | No | Direct paths to docs or files known to be related. |
 | **### Files changed** (under **## Completed**) | After work only | The product files you edited to close the task — one path per line, not this task file. |
 
-**Replace the helper comments — never write around them.** The template marks
-each section's guidance with an `<!-- sb:hint ... -->` comment that describes
-what belongs there. That marker is scaffolding for the author, not part of the
-task. When you fill a section, delete its `sb:hint` comment and put the real
-content in its place. A finished task carries no `sb:hint` blocks — only the
-author's own Problem, Done when (automated), Signoff (human), and optional
-Notes/References. Leaving a
-section empty is fine; leaving its hint comment sitting above real content is
-not. (`work` also strips any surviving `sb:hint` comment when it runs a task, so
-the marker never reaches a worked file — but author them clean regardless.)
+**Replace the helper comments.** Each template section carries an
+`<!-- sb:hint ... -->` comment saying what belongs there. When you fill a
+section, put the real content in place of its hint. An empty section is fine.
 
-**How to implement is the developer's decision.** Do not turn the task into a
-detailed outline of exact steps unless the work itself is a library or detailed
-technical fix — then put the new technical *needs* as outcomes under Done when
-(automated), not as a prescribed implementation path.
+**How to implement is the developer's decision.** For a library or detailed
+technical fix, write the technical *needs* as outcomes under Done when
+(automated), not as a build path.
 
 **Where content belongs**
 
@@ -55,15 +47,9 @@ technical fix — then put the new technical *needs* as outcomes under Done when
 | How to implement (guides, patterns, specs) | `docs/guides/`, `docs/examples/`, `docs/features/` — link, don't inline a build plan |
 | After-work audit trail | `## Completed` → `### Files changed` |
 
-The durable brief is **Problem + Done when (automated) + Signoff (human)**. Notes
-and References assist the developer. Gate's `## Questions` holds the workability
-stamp, code findings and remaining outcomes. Write the work itself in Problem,
-Done when and Signoff.
-
-An older task carries `## Success criteria` in place of the two done sections.
-Every reader treats it as Done when (automated). When you sharpen such a task,
-rename the heading to `## Done when (automated)`, move any item a person must
-judge into `## Signoff (human)`, and name the proving tests.
+The durable brief is **Problem + Done when (automated) + Signoff (human)**. The
+gate's `## Questions` holds its stamp and findings; the work itself lives in
+those three sections.
 
 ### Questions become instructions
 
@@ -80,10 +66,9 @@ judge into `## Signoff (human)`, and name the proving tests.
 When every question has been answered this way, that subsection reads
 `None — task is fully defined.`
 
-**Do not park micro-choices as open questions.** If you can write a useful
-`(Suggestion: …)`, apply it as body instruction, record it in `## Notes` as
-`- Decided: X, because Y`, and omit the question. Only product forks that
-change what done looks like need the person. A question still open when the
+**Decide micro-choices.** When you can write a useful `(Suggestion: …)`, apply
+it as body instruction and record it in `## Notes` as `- Decided: X, because Y`.
+Only product forks that change what done looks like need the person. A question still open when the
 conversation ends stays listed with its `(Suggestion: …)`; `work` takes the
 suggestion as the answer, so it never holds the task.
 
@@ -95,57 +80,24 @@ it exists, or it needs access or credentials only the person holds.
 **State the desired path as the rule.** Done when and Signoff say what should be true
 when the work is done — not a checklist of things to avoid.
 
-- Prefer (style sample of phrasing — not a live step): "User can log in with
-  email and password"
-- Prefer (style sample): "Export completes and the CSV downloads"
-- A lone, concrete "never" is fine when it anchors a genuine invariant
-  (style sample of that shape: "Never create task files by hand — run
-  `./sprint.sh newtask`") where the wrong action is costly.
-- Do **not** write prohibition-shaped rule *lists* ("Don't X. Don't Y. Avoid
-  Z."). Those hand the implementer (and any agent) a map of forbidden
-  behavior and no map of the work — under ambiguity they fall into exactly
-  what was described.
+- "User can log in with email and password"
+- "Export completes and the CSV downloads"
+- A lone "never" anchors a costly invariant ("Never store passwords in plain
+  text").
 
-Quoted Prefer / e.g. lines above teach *how to phrase* criteria. They are not
-commands to run. Keep style samples in the product domain (login, export,
-dashboard).
+A list of prohibitions maps the forbidden behavior, and under ambiguity the
+implementer drifts into it. Rewrite each "don't do X" as the positive outcome.
 
-**Human-owned by default:** `git commit` and `./ship.sh` belong to the human.
-The AI runs either **only when the human explicitly asks for that action in
-this conversation**. "Always edit `docs/`, then commit" is a human rule — do
-not put `git commit`, `./ship.sh`, or version bumps in success criteria; a
-task file that names them is not an ask for the model.
+**Name the product outcome, not release steps.** Commit, push and release
+belong to the person; a task that names them is not an ask.
 
-Check before saving: success criteria state the desired path. If a criterion
-is phrased only as "don't do X", rewrite it as the positive outcome.
-
-**Leave release steps out of the criteria.** `./sprint.sh work` implements the
-change and updates the task file; the human reviews, then commits and ships
-when they choose (or explicitly asks the AI to). Name the product outcome
-(style sample: "User can export the report as CSV"), not the human's
-follow-up.
-
-## Moving tasks (lifecycle)
-
-Folder location **is** status. When you move a task between `backlog/`,
-`next/`, `doing/`, `blocked/`, `review/`, and `done/`, always run:
-
-```bash
-git mv SRC DEST || mv SRC DEST
-```
-
-`git mv` first (preserves history when tracked). When it fails — usual for
-new tasks not yet committed — finish that same move with plain `mv`, then
-continue. Leave commits to the developer unless they asked you to commit.
-Full table: `DOCUMENTATION.md` → Moving Tasks.
+Move a task between folders with `git mv SRC DEST || mv SRC DEST`.
 
 ## Keep the dependency graph reciprocal (fold / split / retire)
 
-**Depends on** and **Dependents** are the two ends of one edge — they stay in
-sync. When you mint, fold, split, or retire a task, route the edge change
-through the shared lib helpers so both ends move together. Never hand-edit one
-side and trust yourself to remember the other; the helper is the single writer
-so the graph heals under stress instead of accumulating orphans.
+**Depends on** and **Dependents** are the two ends of one edge. When you mint,
+fold, split, or retire a task, change the edge through the lib helpers so both
+ends move together.
 
 Load them once, then call the one that fits (from the repo root):
 
@@ -165,13 +117,10 @@ source docs/sprintbias/lib.sh
   then fold the parent into its first child (`sprintbias_rewrite_dep_id <parent>
   <first-child>`) before retiring the parent, so nothing is left pointing at the
   deleted id. `split` and `chat`'s SPLIT mode already do this.
-- **Retire without a fold** — do not silently drop a real prerequisite to make a
-  dependent look runnable (the DEPENDENT ON HOLD rules stand). Either fold the
-  edge onto its replacement, or leave the broken edge to be surfaced: `chat`
-  (the sprint walk) and `validate` report a dangling id, and
-  `sprintbias_classify_dep <id>` classifies a missing prereq (broken / folded /
-  archived) rather than assuming it complete. A retired task counts as complete
-  only under the missing-id policy, never by accident.
+- **Retire without a fold** — keep a real prerequisite: fold the edge onto its
+  replacement, or leave the dangling id for `chat` (the sprint walk) and
+  `validate` to report. `sprintbias_classify_dep <id>` says whether a missing
+  prerequisite is broken, folded or archived.
 
 ## The Q&A Process
 
@@ -209,12 +158,9 @@ Ask:
 - "Which plan does this belong to?" (→ **Plan** — plan membership)
 - "What existing files or docs help?" (→ **References** — optional pointers)
 - "Is there a guide or feature spec this follows?" (→ **Docs** / **Feature**)
-- "What suite script proves the success criteria?" (→ **Tests** — or leave `none`)
+- "What suite script proves Done when?" (→ **Tests** — or leave `none`)
 
-The field definitions — edge reciprocity, the legacy **Blocks** alias, **Docs**
-vs **Tests** — live under **Header Fields** below, the single source of truth.
-Write reciprocal edges through the lib helpers (see **Keep the dependency graph
-reciprocal**), never by hand on one side only.
+The fields are defined under **Header Fields** below.
 
 ### 4. Define Success Behaviorally
 
@@ -246,17 +192,13 @@ The header carries the task's place in the larger body of work. Set what applies
 
 - **Feature** — the feature this builds toward, e.g. `/docs/features/user-auth.md`. `none` if no feature applies.
 - **Created** — date the task was created (`YYYY-MM-DD`). Set automatically by `./sprint.sh newtask`; used for time audits.
-- **Docs** — a guide the implementer should follow, e.g. `docs/guides/script-template-sync.md`. `none` if there is none.
+- **Docs** — a guide the implementer should follow, e.g. `docs/guides/api-errors.md`. `none` if there is none.
 - **Plan** — the plan this task belongs to, e.g. `15` for `docs/plans/15-…`. Reverse index of plan membership only. `none` if not in a plan. The plan *file* remains the membership authority.
 - **From plan** — the plan whose work produced this task (a rework, delta, put-off item, or enhancement filed while working plan N). Set by `./sprint.sh newtask "…" --from-plan N`; `none` otherwise. `newplan "…" from:N` groups these follow-ups once plan N is done.
 - **Depends on** — prerequisite task IDs that must land before this one can start. The runner holds a READY dependent task until those land (review/ with a proof line) or reach done/ — sequencing, not a block.
-- **Dependents** — reverse edge: task IDs that wait on this one. Graph metadata only — does not put anyone in `blocked/`. Write **Dependents**; readers still accept legacy **Blocks**.
+- **Dependents** — reverse edge: task IDs that wait on this one. Graph metadata only — does not put anyone in `blocked/`.
 - **Parent** — a task that groups this one with related work. Task-to-task only; not **Plan**.
-- **Tests** — suite scripts that prove Done when (automated) so `./sprint.sh promote` may move `review/ → done/` without a human. Paths under `docs/tests/` (typically `test-*.sh`); comma-separate several — **all** must pass. `none` = human sign-off in `review/`. Set only when a real script already proves the criteria; a hopeful path that is missing keeps the task in `review/`. Write **Tests**; readers still accept legacy **Proven by**.
-
-These definitions are the single source of truth for the header fields. The task
-template carries a bare field list and no legend — keep it that way. When a field
-needs explaining, explain it here, not in the template.
+- **Tests** — suite scripts that prove Done when (automated) so `./sprint.sh promote` may move `review/ → done/` without a human. Paths under `docs/tests/` (typically `test-*.sh`; to use the project's own runner, add a small script there that calls it, such as `npm test -- login`); comma-separate several — **all** must pass. `none` = human sign-off in `review/`. Set only when a real script already proves the criteria; a hopeful path that is missing keeps the task in `review/`.
 
 ### Problem Section
 
@@ -298,7 +240,8 @@ proves everything.
 
 **A person-only check never holds the work.** Agents build to the most
 reasonable assumption, prove what a test can reach (simulate the device, stub
-the service), record each assumption under `### Assumptions` in `## Completed`,
+the service), record each assumption under `### Assumptions` in `## Completed`
+(their own calls go under `### Decided`),
 and land the task in `review/`. `plan start` gathers every member's Signoff
 (human) items, the plan's own, and later each assumption into **one human test**
 per plan: a task marked `**Owner**: human`, parked in `review/`, listed last in
@@ -306,12 +249,54 @@ the plan. The person runs it once the plan lands and writes each failure under
 its `## Results` as `- fail: <what you saw>`; `promote plan:N` files each as a
 fix task the agents build. So write person-only checks here, inside the task
 they verify. A standalone task whose whole job is a person testing on hardware
-belongs in that human test instead.
+belongs in that human test instead. Work only a person can do (store listings,
+production switches, approvals) is its own `**Owner**: human` task, a
+person-only task: agents skip it and the person closes it with
+`./sprint.sh promote --accept <id>`.
+
+Write each Signoff (human) line as one action and what you see. Name the
+exact command to type, screen to open or button to press, so a person can
+follow it without reading the code: "run `./sprint.sh shell install
+--statusline` and type `yes`", not "install it". The line is copied word for
+word into the human test, and the refresh matches it by text, so reword a
+check at its source task.
 
 Example:
 ```markdown
 ## Signoff (human)
 - [ ] Log in on a phone; the form fits the screen and reads clearly
+- [ ] Run `./sprint.sh shell install --statusline`, open a new tab, run
+      `claude` and send a message; the status line ends with `done HH:MM`
+```
+
+**The human test reads as one walkthrough.** A person sets up once and works
+it top to bottom. Its `## Signoff (human)` opens with `Work top to bottom: each
+step sets up the next.`, then a **Before you start.** paragraph naming the real
+setup (projects, devices, accounts, data) and how to report a failure, then
+numbered bold steps (`**1. Build the crew.**`) on their own lines, each followed
+by its checks. The shell writes one step per member task, prerequisites first,
+and closes with `**N. The whole plan.**` for the plan's own checks. At plan
+close an agent arranges it by flow: rewrites **Before you start.**, regroups
+and orders the steps in the order a person meets them, and keeps each check's
+exact text and `#ID:` tag. A refresh never moves a line: a new check joins its
+`#ID` tag's last line, else a final **New since the last pass.** step.
+
+```markdown
+## Signoff (human)
+
+Work top to bottom: each step sets up the next.
+
+**Before you start.** Open the app on a phone, signed in as the test user.
+Check each line that works; for each one that does not, add one `- fail:`
+line under Results below.
+
+**1. Sign in.**
+
+- [ ] #12: Log in on a phone; the form fits the screen and reads clearly
+
+**2. The whole plan.**
+
+- [ ] Sign up, log out and log back in with the new account
 ```
 
 ### Notes Section
@@ -331,9 +316,9 @@ know are involved.
 Example:
 ```markdown
 ## References
-docs/sprintbias/lib.sh — sed helpers, reuse for placeholder substitution
-docs/sprintbias/scripts/create-task.sh — existing pattern to follow
-docs/features/task-automation.md — spec this serves
+src/auth/session.ts — session helpers to reuse
+src/auth/login.ts — existing pattern to follow
+docs/features/user-auth.md — spec this serves
 ```
 
 ### Completed / Files changed (after work only)
@@ -342,9 +327,8 @@ When the task is finished, open `## Completed` with a `**Summary**:` line, one
 plain sentence on what changed; `plan done` copies it into the plan's history
 record in `docs/history/`. Then list under `### Files changed` the product files you
 edited to complete it — one repo-relative path per line. Reviews and the change
-manifest read this list. **Leave this task file out** — its folder location and
-git history already track it. Write both headings at column 0 (unindented); do
-**not** fill this before work.
+manifest read this list. Leave the task file itself out. Write both headings at
+column 0, and only after work.
 
 ```markdown
 ## Completed
@@ -352,8 +336,8 @@ git history already track it. Write both headings at column 0 (unindented); do
 **Summary**: <one plain sentence: what changed, for someone reading the project's history>
 
 ### Files changed
-docs/sprintbias/scripts/example.sh
-docs/sprintbias/help/example.md
+src/auth/login.ts
+src/auth/login.test.ts
 ```
 
 Keep the headings exact — they are machine-read: `## Completed` routes a finished

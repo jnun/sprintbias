@@ -3,7 +3,7 @@
 #
 # Local overlay: create docs/sprintbias/config.local (same KEY=VALUE format) for
 # semi-permanent personal pins — CLI, PROVIDER, MODE, MODEL_* — that win over
-# this file, are gitignored, and never ship. A key set there overrides the value
+# this file and are gitignored. A key set there overrides the value
 # here; setting it empty (KEY=) clears this file's value locally. Use it to pin,
 # say, MODEL_DEFAULT=claude-opus-5-5 for yourself without changing the default
 # everyone else gets. Precedence: env var → --model flag → config.local → config.
@@ -38,13 +38,20 @@ MODE=
 # per run, ./sprint.sh --fast | --steady <command>.
 FAST=off
 
+# Parallel work keeps two tasks apart when their **Touching:** files overlap
+# (References are reads and hold nothing apart). Files every task appends to
+# stay shared: space-separated paths, default CHANGELOG.md; none = every
+# Touching file holds tasks apart.
+PARALLEL_SHARED_FILES=
+
 # Breaker: after work lands a task, a fresh agent writes tests designed to
 # fail against the change (edge cases the task never named), fixes what it
 # can, and files the rest. on (default) | off. Per run: work --no-break.
-# Each run stops at BREAK_MAX_TURNS turns or BREAK_TIMEOUT seconds at sign-off.
+# Each run stops at BREAK_MAX_TURNS turns or BREAK_TIMEOUT seconds (0 = no limit);
+# the defaults let a breaker finish on a normal task.
 BREAK=on
-BREAK_MAX_TURNS=25
-BREAK_TIMEOUT=900
+BREAK_MAX_TURNS=50
+BREAK_TIMEOUT=2400
 
 # Default model. Empty = let the CLI pick its own default (or a strong tier
 # default on claude-code / grok-build via sprintbias_tier_model).
@@ -61,7 +68,6 @@ MODEL_IDEA=
 MODEL_CHAT=
 MODEL_GATE=
 MODEL_SPLIT=
-MODEL_SPRINT=
 MODEL_WORK=
 MODEL_PROFILE=
 MODEL_CODE_AUDIT=
@@ -69,7 +75,7 @@ MODEL_CODE_AUDIT=
 MODEL_BREAK=
 MODEL_EXCELLENCE=
 MODEL_POLISH=
-# Acceptance judge for `promote --audit` (Success-criteria sign-off → done/).
+# Acceptance judge for `promote --audit` (Done when sign-off → done/).
 MODEL_ACCEPT=
 MODEL_AUDIT=
 MODEL_DEPS=
@@ -107,3 +113,16 @@ TEST_RUN=
 # space-separated (e.g. AGENT_HOSTS=dev-box build-1). Personal, so it usually
 # belongs in config.local. Empty = this machine only.
 AGENT_HOSTS=
+
+# Crew context handoff: a crew session hands off at half its context window
+# (half still free), once its context passes this many tokens. On Claude Code,
+# crew reads the count from the session transcript (and each subagent's own)
+# and tells that session or subagent through a hook; elsewhere the session
+# judges half of its own window. 100000 = half of the ~200k where Claude Code
+# auto-compacts at the earliest. 0 turns the count off (sessions still judge
+# half their window). Inside tmux the outgoing orcha stays until the new one
+# is online and vetted; CREW_HANDOFF_OVERLAP (seconds, 1800) caps that wait,
+# and a new orcha not online within CREW_HANDOFF_ONLINE seconds (300, an
+# environment setting) is closed for an in-place restart.
+CREW_HANDOFF_TOKENS=100000
+CREW_HANDOFF_OVERLAP=1800

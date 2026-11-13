@@ -1,7 +1,7 @@
 # SprintBias prompt for zsh (macOS Terminal, iTerm, Ghostty, Linux).
 #
 # What it shows:
-#   line 1   machine  path (branch*)                  Sat Oct 04 14:05:09 PDT (UTC-0700)  12s
+#   line 1   machine  path (branch*)                  Sat Oct 4 14:05:09 PDT (UTC-0700)  12s
 #   line 2   %
 #
 #   machine  short host name — blue at home, bold red over SSH, so you always
@@ -26,6 +26,14 @@
 
 setopt prompt_subst   # lets the prompt read the variables set below
 
+# The hooks below set these; declaring them here keeps zsh quiet when you use
+# `setopt warn_create_global` or `nounset`.
+typeset -g __sb_branch='' __sb_slow='' __sb_start=''
+
+# How many seconds count as slow. Anything but a whole number falls back to 3.
+__sb_slow_after=${SPRINTBIAS_SLOW:-3}
+[[ -n $__sb_slow_after && $__sb_slow_after != *[^0-9]* ]] || __sb_slow_after=3
+
 # ── Colors ───────────────────────────────────────────────────────────
 if [[ -n ${NO_COLOR:-} ]]; then
   __sb_host_c='' __sb_path_c='' __sb_branch_c='' __sb_clock_c='' __sb_slow_c='' __sb_off=''
@@ -43,6 +51,7 @@ fi
 # One `git status` call gives both the branch and whether anything changed.
 # --no-optional-locks keeps the prompt from ever waiting on a busy repo.
 __sb_git_branch() {
+  emulate -L zsh   # plain zsh rules here, whatever options your .zshrc sets
   __sb_branch=''
   local out line head='' oid='' dirty=''
   out=$(command git --no-optional-locks status --porcelain=v2 --branch \
@@ -61,6 +70,7 @@ __sb_git_branch() {
 
 # ── Title: tab = path, window = user@host: path [— command] ──────────
 __sb_title() {
+  emulate -L zsh
   [[ $TERM == (dumb|linux) ]] && return
   local where=${(%):-%~} who=${(%):-%n@%m} cmd=${1:+ — $1}
   print -rn -- $'\e]1;'"$where$cmd"$'\a\e]2;'"$who: $where$cmd"$'\a'
@@ -68,29 +78,34 @@ __sb_title() {
 
 # ── Hooks: start the timer before a command, read it after ───────────
 __sb_preexec() {
+  emulate -L zsh
   __sb_start=$SECONDS
-  __sb_title "${1[1,80]}"
+  local cmd=${1%%$'\n'*}   # first line of a multi-line command
+  __sb_title "${cmd[1,80]}"
 }
 
 __sb_precmd() {
+  emulate -L zsh
   __sb_slow=''
-  if [[ -n ${__sb_start:-} ]]; then
+  if [[ -n $__sb_start ]]; then
     local took=$(( SECONDS - __sb_start ))
-    (( took >= ${SPRINTBIAS_SLOW:-3} )) && __sb_slow=" ${__sb_slow_c}${took}s${__sb_off}"
+    (( took >= __sb_slow_after )) && __sb_slow=" ${__sb_slow_c}${took}s${__sb_off}"
   fi
   __sb_start=''
   __sb_git_branch
   __sb_title
 }
 
-# Register once — sourcing this file again (an update) never doubles hooks,
-# and any precmd/preexec hooks you already have keep working.
-(( ${precmd_functions[(Ie)__sb_precmd]} )) || precmd_functions+=(__sb_precmd)
-(( ${preexec_functions[(Ie)__sb_preexec]} )) || preexec_functions+=(__sb_preexec)
+# Register once — add-zsh-hook skips a hook that is already there, so
+# sourcing this file again (an update) never doubles it, and any
+# precmd/preexec hooks you already have keep working.
+autoload -Uz add-zsh-hook
+add-zsh-hook precmd __sb_precmd
+add-zsh-hook preexec __sb_preexec
 
 # ── The prompt ───────────────────────────────────────────────────────
 # Line 1: machine, path, branch (clock and timer sit at the right edge).
 # Line 2: where you type.
 PROMPT="${__sb_host_c}%m${__sb_off} ${__sb_path_c}%~${__sb_off}"
 PROMPT+="${__sb_branch_c}"'${__sb_branch}'"${__sb_off}"$'\n''%# '
-RPROMPT="${__sb_clock_c}%D{%a %b %d %H:%M:%S %Z (UTC%z)}${__sb_off}"'${__sb_slow}'
+RPROMPT="${__sb_clock_c}%D{%a %b %f %H:%M:%S %Z (UTC%z)}${__sb_off}"'${__sb_slow}'

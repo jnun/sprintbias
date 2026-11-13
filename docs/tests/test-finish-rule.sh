@@ -34,7 +34,8 @@ echo "Finishing rule (lib.sh)"
 R="$(rule)"
 has   "rule: decide by best practice"      "$R" "best practice, good security, elegant code and the"
 has   "rule: Decided bullet form"          "$R" "  - Decided: X, because Y"
-has   "rule: Assumptions during work"      "$R" "### Assumptions under ## Completed"
+has   "rule: Decided during work"          "$R" "### Decided under ## Completed"
+has   "rule: person-only assumption"       "$R" "Name that assumption under ### Assumptions"
 has   "rule: change a call with newtask"   "$R" './sprint.sh newtask "<the change you want>"'
 has   "rule: person-only check → Signoff"  "$R" "## Signoff (human)"
 has   "rule: ask only in a live conversation" "$R" "only in a live conversation"
@@ -49,7 +50,8 @@ has   "rule: access the person holds"      "$R" "access or credentials only the 
 has   "rule: tool idea → newtask"          "$R" 'A tool or process idea becomes ./sprint.sh newtask'
 lines="$(printf '%s\n' "$R" | wc -l | tr -d ' ')"
 # 22: task 443 added the build-in-class / filed-scope-out lines.
-if [ "$lines" -le 22 ]; then ok "rule: short (<= 22 lines, got $lines)"; else bad "rule: short (<= 22 lines, got $lines)"; fi
+# 30: task 452 added the Consequence rule after the Decided bullet.
+if [ "$lines" -le 30 ]; then ok "rule: short (<= 30 lines, got $lines)"; else bad "rule: short (<= 30 lines, got $lines)"; fi
 has   "rule: design choice in class is built" "$R" "Decide and build each design choice inside the example's class"
 has   "rule: scope-out names its task"      "$R" "- Decided: X is out of scope, because Y; filed as #N"
 F="$(fastr on)"
@@ -63,10 +65,10 @@ for gone in "goal-shaping item waits" "write the question into the task file" \
 done
 G="$(cd "$ROOT" && bash -c 'source docs/sprintbias/lib.sh; sprintbias_grounding_rule')"
 has   "grounding: scope conflict is decided" "$G" "decided like any call"
-has   "grounding: follows a standard"      "$G" "A rule exists: follow it."
-has   "grounding: improves an unclear one" "$G" "leaves this case out: improve it."
-has   "grounding: writes a missing one"    "$G" "No
-rule exists: write one"
+BG="$(cat "$ROOT/docs/sprintbias/guides/build.md")"
+has   "build.md: follows a standard"      "$BG" "A rule exists: follow it."
+has   "build.md: improves an unclear one" "$BG" "leaves the case out: improve it."
+has   "build.md: writes a missing one"    "$BG" "No rule exists: write one"
 D="$(cd "$ROOT" && bash -c 'source docs/sprintbias/lib.sh; sprintbias_doc_sync_rule')"
 has   "doc sync: a written standard ships with the task" "$D" "under **Standards:** is part of this task"
 CB="$(cat "$SB/scripts/chat-bugs.sh")"
@@ -92,7 +94,7 @@ gate_contract() {
 GC_ERR="$(gate_contract 2>&1 >/dev/null)"
 GC="$(gate_contract 2>/dev/null)"
 if [ -z "$GC_ERR" ]; then ok "gate: renders with nothing on stderr"; else bad "gate: renders with nothing on stderr ($GC_ERR)"; fi
-has   "gate: carries the finishing rule"   "$GC" "$(rule | head -1)"
+has   "gate: carries the finishing rule"   "$GC" "$(rule | sed -n 1p)"
 has   "gate: literal Decided format"       "$GC" "Decided: X, because Y"
 has   "gate: decide each question"         "$GC" "Questions in the gate: decide each one."
 has   "gate: READY needs the None line"    "$GC" "None — task is fully defined."
@@ -128,7 +130,7 @@ WX="$(cat "$W_SB/docs/tmp/prompt.txt" 2>/dev/null || true)"
 rm -f "$W_SB"/docs/tasks/*/*.md; seed_task
 WO="$(cd "$W_SB" && SPRINTBIAS_MODE=emit SPRINTBIAS_PROVIDER=claude-code NO_COLOR=1 bash "$SB/scripts/work.sh" </dev/null 2>&1 || true)"
 WS="$(cd "$W_SB" && SPRINTBIAS_MODE=emit SPRINTBIAS_PROVIDER=generic NO_COLOR=1 bash "$SB/scripts/work.sh" </dev/null 2>&1 || true)"
-HEAD1="$(rule | head -1)"
+HEAD1="$(rule | sed -n 1p)"  # sed reads it all: head -1 can SIGPIPE the rule under pipefail
 for pair in "exec:$WX" "orchestrated emit:$WO" "sequential emit:$WS"; do
     label="${pair%%:*}"; body="${pair#*:}"
     n="$(printf '%s\n' "$body" | grep -cxF -- "$HEAD1" || true)"
@@ -138,9 +140,50 @@ for pair in "exec:$WX" "orchestrated emit:$WO" "sequential emit:$WS"; do
         lacks "work $label: no \"$gone\"" "$body" "$gone"
     done
 done
-has   "work emit: Reason names cannot-start causes" "$WO" "no reasonable reading,
-          access or credentials only the person holds"
+has   "work emit: blocked/ only for cannot-start" "$WO" "**Result**: blocked (the task cannot
+      start) → keep that Outcome"
+for pair in "exec:$WX" "orchestrated emit:$WO" "sequential emit:$WS"; do
+    lacks "work ${pair%%:*}: no person's-decision stop" "$(printf '%s' "${pair#*:}" | tr -s ' \n' '  ')" "person's decision"
+done
+lacks "work nudge: no person's-decision stop" "$(sed -n '/^_NUDGE=/,/"$/p' "$SB/scripts/work.sh")" "person's decision"
+has   "work emit: stopped short stays in doing/" "$WO" "leave it in docs/tasks/doing/"
 has   "proof rule: cannot start = no reading or access" "$(cd "$ROOT" && bash -c 'source docs/sprintbias/lib.sh; sprintbias_proof_rule')" "no reasonable reading, or access or credentials"
+
+# Breaker (426): many tasks and fast mode still carry the rule and its one
+# stop once; no spelling of a person-decision stop in any work prompt,
+# including the retry nudge run and the --drift check.
+rm -f "$W_SB"/docs/tasks/*/*.md
+for i in 101 102 103; do printf '# Task %s: T\n\nDo it.\n\n## Questions\n\n**Status: READY**\n' "$i" > "$W_SB/docs/tasks/next/$i-t.md"; done
+STOPRE='then stop|needs? (a |a person.s |your |the )?(human|person|decision)|human rewrite|product/scope'
+for fast in off on; do
+    for prov in claude-code generic; do
+        body="$(cd "$W_SB" && SPRINTBIAS_FAST=$fast SPRINTBIAS_MODE=emit SPRINTBIAS_PROVIDER=$prov NO_COLOR=1 bash "$SB/scripts/work.sh" </dev/null 2>&1 || true)"
+        n="$(printf '%s\n' "$body" | grep -cxF -- "$HEAD1" || true)"
+        s="$(printf '%s\n' "$body" | grep -c '^Cannot start' || true)"
+        if [ "$n" = 1 ] && [ "$s" = 1 ]; then ok "work emit 3 tasks fast=$fast $prov: rule and stop once"; else bad "work emit 3 tasks fast=$fast $prov: rule and stop once (rule $n, stop $s)"; fi
+        if _flat "$body" | grep -qiE "$STOPRE"; then bad "work emit fast=$fast $prov: no person-decision stop"; else ok "work emit fast=$fast $prov: no person-decision stop"; fi
+    done
+done
+cat > "$W_SB/stub2" <<'STUB'
+#!/usr/bin/env bash
+p=""; while [ $# -gt 0 ]; do case "$1" in -p) p="$2"; shift 2 ;; *) shift ;; esac; done
+n=$(ls docs/tmp/p.*.txt 2>/dev/null | wc -l | tr -d ' '); printf '%s' "$p" > "docs/tmp/p.$n.txt"
+case "$p" in *"still relevant before it gets worked"*) echo "OUTDATED - its files are gone"; exit 0 ;; esac
+printf '{"type":"result","subtype":"success","num_turns":1,"duration_ms":1,"total_cost_usd":0}\n'
+STUB
+chmod +x "$W_SB/stub2"
+rm -f "$W_SB"/docs/tasks/*/*.md; seed_task
+(cd "$W_SB" && SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$W_SB/stub2" NO_COLOR=1 bash "$SB/scripts/work.sh" </dev/null >/dev/null 2>&1) || true
+if [ -f "$W_SB/docs/tmp/p.1.txt" ]; then ok "work exec: retry nudge run rendered"; else bad "work exec: retry nudge run rendered"; fi
+for f in "$W_SB"/docs/tmp/p.*.txt; do
+    if _flat "$(cat "$f")" | grep -qiE "$STOPRE"; then bad "work exec $(basename "$f"): no person-decision stop"; else ok "work exec $(basename "$f"): no person-decision stop"; fi
+done
+rm -f "$W_SB"/docs/tasks/*/*.md "$W_SB"/docs/tmp/p.*.txt; seed_task
+DR="$(cd "$W_SB" && SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$W_SB/stub2" NO_COLOR=1 bash "$SB/scripts/work.sh" --drift </dev/null 2>&1 || true)"
+if _flat "$(cat "$W_SB/docs/tmp/p.0.txt" 2>/dev/null)" | grep -qiE "$STOPRE"; then bad "work --drift prompt: no person-decision stop"; else ok "work --drift prompt: no person-decision stop"; fi
+# A task the drift check sends to blocked/ shows in the closing recap.
+has   "work --drift outdated: in the recap"    "$DR" "▸ Needs your attention (1 did not complete this run):"
+has   "work --drift outdated: next is chat"    "$DR" "Next: ./sprint.sh chat 100"
 
 
 # ── 430: chat guidance interviews; refine/work guidance decides ──────
@@ -155,8 +198,8 @@ has   "conversation: recap ends with the next command" "$CV" "end with
 the exact next command"
 RF="$(cat "$SB/ai/refine.md")"
 has   "refine: a design choice is decided" "$RF" "A design choice inside the gap (which of two designs?)"
-has   "refine: BLOCKER reason names chat"  "$RF" 'reason names `./sprint.sh chat <id>`'
-has   "refine: BLOCKER reason names polish --code" "$RF" 'reason names `./sprint.sh polish --code <file>`'
+has   "refine: BLOCKER = cannot be worked as written" "$RF" "the task cannot be worked as written"
+has   "refine: a defect is a Rework item" "$RF" "genuine defect you find is a reopen"
 lacks "refine: no BLOCKER for a human choice" "$RF" "BLOCKER for human attention"
 lacks "refine: no fix-needs-a-human"       "$RF" "the fix needs a human"
 TC="$(cat "$SB/ai/task-creation.md")"
@@ -185,16 +228,16 @@ iemit() {  # iemit ARGS… → the emitted prompt (fast off)
     (cd "$IB" && env -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID -u AI_AGENT -u SPRINTBIAS_IN_AGENT \
         SPRINTBIAS_FAST=off SPRINTBIAS_MODE=emit SPRINTBIAS_CLI=claude ./sprint.sh "$@" </dev/null 2>&1) || true
 }
-(cd "$IB" && ./sprint.sh crew add dill "Finds and fixes bugs" >/dev/null 2>&1; ./sprint.sh crew add orcha "Leads" --lead >/dev/null 2>&1) || true
+(cd "$IB" && ./sprint.sh crew add dill "Finds and fixes bugs" >/dev/null 2>&1; ./sprint.sh crew add orcha "Orchestrates" --orcha >/dev/null 2>&1) || true
 PCHAT="$(iemit chat 100)"
 PPLAN="$(iemit chat plan 1)"
 PSPRINT="$(iemit chat)"
 PTHINK="$(iemit plan think 1)"
 PMEM="$(iemit crew dill 100)"
-PLEAD="$(iemit crew orcha plan:1)"
+PORCHA="$(iemit crew orcha plan:1)"
 PSETUP="$(iemit crew setup)"
 # work-side sessions make best-practice calls: they carry the finishing rule.
-for pair in "plan think:$PTHINK" "crew member:$PMEM" "crew lead:$PLEAD" "crew setup:$PSETUP"; do
+for pair in "plan think:$PTHINK" "crew member:$PMEM" "crew orcha:$PORCHA" "crew setup:$PSETUP"; do
     label="${pair%%:*}"; body="${pair#*:}"
     has "$label: carries the finishing rule" "$body" "$HEAD1"
 done
@@ -206,7 +249,7 @@ done
 has   "chat: one question, wait"            "$PCHAT" "One question at a time; wait for the answer."
 has   "chat: done changes read Fixed:"       "$PCHAT" "Fixed: <what changed>"
 has   "chat plan: done changes read Fixed:"  "$PPLAN" "Fixed: <what changed>"
-has   "crew lead: starts without waiting"     "$PLEAD" "this message is the go-ahead"
+has   "crew orcha: starts without waiting"     "$PORCHA" "this message is the go-ahead"
 has   "crew member: starts without waiting"   "$PMEM" "this message is the go-ahead"
 has   "chat: questions become instructions" "$PCHAT" "Questions become instructions:"
 has   "chat: chat is where questions get dug into" "$PCHAT" "This is the time to dig into questions and decisions with the person"
@@ -223,9 +266,9 @@ lacks "chat sprint: no keep-BLOCKED-while-open" "$PSPRINT" "remains open, keep t
 has   "plan think: records calls in the plan" "$PTHINK" "under a ## Decided heading in"
 has   "plan think: holds only goal questions" "$PTHINK" "HOLD a finding only when its answer changes the plan's goal"
 lacks "plan think: no hold-for-the-human list" "$PTHINK" "genuinely their call"
-lacks "crew lead: no one-at-a-time decisions" "$PLEAD" "Raise decisions for the human one at a time"
-has   "crew lead: closes with the calls"   "$PLEAD" 'list the calls the crew made (each - Decided: line, with ./sprint.sh newtask "<the change you want>" to change one)'
-has   "crew lead: closes with the plan's sign-off" "$PLEAD" "then the next command: ./sprint.sh promote plan:1."
+lacks "crew orcha: no one-at-a-time decisions" "$PORCHA" "Raise decisions for the human one at a time"
+has   "crew orcha: closes with the calls"   "$PORCHA" 'then the crew'"'"'s calls (each - Decided: line; ./sprint.sh newtask "<the change you want>" changes one)'
+has   "crew orcha: closes with the plan's sign-off" "$PORCHA" "hand the human one sign-off: ./sprint.sh promote plan:1."
 lacks "crew: no ask-the-human for a target" "$(cat "$SB/scripts/crew.sh")" "ask the human which plan to lead"
 
 # ── 436: blocked/ means cannot start on every surface ─────────────────
@@ -248,7 +291,7 @@ has   "sweep [w]: line sits in ## Notes"    "$(awk '/^## Notes/{f=1} /^## Questi
 record_decided "$_rd" "Move it to next/ via the gate." >/dev/null
 has   "sweep [w]: no Decided, file unchanged" "$(grep -c 'Decided' "$_rd")" "1"
 has   "status: cannot start + chat <id>"    "$(cat "$ROOT/sprint.sh")" 'Blocked (cannot start):'
-has   "status: per-task chat line"          "$(cat "$ROOT/sprint.sh")" 'echo "    ./sprint.sh chat $(basename "$task"'
+has   "status: per-task chat line"          "$(cat "$ROOT/sprint.sh")" 'echo "    ./sprint.sh chat $_bid"'
 GT="$(cat "$SB/scripts/gate.sh")"
 has   "gate: per-task label"                "$GT" '⊘ Blocked (cannot start) → $BLOCKED_DIR/$TASK_NAME'
 has   "gate: summary label above chat queue" "$GT" "⊘ Blocked (cannot start) — each file's ## BLOCKED section says why:"
@@ -257,13 +300,13 @@ has   "work: drift names its reason"        "$WK" '(drift: outdated)"'
 has   "work: drift names chat <id>"         "$WK" 'echo "    ./sprint.sh chat $(task_id "$TASK_NAME")"'
 has   "work: drift route kept"              "$WK" 'move_file "$WORKING_DIR/$TASK_NAME" "$BLOCKED_DIR/$TASK_NAME"'
 LP="$(cat "$SB/scripts/loop.sh")"
-has   "loop: rescue names its reason"       "$LP" 'incomplete → blocked/ (incomplete run)"'
-has   "loop: rescue names work <id>"        "$LP" 'echo "    ./sprint.sh work $(task_id "$name")"'
-has   "help/status: cannot start"           "$(cat "$SB/help/status.md")" "items in blocked/ that cannot"
+has   "loop: a stop short names its reason" "$LP" 'stopped short ($_strike) — left in doing/; the next pass resumes it'
+has   "loop: a hold names work <id>"        "$LP" 'echo "    Resume: ./sprint.sh work $(task_id "$name")"'
+has   "help/status: cannot start"           "$(cat "$SB/help/status.md")" "**Blocked** — \`./sprint.sh chat <id>\` answers"
 has   "help/chat: cannot start"             "$(cat "$SB/help/chat.md")" "means *this* task cannot start"
 HW="$(cat "$SB/help/work.md")"
-has   "help/work: finish-first decides"     "$HW" 'decide each open call, record it as `- Decided: X, because Y`, and finish.'
-has   "help/work: review line cannot start" "$HW" "blocked/ only when the task cannot start)"
+has   "help/work: finish-first decides"     "$HW" 'decide each open call, record it as `- Decided: X, because Y` under `### Decided` in `## Completed`, and finish.'
+has   "help/work: blocked/ = cannot start"   "$HW" "blocked/ holds work that cannot start"
 lacks "help/work: no human-decision stop"   "$HW" "human decision"
 has   "use_chat: BLOCKED = cannot start"    "$(cat "$SB/guides/use_chat.md")" "*This* task cannot start"
 # Guard: the old meaning of blocked/ stays gone from every shipped surface.
@@ -271,7 +314,7 @@ has   "use_chat: BLOCKED = cannot start"    "$(cat "$SB/guides/use_chat.md")" "*
 # is caught too.
 _old="$(cd "$ROOT" && find docs/sprintbias sprint.sh DOCUMENTATION.md GETSTARTED.md docs/guides/command-matrix.md \
     -type f ! -path '*/tests/*' ! -path '*/__pycache__/*' ! -name '*.pyc' -print0 \
-  | xargs -0 perl -0ne 's/\s+/ /g; while (/(decisions? ?(?:or|\/) ?clarifications?|needs? (?:a )?decision|waiting on a decision|owes a decision|scope fork|not defined well enough)/gi) { print "$ARGV: $1\n" }' || true)"
+  | xargs -0 perl -0ne 's/\s+/ /g; while (/(decisions? ?(?:or|\/) ?clarifications?|needs? (?:a |a person.s |your )?decision|waiting on a decision|owes a decision|scope fork|not defined well enough)/gi) { print "$ARGV: $1\n" }' || true)"
 if [ -z "$_old" ]; then ok "no old blocked/ meaning in docs/sprintbias, sprint.sh, DOCUMENTATION.md, GETSTARTED.md, command-matrix"
 else bad "old blocked/ meaning found:"; printf '%s\n' "$_old" | sed 's/^/    /'; fi
 

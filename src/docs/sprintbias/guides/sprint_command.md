@@ -30,24 +30,14 @@ sprint -g work          # Grok Build this run
 sprint -c chat 214      # Claude Code this run
 ```
 
-`setup.sh` offers to add this alias for you at the end of a fresh install — this
-guide is here if you skipped it, want to do it by hand, or need to understand
-what it does.
+`setup.sh` offers to add this alias at the end of a fresh install.
 
-## Why the alias is *relative* on purpose
+## Why the alias is relative
 
-The alias points at `./sprint.sh`, not an absolute path. That is deliberate and
-important:
-
-**SprintBias is a file-based tool, not a system app.** Each project carries its
-own copy of `sprint.sh` at its own version. A relative alias always runs the
-`sprint.sh` of whichever project you are standing in — so one alias works
-correctly across every project you have, and never runs a stale or mismatched
-version. There is nothing global to keep in sync.
-
-The trade-off: because it is relative, the alias only works from a project's
-**root directory** (where `sprint.sh` lives). `cd` into the project first, then
-use `sprint`.
+Each project carries its own `sprint.sh` at its own version. A relative alias
+runs the copy in the project you are standing in, so one alias works across all
+your projects. It works from a project's root directory, where `sprint.sh`
+lives.
 
 ## Bonus: make it work from any subdirectory
 
@@ -71,12 +61,6 @@ sprint() {
 }
 ```
 
-This keeps the same file-based, version-safe behavior — it just finds the
-project root for you, so `sprint help` works whether you are in the root or five
-folders deep.
+It still runs each project's own copy; it just finds the project root for you.
 
-## Prefer not to touch your shell config?
-
-Then keep typing `./sprint.sh`. Nothing about SprintBias requires the shortcut —
-it is pure convenience, and SprintBias never installs anything outside the
-project folder unless you ask it to.
+The shortcut is optional: `./sprint.sh` always works.

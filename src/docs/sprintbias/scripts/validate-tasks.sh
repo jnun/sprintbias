@@ -147,7 +147,7 @@ EOF
 # promote closes a review/ task only when every **Tests** path (legacy alias
 # **Proven by**) runs green. A path that is a typo, missing, outside docs/tests/,
 # or not a runnable script never promotes and never says why — the task strands
-# in review/ forever (antifragile rule 6). Surface each here instead. Prints one
+# in review/ forever. Surface each here instead. Prints one
 # "path → reason" line per problem; empty output means the field is clean. A
 # `none`/empty/missing field is fine (human sign-off). Mirrors the edge check's
 # shape: pure shell, no AI, reports the offending path so a human can fix it.

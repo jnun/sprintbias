@@ -9,8 +9,8 @@ Usage:
 
 What it does:
   show  — Prints the active CLI, provider tier, and mode, then the effective
-          model for every role (work, chat, gate, feature, idea, split, sprint,
-          profile, code_audit, excellence, polish, accept, audit, deps, triage,
+          model for every role (work, chat, gate, feature, idea, split, profile,
+          code_audit, break, excellence, polish, accept, audit, deps, triage,
           plan_think, drift) with WHERE that model comes from:
             env <VAR>          a this-shell SPRINTBIAS_MODEL_<ROLE> override
             config MODEL_<ROLE> a per-role pin in docs/sprintbias/config
@@ -19,11 +19,9 @@ What it does:
                                 applied when nothing above is set
             CLI default         the CLI picks its own (non-orchestration tiers)
 
-  list  — On grok-build, runs `grok models` for the live list when the CLI is
-          on PATH; otherwise shows known aliases and a pointer. On claude-code,
-          shows the opus/sonnet/haiku aliases plus the model-docs URL (there is
-          no cheap Claude list API to scrape). Other providers get an honest
-          "see your CLI's docs" pointer.
+  list  — On grok-build, runs `grok models` when the CLI is on PATH, else
+          shows known aliases. On claude-code, shows the opus/sonnet/haiku
+          aliases and the model-docs URL. Other providers: see your CLI's docs.
 
   set   — Writes MODEL_DEFAULT (KEY = default) or MODEL_<ROLE> into
           docs/sprintbias/config, leaving every other key untouched. An empty
@@ -35,20 +33,14 @@ Model layering (highest precedence first):
                                   for that one invocation) — work, chat, gate,
                                   polish, and plan (think / start / polish) accept it
   3. config.local MODEL_<ROLE> / MODEL_DEFAULT   personal overlay: wins over
-                                  config per key, gitignored, never shipped
+                                  config per key, gitignored
   4. config MODEL_<ROLE>          per-role pin
   5. config MODEL_DEFAULT         global pin
   6. tier default                 opus / grok-4.5 on orchestration tiers
   7. CLI default                  the CLI picks its own (non-orchestration tiers)
 
-Per-run override (no config edit): pass --model <id> to a spine command to
-pin the model for that single invocation, e.g.
-  ./sprint.sh work --model opus
-  ./sprint.sh chat 42 --model sonnet
-  ./sprint.sh plan start 23 --model claude-opus-5-5
-It wins over config pins but yields to an explicit per-role
-SPRINTBIAS_MODEL_<ROLE> already exported in your shell.
-On Claude Code, the short alias `opus` follows the CLI's latest Opus; pin a
+Per-run: `./sprint.sh work --model opus`, `./sprint.sh chat 42 --model
+sonnet`. On Claude Code, the short alias `opus` follows the CLI's latest Opus; pin a
 full id (e.g. claude-opus-5-5) when you want a specific generation.
 
 Examples:
@@ -59,9 +51,6 @@ Examples:
   ./sprint.sh model set work ""             # clear the pin
 
 Notes:
-  - Works on both claude-code and grok-build installs without the other CLI on
-    PATH — only `model list` on grok-build reaches for the CLI, and it degrades
-    to known aliases when it is absent.
   - Provider-foreign pins are auto-remapped at resolve time (e.g. a leftover
     MODEL_GATE=opus after switching to Grok resolves to grok-4.5), so `show`
     reflects what the CLI actually receives.

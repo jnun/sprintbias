@@ -13,8 +13,7 @@
 #
 # NO WEBHOOK SETUP REQUIRED. GitHub Actions triggers on issue label events
 # natively. You just need:
-#   1. A GitHub Project board (see GITHUB-PROJECTS-SETUP.md or
-#      docs/guides/github-label-project-sync.md)
+#   1. A GitHub Project board (see the checklist below)
 #   2. A GH_PROJECT_TOKEN secret — Personal Access Token with "project" scope
 #      (Settings → Secrets → Actions → New repository secret)
 #   3. A PROJECT_NUMBER variable — your project's number from the URL
@@ -27,7 +26,6 @@
 #   [ ] GH_PROJECT_TOKEN secret added to repo
 #   [ ] PROJECT_NUMBER variable added to repo
 #
-# See: docs/guides/github-label-project-sync.md for full walkthrough.
 
 name: Sync Labels to Project Status
 

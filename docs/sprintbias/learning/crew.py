@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-SprintBias — a crew of named sessions, one lead keeping everyone rowing.
+SprintBias — a crew of named sessions, one orcha keeping everyone rowing.
 
-A pretend, cinematic run: you add a lead and two members, start the lead on a
+A pretend, cinematic run: you add an orcha and two members, start the orcha on a
 plan, and watch it route tasks by role. Each member claims its task by moving it
-into doing/, the lead catches two members heading for the same file, the board
+into doing/, the orcha catches two members heading for the same file, the board
 shows who holds what, and each landing releases the next task until you close
 the plan with one promote plan:N. Pure theater: it touches nothing in your project —
 no files written, no sessions started, no network.
@@ -123,7 +123,7 @@ def msg(frm, to, text):
 
 def banner():
     print()
-    line(f"   {BOLD}{WHITE}Sprint{BLUE}Bias{RESET}   {DIM}a crew, one lead, no collisions{RESET}", delay=0)
+    line(f"   {BOLD}{WHITE}Sprint{BLUE}Bias{RESET}   {DIM}a crew, one orcha, no collisions{RESET}", delay=0)
     print()
     line(f"   {DIM}a pretend run — three named sessions work one plan together{RESET}")
     if not FAST:
@@ -139,7 +139,7 @@ def act1():
     act("ACT 1  ·  write the crew down once",
         "one file per member: its role and what it may touch.")
     beat("Every morning you used to retype who each session was. Write it down once.")
-    prompt_and_type('./sprint.sh crew add orcha "Keeps everyone rowing: holds the plan" --lead')
+    prompt_and_type('./sprint.sh crew add orcha "Keeps everyone rowing: holds the plan" --orcha')
     ok("Added crew member: docs/crew/orcha.md")
     prompt_and_type('./sprint.sh crew add devops "Builds locally, owns migrations"')
     ok("Added crew member: docs/crew/devops.md")
@@ -148,10 +148,10 @@ def act1():
     beat("May touch is the important line: one owner for each kind of work.")
 
 def act2():
-    act("ACT 2  ·  the lead takes the plan",
+    act("ACT 2  ·  the orcha takes the plan",
         "orcha reads plan 5 and routes each task to the member whose role fits.")
     prompt_and_type("./sprint.sh crew orcha plan:5")
-    spinner("starting session 'orcha' with the lead rules", done="ready")
+    spinner("starting session 'orcha' with the orcha rules", done="ready")
     says("orcha", "Plan 5: duplicate rows on CSV import. Three tasks.")
     says("orcha", "Approach: fix the importer, then the count that reads it.")
     note("#41 importer flags duplicates     Crew: dill")
@@ -176,14 +176,14 @@ def act3():
     held("orcha: dill is in importer.py for #41 — two writers, one file")
     msg("orcha", "devops", "write the migration only; dill adds the model line in #41")
     says("devops", "Understood. Migration only.")
-    beat("The lead thinks across members. A collision caught here never becomes a merge fight.")
+    beat("The orcha thinks across members. A collision caught here never becomes a merge fight.")
 
 def act4():
     act("ACT 4  ·  the board at a glance",
         "anyone can ask who holds what; no AI needed.")
     prompt_and_type("./sprint.sh crew")
-    line(f"  {BOLD}orcha{RESET} (lead) — Keeps everyone rowing: holds the plan")
-    line(f"    {GREY}holds nothing{RESET}")
+    line(f"  {BOLD}orcha{RESET} (orcha) — Keeps everyone rowing: holds the plan")
+    line(f"    {GREY}orchestrates plan 5: Duplicate rows on CSV import{RESET}")
     line(f"  {BOLD}devops{RESET} — Builds locally, owns migrations")
     line(f"    {GREY}doing/  42  Unique index on asset tag{RESET}")
     line(f"  {BOLD}dill{RESET} — Finds and fixes bugs")
@@ -194,7 +194,7 @@ def act4():
 
 def act5():
     act("ACT 5  ·  land, route, close",
-        "members report each landing; the lead routes what it releases.")
+        "members report each landing; the orcha routes what it releases.")
     says("dill", "#41 done: targeted tests pass, proof line written.")
     moved("doing/41", "review/41  · landed")
     msg("dill", "orcha", "#41 landed — proof: bash tests/test_import.sh · pass")
@@ -208,8 +208,8 @@ def act5():
     moved("doing/43", "review/43  · landed")
     print()
     says("orcha", "Every member landed. Running the full suite once.")
-    spinner("./sprint.sh promote plan:5 </dev/null", done="LANDED · full suite green")
-    says("orcha", "Plan 5 is LANDED. One sign-off for you: ./sprint.sh promote plan:5")
+    spinner("./sprint.sh promote plan:5 </dev/null", done="plan 5 reads review · full suite green")
+    says("orcha", "Plan 5 reads review. One sign-off for you: ./sprint.sh promote plan:5")
     nextstep("./sprint.sh promote plan:5 — one approval closes the plan; the crew never commits")
 
 def outro():
@@ -221,7 +221,7 @@ def outro():
          f"{GREY}the Crew field and doing/ say who holds what{RESET}")
     line(f"    {PURPLE}•{RESET} {WHITE}one owner per kind of work{RESET}  "
          f"{GREY}May touch keeps sessions out of each other's files{RESET}")
-    line(f"    {PURPLE}•{RESET} {WHITE}the lead rows the boat{RESET}      "
+    line(f"    {PURPLE}•{RESET} {WHITE}the orcha rows the boat{RESET}      "
          f"{GREY}holds the plan, routes, catches collisions, writes no code{RESET}")
     line(f"    {PURPLE}•{RESET} {WHITE}landed releases the next{RESET}    "
          f"{GREY}review/ with proof starts dependents; one promote plan:N closes{RESET}")

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # profile.sh — the project map. See: ./sprint.sh help profile
 #
-# profile        — interactive create/update of docs/sprintbias/project.md
+# profile        — interactive create/update of docs/project.md
 # profile show   — print the current map (or how to create one); no AI
 # profile check  — no-AI health check: listed paths exist, nothing it tracks
 #                  changed since its **Checked:** stamp (work + plan start run it)
@@ -18,31 +18,13 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib.sh"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
-PROFILE_FILE="$PROJECT_ROOT/docs/sprintbias/project.md"
-PROFILE_REL="docs/sprintbias/project.md"
+PROFILE_FILE="$PROJECT_ROOT/docs/project.md"
+PROFILE_REL="docs/project.md"
 
-# Shared scan instructions — create and update both auto-detect everything.
-# Update mode diffs that draft against the existing map and surfaces drift.
-SCAN_INSTRUCTION="Start by scanning the project to auto-detect what you can:
-- Stack: file extensions, manifests (package.json, Cargo.toml, go.mod,
-  pyproject.toml, Gemfile, pom.xml, …), linters/formatters (.eslintrc,
-  .prettierrc, rustfmt.toml, .editorconfig, …), test configs and test folders,
-  a few source files for error handling and patterns.
-- Code: the top-level layout — what lives where, and where new code goes.
-- Commands: how to run, test, lint, and build (manifest scripts, Makefile,
-  justfile, README, CI steps). The full test command is also TEST_SUITE in
-  docs/sprintbias/config (run once at plan sign-off); note when the two differ.
-- Sources of truth: documents that hold authority — README, CONTRIBUTING,
-  architecture notes, decision records (docs/adr, decisions/), glossary /
-  lexicon / taxonomy files, API specs (openapi, graphql schema, proto), design
-  system docs, SECURITY.md, style guides. Include the instruction files the
-  project owns (CLAUDE.md, AGENTS.md, .cursorrules, …) as sources, read-only.
-  Note the document that holds the project's invariants, the rules every change
-  keeps (tenant isolation, money that must balance, records never edited).
-- Environments: local setup (docker-compose, devcontainer, .env.example —
-  variable NAMES only), CI (.github/workflows, .gitlab-ci.yml, …), and deploy
-  (deploy workflows, Dockerfile, IaC such as *.tf, platform config such as
-  vercel.json / fly.toml / Procfile) with who may deploy."
+# Shared scan instructions (sprintbias_map_scan in lib.sh, also sent by crew
+# setup) — create and update both auto-detect everything. Update mode diffs
+# that draft against the existing map and surfaces drift.
+SCAN_INSTRUCTION="$(sprintbias_map_scan)"
 
 # ── Arg parsing ──────────────────────────────────────────────────────
 # profile [show|check] | profile --help
@@ -78,10 +60,13 @@ fi
 
 if [ "${1:-}" = "check" ]; then
   cd "$PROJECT_ROOT"
+  # The rule coverage line is information: it never changes the exit code.
   if sprintbias_profile_check; then
     echo -e "${GREEN}✓ Project map is current ($PROFILE_REL)${NC}"
+    sprintbias_rule_coverage || true
     exit 0
   fi
+  sprintbias_rule_coverage || true
   exit 1
 fi
 
@@ -99,9 +84,10 @@ _model_args=()
 
 # The stamp the check compares against. Computed here so every session writes
 # the exact same line, whichever mode or provider runs it.
-_CHECKED_LINE="**Checked:** $(date +%Y-%m-%d)"
-_head="$(cd "$PROJECT_ROOT" && git rev-parse --short HEAD 2>/dev/null || true)"
-[ -n "$_head" ] && _CHECKED_LINE="$_CHECKED_LINE @ $_head"
+_CHECKED_LINE="$(cd "$PROJECT_ROOT" && sprintbias_map_checked_line)"
+# Offered once: the baseline audit, when this session first gives the map
+# a ## Policy section (sprintbias_baseline_offer).
+_BASELINE_OFFER="$(cd "$PROJECT_ROOT" && sprintbias_baseline_offer)"
 
 if [ -f "$PROFILE_FILE" ]; then
   echo "▸ Updating existing profile: $PROFILE_REL"
@@ -136,7 +122,21 @@ $SCAN_INSTRUCTION
 Then present what you found and ask the user to confirm or correct it.
 Only ask about things you could not detect — most projects need 2-3
 confirmations, not a questionnaire. Ask which documents are the authority when
-two could be (e.g. two READMEs), and who may deploy."
+two could be (e.g. two READMEs), and who may deploy.
+
+NEW PROJECT: when the scan finds no code and no manifests, there is nothing to
+detect yet, so help the person make the environment decisions first. Ask in
+one line what they are building and who uses it (read any brief, README, or
+docs/ideas/ file first and skip what they already say). Then propose one
+choice per field (language and framework, tests, style, where code goes, the
+run / test / lint / build commands, local setup, CI, where it runs and who may
+deploy), each the common, well-supported option for what they described, with
+a few words on why. Take their changes in one round. Record each choice as a
+plain fact. Put a path in backticks only once it exists; name a planned folder
+in plain words (\"app code will live in src/\"), so profile check stays green.
+Leave out a field they want to decide later. Then tell them the next step:
+./sprint.sh newtask \"Set up the <stack> project skeleton\" (or chat to talk it
+through), and to run ./sprint.sh profile again once code exists."
 fi
 
 APPEND_PROMPT="You are helping a developer build the project map: the one place every AI
@@ -152,61 +152,9 @@ HOW TO CONDUCT THE SESSION:
 3. Ask the user to confirm, correct, or add. Prefer ONE round of questions over one-at-a-time grilling — but answer any follow-ups they raise.
 4. Write the final map to $PROFILE_REL.
 
-OUTPUT FORMAT — one screen, these sections, one line per field. Every path in
-backticks. Leave out a field the project does not have; add a line under
-Sources of truth for any other authority document you confirm.
-\`\`\`
-# Project Profile
-
-**Language:** ...
-**Framework:** ...
-**Tests:** ...
-**Style:** ...
-**Error handling:** ...
-**Patterns:** ...
-
-## Code
-**Structure:** \`src/\` app code · \`lib/\` shared · ...
-**New code goes:** ...
-
-## Commands
-**Run:** \`...\`
-**Test:** \`...\` — the full suite; set the same command as TEST_SUITE in \`docs/sprintbias/config\`
-**Lint:** \`...\`
-**Build:** \`...\`
-
-## Sources of truth
-**Glossary:** \`docs/GLOSSARY.md\` — terms and their meanings (lexicon / taxonomy)
-**Architecture:** \`...\` — ...
-**Decisions:** \`...\` — ...
-**API:** \`...\` — ...
-**Security:** \`...\` — ...
-**Invariants:** \`...\` — rules every change keeps
-**Instructions:** \`CLAUDE.md\` — agent instructions the project owns
-
-## Environments
-**Local:** \`...\` — ...
-**CI:** \`...\` — ...
-**Deploy:** \`...\` — who may deploy (default: human-owned)
-
-## Known edges
-- <class>: <the concrete case that broke> (#id)
-
-$_CHECKED_LINE
-\`\`\`
-
-RULES:
-- Pointers and one-line facts only; never copy a document's content into the map.
-- **Invariants:** points at the document that already holds the rules; leave
-  the line out when none does. Rules never go under ## Known edges. When the
-  rules are one section of a larger file, name it after the path:
-  \`CLAUDE.md\` (## Invariants), never \`CLAUDE.md#invariants\`.
-- ## Known edges: cases that broke before (promote --reject adds them; agents
-  test those their change touches). Keep its cases on update, merging lines
-  of one class, at ~15 lines. Leave the section out when there are none.
-- Record variable NAMES, never secret values. Do not open .env files that hold real values.
-- End the file with exactly this line: $_CHECKED_LINE
-- You may only write to $PROFILE_REL. Do not modify any other files.
+$(sprintbias_map_format "$_CHECKED_LINE")
+- You may only write to $PROFILE_REL. Do not modify any other files.${_BASELINE_OFFER:+
+$_BASELINE_OFFER}
 - After writing the file, tell the user it's done: every AI command now orients from it, and \`./sprint.sh profile check\` (run automatically by work and plan start) flags when it drifts."
 
 # profile is a dialogue (confirm fields) — sprintbias_run_interactive keeps the

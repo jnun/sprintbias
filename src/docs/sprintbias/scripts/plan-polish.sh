@@ -51,7 +51,7 @@ fi
 
 # ── Plan resolve / picker (shared shape with plan-think / plan-done) ──
 list_plans() { sprintbias_list_plans; }
-find_plan() { sprintbias_find_plan "$1"; }
+find_plan() { sprintbias_pick_plan "$1"; }
 
 # Resolve a member ID to its task file path (first lifecycle stage it appears
 # in), or fail. The path already encodes the stage — `basename $(dirname …)` —
@@ -73,7 +73,7 @@ _excellence_count() { local n; n=$(grep -c '^## Excellence' "$1" 2>/dev/null) ||
 if [ -z "$PLAN_ID" ]; then
   echo "▸ plan polish — excellence-judge a plan's finished work (review/ + done/)"
   echo ""
-  if ! ls "$PLANS_DIR"/*.md >/dev/null 2>&1; then
+  if [ -z "$(sprintbias_plan_files 2>/dev/null)" ]; then
     echo "No plans yet. Author one first:"
     echo "  ./sprint.sh newplan \"<name>\""
     echo "  ./sprint.sh chat plan <id>"
@@ -108,7 +108,7 @@ fi
 echo "▸ Plan: $(basename "$PLAN_FILE")"
 
 # ── Collect members, keep the finished ones (review/ or done/) ───────
-MEMBER_IDS=$(grep -oE '^- (\[[ xX]\] )?#[0-9]+' "$PLAN_FILE" 2>/dev/null | grep -oE '[0-9]+' | awk '!seen[$0]++' || true)
+MEMBER_IDS=$(sprintbias_plan_member_ids "$PLAN_FILE")
 if [ -z "$MEMBER_IDS" ]; then
   echo "Plan $PLAN_ID has no member tasks — nothing to polish."
   echo "Add members with: ./sprint.sh chat plan $PLAN_ID"
@@ -243,7 +243,7 @@ Members (plan order), each with the exact '## Excellence' block to append:$_memb
 When every member is judged, report a one-line summary: how many EXCELLENT vs
 FILED (with total enhancement tasks filed, and their routing split) vs BLOCKER.
 Filed enhancements carry --from-plan $PLAN_ID (newtask) so they group with this
-plan's follow-ups, and default to docs/tasks/backlog/; up to 1–2 per member that
+plan's follow-ups, and default to docs/tasks/backlog/; up to $SPRINTBIAS_WARM_ROUTE_CAP per member that
 clear the \"a senior engineer would act now\" bar are warm-routed into
 docs/tasks/next/ through the shared gate. The audited tasks themselves are never
 reopened or moved. Report the filed total with its split, e.g. FILED — 3 (1 →
@@ -268,7 +268,7 @@ Members (plan order), each with the exact '## Excellence' block to append:$_memb
 When every member is judged, report a one-line summary: how many EXCELLENT vs
 FILED (with total enhancement tasks filed, and their routing split) vs BLOCKER.
 Filed enhancements carry --from-plan $PLAN_ID (newtask) so they group with this
-plan's follow-ups, and default to docs/tasks/backlog/; up to 1–2 per member that
+plan's follow-ups, and default to docs/tasks/backlog/; up to $SPRINTBIAS_WARM_ROUTE_CAP per member that
 clear the \"a senior engineer would act now\" bar are warm-routed into
 docs/tasks/next/ through the shared gate. The audited tasks themselves are never
 reopened or moved. Report the filed total with its split, e.g. FILED — 3 (1 →
@@ -294,6 +294,7 @@ fi
 # still-current verdict) never reaches here.
 EXCELLENT=0; FILED_MEMBERS=0; FILED_TASKS=0; BLOCKERS=0; UNCLEAR=0; UNSCOPED=0
 NEXT_TASKS=0; BACKLOG_TASKS=0
+OVER_CAP=()   # ids of members whose run warm-routed more than the cap into next/
 TOTAL_START=$SECONDS
 
 for ((i=0; i<COUNT; i++)); do
@@ -321,16 +322,21 @@ for ((i=0; i<COUNT; i++)); do
       EXCELLENT) EXCELLENT=$((EXCELLENT + 1)) ;;
       FILED)
         FILED_MEMBERS=$((FILED_MEMBERS + 1))
-        n=$(grep '^- \*\*Tasks filed\*\*:' "$p" | tail -1 | grep -oE '[0-9]+' | head -1)
+        n=$(grep '^- \*\*Tasks filed\*\*:' "$p" | tail -1 | grep -oE '[0-9]+' | head -1 || true)
         [[ "$n" =~ ^[0-9]+$ ]] && FILED_TASKS=$((FILED_TASKS + n))
         # Aggregate the warm-route split from the member's ## Excellence block.
         # Routing renders as "<x> → next/, <y> → backlog/" (or "—" when nothing
         # filed); the arrow is multibyte, so anchor on the next//backlog/ keyword
-        # and pull the digit run just before it — locale-independent.
-        _routing=$(grep '^- \*\*Routing\*\*:' "$p" | tail -1)
-        rn=$(printf '%s' "$_routing" | grep -oE '[0-9]+[^0-9]+next/' | grep -oE '^[0-9]+')
-        rb=$(printf '%s' "$_routing" | grep -oE '[0-9]+[^0-9]+backlog/' | grep -oE '^[0-9]+')
+        # and pull the digit run just before it — locale-independent. A FILED
+        # verdict that filed nothing renders "—"; `|| true` keeps that no-match
+        # from tripping pipefail and aborting the rest of the plan.
+        _routing=$(grep '^- \*\*Routing\*\*:' "$p" | tail -1 || true)
+        rn=$(printf '%s' "$_routing" | grep -oE '[0-9]+[^0-9]+next/' | grep -oE '^[0-9]+' || true)
+        rb=$(printf '%s' "$_routing" | grep -oE '[0-9]+[^0-9]+backlog/' | grep -oE '^[0-9]+' || true)
         [[ "$rn" =~ ^[0-9]+$ ]] && NEXT_TASKS=$((NEXT_TASKS + rn))
+        if [[ "$rn" =~ ^[0-9]+$ ]] && [ "$rn" -gt "$SPRINTBIAS_WARM_ROUTE_CAP" ]; then
+          _id="${p##*/}"; OVER_CAP+=("${_id%%-*}")
+        fi
         [[ "$rb" =~ ^[0-9]+$ ]] && BACKLOG_TASKS=$((BACKLOG_TASKS + rb))
         ;;
       BLOCKER)   BLOCKERS=$((BLOCKERS + 1)) ;;
@@ -350,6 +356,11 @@ else
   _filed_split="$FILED_TASKS enhancement task(s) → backlog/"
 fi
 echo "▸ Done: $EXCELLENT excellent, $FILED_MEMBERS filed ($_filed_split), $BLOCKERS blocker(s), $UNCLEAR unclear, $UNSCOPED unscoped — total $((TOTAL_ELAPSED / 60))m $((TOTAL_ELAPSED % 60))s"
+# Each member's own run already warned in its section; this rolls them up once.
+if [ ${#OVER_CAP[@]} -gt 0 ]; then
+  _ids="$(printf '%s, ' "${OVER_CAP[@]}")"
+  echo "  Warning: ${#OVER_CAP[@]} member(s) warm-routed over the cap of $SPRINTBIAS_WARM_ROUTE_CAP: ${_ids%, }"
+fi
 if [ "$FILED_TASKS" -gt 0 ]; then
   if [ "$NEXT_TASKS" -gt 0 ]; then
     echo "  → Review filed enhancements:  ./sprint.sh chat next  (warm-routed) and  ./sprint.sh chat backlog"

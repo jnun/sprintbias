@@ -27,8 +27,6 @@ What it does:
          (semver jump, where THIS codebase uses each dep, risk rating)
 
 Notes:
-  - Universal by delegation: it does not reimplement version resolution — it
-    calls each ecosystem's own tools. Ecosystem "audit" CLIs (npm audit, …)
-    stay as internal tool names; the SprintBias command is `deps`.
+  - It calls each ecosystem's own tools rather than resolving versions itself.
   - No toolchain installed for an ecosystem = that ecosystem's blocks say
     "skipped".

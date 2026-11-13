@@ -14,8 +14,8 @@ It stays out of plan N; once plan N is done, `./sprint.sh newplan "…" from:N`
 groups every such follow-up into the next plan. chat plan, plan think, and
 polish set it for you.
 
-Tasks get an auto-assigned ID and are built from a battle-tested
-template. The file is created ready to edit — fill in **Problem** (high-level
+Tasks get an auto-assigned ID and the task template. The file is created
+ready to edit — fill in **Problem** (high-level
 what is wrong), **Done when (automated)** (what done looks like, with the
 test or command that proves it) and **Signoff (human)** (what a person checks)
 yourself, or
@@ -31,5 +31,3 @@ Done when (automated) for `promote`), all defaulting to `none`.
 **Dependents** is the reverse of **Depends on**, not the `blocked/` folder.
 **Docs** is what you read while building; **Tests** is what `promote` runs to
 close (`docs/tests/*.sh` only — not product `newtest` loops).
-
-Legacy aliases (read only): **Blocks** → **Dependents**, **Proven by** → **Tests**.

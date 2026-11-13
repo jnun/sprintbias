@@ -132,8 +132,7 @@ if sprintbias_run -p "$PROMPT" \
   if [ "$NEW_TASKS" -gt 0 ]; then
     # ── Heal the graph before retiring the parent ────────────────────
     # Every edge mutation routes through the lib helpers so both ends stay in
-    # sync — no hand-edit, nothing the agent has to "remember" (plan 15,
-    # antifragile rule 2). First make each new child's declared **Depends on**
+    # sync — no hand-edit, nothing the agent has to "remember". First make each new child's declared **Depends on**
     # reciprocal on the other end; then fold the parent into its first (lowest-id)
     # child, so any task that depended on the whole parent now depends on that
     # child — and lists reciprocally — instead of pointing at the id we delete.

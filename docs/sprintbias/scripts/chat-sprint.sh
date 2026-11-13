@@ -92,6 +92,7 @@ build_index() {
     [ -d "$dir" ] || continue
     for f in "$dir"/*.md; do
       [ -f "$f" ] || continue
+      sprintbias_is_task_name "${f##*/}" || continue
       id="$(task_id "$f")"
       [[ "$id" =~ ^[0-9]+$ ]] || continue
       printf '%s\t%s\t%s\n' "$id" "$stage" "$f"
@@ -383,7 +384,7 @@ FINDINGS_RENDERED="$(render_findings)"
 
 # The next→blocked resolution logic (present two paths, demote inline for B,
 # hand off to chat for A, keep the drop path behind an edge audit) is shared
-# with the chat-next folder walk (task 226). It lives in lib.sh so both entry
+# with the chat-next folder walk. It lives in lib.sh so both entry
 # points walk the edge identically — do not inline a second copy here.
 NEXT_BLOCKED_RESOLUTION="$(sprintbias_next_blocked_resolution)"
 

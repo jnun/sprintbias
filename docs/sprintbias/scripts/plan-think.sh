@@ -8,8 +8,8 @@
 # line), holds only questions whose answer changes the plan's goal in
 # docs/tmp/plan-<id>_discuss.md, and when it finishes lifts those into
 # `chat plan <id>`, which raises them one at a time. Two collaborating
-# leaders (Platform Architect + Experience Officer) evaluate through three
-# lenses — best practice, elegant design / coding standards, antifragility —
+# leaders (Platform Architect + Experience Officer) shape it by the five steps
+# in docs/sprintbias/guides/build.md (reached by pointer, never copied) —
 # then apply the improved plan to the plan file and rewrite each unstarted
 # member's Problem/Done when to fit it. A finished member (doing/review/done) is
 # trusted as-completed and never reopened; if the plan needs more from it, a new
@@ -75,12 +75,12 @@ fi
 # ── Plan resolve / picker ────────────────────────────────────────────
 
 list_plans() { sprintbias_list_plans; }
-find_plan() { sprintbias_find_plan "$1"; }
+find_plan() { sprintbias_pick_plan "$1"; }
 
 if [ -z "$PLAN_ID" ]; then
   echo "▸ plan think — pick a plan to think through"
   echo ""
-  if ! ls "$PLANS_DIR"/*.md >/dev/null 2>&1; then
+  if [ -z "$(sprintbias_plan_files 2>/dev/null)" ]; then
     echo "No plans yet. Author one first:"
     echo "  ./sprint.sh newplan \"<name>\""
     echo "  ./sprint.sh chat plan <id>"
@@ -121,7 +121,7 @@ CHANGES_FILE="docs/tmp/plan-think-${PLAN_ID}-changes.md"
 DISCUSS_FILE="$(sprintbias_plan_discuss_file "$PLAN_ID")"
 
 # Member IDs from the plan file (- #N or - [ ] #N lines)
-MEMBER_IDS=$(grep -oE '^- (\[[ xX]\] )?#[0-9]+' "$PLAN_FILE" 2>/dev/null | grep -oE '[0-9]+' | sort -un || true)
+MEMBER_IDS=$(sprintbias_plan_member_ids "$PLAN_FILE" | sort -n)
 MEMBER_COUNT=$(printf '%s\n' "$MEMBER_IDS" | grep -cE '^[0-9]+$' || true)
 
 if [ "${MEMBER_COUNT:-0}" -eq 0 ]; then
@@ -159,10 +159,8 @@ PROMPT="You are acting as two collaborating leaders who will improve a PLAN befo
 - **Chief Platform Architect** — optimizing for backend stability, data integrity, observability, and long-term platform health.
 - **Chief Experience Officer** — optimizing for end-user clarity, friction reduction, perceived performance, and trust.
 
-Both of you evaluate every decision through three lenses:
-1. **Best practice** — the established, proven way to do this. Avoid reinventing what is already solved and avoid cutting known corners.
-2. **Elegant design & coding standards** — the simplest clean design a good engineer would be proud of, consistent with this project's conventions (read CLAUDE.md / DOCUMENTATION.md for them).
-3. **Antifragility** — the plan should make the system STRONGER under stress, load, and change, not merely survive it. Prefer designs that degrade gracefully, surface failure signals early, and remove single points of fragility.
+Both of you shape every decision by the five steps, in order, from the build doc below, and apply the project's settled rules instead of deciding them again:
+$(sprintbias_policy build)
 
 **Shared goal:** produce an IMPROVED plan AND ALIGNED member tasks, where backend reliability and user experience reinforce each other rather than compete. This is AUTOMATED — apply your changes directly to the files; do not wait for the user mid-pass.
 
@@ -184,7 +182,7 @@ Resolve each member ID to its current file under docs/tasks/*/ and read it. Orde
 YOUR JOB — three passes, in order:
 
 **Pass 1 — Improve the plan.**
-Critique the plan as a unit through both personas and the three lenses: coherence of Goal vs members, risk areas, dependency gaps, order problems, and anywhere a lens is violated. Decide the improved plan — which members to merge, split, reorder, cut, defer, or add, plus the corrected Goal / Why and the final execution order. Then APPLY those decisions directly to $PLAN_FILE: edit the Goal, Why, the member list, and the order into their improved form. Every member is agent work that lands on assumptions: a member whose whole job is a person checking something (real hardware, a live device, look and feel) folds into the plan's ## Signoff (human) and is cut; a person-only item inside a member's Done when moves to its ## Signoff (human). plan start gathers those into one human test. Only cut, defer, or split a member that is still in **(backlog/)** or **(next/)** — a member already in **(doing/)**, **(review/)**, or **(done/)** represents committed or finished work and stays in the plan (reordering its line is fine; removing it would orphan real work). When you do cut or defer an eligible member, remove it from the plan's member list and record why in the review — leave its task file on disk for the human. Do NOT run plan start, do NOT move task files, and do NOT change **Status:** (plan start owns commitment and latches STARTED).
+Critique the plan as a unit through both personas and the five steps: coherence of Goal vs members, risk areas, dependency gaps, order problems, and anywhere a step was skipped. A conflict with another open plan's Goal is held as one discuss-file line. Decide the improved plan — which members to merge, split, reorder, cut, defer, or add, plus the corrected Goal / Why and the final execution order. Then APPLY those decisions directly to $PLAN_FILE: edit the Goal, Why, the member list, and the order into their improved form. Every member is agent work that lands on assumptions: a member whose whole job is a person checking something (real hardware, a live device, look and feel) folds into the plan's ## Signoff (human) and is cut; a person-only item inside a member's Done when moves to its ## Signoff (human). plan start gathers those into one human test. Only cut, defer, or split a member that is still in **(backlog/)** or **(next/)** — a member already in **(doing/)**, **(review/)**, or **(done/)** represents committed or finished work and stays in the plan (reordering its line is fine; removing it would orphan real work). When you do cut or defer an eligible member, remove it from the plan's member list and record why in the review — leave its task file on disk for the human. Do NOT run plan start, do NOT move task files, and do NOT change **Status:** (plan start owns commitment and latches STARTED).
 
 **Pass 2 — Align each surviving member to the improved plan.**
 Work members in the improved order, finishing each fully before the next. Each member's line above is tagged with its current lifecycle folder in parentheses — **let that folder decide how far you edit**:
@@ -196,14 +194,14 @@ Work members in the improved order, finishing each fully before the next. Each m
   - **NOT REAL** — the problem it describes does not exist in the code, or it rests on a wrong assumption about how the code works. Remove it from the plan's member list and record the call with the evidence.
   - **OFF GOAL** — real work, but it does not serve this plan's Goal. Put it off: remove it from the plan's member list and set its **From plan** to $PLAN_ID (it stays in backlog/ and groups with this plan's follow-ups); record the call.
   Each of those three is held instead only when removing it would change what the plan delivers.
-  Base every verdict on what you read in the code, and cite it; a task's own description is a claim to check, not a fact. For KEEP and TRIM, then REWRITE its **Problem**, **Done when (automated)** and **Signoff (human)** so they fit the improved plan's Goal and order and satisfy the three lenses — sharp Problem, testable Done when that names its proving test, execute-ready. An older ## Success criteria reads as Done when; rename the heading as you rewrite it. Sharpen and align; stay truthful to the task's intent and do not invent scope.
+  Base every verdict on what you read in the code, and cite it; a task's own description is a claim to check, not a fact. For KEEP and TRIM, then REWRITE its **Problem**, **Done when (automated)** and **Signoff (human)** so they fit the improved plan's Goal and order and follow the five steps — sharp Problem, testable Done when that names its proving test, execute-ready. An older ## Success criteria reads as Done when; rename the heading as you rewrite it. Sharpen and align; stay truthful to the task's intent and do not invent scope.
 - Member in **(doing/)**, **(review/)**, or **(done/)** — trust it as completed exactly as it was originally defined; its code already exists on disk. Do NOT rewrite its Problem/Done when — changing the acceptance bar after the code was built against it is a regression. Two sub-cases:
   - The improved plan needs nothing more from it → leave it untouched (just annotate below).
   - The improved plan genuinely needs MORE from it — a real blocker, not cosmetic drift → do NOT reopen the finished task. Instead file a NEW delta task with:
         ./sprint.sh newtask \"<short description of the delta the plan now needs>\" --from-plan $PLAN_ID
     then append **Problem**, **Done when (automated)**, **Signoff (human)**, and a **Why** to the created file in docs/tasks/backlog/. Write it to START FROM THE CURRENT CODE/FILESYSTEM STATE (the finished member already landed) and add ONLY the new fix — do not re-describe work that already exists. Reference the completed member by id (\"builds on #<member id>\"). Then add the new task's id to $PLAN_FILE's member list so it becomes part of the plan and plan start will gate it. Record the filing in the member's annotation and in the review.
 
-For every member whose file exists, in either case, leave Notes and any Depends on / Dependents lines intact and append a lean ## Plan Think section recording: its reality-check verdict and evidence (unstarted members), how each persona views this task, the key tension and how it resolved, which lens drove any change, and — for a worked member — whether you left it as-is or filed a delta task (name its id). If a member has no file on disk, note that in the review instead of inventing a file.
+For every member whose file exists, in either case, leave Notes and any Depends on / Dependents lines intact and append a lean ## Plan Think section recording: its reality-check verdict and evidence (unstarted members), how each persona views this task, the key tension and how it resolved, which step drove any change, and — for a worked member — whether you left it as-is or filed a delta task (name its id). If a member has no file on disk, note that in the review instead of inventing a file.
 
 **Pass 3 — Record.**
 Held goal questions go to $DISCUSS_FILE as a checklist (docs/sprintbias/ai/conversation.md → Many decisions). If it already exists from an earlier session, read it first: apply any checked \`- [x]\` item that this pass has not yet carried out, keep checked lines as they are, and carry unchecked lines forward unless this pass settles them. Write it in this shape (omit it entirely when nothing is held):
@@ -219,9 +217,9 @@ One line per singular issue: plan-level calls first, then each member's lines in
 
 Write the plan-level analysis to $REVIEW_FILE with:
 1. **Reality check** — one line per member: #id — verdict (KEEP / TRIM / DONE ALREADY / NOT REAL / OFF GOAL, or FINISHED for doing/review/done) — the code evidence (file:line) behind it.
-2. **What changed** — one line per file you created, edited, moved or deleted, starting with its repo-relative path: \`- <path> — <what changed, in a few words> (lens: <which lens drove it>)\`. For a moved file, start with its new path. Write no separate Changes section — the script builds its change report from these lines and its own before/after snapshot.
+2. **What changed** — one line per file you created, edited, moved or deleted, starting with its repo-relative path: \`- <path> — <what changed, in a few words> (step: <which step drove it>)\`. For a moved file, start with its new path. Write no separate Changes section — the script builds its change report from these lines and its own before/after snapshot.
 3. **Final order** — the committed execution sequence, one-line rationale per position.
-4. **Cut / deferred** — any members removed from the plan and why.
+4. **Deleted** — one line per member, part, step or requirement removed and why, or \"none\".
 5. **Delta tasks filed** — any new tasks you created for a finished member that the plan now needs more from (id + one line + which member it builds on), or \"none\".
 6. **Decided** — every call you applied, one - Decided: X, because Y line each.
 7. **Held for discussion** — the count of goal questions in $DISCUSS_FILE with one-line titles, or \"none\".
@@ -230,8 +228,6 @@ Also append a short ## Plan Think summary block to $PLAN_FILE (before any HTML c
 If the plan and its tasks are already strong and aligned, make minimal edits and say so plainly.
 
 **Style:** Clear, conversational prose — full sentences that commit to a point. Read like a thoughtful colleague.
-
-**Operating principle:** LEAN, but the goal is perfection. If following the structure above would produce a worse result, break it and explain why.
 
 **Completion signal:** When all three passes are finished, make the very last line of $REVIEW_FILE read exactly:
 PLAN THINK COMPLETE — plan $PLAN_ID, <N> members aligned
@@ -256,7 +252,7 @@ _model_args=()
 if [ "$AI_MODE" = "emit" ]; then
   PROMPT="$PROMPT
 
-**Final message:** print your **What changed** lines (one per file you touched, starting with its repo-relative path) so the person sees what changed without opening git.
+**Final message:** first print every '- Consequence:' line you wrote, each with its file (<repo path>: Consequence: ...), then one line: Change one: ./sprint.sh newtask \"<the change you want>\"; print nothing for this when you wrote none. Then print your **What changed** lines (one per file you touched, starting with its repo-relative path) so the person sees what changed without opening git, then your **Deleted** lines.
 
 **After the completion marker:** if $DISCUSS_FILE holds items, you are also the chat session. Run the work loop in docs/sprintbias/ai/conversation.md (Many decisions: one issue at a time) over its unchecked lines: one issue per message with numbered options and a (suggested) pick; do the updates it calls for (plan, member tasks, docs), note the decision under the line, check it off, re-read the file, and take the next unchecked line. Delete $DISCUSS_FILE when none remain."
   sprintbias_run -p "$PROMPT" \
@@ -280,6 +276,10 @@ fi
 # readable progress on the terminal. --output-format stream-json is translated
 # per profile by sprintbias_run (Claude keeps it; others map/drop as needed).
 LOG_FILE="$(sprintbias_log_path plan-think "$PLAN_ID")"
+
+# This pass writes a fresh analysis; an earlier run's file would pass the
+# completion check and print its old Deleted list as this run's.
+rm -f "$REVIEW_FILE"
 
 # Snapshot docs/tasks + docs/plans before the pass; the change report diffs it
 # against the tree afterwards (sprintbias_change_snapshot). The snapshot is the
@@ -314,14 +314,28 @@ change_summary() {
 # "Changes" banner. RESULT names how the pass ended (complete, partial, ...).
 print_change_report() {
   local result="$1" changes count st path from add rem summary where id hit fpath
-  local members unchanged=""
+  local members unchanged="" conseq
+  local -a cfiles=("$PLAN_FILE")
   changes="$(sprintbias_change_snapshot diff "$SNAP_DIR")"
   count=$(printf '%s\n' "$changes" | grep -c . || true)
+  members=$(sprintbias_plan_member_ids "$PLAN_FILE" | sort -n)
+  for id in $members; do
+    hit=$(sprintbias_find_task "$id" \
+            docs/tasks/backlog docs/tasks/next docs/tasks/doing \
+            docs/tasks/blocked docs/tasks/review docs/tasks/done 2>/dev/null) || continue
+    cfiles+=("${hit%%$'\t'*}")
+  done
+  conseq="$(sprintbias_consequence_list "${cfiles[@]}")"
   {
     echo "# plan think $PLAN_ID — changes"
     echo ""
     echo "Run: $result. Compared docs/tasks/ and docs/plans/ before and after the pass."
     echo ""
+    if [ -n "$conseq" ]; then
+      echo "Consequences — what these calls change for people:"
+      printf '%s\n' "$conseq" | sed 's/^/- /'
+      echo ""
+    fi
     if [ "$count" -eq 0 ]; then
       echo "Changes: none — the pass left every plan and task file as it was."
     else
@@ -338,7 +352,6 @@ print_change_report() {
       done <<< "$changes"
     fi
     echo ""
-    members=$(grep -oE '^- (\[[ xX]\] )?#[0-9]+' "$PLAN_FILE" 2>/dev/null | grep -oE '[0-9]+' | sort -un || true)
     for id in $members; do
       hit=$(sprintbias_find_task "$id" \
               docs/tasks/backlog docs/tasks/next docs/tasks/doing \
@@ -356,6 +369,33 @@ print_change_report() {
   sed '1,2d' "$CHANGES_FILE" | sed 's/^/  /'
   echo ""
   echo "  Report: $CHANGES_FILE"
+}
+
+# print_deleted -> the **Deleted** item of $REVIEW_FILE under its own banner,
+# so exec mode ends with the same Deleted list emit mode prints. The item
+# reads as `4. **Deleted** —`, `4. **Deleted:**`, `## 4. Deleted` or a bare
+# `**Deleted**` label; it ends at the next heading, bold label, bold-led or
+# named numbered item, or the completion marker, so a numbered list of
+# deletions stays inside it.
+print_deleted() {
+  local lines
+  [ -f "$REVIEW_FILE" ] || return 0
+  lines="$(awk '
+    { sub(/\r$/, "") }
+    !on && /^(#+[[:space:]]*)?(\*\*)?([0-9]+[.)][[:space:]]*)?(\*\*)?Deleted([*:[:space:]]|—|–|-|$)/ {
+      on=1
+      sub(/^(#+[[:space:]]*)?(\*\*)?([0-9]+[.)][[:space:]]*)?(\*\*)?Deleted(\*\*)?:?(\*\*)?[[:space:]]*(—|–|-|:)?[[:space:]]*/, "")
+      if ($0 != "") print
+      next
+    }
+    !on { next }
+    /^#/ || /^\*\*[A-Za-z]/ || /^PLAN THINK COMPLETE/ { exit }
+    /^[0-9]+[.)][[:space:]]+(\*\*|(Reality check|What changed|Final order|Delta tasks|Decided|Held for discussion)([^A-Za-z]|$))/ { exit }
+    NF { print }' "$REVIEW_FILE" 2>/dev/null || true)"
+  [ -n "$lines" ] || lines="none"
+  echo "▸ Deleted"
+  printf '%s\n' "$lines" | sed 's/^/  /'
+  echo ""
 }
 
 # The filter shows each step live, so claim the line: the provider ticks no dots.
@@ -391,6 +431,7 @@ if _SPRINTBIAS_HEARTBEAT_ON=1 sprintbias_run -p "$PROMPT" \
 
   print_change_report "complete"
   echo ""
+  print_deleted
 
   _open="$(sprintbias_discuss_open_count "$DISCUSS_FILE")"
   if [ "$_open" -gt 0 ]; then

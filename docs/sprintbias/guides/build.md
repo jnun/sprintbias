@@ -1,0 +1,35 @@
+# How We Build
+
+The rules every change keeps. The project's own build doc, named on the map's
+**Build:** line, adds to these and wins where they differ. Each rule is a
+top-level bullet; `test.md` holds the rule format.
+
+## Five steps, in order
+
+- Question the requirement, and name its owner. A flawed requirement from a smart source is still flawed.
+- Delete the part or step. If about one deletion in ten never comes back, delete more.
+- Simplify only what survived deletion.
+- Speed it up only after the first three steps.
+- Automate last, and only a step that works and is needed.
+
+## Every change
+
+- Build the smallest change that meets the task's Done when, then grow it.
+- Follow the project's written standards; where one is missing or unclear, write or improve it in the same change.
+- Keep each source of truth in step with the code, or record the gap as a Doc follow-up.
+- Record each call you make as a Decided: line with its reason.
+- Name configuration and secrets by variable name; values stay out of files, logs and prompts.
+- Leave changes you did not make as they are.
+
+## Grounding
+
+- Sources: the project-map entries the task touches (code structure, language and style, glossary, other sources of truth).
+- Standards: each design call (how a screen, form or flow opens, its layout, buttons, words, style; an API, command or data shape) follows a written rule in the project's standards docs (the map's sources; commonly docs/guides/ and docs/designs/). A rule exists: follow it. A rule is unclear or leaves the case out: improve it. No rule exists: write one in the doc it belongs to (docs/guides/ when none fits), from best practice and good UI/UX, in step with the closest existing example that does the same job. Keep it short and general, write it in the same task, and list it under ### Files changed.
+- Terms: copy each term the task uses word for word from the glossary; a term the glossary lacks is a conflict line with the reading you use and a suggestion to add it.
+- Conflicts: settle each one before work (the task against a source of truth, the current code, a standard or the framework; two sources against each other), on the path that keeps the sources of truth intact. One that changes scope or what done means is a Decided: line; one that leaves a source wrong or incomplete becomes a Doc follow-up.
+- Test each Decided: line against the policy rules; one that goes against a rule becomes a Consequence that names the rule and its doc.
+
+## Docs in step
+
+- When a change alters what a source of truth describes (an API, the architecture, a term, a command, an environment), update that doc in the same task. Descriptive sources (glossary, architecture, API, README, commands) you update directly.
+- Governing sources (security policy, decision records, instruction files such as CLAUDE.md and AGENTS.md, the policy docs) and anything outside the task's scope go under ### Doc follow-ups; so does a project-map change, refreshed with ./sprint.sh profile.

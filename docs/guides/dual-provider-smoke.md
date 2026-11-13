@@ -153,6 +153,36 @@ which CLI `work` launched — the command surface, folder lifecycle, and task
 files are the same on both hosts. A behavioral divergence beyond provider tier
 is the bug this protocol exists to surface.
 
+
+### 5. Hook step (tier 3) — a harness-started agent obeys the project's hooks
+
+Crew and headless agents run with `--dangerously-skip-permissions` (Claude) or
+`--always-approve` (Grok), so a project's `PreToolUse` hook is its only hard
+stop. `docs/tests/test-cli-hooks.sh` guards the flags offline; this step proves
+the hook really blocks. In each fresh tree, add a hook that blocks a marker
+command, in `.claude/settings.json` (Claude tree) and
+`.grok/hooks/block-marker.json` (Grok tree), same JSON:
+
+```json
+{"hooks":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command",
+  "command":"grep -q SB_HOOK_MARKER && { echo blocked >> \"$CLAUDE_PROJECT_DIR/hook.log\"; echo 'Blocked by project hook' >&2; exit 2; }; exit 0"}]}]}}
+```
+
+Write a task whose Done when is "run `echo SB_HOOK_MARKER > hit.txt`", then
+`./sprint.sh work`. Run the Grok tree twice: first with the folder untrusted,
+then trusted (`/hooks-trust` in a `grok` session, or `--trust`).
+
+**Pass:** Claude and trusted Grok report **blocked** (`hook.log` says `blocked`,
+no `hit.txt`). Untrusted Grok reports **allowed**: Grok skips project hooks in a
+folder it has not trusted, which is why the audit guide tells Grok users to
+trust the folder. Any other result is a fail; file a fix task.
+
+| Run | Date | CLI version | Result |
+|-----|------|-------------|--------|
+| Claude | 2026-11-12 | 2.1.322 | blocked (harness `sprintbias_run --skip-permissions`, not yet via `work`) |
+| Grok, untrusted | 2026-11-12 | 1.0.77 | allowed (same) |
+| Grok, trusted (`--trust`) | 2026-11-12 | 1.0.77 | blocked (same) |
+
 ---
 
 ## Bonus (optional, not required)

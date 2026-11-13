@@ -1,68 +1,114 @@
 <!-- SprintBias v0.0.77 -->
 # SprintBias
 
-Project management as plain markdown files in folders. No database, no app — the
-filesystem *is* the state, so an AI agent reads `ls` and knows everything. Folders
-and plain text play to what an agent does well: read, reason, decide. That bias is
-the name.
+Project management as plain markdown files in folders. The filesystem is the
+state, so an agent reads `ls` and knows everything.
 
-> Named `SPRINTDOCUMENTATION.md`? Same manual: you already owned a
+> Named `SPRINTDOCUMENTATION.md`? Same manual: your project already had a
 > `DOCUMENTATION.md`, and your `CLAUDE.md` / `AGENTS.md` pointers target this name.
 
 ## How it works
-
-Three facts explain the whole system:
 
 1. **A task is a markdown file** describing an outcome in plain language.
 2. **Its folder is its status.** Move the file to change status.
 3. **The AI runs the pipeline:** `chat` defines work, `work` builds and tests it,
    `polish` perfects it. You sign off.
 
-You drive all of it through one command — `./sprint.sh`. Run `./sprint.sh help` for
-the full list and `./sprint.sh status` to see where work stands. Everything below is detail.
+One command drives it: `./sprint.sh`. `./sprint.sh help` lists the commands and
+`./sprint.sh status` shows where work stands.
+
+**Words used here:**
+
+- **sprint**: the tasks in `next/`, ready to build now.
+- **the gate**: the AI check a task passes to enter `next/`; it grounds the task,
+  decides open calls, and stamps it READY, BLOCKED or COMPLETE.
+- **landed**: in `review/` with a proof line; its dependents may start.
+  **Signed off**: in `done/`.
+- **project map**: `docs/project.md`, pointers to where the project's
+  knowledge lives.
+- **breaker**: a fresh agent that tries to break a task right after it lands.
+- **human test**: one `**Owner**: human` task per plan holding every person-only check,
+  laid out as one walkthrough: set up once, then numbered steps in order.
+  `promote plan:N` closes it with the plan; with `--test-later` the plan closes
+  now and `promote --accept <id>` closes the test later.
+- **person-only task**: an `**Owner**: human` task with no `## Results` section:
+  work only the person can do (a store listing, an approval). Agents leave it
+  where it sits; the person closes it with `./sprint.sh promote --accept <id>`.
+- **plan states**: `status` and `plan check` read each plan in folder words,
+  from its members' folders: backlog, next, doing (running, or paused
+  when no live run holds an open member), blocked (the note names the first
+  cause), review (every member landed), done. The plan
+  file's `**Status:**` line is only plan start's record (`DRAFT → READY → STARTED`,
+  set once), never a state. A plan that reads blocked needs repair;
+  a task in `blocked/` cannot start yet.
+- **the sprint walk**: `chat sprint`, one conversation over `next/` and
+  `blocked/` that checks dependencies and readiness.
+- **crew**: named AI sessions, one file each in `docs/crew/`. A member's *May
+  touch* is its **lane**; the **orcha** (`**Orcha**: yes`) holds a plan and routes
+  its tasks; the plan's `Active:` line names the members that run in their own
+  sessions. **emit**: sprint.sh hands its prompt to the agent already running it.
 
 ## Rules for AI agents
 
-Follow these eight and you will not get lost:
+Every command ends with one result line, then `Next: ./sprint.sh …`, the best
+next step. When the person names no work, run `./sprint.sh status` and offer its
+`Next:` line.
 
-1. **Change status by moving the file** between folders. Do not edit a status field.
-2. **Create work with `./sprint.sh`** (`newtask`, `newbug`, …). Never write a task
-   file or pick an ID by hand — IDs are assigned for you.
-3. **Treat `docs/sprintbias/` as read-only.** Your work lives everywhere else under
-   `docs/`. (The exceptions: `docs/sprintbias/DOC_STATE.md`, and `project.md`,
-   which `./sprint.sh profile` writes.)
-4. **Old dates in `review/` or `done/` mean finished, not stale.** Never redo them.
-5. **You define, execute, land, and perfect. The human signs off, commits, and ships.**
-   Run `git commit` or `./sprint.sh sync` only when the human asks in this conversation.
-6. **Chat asks; work finishes.** `chat`, `chat plan` and the sprint walk are where
-   questions get dug into: one question at a time with the person, each with a
-   `(suggested)` answer, until the task or plan is clear. Everywhere else (work,
-   the gate, `plan think`, crew), decide each open call by best practice, good
-   security, elegant code and the best UX, and record it as a bullet,
-   `- Decided: X, because Y` (a task's `## Notes` before work, its `### Assumptions`
-   during work, a plan's `## Decided` section). The person sees every call at the end of the run
-   and changes one with `./sprint.sh newtask "<the change you want>"`. A question
-   left open keeps its `(Suggestion: …)`, and `work` takes it as the answer.
+1. **Change status by moving the file:** `git mv SRC DEST || mv SRC DEST` (plain
+   `mv` covers a new, untracked file).
+2. **Create work with `./sprint.sh`** (`newtask`, `newbug`, …); it assigns the ID
+   and fills the template.
+3. **Leave the framework to `setup.sh`.** It updates `docs/sprintbias/`, `sprint.sh`
+   and this manual. `docs/sprintbias/` holds only the framework; your work
+   lives everywhere else under `docs/`.
+4. **Old dates in `review/` or `done/` mean finished, not stale.**
+5. **You define, build, land, and perfect; the person approves.** You may run
+   `promote <id>` or bare `promote`: it closes to `done/` only tasks whose
+   **Tests** pass. `promote --accept`, the `promote plan:N` approval, commit,
+   push, `sync` and releases are the person's: run them only when the person
+   asks in this conversation. Secrets stay the person's.
+6. **Chat asks; work finishes.** `chat`, `chat plan` and the sprint walk ask the
+   person one question at a time, each with a `(suggested)` answer, until the work
+   is clear (`docs/sprintbias/ai/conversation.md`). Everywhere else (work, the gate,
+   `plan think`, crew), decide each open call by best practice, good security,
+   elegant code and the best UX, record it as `- Decided: X, because Y` (a task's
+   `## Notes` before work, `### Decided` under `## Completed` during work, a plan's
+   `## Decided`), and keep going. A call that changes a word people read, a stored or
+   public name, or what a person can do is written in its place as
+   `- Consequence: X, was Y, because Z`, listed first in every end report. What only a person can confirm goes under
+   `### Assumptions` and joins the human test. The person sees every call at the
+   end and changes one with `./sprint.sh newtask "<the change you want>"`. An open
+   question keeps its `(Suggestion: …)`, and `work` takes it as the answer.
    `blocked/` is for work that cannot start: no reasonable reading, or access only
    the person holds. A tool idea becomes `./sprint.sh newtask "…"`; then back to the goal.
-7. **Start from the project map.** `docs/sprintbias/project.md` says where the
-   project's knowledge lives. Ground a task before working it — its `## Grounding`
-   names the sources, the terms, the standards it follows, and the conflicts. Sources of truth are the
-   authority: name a conflict instead of working around it. Check `docs/history/`
-   first for why an area is the way it is.
+7. **Start from the project map** (`docs/project.md`). Ground a task
+   before working it: its `## Grounding` names the sources, terms, standards and
+   conflicts. Sources of truth are the authority: name a conflict openly.
+   `docs/history/` says why an area is the way it is. No map yet? Ask the person to
+   run `./sprint.sh profile`, and read the README and code meanwhile.
 8. **Work alongside other agents.** Every task in `doing/` is an agent at work.
-   Announce yours with `**Touching:**` (files you expect to change) in its
-   `## Grounding`, read the others' at the start and whenever a file changes
-   under you, and leave changes you did not make as they are. On shared code
-   the lower task id owns it. This holds solo or in a crew (see **Solo** and **Crew**).
+   Announce yours with one line in its `## Grounding`, full repo-relative paths
+   (`**Touching:** src/auth/login.ts, src/auth/session.ts`). Read the others' at
+   the start and whenever a file changes under you, and leave their changes as
+   they are. When two tasks rework the same code, the lower id goes first; the
+   higher builds around it and notes the overlap under `## Completed`. A parallel
+   `work` run runs overlapping tasks one after another (config
+   `PARALLEL_SHARED_FILES` lists files every task may share).
+9. **Hand off at half your context window**, every session. Past half
+   (`CREW_HANDOFF_TOKENS`, 100000; crew counts it for you), stop at a safe point,
+   land what is done, and write the handoff as instructions where the next session
+   reads first (the task's `## Notes`, the plan's `## Crew` for an orcha, a
+   `Context from chat` note for `chat`): what is done, the next step, the open
+   calls, the files to read. Start the fresh session when you can (a background
+   `work <id>`, a fresh subagent), otherwise give the person its command, and
+   answer the newcomer's read-back before you end.
 
 ## Principles
 
-1. **Lean into agent bias** — build around what AI does well: read, reason, decide.
-2. **Minimize context cost** — fewer, sharper commands. Pruning is a feature.
-3. **Name in common language** — `task`, `chat`, `work`, `plan`; if a word needs
-   translating, pick another.
-4. **Instruct positively** — state the desired path; reserve "never" for real invariants.
+1. **Lean into agent bias**: build around what AI does well: read, reason, decide.
+2. **Minimize context cost**: fewer, sharper commands. Pruning is a feature.
+3. **Name in common language**: `task`, `chat`, `work`, `plan`.
+4. **Instruct positively**: state the desired path; keep "never" for costly invariants.
 
 Tie-breaker: **simple, clean, fast, common language, biased toward action.**
 
@@ -70,120 +116,102 @@ Tie-breaker: **simple, clean, fast, common language, biased toward action.**
 
 ```
 docs/
-├── sprintbias/          # FRAMEWORK — do not edit (except DOC_STATE.md)
-│   ├── scripts/         # the commands
-│   ├── ai/              # AI instructions
-│   ├── guides/          # framework guides, in detail (doc-style, sprint alias, chat, crew)
-│   ├── help/            # per-command help pages: how do I do X
+├── sprintbias/          # framework, updated by setup.sh (rule 3)
+│   ├── scripts/ ai/     # the commands and their AI instructions
+│   ├── guides/ help/    # workflow guides; per-command help pages
 │   ├── learning/        # demos you watch: ./sprint.sh learn
-│   └── DOC_STATE.md     # ID counters + state (the one framework file you own)
-├── ideas/               # rough concepts being refined
-├── features/            # fully defined specs
+│   └── DOC_STATE.md     # ID counters (yours)
+├── ideas/  features/    # rough concepts; fully defined specs
 ├── tasks/{backlog,next,doing,blocked,review,done}/   # work — folder = status
 ├── plans/               # named lists of task IDs (an index, not a stage)
-├── history/             # finished work: one record per retired plan, plus `history record` files
-├── crew/                # one file per named AI session (role, what it may touch)
-├── bugs/                # open bug reports (inbox; handled reports are deleted)
+├── history/             # finished work: one record per retired plan
+├── crew/                # one file per named AI session
+├── bugs/                # open bug reports (an inbox)
 ├── guides/  tests/  designs/  examples/  data/       # your content
 └── tmp/                 # scratch (gitignored)
 ```
-
-**Yours to edit freely:** everything under `docs/` except `docs/sprintbias/`
-(and `DOCUMENTATION.md` / `sprint.sh`). **Framework, do not edit:** those.
 
 ## Folders = status
 
 | Folder | Meaning |
 |--------|---------|
 | `backlog/` | planned, not started |
-| `next/` | queued for the current sprint |
-| `doing/` | actively worked |
-| `blocked/` | can't start: the task is unreadable, or it needs access only you have |
+| `next/` | the sprint: passed the gate, ready to build |
+| `doing/` | actively worked, or stopped short (its `## Outcome` says why); the next `work` resumes it |
+| `blocked/` | cannot go on without you: the task is unreadable, it needs access only you have, or it spent its budget cap (a budget stop: its plan reads `doing (… paused)`, not blocked) |
 | `review/` | built; **landed** once it carries a proof line, then awaiting your sign-off |
 | `done/` | **signed off** by you |
 
 ## Distinctions that trip up agents
 
-- **landed ≠ signed off.** A task has *landed* when it sits in `review/` with a proof
-  line under `## Completed`: `**Proof**: YYYY-MM-DD · <targeted test commands> · pass`.
-  Landed work releases its dependents at once; in `review/` without proof it is
-  *in review, unproven* and releases nothing. *Signed off* means `done/`: only humans
-  move work there, after the full suite passes and the human checks are done, usually
-  a whole plan at once (`promote plan:N`). Targeted tests run per task; the full suite
-  runs once, at plan close, and a green run is reused until the tree changes
-  (`--fresh` re-runs it).
+- **landed ≠ signed off.** A landed task (`review/` with
+  `**Proof**: YYYY-MM-DD · <targeted test commands> · pass` under `## Completed`)
+  releases its dependents at once; in `review/` without proof it is *in review,
+  unproven* and releases nothing. Only `promote` moves work to `done/`: on its own
+  when **Tests** pass, with the person's approval otherwise (`promote --accept <id>`,
+  or one `promote plan:N` per plan). The full suite runs once, at plan close (a
+  green run is reused until the tree changes), or before sign-off for a task in no plan.
 - **blocked ≠ dependent.** *Blocked* = *this* task can't start (no reasonable
   reading of it, or missing access); fix with `chat <id>`, then re-gate. A
-  question with a sensible answer never blocks: the agent takes it, records
-  `Decided: X, because Y`, and finishes. *Dependent* = clear but waiting on
-  another task via `Depends on` (stays where it is — no move). A chain of dependent
-  tasks has zero blocked tasks.
-- **plan ≠ folder.** A plan (`docs/plans/N-name.md`) is one file listing related
-  task IDs. Members never move into it — each flows through its own lifecycle folder.
-  A plan carries `DRAFT → READY → STARTED`; `plan done` retires it into a history
-  record in `docs/history/` once every member is in `done/`.
-- **COMPLETE ≠ done/.** COMPLETE is a verdict ("already built in the code") and routes
-  to `review/` for your sign-off — never a silent jump to `done/`. `done/` is where
-  *you* (or `promote`) move an approved task.
+  question is decided, not blocked (rule 6). *Dependent* = clear but waiting on
+  another task via `Depends on`; it stays where it is.
+- **plan ≠ folder.** A plan (`docs/plans/N-name.md`) lists related task IDs; its
+  members stay in the task folders. `plan done` retires it into `docs/history/`
+  once every member is in `done/`.
+- **COMPLETE ≠ done/.** COMPLETE is a gate verdict ("already built") and routes to
+  `review/` like any finished task.
+- **A bare number is a task** (`work 5`); a plan is `plan N` or `plan:N`, in every command.
 
 **Task fields** (metadata, not status):
 
-- `Depends on` — prerequisite IDs. A dependent runs once each prerequisite has landed
-  or is in `done/`. Gates `plan start` (entry), `work` (run), and `promote` (close),
-  so work happens and closes in dependency order.
-- `Dependents` — reverse edge; graph info only. `Plan` — its plan (`none` or an id).
-- `Crew` — the member it is routed to (`none` or a name); in `doing/`, the claim.
-- `Tests` — test files under `docs/tests/` that prove success. `promote` runs them
-  (`.sh` with bash; others with config `TEST_RUN`, else `.py` with pytest);
-  all green → `done/`. `none` means a human signs off.
-- `Fixes` — on a fix task, the task it repairs (`#<id>`). `promote --reject` (on a
-  review/ task, or a done/ one found broken later) or a failing full suite at
-  `promote plan:N` files it.
-- `Held` — on the original: `fix #<new>`. It stays in `review/`, shows as
-  `held: fix #N` in `plan check` and `status` (apart from *unproven*), releases its
-  dependents once the fix lands, and closes once the fix is in `done/`.
-- `Owner` — `human` marks a plan's human test: every person-only check in one
-  task in `review/`. Agents never work it (`./sprint.sh help promote`).
+- `Depends on`: prerequisite IDs. A dependent runs once each prerequisite has
+  landed or is in `done/`; `plan start`, `work` and `promote` all keep that order.
+  `work N` works N's unfinished prerequisites first.
+- `Dependents`: the reverse edge. `Plan`: its plan (`none` or an id).
+- `Crew`: the member it is routed to; in `doing/`, the claim.
+- `Tests`: test scripts that `promote` runs, comma-separated (`.sh` with bash;
+  others with config `TEST_RUN`, else `.py` with pytest); all green → `done/`.
+  They live under `docs/tests/` or a folder named in config `TEST_ROOTS`; words
+  after a script are its arguments. `none`, or prose naming no script, means a
+  person signs off.
+- `Fixes`: the task a fix repairs, filed by `promote --reject <id>`
+  or a failing suite at `promote plan:N` (`none` when no member's files match).
+  `Held`: on the original, `fix #<new>`; it stays in `review/`, frees its
+  dependents when the fix lands, and closes when it is in `done/`.
+- `Owner`: `human` marks person work: the gate keeps it out of `next/`, and
+  `work`, `loop` and crew leave it to the person: a plan's human test (in `review/` with a `## Results` section) or a
+  person-only task; **Words used here** says how each closes.
 
-**Task sections:** `## Done when (automated)` (each outcome with the test or command
-that proves it, in backticks; an older `## Success criteria` reads as this),
-`## Signoff (human)` (what a person checks at sign-off), `## Test log` (each failure:
-command, failing test, error excerpt), and `## Completed`, which ends with the proof line.
+**Task sections:** `## Done when (automated)` (each outcome with the test or
+command that proves it), `## Signoff (human)`, `## Test log` (command, failing
+test, error excerpt), and `## Completed`, which ends with the proof line.
 
-**Test loop** (every worker), in order: build what was defined, test what was built,
-adjust what fails, resolve known conflicts, fix all bugs, submit for review. Build the
-smallest testable outcome first, run the
-targeted tests (those Done when names, plus tests for the code your Touching files
-feed), log each failure under `## Test log`, then audit it: a wrong test gets
-corrected, a clear cause gets fixed, and the run repeats until green. A failure still
-unexplained lands in `review/` without proof. Decisions and person-only checks never
-hold a task: assume, record `Decided: X, because Y` under `### Assumptions`, land. The
-end of the run lists every call for you to check; `newtask` changes one.
+**Test loop** (every worker): build, test, adjust, resolve, fix, submit, in that order.
+Build the smallest testable outcome first; test it with the targeted tests (those
+Done when names, plus tests for the code your Touching files feed); adjust what
+fails, logging it under `## Test log` and auditing the test first (one that leans
+on the local `.env`, keys, network or clock sets up what it needs or skips);
+resolve known conflicts (the docs, a `- Decided:` line, a task in `doing/`) and
+record each; fix every known bug, including one the task did not cause, until
+green; submit to `review/` with `## Completed` and the proof line, which ends in
+`pass`. Only a failure still unexplained lands without proof.
 
-**Edge cases** (gate, worker, crew, breaker — one list): a task's example stands for
-its class. The gate names a check per listed case; the worker asserts each Done when
-case and each realistic case of the class, round trips (every form your docs, UI or
-examples tell people to write, and what the real tools people use emit), again and
-after (run twice, older state, hand edits), empty / one / many / malformed, and
-neighbors (other code on the same data). A known bug is fixed now, in any code it
-reaches, as deep as a solid result needs; each one is listed under `### Edges found`
-and joins the project map's `## Known edges` at sign-off. Decided and Assumptions record
-choices between working options. **Breaker** (on by default): after a task lands, a fresh
-agent writes tests designed to fail against the change, fixes every defect it can (neighboring code too), and
-removes the proof line for what it cannot (the task lands unproven, the failure in
-`## Test log`). Off: `BREAK=off` in `docs/sprintbias/config`, or `--no-break`. `promote` runs it on
-any task that has not had it before signing off, so `promote <id>` / `promote plan N`
-is the whole human path; `polish --break <id|plan:N>` runs it alone. A plan target
-reads `plan N`, `plan:N`, or a bare N when no task N exists (work, promote, polish, crew).
-Each run adds `· $cost` to its Breaker line; raise its limits with `BREAK_MAX_TURNS` (25),
-`BREAK_TIMEOUT` (900 s) in config, and cap its spend with `BUDGET_BREAK` (no cap by default). `status --edges` scores it:
-defects the agents caught vs defects you found (`promote --reject`, including on a `done/`
-task found broken later, and human-test failures), with and without the breaker.
+**Edge cases** (one list for gate, worker, crew and breaker): a task's example
+stands for its class. Test each Done when case plus round trips (every form your
+docs tell people to write, and what real tools emit), again and after (run twice,
+older state, hand edits), empty / one / many / malformed, and neighbors (other
+code on the same data). Each known bug is fixed now, as deep as a solid result
+needs, and listed under `### Edges found`.
+
+**Breaker** (on by default): after a task lands, a fresh agent writes tests meant
+to fail against the change, fixes what it can, and removes the proof line for what
+it cannot. `promote` runs it on any task that has not had it; `polish --break
+<id|plan:N>` runs it alone; `BREAK=off` or `--no-break` turns it off (limits:
+`help work`).
 
 ## The pipeline
 
-Work flows one direction: **backlog → next → doing → review → done**. Follow one
-task the whole way:
+Work flows one way: **backlog → next → doing → review → done**. One task's path:
 
 ```bash
 ./sprint.sh newtask "Add a login button"   # → backlog/12-add-login.md
@@ -192,35 +220,28 @@ task the whole way:
 ./sprint.sh promote                         # you sign off: Tests pass → done/ (no Tests: promote --accept 12)
 ```
 
-Tasks enter `next/` **only through the gate** — `work N`, `plan start`, or `chat
-<folder>`'s [w] — or through `chat plan` for a task already READY with a tested
-Done when. That bar is what keeps `next/` trustworthy.
+A task enters `next/` through the gate (`work N`, `plan start`, or `chat
+<folder>`'s [w]), or through `chat plan` when it is already READY with a tested
+Done when.
 
-For grouped work, use the spine **`chat → plan start → work → promote plan:N`**: gather
-tasks into a plan, `plan start` commits them all at once, `work` or `loop` lands them,
-and one `promote plan:N` signs the plan off. A member in `blocked/` is gated with
-the rest: one that can start joins `next/`, and one that still cannot stays in
-`blocked/` with its `./sprint.sh chat <id>` line.
+For grouped work, use the spine **`chat → plan start → work → promote plan:N`**:
+gather tasks into a plan, `plan start` commits them at once, `work` or `loop`
+lands them, and one `promote plan:N` signs the plan off. `plan start` gates a
+member in `blocked/` with the rest; one that still cannot start stays there with
+its `./sprint.sh chat <id>` line. A member stopped by its budget cap
+sits in `blocked/` stamped `budget` while its plan reads `doing (… paused)`: raise
+the cap (`BUDGET_WORK`) or split the task in its `chat <id>`.
 
-`chat plan N` does the planning work in one session: it creates missing tasks,
-edits tasks in any plan, and sets **Depends on** / **Dependents** across plans
-on both sides. In fast mode it also acts as the plan's lead — it can run `plan
-start` and `work` and build a missing piece itself or through a subagent,
-landing it in `review/` with a proof line. Use `crew` for named, long-running
-lanes. Commit, push, `ship.sh` and `done/` stay yours in every mode.
+`chat plan N` plans in one session: it creates tasks, edits them, and sets
+**Depends on** / **Dependents** across plans.
 
 ## Commands
 
-One line each. For flags and detail: `./sprint.sh help <cmd>` (or `<cmd> --help`).
-Not sure of the name? `./sprint.sh help <plain words>` (`help new idea`, `help idea`)
-finds it with no AI: one match prints its page, several print a short list (exit 0),
-none prints one line (exit 1). At a terminal, bare `./sprint.sh help` ends with
-`What command would you like to understand better?` — and when your words match no
-single command, it offers a read-only AI answer (`Ask the AI instead? [y/N]`).
-Groups: **create · chat · plan · work · look · keep**.
+One line each; `./sprint.sh help <cmd>` (or `<cmd> --help`) has flags and detail;
+`help <plain words>` (`help new idea`) finds a command.
 
 ```bash
-# create — IDs are assigned for you; never make task files by hand
+# create (rule 2)
 ./sprint.sh newidea "..."       # idea (no name = AI Q&A)
 ./sprint.sh newfeature "..."    # feature (no name = AI Q&A)
 ./sprint.sh newtask "..."       # task
@@ -229,29 +250,31 @@ Groups: **create · chat · plan · work · look · keep**.
 ./sprint.sh newtest "Name"      # test loop for a deployed thing
 
 # chat — the conversational engine
-./sprint.sh chat [target]       # id: one task · folder: sweep · plan [id]: author · bugs: inbox · none: sprint health
+./sprint.sh chat [target] [id…]  # id: one task (several: one after another) · folder: one card per task · plan [id]: author · bugs: inbox · none: sprint health
 
 # plan — group and commit related tasks
 ./sprint.sh plan think 5        # improve the plan + align its tasks; calls listed under ## Decided
-./sprint.sh plan start 5        # gate + commit members into next/ (latches STARTED)
-./sprint.sh plan check 5        # read-only: STARTED / LANDED / SIGNED OFF, and each member's standing
-./sprint.sh plan check          # pick a plan, or Enter to check them all
+./sprint.sh plan start 5        # gate + commit members into next/
+./sprint.sh plan check 5        # passive: each blocked cause, each member's standing, and why it is stuck
+./sprint.sh plan check          # one line per plan: backlog / next / doing / blocked / review / done
 ./sprint.sh plan polish 5       # excellence-judge the plan's finished work
 ./sprint.sh plan done 5         # retire the plan into a history record (docs/history/)
 
 # work — execute and finish
 ./sprint.sh work [N]            # run READY tasks (work N = one by id; count N caps how many; --no-break skips the breaker)
 ./sprint.sh work plan N         # start plan N if needed, work only its tasks; the rest waits
-./sprint.sh loop                # autopilot: plan start refill, then drain next/
+./sprint.sh loop                # autopilot: drain next/ (--refill starts the next READY plan when it empties)
 ./sprint.sh gate [folder]       # off-spine quality gate: re-gate next/ or report elsewhere
-./sprint.sh crew [name] [ID]    # list the crew · start a session as one member (add <name> "<role>")
+./sprint.sh crew [name] [ID]    # list the crew · start a session as one member (add <name> "<role>";
+                                #   up plan:N starts the orcha; tmux adds a window per member)
 ./sprint.sh split <path>        # split a large task into subtasks
 ./sprint.sh polish [id]         # sweep review/, deep-judge a task, --code audit, or --break <id|plan:N>
 ./sprint.sh promote [id]        # close review/ → done/ (breaker, then Tests; --accept <id>, --audit, --reject <id> "why",
-                                #   plan:N = sign off a LANDED plan with one approval)
+                                #   plan:N = sign off a plan that reads review, one approval)
 
 # look — read-only
-./sprint.sh status              # project status (--edges: caught by agents vs found by you)
+./sprint.sh status              # where work stands, each line's command, then Next: (--edges: caught by agents vs found by you)
+./sprint.sh status <id>         # one task: folder, plan, depends on and dependents, proof, why it waits, then Next:
 ./sprint.sh agents              # every AI session here and on your servers
 ./sprint.sh search <keyword>    # search tasks
 ./sprint.sh history             # finished work, newest first (--since <date|tag> = release notes)
@@ -267,94 +290,68 @@ Groups: **create · chat · plan · work · look · keep**.
 ./sprint.sh model show          # see/list/set the AI model per role
 ./sprint.sh config              # set provider + default model (interactive)
 ./sprint.sh fast [on|off]       # fast mode for this machine (bare = show; off = steady)
-./sprint.sh shell               # cozy terminal prompt: machine, path, branch, clock (install / remove)
+./sprint.sh shell               # cozy terminal prompt: machine, path, branch, clock (install / remove; --statusline for AI windows)
 ./sprint.sh deps                # file a task auditing outdated/vulnerable deps
 ```
 
-> Tired of `./sprint.sh`? Add `alias sprint='./sprint.sh'` to your shell rc.
-> `setup.sh` offers this; see `docs/sprintbias/guides/sprint_command.md`.
-
-## Solo or crew
-
-Pick the mode that fits how you run agents. Both share the rules above and land
-work the same way.
-
-- **Solo**: one agent at a time, often unattended. It saves context.
-- **Crew**: several named sessions you steer at once, each in its own lane. It saves time.
+> Shorter: `alias sprint='./sprint.sh'` (`docs/sprintbias/guides/sprint_command.md`).
 
 ## Solo
 
-Solo optimizes for one context: one agent, the code read once, nothing re-learned.
+One agent at a time saves context: the code is read once. **Crew**, several
+sessions at once, saves time.
 
-- **Run in dependency order, in one session.** `work` drains `next/`, releasing each
-  dependent as its prerequisite lands; `loop` starts and drains plans on autopilot.
+- **Run in dependency order.** `work` drains `next/`, releasing each dependent as
+  its prerequisite lands; `loop` does it on autopilot (`help loop`).
 - **Batch related tasks** in one plan, so what one task learned serves the next.
-- **Keep notes in the task file** (`## Completed`, `## Test log`, Doc follow-ups).
-- **Close with one sign-off.** `promote plan:N` runs the full suite, files fix tasks
-  for failures, and asks you for one `y`.
+- **Close with one sign-off:** `promote plan:N`.
 
 ## Crew
 
-Crew optimizes for throughput: several AI sessions at once, each with a name and a
-job, none idle. A lead keeps everyone rowing; members such as a builder, a bug
-fixer, a production operator or a security pass do the work. Write a member for
-every lane; run only the ones a plan needs. Each member is one file,
-`docs/crew/<name>.md`: its role, what it reads first, what it may touch, how it reports.
-`./sprint.sh crew setup` builds a crew from your project and fills the files; `crew <lead> plan:N` runs the
-members as subagents, and `crew <name>` starts one in its own terminal to watch or steer (`./sprint.sh help crew`). Every member works by these:
+The orcha (orchestrator) keeps everyone busy; members such as a builder, a bug
+fixer or a security pass do the work. Each member is one file,
+`docs/crew/<name>.md`: its role, what it reads first, what it may touch, how it
+reports. `./sprint.sh crew setup` builds a crew from your project, and the
+project map first when there is none.
+`crew <orcha> plan:N` runs the members as subagents (each reads its rules from
+`SPRINTBIAS_MODE=emit ./sprint.sh crew <member> <id>`); `crew <name>` starts one
+member in its own terminal. `crew up plan:N` starts each member the plan's `Active:`
+line names in its own session (tmux suggested: without it, crew warns and runs the
+members as subagents). Every member works by these:
 
 1. **Claim and route through files.** A task's `Crew` field routes it to a member.
    Moving it into `doing/` with `Crew` set to your own name is the claim; a task in
    `doing/` held by someone else is theirs. Messages reach members by crew name and
    only nudge; what must last goes in a task or plan file.
 2. **Stay in your lane.** Each member touches only what its file allows.
-3. **Land fast and report it.** Land each task with its proof line, tell the lead the
+3. **Land fast and report it.** Land each task with its proof line, tell the orcha the
    id and proof (or write it on the plan's `## Crew` board), and take your next.
-4. **The lead splits and routes.** It holds the plan in its `## Crew` section, with an
-   `Active:` line naming who runs; adds a member for a task no lane covers; leaves
-   product code to the others; splits work as wide as disjoint `**Touching:**` lists
-   allow, and routes what each landing releases, marking it "built on #N (landed)".
-   At LANDED it runs the full suite, routes each fix to the member who built the
-   original, and hands you one `./sprint.sh promote plan:N`.
+4. **The orcha splits and routes.** It decides like every agent (rule 6) and holds
+   the plan in its `## Crew` section. It sends a task no lane covers to the closest
+   lane, splits work as wide as disjoint `**Touching:**` lists allow, and routes what
+   each landing releases. At review it runs the full suite, routes each fix to the
+   original's builder (else the closest lane), and hands you one
+   `./sprint.sh promote plan:N`.
+5. **Hand off by rule 9.** The orcha keeps its state in the plan's `## Crew` and
+   sets `**Handoff:** ready`; a subagent member returns `Handoff: #id`.
 
-With fast on, holds and lanes bend so work keeps moving: a member messages a stalled
-holder and, when `./sprint.sh agents` shows no live session for it, takes the task over
-(sets `Crew`, leaves one takeover line on the `## Crew` board); `May touch` becomes a
-routing preference; the lead builds too and asks you only goal questions.
-
-Without a crew, `work N` in each terminal runs agents side by side (rule 8). Watch a
-crew with `./sprint.sh learn teamwork` (three parts). `./sprint.sh help agents` lists
-running sessions, servers included. The full guide, including a crew on a shared dev
-server, is `docs/sprintbias/guides/crew.md`.
+With fast on, holds and lanes bend: `help crew`. Without a crew, `work N` in each
+terminal runs agents side by side (rule 8). Watch one with `./sprint.sh learn
+teamwork`; the full guide is `docs/sprintbias/guides/crew.md`.
 
 ## Learn more
-
-This manual is the baseline. Three places go further, each for one kind of question:
 
 | Question | Where |
 |----------|-------|
 | How do I do X with a command? | `./sprint.sh help <cmd>` or `help <plain words>` (pages in `docs/sprintbias/help/`) |
 | What does it look like in motion? | `./sprint.sh learn` or `<cmd> --demo` (demos in `docs/sprintbias/learning/`) |
-| How does a whole workflow fit together? | `docs/sprintbias/guides/` (chat, crew, `sprint` alias, doc style) |
-
-## Moving tasks
-
-Folder location **is** status. Always move with:
-
-```bash
-git mv SRC DEST || mv SRC DEST
-```
-
-`git mv` keeps history; plain `mv` covers a new, untracked file. The move is the
-status change — nothing else to edit.
+| How does a whole workflow fit together? | `docs/sprintbias/guides/` |
 
 ## Creating work
 
-Use the **create** commands above. Each advances the ID counter in
-`docs/sprintbias/DOC_STATE.md` and drops a templated file (`docs/<type>/.TEMPLATE-*`)
-to fill in. Naming: tasks/bugs `ID-description.md`; features/ideas `name.md`.
-`newplan "Name" from:24` gathers a finished plan's follow-ups and `newplan "Name"
-backlog` the whole backlog; then `plan start <id>` and `work`.
+Each **create** command fills `docs/<type>/.TEMPLATE-*` and advances
+`DOC_STATE.md`. `newplan "Name" from:24` gathers a finished
+plan's follow-ups; `newplan "Name" backlog` gathers the whole backlog.
 
 ## Provider and model
 
@@ -366,29 +363,18 @@ Your CLI, provider, and per-role models live in `docs/sprintbias/config`.
 ./sprint.sh -g work             # one run on Grok (-c / --claude for Claude Code)
 ```
 
-Set `TEST_SUITE` there to your project's full test command (e.g. `TEST_SUITE=npm test`)
-for `promote plan:N` to run at plan close. Empty means no full suite runs.
-
-For a personal override that never ships or commits, put the same `KEY=VALUE` lines
-in `docs/sprintbias/config.local` (gitignored). Precedence, highest first:
-env var → per-run flag → `config.local` → `config` → tier default.
+Set `TEST_SUITE` to your full test command (`TEST_SUITE=npm test`) for
+`promote plan:N` to run at plan close. `docs/sprintbias/config.local` (gitignored)
+holds personal overrides; precedence: env var → per-run flag → `config.local` →
+`config` → tier default. Agents have no spending cap unless you set `BUDGET_WORK`
+(and `BUDGET_AUDIT`, `BUDGET_BREAK`; Claude Code only).
 
 ### Fast mode
 
-Fast mode is the switch for how freely agents run: `fast on` lets them work
-autonomously at high throughput; `fast off` (steady) is the default. In fast mode
-agents skip the AI CLI's permission prompts, and `work` and `polish` run
-independent tasks in parallel (4 jobs; `--jobs N` sets the count, `--steady` runs
-one at a time). While they run, `work` prints each task's elapsed time and latest
-step every 30 seconds; a single task shows every step live. Commit, push, `ship.sh`, sign-off to `done/` and production
-credentials stay yours by rule. Fast is safest on a dev server or a clean git
-tree. It is per machine, saved as `FAST=` in `config.local`. Put `--fast` or
-`--steady` before any command for one run (`./sprint.sh --fast chat 12`);
-`work --fast` and `polish --fast` also turn it on for their run. Every AI
-session's banner and `status` show `fast: on` or `fast: off`.
-
-Work-side agents decide and keep moving in every mode (rule 6 above). Fast mode adds reach
-to `chat`, `chat plan`, `crew` and `work`:
+`fast on` skips the AI CLI's permission prompts and runs independent tasks 4 at a
+time; `fast off` (steady) is the default. It is per machine; `--fast` or `--steady`
+before any command sets one run (`help fast`). Fast mode adds reach to `chat`,
+`chat plan`, `crew` and `work`:
 
 - **Build what is missing.** An agent may start a subagent to build a missing piece
   the goal needs; it lands in `review/` with a proof line like any task.
@@ -398,58 +384,39 @@ to `chat`, `chat plan`, `crew` and `work`:
 
 ## The project map
 
-`docs/sprintbias/project.md` is the one place that answers "how do I know what I
-need to know": stack, code layout, commands, sources of truth (glossary / lexicon /
-taxonomy, architecture, decisions, API, security, instruction files), and
-environments (local, CI, deploy). It holds pointers, never copies, so agents jump
-straight to the right file instead of searching.
+`docs/project.md` maps where to look: stack, code layout, commands, sources of truth (glossary,
+architecture, decisions, API, security, instruction files), and
+environments (local, CI, deploy). Its **`## Policy`** lines (**Build:**, **Test:**, **Audit:**) name
+its rule docs. Each prompt points at its phase's doc after the framework
+default in `docs/sprintbias/guides/`; the project's doc wins. Only a person changes a rule:
+a correction settled in chat becomes a line there. `Check:` lines name fast commands that `work` runs as each task lands
+(repairing failures) and `promote` runs before Tests.
+`./sprint.sh profile` refreshes the map; `crew setup` builds one if missing.
+Before work, the gate writes each task's **`## Grounding`**: sources, glossary
+terms, **Standards**, and each conflict settled.
 
-`./sprint.sh profile` builds or refreshes it (`show`, `check`: `help profile`).
-Every AI command orients from the map; `work` and `plan start` say when it has
-drifted. Before a task is worked, the gate writes its **`## Grounding`**: the sources
-it relies on, the glossary terms it uses (word for word), its **Standards**, and its conflicts — task vs a
-source, source vs source, task vs code, task vs a standard, or task vs SprintBias —
-each settled before work.
+**Standards are a loop.** Every design call follows a written rule in the standards docs (`docs/guides/`,
+`docs/designs/`): follow it, improve it when unclear, or write one from the closest
+example. **Known edges** in the map come from `promote --reject` (`help promote`);
+test the ones your change touches.
 
-**Standards are a loop.** Every design call (how a screen or flow opens, its layout,
-buttons, words, style; an API or data shape) follows a written rule in the project's
-standards docs, such as `docs/guides/` and `docs/designs/`. A rule exists: the work
-follows it. A rule is unclear or missing a case: the work improves it. No rule exists:
-the work writes one, from best practice and the closest existing example. Each rule
-is short and general, so the next page, button or flow repeats the decision instead
-of guessing, and what you learn from feedback and real use upgrades one rule for
-everything built after it. A conflict that changes scope or what done means becomes a question for you.
-`work` grounds what the gate did not and reports every conflict.
-
-**Known edges.** `promote --reject <id> "class: case"` also adds one line to the
-map's `## Known edges`; every agent is told to test the ones its change touches.
-`profile check` skips the section's paths and asks for a prune past ~15 lines.
-
-**Docs stay in step.** When work changes what a source of truth describes, the
-worker updates it in the same task — glossary, architecture, API, README,
-commands. Governing sources (security policy, decision records, `CLAUDE.md` /
-`AGENTS.md`) and out-of-scope gaps go under `## Completed` → `### Doc follow-ups`
-instead; `work` and `promote` collect them into one backlog task, *Bring project
-docs in step with landed work*. `polish` flags a change that left a source wrong
-with neither.
+**Docs stay in step.** When work changes what a source of truth describes, update
+it in the same task. Governing sources (security policy, decision records,
+`CLAUDE.md` / `AGENTS.md`) and out-of-scope gaps go under `### Doc follow-ups`;
+`work` and `promote` gather them into one backlog task.
 
 ## Installing
 
 Website: [sprintbias.com](https://sprintbias.com) · Source: [github.com/jnun/sprintbias](https://github.com/jnun/sprintbias)
 
-`./setup.sh` (from a clone or the curl one-liner) installs SprintBias **into your
-project**: pick Claude Code `[Enter]` or Grok Build `[g]`, and you get
-`GETSTARTED.md`, short `CLAUDE.md`/`AGENTS.md` pointers, this manual, `.gitignore`
-entries, a `README.md` pointer, and empty starter folders.
-
-**Your files stay yours.** Files SprintBias owns carry a version marker and are only
-overwritten when ours is older; anything else gets a small pointer block or is
-skipped. `More options?` offers Prepend/Overwrite, GitHub sync and
-Cursor/Windsurf/Copilot dotfiles.
-
-**Update** by re-running `./setup.sh` (or `curl -fsSL
-https://raw.githubusercontent.com/jnun/sprintbias/main/install.sh | bash`). Your ID
-counters and work stay; retired framework files are cleaned.
+`./setup.sh` (from a clone, or `curl -fsSL
+https://raw.githubusercontent.com/jnun/sprintbias/main/install.sh | bash`) installs
+SprintBias into your project and adds a short pointer to this manual at the top of
+`CLAUDE.md`, `AGENTS.md` and `README.md`; the rest of your files stay yours. Re-run
+it to update: your ID counters and work stay. It needs `bash`, `git`, and Claude
+Code or Grok Build for the AI commands, `gh` for `sync --all`, and `python3` for
+`agents`, the demos (`learn <demo>`, `<cmd> --demo`) and `status --edges`.
+`tmux` is a suggestion: a command warns and goes on without it.
 
 ---
 

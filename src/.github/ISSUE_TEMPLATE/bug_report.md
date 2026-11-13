@@ -21,12 +21,11 @@ assignees: ''
 <!-- What actually happens? -->
 
 ## Environment
-- OS: [e.g., macOS, Linux, Windows]
-- Shell: [e.g., bash, zsh]
-- SprintBias Version/Commit:
+- OS / browser / device:
+- Version or commit:
 
 ## Additional Context
 <!-- Add any other context, screenshots, or error messages -->
 
 ---
-*Note: This bug will be tracked in `docs/bugs/` following the SprintBias workflow. Once triaged, it will be converted to a task in `docs/tasks/backlog/`.*
+*Note: This bug will be tracked in `docs/bugs/` following the SprintBias workflow. `./sprint.sh chat bugs` turns it into a task in `docs/tasks/backlog/`.*

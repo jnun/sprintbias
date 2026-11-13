@@ -25,6 +25,7 @@ for stage in "${SPRINTBIAS_STAGES[@]}"; do
         [ -f "$task_file" ] || continue
 
         basename_file="$(basename "$task_file")"
+        sprintbias_is_task_name "$basename_file" || continue
 
         if echo "$basename_file" | grep -qi "$QUERY" || grep -qi "$QUERY" "$task_file"; then
             id=$(task_id "$basename_file")

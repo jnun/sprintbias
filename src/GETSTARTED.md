@@ -9,8 +9,8 @@ a task sits in is its status, and an AI agent helps you define and build it.
 - `bash` and `git`
 - [Claude Code](https://claude.com/claude-code) or Grok Build, installed and
   logged in, for the AI commands
-- Optional: `python3` (for `agents`, demos, and tidier live output) and `gh`
-  (for `sync --all` to GitHub Issues)
+- Optional: `python3` (for `agents`, demos, `status --edges`, and tidier live
+  output) and `gh` (for `sync --all` to GitHub Issues)
 
 ## Install
 
@@ -28,7 +28,7 @@ place. Run it again any time to update.
 
 ```bash
 ./sprint.sh learn example     # 20-second demo; changes nothing
-./sprint.sh profile           # once: the AI maps your stack and docs
+./sprint.sh profile           # once: the AI maps your stack and docs (new project: helps you choose them)
 ```
 
 ## The loop
@@ -42,8 +42,9 @@ git diff                 # check the change
 ```
 
 A task lands in `review/` with a proof line of the tests it passed, and that
-releases the tasks waiting on it. `done/` is your sign-off. A task with no
-**Tests** waits for you: `git mv docs/tasks/review/12-*.md docs/tasks/done/`.
+releases the tasks waiting on it. `done/` is your sign-off: `promote` closes
+each task whose **Tests** pass, and a task with no **Tests** waits for you to
+try it and run `./sprint.sh promote --accept 12`.
 
 ## The board
 
@@ -68,8 +69,8 @@ everything ready in `next/`. `./sprint.sh status` shows the board.
 ./sprint.sh loop --refill --retry     # keep starting and working plans
 ./sprint.sh promote plan 7            # sign off the whole plan: breaker, full suite once, one y
 
-./sprint.sh crew add lead "Holds the plan" --lead   # several named AI sessions
-./sprint.sh crew lead plan:7                        # one terminal per member
+./sprint.sh crew add orcha "Holds the plan" --orcha # several named AI sessions
+./sprint.sh crew orcha plan:7                       # one terminal per member
 ./sprint.sh agents                                  # see every session running
 
 ./sprint.sh -g work                   # this run on Grok (-c for Claude Code)

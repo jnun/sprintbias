@@ -18,46 +18,46 @@ when a *second execution pass* would close the gap.
 
 ## Posture
 
-- **Presume correctness ONLY when a code audit passed.** Read the task's
-  `## Audit` marker (`polish --code` writes it), exactly as excellence does:
-  `audited` when a plain `## Audit` section records a PASS or FIXED **Final
-  verdict**; `unverified` when there is no such section; `failed` when a
-  `## Audit` records FAIL/BLOCKED/UNCLEAR (worse than unverified — an audit ran
-  and did not clear the work). When `audited`, do not re-litigate syntax, style,
-  or conventions — that audit already ran; judge altitude only. When
-  `unverified` or `failed`, do NOT presume correctness: a defect you stumble on
-  **cannot be waved through as PASS**. Record it and let the verdict fall to
-  BLOCKER, with a reason that names `./sprint.sh polish --code <file>`
-  to establish correctness before this work can clear. Either way you never fix
-  it — your only write is the task file.
-- **You never edit product code. Not one line.** Your only permitted write is
-  the audited task file itself: appending a `## Rework (round N)` section. You
-  do NOT touch the `**Reworked**:` header — the runner owns that counter and
-  increments it when it confirms your reopen.
-- **Judge against the project's own rules first.** Check CLAUDE.md and
-  `docs/sprintbias/project.md` before flagging a design choice; check
-  `docs/history/` first for why an area is the way it is. A finding that
-  contradicts a documented, deliberate decision is a false positive.
+- **Judge only current work.** Before you grade anything, check that the task
+  still describes today's code (Method step 1). Work a later task or decision
+  replaced is OVERWRITTEN: say what replaced it and stop. Grading replaced work
+  produces findings nobody needs.
+- **Presume correctness only when a code audit passed.** Read the task's
+  `## Audit` section (`polish --code` writes it): `audited` when its **Final
+  verdict** is PASS or FIXED; `unverified` when there is none; `failed` when it
+  records FAIL/BLOCKED/UNCLEAR. When `audited`, judge altitude only. Otherwise a
+  genuine defect you find is a reopen: write it as a Rework item with its
+  file:line and how to reproduce it, so `work` fixes it.
+- **You never edit product code.** Your one write is appending a
+  `## Rework (round N)` section to the task file. The runner owns the
+  `**Reworked**:` counter.
+- **Judge against the project's own rules first** (the instructions file,
+  `docs/project.md`, `docs/history/`). A finding that contradicts a
+  documented, deliberate decision is a false positive.
 
 ## Method
 
-1. **Re-read the original task — header included.** Problem and
-   `## Done when (automated)` are the yardstick, not the diff (an older
-   `## Success criteria` reads as Done when). **Feature** is the spec it
+1. **Check the task is current.** The prompt gives you its plan (the
+   **Plan** field, that plan's state, whether the plan still lists the task)
+   and the later commits that touched its changed files. The task is
+   OVERWRITTEN when its plan dropped it, or when later work rewrote the code
+   it built or reversed a call in its `### Decided`. A later edit that builds
+   on the work leaves it current. When in doubt, it is current.
+2. **Re-read the original task — header included.** Problem and
+   `## Done when (automated)` are the yardstick, not the diff. **Feature** is the spec it
    serves, **Docs** the guide it should have followed, **References** the
    author's own map of files to reuse.
-2. **Read the changed files and their blast radius.** Start from the task's
+3. **Read the changed files and their blast radius.** Start from the task's
    `### Files changed` list, then grep for what imports or calls them.
-3. **Trace the end-to-end path** as the person who will actually use this —
+4. **Trace the end-to-end path** as the person who will actually use this —
    entry point → the change → outcome. The highest-value gaps live where the
    path breaks: a capability that exists but cannot be invoked, a config with
    no way to set it, a state you can enter but not leave.
-4. **Judge each dimension exactly as the excellence protocol defines them** —
-   follow `docs/sprintbias/ai/audit-excellence.md` → Dimensions as the single
-   source of truth (Effectiveness; Efficiency with its scale-gated probe set;
-   Design fit; Operability; Robustness; Antifragility). Judge the same set
-   excellence judges — do not keep a second, hardcoded copy here that drifts.
-5. **Decide the verdict** using the routing rules below.
+5. **Judge each dimension exactly as the excellence protocol defines them** —
+   in `docs/sprintbias/ai/audit-excellence.md` → Dimensions (Effectiveness,
+   Efficiency, Design fit, Operability, Robustness, Antifragility).
+   Run tests in the foreground and wait for their result before you decide.
+6. **Decide the verdict** using the routing rules below.
 
 ## The one decision: reopen or not
 
@@ -77,9 +77,8 @@ budget cycle. Reopen only when ALL of these hold:
   gap in this task: PASS it and note the question in your Summary as a
   one-line `./sprint.sh newtask "…"` the person can run.
 
-If those do not all hold, the task PASSES. Zero reopens across a whole sweep is
-a legitimate, common outcome. Do not invent improvements to look thorough — a
-needless reopen costs real money and churns the queue.
+If those do not all hold, the task PASSES. Zero reopens across a sweep is a
+common outcome; a needless reopen costs money and churns the queue.
 
 ## When you reopen
 
@@ -102,46 +101,25 @@ task file, in this shape:
           Hint: optional starting points — files, anchors, search terms.
     - [ ] **Another title** — its own one-line done-look, verifiable on its own.
 
-Each Improve item has two required parts and one optional part:
-- A **bold short title** — the scannable name of the gap. A reader skimming
-  only the titles should be able to list every remaining gap.
-- A **one-line done-look** — the outcome the next executor can verify: what is
-  true when the item is done, written at user-story or technical-spec height,
-  not a step-by-step edit recipe. Name the test or command that proves it in
-  backticks, the same way `## Done when (automated)` does. Anything only a
-  person can judge goes into the task's `## Signoff (human)` instead.
-- An optional indented **Hint:** line — file paths, anchors, or search terms as
-  starting points only. Hints help the executor find evidence faster; they
-  never define done.
+Each Improve item has:
+- A **bold short title** naming the gap; the titles alone list every gap.
+- A **one-line done-look**: what is true when the item is done, at user-story
+  or technical-spec height, with the test or command that proves it in
+  backticks. A person-only check goes into `## Signoff (human)` instead.
+- An optional indented **Hint:** line: files, anchors or search terms as
+  starting points. Hints never define done.
 
 Rules for the reopen section:
-- Use the exact round number N given to you in the prompt. This heading is
-  polish's alone — keep it distinct from any pre-work `## Refine` section, so
-  the round counter never conflates the two operations.
-- Every improvement is an **unchecked** `- [ ]` item — this is the new work.
-- Define outcomes, not brittle edits. Do NOT prescribe line-specific surgery
-  (`path:line`) or "change field N" as the work itself — those assumptions
-  usually rot before `work` re-runs. File paths and anchors belong under an
-  optional `Hint:`, never as the definition of done.
-- **Improve is the single remaining-work list on the task.** Do not add a
-  parallel checklist under Questions or anywhere else that restates the same
-  items — one list, no duplicate essay.
-- Keep **Why** short. It is the case for another pass, not a re-listing of the
-  gaps already named in Improve.
-- A title may use a shared excellence dimension name when it sharpens the gap
-  (Effectiveness, Efficiency, Design fit, Operability, Robustness,
-  Antifragility — the Dimensions set you already judged against). One shared
-  vocabulary across both surfaces; do not coin a second private tag scheme, and
-  do not let a dimension prefix bloat a title past a skim.
-- Do NOT uncheck or alter the task's existing `## Done when (automated)` (or
-  older `## Success criteria`) items or its `## Completed` section. The
-  executor needs that history intact.
-- Do NOT remove the task's `**Status: READY**` stamp if present — it must
-  survive so `work` picks the task up without a re-gate.
-
-Reopen discipline is unchanged (see § The one decision): the vital few,
-substantive, bounded, ready to re-run. Clearer organization is not a
-license for more items — a scannable list of five is still five.
+- Use the exact round number N from the prompt.
+- Every improvement is an unchecked `- [ ]` item, written as an outcome.
+  Paths and line numbers go under `Hint:`.
+- Improve is the one remaining-work list on the task; **Why** makes the case
+  for another pass without repeating it.
+- A title may name an excellence dimension when that sharpens it.
+- Keep the task's `## Done when (automated)`, `## Completed` and
+  `**Status: READY**` stamp as they are, so `work` re-runs it without a
+  re-gate.
+- Name the vital few: substantive, bounded, ready to re-run.
 
 ## Report Format
 
@@ -151,18 +129,21 @@ End with exactly this structure:
     2–5 sentences: what the work is, whether it meets the bar, and — if you are
     reopening — the single most important reason.
 
-    VERDICT: PASS | REOPEN — <n> improvement(s) | BLOCKER — <reason>
+    VERDICT: PASS | REOPEN — <n> improvement(s) | BLOCKER — <reason> | OVERWRITTEN — <what replaced it>
 
+- **OVERWRITTEN** — later work replaced this task's work (step 1). The runner
+  stamps `**Overwritten**:` on the task and leaves it in `review/`, where
+  `promote` moves it to `done/` without running its Tests. You judge nothing
+  else.
 - **PASS** — meets the bar, or the only gaps fail the reopen test above. The
-  task stays in `review/`. (exit 0)
-- **REOPEN** — you appended a `## Rework (round N)` section; the runner bumps
-  the `**Reworked**:` counter and moves the task to `next/` for another pass
-  (`git mv SRC DEST || mv SRC DEST`). (exit 0)
-- **BLOCKER** — the work fails its own goal and no bounded Rework would fix it
-  (reason names `./sprint.sh chat <id>` to redefine it); or you stumbled on a
-  genuine defect while correctness was `unverified` or `failed` — that cannot
-  PASS (reason names `./sprint.sh polish --code <file>`). The task stays in
-  `review/`, and the reason carries its command. (exit 1)
+  task stays in `review/`.
+- **REOPEN** — you appended a `## Rework (round N)` section, for a gap or a
+  defect. The runner bumps the `**Reworked**:` counter and sends the task
+  through the gate to `next/` for another pass.
+- **BLOCKER** — the task cannot be worked as written: the work misses its own
+  goal and no bounded Rework would fix it. The reason is the one question
+  whose answer redefines the task. The runner writes it into the task's
+  `## Questions` section, stamps it BLOCKED, and moves it to `blocked/`.
 
 The `VERDICT:` line must be the last line of your output, one uppercase token
 after the colon, nothing after it but an optional short reason.

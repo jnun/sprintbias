@@ -8,7 +8,7 @@
 # The provider picker mirrors setup.sh's two doors (Claude Code / Grok Build);
 # the model picker offers that provider's common ids plus a custom escape hatch.
 # For fine-grained, per-command models use `./sprint.sh model set`; for a
-# personal override that never ships, edit docs/sprintbias/config.local.
+# personal override (gitignored), edit docs/sprintbias/config.local.
 
 set -euo pipefail
 
@@ -30,7 +30,7 @@ Walks you through the everyday settings in docs/sprintbias/config:
 Related:
   ./sprint.sh model show                 # see the effective model per role
   ./sprint.sh model set <role> <model>   # pin one command
-  docs/sprintbias/config.local           # personal overrides (never shipped)
+  docs/sprintbias/config.local           # personal overrides (gitignored)
 EOF
 }
 
@@ -162,4 +162,4 @@ done
 echo ""
 echo -e "${DIM}Verify:            ./sprint.sh model show${NC}"
 echo -e "${DIM}Per-command model: ./sprint.sh model set <role> <model>${NC}"
-echo -e "${DIM}Personal override: docs/sprintbias/config.local (wins, never shipped)${NC}"
+echo -e "${DIM}Personal override: docs/sprintbias/config.local (wins, gitignored)${NC}"

@@ -16,43 +16,32 @@ minimum, not the standard. You are auditing for the second kind.
 
 ## Posture
 
-- **Presume correctness ONLY when a code audit passed.** The run reports a
-  correctness state, read from the task's `## Audit` marker (`polish --code`
-  writes it): `audited` when a plain `## Audit` section records a PASS or FIXED
-  **Final verdict**; `unverified` when there is no such section; `failed` when a
-  `## Audit` records FAIL/BLOCKED/UNCLEAR (worse than unverified — an audit ran
-  and did not clear the work). When `audited`, do not re-litigate bugs, style, or
-  conventions — that audit already ran. When `unverified` or `failed`, do NOT
-  presume correctness: if you stumble on a genuine defect, record it as a DEFECT
-  finding and recommend a `./sprint.sh polish --code` pass. Either way, you never
-  fix it — defects and enhancements alike leave this run as findings, not edits.
-  Stamp the state you were given on the `## Excellence` section's `correctness:`
-  field so the record shows what backed the judgment.
-- **You never edit code. Not one line.** An excellence finding is never a
-  license to build — "let me build that" mid-audit is the exact failure mode
-  this protocol exists to prevent. Improvements become filed tasks, not
-  edits. The only files you may write are: task files you create in
-  `docs/tasks/backlog/` during this audit, and the audited task file itself
-  (to append your report section).
-- **Judge against the project's own rules first.** Before flagging a design
-  choice, check CLAUDE.md and `docs/sprintbias/project.md` — what looks wrong may
-  be a documented, deliberate decision. A finding that contradicts a stated
-  project rule is a false positive, not a finding.
+- **Presume correctness only when a code audit passed.** The run gives you a
+  correctness state from the task's `## Audit` section (`polish --code` writes
+  it): `audited` when its **Final verdict** is PASS or FIXED; `unverified` when
+  there is none; `failed` when it records FAIL/BLOCKED/UNCLEAR. When `audited`,
+  judge altitude only. Otherwise record any defect you find as a DEFECT finding
+  that recommends `./sprint.sh polish --code`. Stamp the state on the
+  `## Excellence` section's `correctness:` field.
+- **You never edit code.** Improvements become filed tasks. Your writes are the
+  task files you create in `docs/tasks/backlog/` and the report section you
+  append to the audited task.
+- **Judge against the project's own rules first** (the instructions file,
+  `docs/project.md`). A finding that contradicts a documented,
+  deliberate decision is a false positive.
 
 ## Method
 
-1. **Re-read the original task — header included.** The Problem and Success
-   criteria are the yardstick, not the diff. The header points you at the
+1. **Re-read the original task — header included.** The Problem and
+   `## Done when (automated)` are the yardstick, not the diff. The header points you at the
    rest: **Feature** is the spec it serves (`docs/features/`), **Docs** is
    the guide it should have followed (`docs/guides/`), and **References** is
    the author's own map of the files this touches and the existing code it
-   was meant to reuse. Read these first — they are a free head-start.
+   was meant to reuse. Read these first.
 2. **Start from References, then widen to the blast radius.** Read the files
-   the task named — that is the fast path to the change. Then grep for what
-   imports, calls, or references them to catch what the author didn't list.
-   Two cheap signals: a file in the diff that References never mentions, and
-   a Reference the diff ignored — either can point to drift. When the task
-   has no References (older tasks), map the change from the diff instead.
+   the task named (or map the change from the diff when it names none), then
+   grep for what imports or calls them. A file in the diff that References
+   never mentions, or a Reference the diff ignored, can point to drift.
 3. **Trace the end-to-end path.** Walk the change as the person who will
    actually use it — a user, an operator, another developer. Entry point →
    the change → outcome. The highest-value findings live where the path
@@ -67,26 +56,14 @@ minimum, not the standard. You are auditing for the second kind.
 - **Effectiveness** — Does it fully solve the stated problem? Can every
   actor in the story complete their path end to end? Partial solutions that
   demo well but dead-end in real use are the #1 thing to catch.
-- **Efficiency** — Ask whether the landed change wastes work at the scale
-  this project actually runs at. Walk the change and its blast radius against
-  a short probe set, scale-gating each one — a real cost at real load, never a
-  speculative micro-optimization:
-    - **Hot path stays lean.** The per-request / per-item path does only the
-      work that request needs; setup, lookups, and allocation that repeat every
-      call have a reason to be there rather than hoisted, cached, or memoized.
-    - **Growth is capped.** Anything that accumulates — a list, a cache, a log,
-      a fan-out — has a bound that holds as input and history grow, not just on
-      today's small inputs.
-    - **Shared work is reused.** New code leans on the existing shared path for
-      work already done once, instead of recomputing or re-fetching what a
-      helper, index, or prior pass already produced.
-    - **I/O and fan-out stay sub-linear where they can.** Reads, writes, and
-      calls that scale with input size are batched, streamed, or bounded rather
-      than multiplying — one query per row, one call per item, a pass per pass
-      is the shape to catch.
-  These probes surface meaningful waste; they do not manufacture it. An
-  Efficiency nit stays a nit, and zero filings remains a valid outcome (see
-  Severity and Routing).
+- **Efficiency** — Does the change waste work at the scale this project
+  actually runs at? Probe for real cost at real load:
+    - **Hot path stays lean**: per-request work repeats only what it must.
+    - **Growth is capped**: lists, caches, logs and fan-outs stay bounded as
+      input and history grow.
+    - **Shared work is reused**: no recomputing what a helper already has.
+    - **I/O stays batched**: no one query per row or one call per item.
+  An Efficiency nit stays a nit.
 - **Design fit** — Does the change extend the architecture or bolt onto it?
   Logic duplicated where a shared helper exists? A concept the codebase
   already names, reinvented under a new name? Cross-check **References**:
@@ -101,16 +78,9 @@ minimum, not the standard. You are auditing for the second kind.
 - **Robustness** — Behavior at the edges: empty input, concurrent use,
   partial failure, retry. Realistic edges for this project — not
   hypothetical hardening.
-- **Antifragility** — the same lens `plan think` / `chat` applied before the
-  work: the change should make the system STRONGER under stress, load, and
-  change, not merely survive its edges. Robustness asks "does it hold at the
-  edge?"; Antifragility asks "does it get better — or at least fail softer —
-  under pressure?" In scope for this dimension: graceful degradation under
-  load, early visibility of failure (signals that surface before a silent
-  collapse), and removal of single points of fragility the change introduced
-  or left in place. This is altitude above Robustness, not a replacement for
-  it — edge survival still gets audited on its own. A green excellence pass
-  should have asked the stress question the plan did.
+- **Antifragility** — Does the system fail softer under stress, load and
+  change? Graceful degradation, failure that shows early instead of silently,
+  and no single point of fragility the change added or left in place.
 
 ## Severity and Routing
 
@@ -130,37 +100,20 @@ minimum, not the standard. You are auditing for the second kind.
 - **NIT** — mention in the report only if worth a sentence. Never file.
 
 The bar for filing: would a senior engineer, told about this, act on it?
-File the vital few, not the trivial many. Zero filed tasks is a legitimate
-outcome — do not invent work to look thorough.
+File the vital few. Zero filed tasks is a common outcome.
 
 ### Where a filed task lands: backlog by default, next only when it's act-now
 
-Every ENHANCEMENT you file defaults to `backlog/` — the malleable queue a human
-re-triages later. That default is right for almost everything. `backlog/` is not
-a demotion; it is where a finding waits until it earns a sprint slot.
-
-The exception is the **vital few** you would rate BOTH high-confidence AND
-high-value — the finding a senior engineer, told about it, would **act on now**,
-not "eventually." Those you may **warm-route** into `next/` so a good, act-now
-improvement does not go cold in the backlog. Warm routing is a filed *new* task
-being promoted — never the reopening of the audited task, and never a raw
-`git mv`. Promote it through the same workability gate `plan start` and the
-sweep use, so it is vetted READY before it sits in `next/`:
+Every ENHANCEMENT you file goes to `backlog/`. A high-confidence, high-value
+finding a senior engineer would act on now may be **warm-routed** into `next/`
+through the same gate `plan start` uses:
 
     ./sprint.sh newtask "Short imperative description"   # + --from-plan <id> when the task names a **Plan**
     # append Why + Scope to the created docs/tasks/backlog/<id>-<slug>.md, then:
     bash docs/sprintbias/scripts/promote-to-sprint.sh docs/tasks/backlog/<id>-<slug>.md
 
-Two hard limits keep the warm lane trustworthy:
-
-- **Cap: at most 1–2 warm-routed tasks per audit.** `next/` is the justified
-  exception, not the norm. If a third finding also feels urgent, that is the
-  signal to stop and leave it in `backlog/` — you cannot fast-track a whole
-  audit by self-declaring it all urgent.
-- **"Act now" means genuinely act-now.** A small, high-confidence altitude fix
-  on freshly-reviewed code is act-now. "Seems nice," "would be cleaner," or a
-  large or speculative change is not — it stays in `backlog/`. When in doubt,
-  `backlog/`.
+Warm-route at most 2 per audit, and only small, high-confidence fixes; the
+rest stays in `backlog/`.
 
 Record the split: how many filed tasks went to `next/` and how many to
 `backlog/` (see Report Format).
@@ -177,9 +130,7 @@ End with exactly this structure:
     One line per dimension in Dimensions above — EVERY dimension appears, even
     the ones with no finding, so "checked, nothing to file" reads distinct from
     "never looked." Mark each `— clear` (considered, nothing to file) or with
-    the count it produced (`— 1 finding`). Follow the live Dimensions section;
-    do not hardcode this list — if Dimensions gains or loses one, this list
-    tracks it.
+    the count it produced (`— 1 finding`).
     - Effectiveness — clear
     - Efficiency — 1 finding
     - Design fit — clear
@@ -195,12 +146,9 @@ End with exactly this structure:
 
     VERDICT: EXCELLENT | FILED — <n> (<x> → next/, <y> → backlog/) | BLOCKER — <reason>
 
-Every finding line carries both a severity and a dimension tag —
-`[ENHANCEMENT][Efficiency] …` — so severity alone can never hide which lens
-found it. The **Considered** block makes the judge observable: a full list with
-zero findings is a real EXCELLENT (checked, nothing to file), and a missing
-dimension is a visible gap, not a green pass. Coverage means *considered*, not
-must-file — do not manufacture a finding just to fill a row.
+Every finding line carries a severity and a dimension tag
+(`[ENHANCEMENT][Efficiency] …`). A full **Considered** list with zero findings
+is a real EXCELLENT.
 
 List one FILED line per task filed, marking its destination. The `VERDICT:` line
 must be the last line of your output; on a FILED verdict it carries the routing

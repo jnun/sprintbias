@@ -20,11 +20,11 @@ set -euo pipefail
 #   FIXED  → the code already does it, or a task covers it: delete the report
 #   TASK   → a clear defect: fix task in backlog/ (shell copy + one glean pass,
 #            gleans in parallel), then delete the report
-#   DECIDE → only a person can settle it: the same backlog task, carrying the
-#            one question under ### Questions for the developer. An open
-#            question keeps a task out of next/ and work until it is answered,
-#            so the backlog's own define flow (chat backlog, chat <id>) is the
-#            decision queue.
+#   DECIDE → a person should settle it: the same backlog task, carrying the
+#            one question (with its Suggestion) under ### Questions for the
+#            developer. It waits in backlog/ for chat backlog / chat <id>; if
+#            work runs it first, it takes the suggestion (questions never
+#            block). Only a question with no suggestion keeps it out of work.
 # Emit mode hands the whole sweep to the surrounding agent. See: help chat
 
 # ── Config ───────────────────────────────────────────────────────────
@@ -54,7 +54,8 @@ _BUG_LANES="Lanes — pick one, fast. Most reports are FIXED or TASK.
   become recorded assumptions in the task.
 - DECIDE: only a person can settle it — you cannot tell what is wrong or what
   right looks like, or the report asks for a product decision or a new approach
-  bigger than one fix (a plan). Ask the one question that settles it.
+  bigger than one fix (a plan). Ask the one question that settles it, ending
+  with (Suggestion: <the most reasonable answer>) whenever one exists.
 In doubt between FIXED and TASK, pick TASK: a task can close itself, a deleted
 report is gone. In doubt between TASK and DECIDE, pick TASK."
 
@@ -236,8 +237,8 @@ code allow, in one pass. Follow docs/sprintbias/ai/task-creation.md.
 - ## Notes: keep the Origin and Standard lines. Where the report is thin,
   decide the most reasonable reading and record it as - Decided: X, because Y.
   Add no new questions; the backlog defines the rest. A task that already has
-  ### Questions for the developer keeps that one question, word for word: it
-  waits for a person's decision.
+  ### Questions for the developer keeps that one question and its Suggestion,
+  word for word: a person answers it, or work takes the suggestion.
 - ## References: the files and docs you read that the work touches.
 - Edit only the task file. Change no code.
 
@@ -347,7 +348,7 @@ Output EXACTLY four lines in this format:
 
 LANE: <FIXED, TASK or DECIDE>
 SUMMARY: <one sentence: what the report is about and what the code shows now; for FIXED, the evidence>
-QUESTION: <for DECIDE, the one question a person answers to settle it; otherwise none>
+QUESTION: <for DECIDE, the one question a person answers to settle it, with its (Suggestion: …); otherwise none>
 STANDARD: <\`path\` → section of the rule this report touches; \`path\` → no rule yet (the doc the rule belongs in); or none when the report makes no design call>
 
 $_BUG_LANES
@@ -442,6 +443,11 @@ if [ "$nt" -gt 0 ]; then
     if [ -n "${task_qs[$j]}" ]; then note="waiting on you: ${task_qs[$j]}"; else note="$(task_title "$tf")"; fi
     echo "    ./sprint.sh chat $(task_id "$tf")    # $note"
   done
+  if [ "$nt" -gt 1 ]; then
+    all_ids=""
+    for ((j = 0; j < nt; j++)); do all_ids="$all_ids $(task_id "${task_files[$j]}")"; done
+    echo "    ./sprint.sh chat${all_ids}    # all of them, in order"
+  fi
 fi
 if [ "${#fixed_lines[@]}" -gt 0 ]; then
   echo ""

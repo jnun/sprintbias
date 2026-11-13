@@ -19,7 +19,7 @@ Each session shows:
   ↳ line          crew role, its topic, and the last thing you asked it
 
 Servers: put ssh aliases in AGENT_HOSTS, space-separated, in
-docs/sprintbias/config.local (personal, never shipped). The command reaches
+docs/sprintbias/config.local (personal, gitignored). The command reaches
 each one with ssh in batch mode, so the alias must connect without a prompt
 (keys loaded, any cloud login done). A host it cannot reach is shown as
 unreachable with the reason; the rest still list. The server needs python3.

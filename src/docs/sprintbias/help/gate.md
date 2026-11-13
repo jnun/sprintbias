@@ -1,14 +1,7 @@
-Task quality review — **off the plan-commit spine**.
-
-Happy path is `plan start` → `work`: plan start runs the same workability
-gate as it promotes members, so a committed sprint is already vetted. `gate`
-is the standalone version of that gate, for two jobs it owns:
+Task quality review. `plan start` and `work` already run this gate as they
+commit tasks, so you run `gate` alone for two jobs:
   - re-gate `next/` on demand (e.g. after editing a task) — `gate --force`
   - read-only quality report on backlog/doing/blocked — `gate <folder>`
-
-Vets task files for quality. Default target is `docs/tasks/next/`, where gate
-is the READY-gate. Pass a folder to report quality on backlog, doing, or blocked
-without moving anything.
 
 On **next/** (default) gate:
   - Checks which action items are already complete (and verifies quality)
@@ -18,7 +11,8 @@ On **next/** (default) gate:
   - Grounds the task: writes ## Grounding — the project-map sources it relies
     on, the glossary / lexicon / taxonomy terms it uses (word for word), and its
     conflicts settled before work (printed as "Conflicts noted")
-  - Writes a ## Questions section (stamp + findings + open questions)
+  - Writes a ## Questions section (stamp + findings + open questions); any
+    question left with a (Suggestion: …) is taken as its answer
 
 Verdicts on next/ (workability stamps — **not** lifecycle folders):
   READY    — task stays in next/, ready for execution (question list clear)
@@ -48,25 +42,18 @@ Usage:
   ./sprint.sh gate next 1       # same as: gate 1
   ./sprint.sh gate --model <id> # pin the model for this run only
 
-Folders: next (default), backlog, doing, blocked.
-review/ and done/ are not targets (completed work).
-
-By default gate skips next/ tasks already stamped 'Status: READY' so you don't
-re-pay to review the whole queue each run. --force re-reviews all of them.
---force only applies to next/.
+Folders: next (default), backlog, doing, blocked. Gate skips next/ tasks
+already stamped 'Status: READY'; --force (next/ only) re-reviews them.
 
 After running on next/:
   - READY tasks: run ./sprint.sh work to execute them
-  - BLOCKED tasks: give the task what it lacks (`./sprint.sh chat <id>`), then
-    `./sprint.sh work <id>` gates it back into next/ and runs it. Suggested
-    answers are taken automatically.
-  - COMPLETE tasks: verify in review/, then move to done/ when you approve
+  - BLOCKED tasks: `./sprint.sh chat <id>`, then `./sprint.sh work <id>` gates
+    it back into next/ and runs it
+  - COMPLETE tasks: sign off from review/ with `./sprint.sh promote`
 
-**Invariant:** nothing enters `next/` without this workability review. Surfaces
-that promote (`plan start`, `chat backlog`/`blocked` `[w]`, `chat` close-loop,
-`polish` REOPEN, `loop --retry`) all call the same gate-lib path. Agent helper:
-`bash docs/sprintbias/scripts/promote-to-sprint.sh <task-file>`. Escape hatch:
-`plan start --commit-only` (explicit, unvetted).
+Every path into `next/` runs this gate. An agent moving one task in uses
+`bash docs/sprintbias/scripts/promote-to-sprint.sh <task-file>`; the one
+unvetted path is `plan start --commit-only`.
 
 Provider for this run only (leading flags; does not rewrite config):
   ./sprint.sh -g gate                # Grok Build
@@ -80,7 +67,6 @@ On a folder report (gate backlog/doing/blocked) --model pins the audit model
 the same way. See and set persistent pins with ./sprint.sh model (help model).
 
 Related commands:
-  gate    — this command: quality gate on next/, quality report elsewhere (off-spine)
   chat    — interactive refine/split on one task or a folder sweep
   work    — execute READY tasks from next/ (happy path after plan start)
   plan start — commit plan members into next/ (runs this same gate as it promotes)

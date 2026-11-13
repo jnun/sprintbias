@@ -87,41 +87,24 @@ PYEOF
 #   exit status — 0 when that object reports is_error true, else 1 (the failed?
 #     gate reads this).
 #   stdout — the authoritative classification text, emitted ONLY when the result
-#     actually errored: a reconstructed "subtype": "<subtype>" line (so the
-#     non-retry regex still catches error_max_turns) followed by the result
-#     string (the API/error message). The caller greps THIS + the CLI's own
-#     stderr, never the raw stream, so task content can't skew classification.
-# Handles all three shapes: NDJSON (work.sh), single-line buffered json, and a
-# pretty-printed buffered object (whole-file fallback). No single quotes in this
-# code — it is embedded in one.
+#     actually errored: a reconstructed "subtype": "<subtype>" line (the retry
+#     gate decides a cap from it) followed by the result string, or the errors
+#     list when there is none (a spent budget). The caller greps THIS + the
+#     CLI's own stderr, never the raw stream, so task content can't skew it.
+# The result pick (NDJSON, single-line buffered json, pretty-printed object) is
+# last_result in lib.sh's _SPRINTBIAS_RESULT_PICK_PY, run ahead of this code.
+# No single quotes in this code — it is embedded in one.
 _SPRINTBIAS_RESULT_PARSE_PY="$(cat <<'PYEOF'
-import json, sys
+import sys
 raw = open(sys.argv[1], encoding="utf-8", errors="replace").read()
-result = None
-for line in raw.splitlines():
-    line = line.strip()
-    if not line:
-        continue
-    try:
-        ev = json.loads(line)
-    except ValueError:
-        continue
-    if isinstance(ev, dict) and ev.get("type") == "result":
-        result = ev
-if result is None:
-    # Fallback: a pretty-printed buffered object no per-line parse could read.
-    # A whole-file JSON object in this pipeline IS the buffered result object, so
-    # accept it on the is_error key rather than a type tag we cannot rely on being
-    # present in every buffered shape.
-    try:
-        ev = json.loads(raw)
-        if isinstance(ev, dict) and "is_error" in ev:
-            result = ev
-    except ValueError:
-        pass
+result, _ = last_result(raw)
 if result is not None and result.get("is_error"):
     subtype = result.get("subtype") or "error"
     text = result.get("result") or ""
+    # A spent budget carries no result text, only an errors list.
+    errors = result.get("errors")
+    if not text and isinstance(errors, list):
+        text = "\n".join(str(e) for e in errors)
     sys.stdout.write("\"subtype\": \"%s\"\n%s" % (subtype, text))
     sys.exit(0)
 sys.exit(1)
@@ -149,8 +132,10 @@ _SPRINTBIAS_FATAL_RE='invalid.{0,12}(api.?key|token)|authentication_error|unauth
 # that skip the retry; every other observed failure (including novel crash
 # strings like error_during_execution) is treated as transient and resumed. Kept
 # tight and mostly keyed to the CLI's own structured/usage output so a task whose
-# result merely mentions "budget" can't be mistaken for a budget cap.
-_SPRINTBIAS_NONRETRY_RE='"subtype" *: *"error_max_turns"|max.?turns (reached|exceeded|limit)|reached.{0,8}max.?turns|max-budget|budget (cap|limit|exceeded)|cost limit|[Uu]nknown (option|argument|flag)|[Uu]nrecognized (option|argument)|^[Uu]sage:'
+# result merely mentions "budget" can't be mistaken for a budget cap. When the
+# result carries a subtype the gate decides from that alone (see the classify
+# step); this text pattern covers a run that died with no result object.
+_SPRINTBIAS_NONRETRY_RE='max.?turns (reached|exceeded|limit)|reached.{0,8}max.?turns|max.?budget|maximum budget|budget (cap|limit|exceeded)|cost limit|[Uu]nknown (option|argument|flag)|[Uu]nrecognized (option|argument)|^[Uu]sage:'
 
 # OS family — used to tailor the "install a timeout tool" hint below, since the
 # package and binary differ per platform (macOS ships none; Linux has it in
@@ -355,9 +340,13 @@ sprintbias_provider_exec() {
     # never the raw $out stream — see the parser's header for why.
     : > "$errtext"
     local result_errored=1
-    if python3 -c "$_SPRINTBIAS_RESULT_PARSE_PY" "$out" > "$errtext" 2>/dev/null; then
+    if python3 -c "$_SPRINTBIAS_RESULT_PICK_PY
+$_SPRINTBIAS_RESULT_PARSE_PY" "$out" > "$errtext" 2>/dev/null; then
       result_errored=0
     fi
+    # The structured subtype of an errored result, when the CLI gave one.
+    local subtype=""
+    subtype="$(sed -n '1s/^"subtype": "\(.*\)"$/\1/p' "$errtext" 2>/dev/null)" || subtype=
 
     local failed=0
     if [ "$rc" -ne 0 ]; then
@@ -392,6 +381,14 @@ sprintbias_provider_exec() {
         # a wedged/stalled request. Always retryable, and note it explicitly
         # since the killed CLI may have printed nothing to match the regex.
         transient=1; timed_out=1
+      elif [ -n "$subtype" ]; then
+        # The result says what stopped it. A turn or budget cap is the same
+        # wall next time; any other subtype (error_during_execution, …) is
+        # resumed, whatever words its text happens to contain.
+        case "$subtype" in
+          error_max_turns|error_max_budget*) ;;
+          *) transient=1 ;;
+        esac
       elif grep -qiE "$_SPRINTBIAS_TRANSIENT_RE" "$errtext" "$errf" 2>/dev/null; then
         # A known-transient string — resume clears it. Checked before the
         # denylist so a clear transient always wins over an incidental word.
@@ -508,9 +505,9 @@ sprintbias_provider_interactive() {
   "${cmd[@]}"
 }
 
-# The Claude result reader, kept in a variable and run with `python3 -c` (the
-# same pattern as _SPRINTBIAS_STREAM_FILTER above). It parses the result JSON
-# once and writes five NUL-delimited fields on stdout — outcome, turns, cost,
+# The Claude result reader, kept in a variable and run with `python3 -c` after
+# lib.sh's _SPRINTBIAS_RESULT_PICK_PY (the shared last-result pick). It reads
+# the result event once and writes five NUL-delimited fields on stdout — outcome, turns, cost,
 # verdict text, summary (verdict/summary may be multiline, so NUL is the only
 # safe separator). Kept out of a here-doc-in-process-substitution because that
 # nesting mis-parses under set -e. No single quotes in this code.
@@ -523,9 +520,11 @@ def emit(outcome, turns="", cost="", verdict="", summary=""):
     sys.exit(0)
 
 raw = open(sys.argv[1], encoding="utf-8", errors="replace").read()
-try:
-    d = json.loads(raw)
-except Exception:
+d, stream = last_result(raw)
+if d is None:
+    if stream:
+        # A stream with no result event: the run died mid-stream.
+        emit("error")
     # Non-JSON log: treat as finished so the caller can grep raw text.
     emit("finished", "", "", raw, raw[-2000:] if len(raw) > 2000 else raw)
 
@@ -549,10 +548,7 @@ def summarize(text):
     return text[-2000:] if len(text) > 2000 else text
 
 if d.get("is_error"):
-    subtype = d.get("subtype") or "error"
-    outcome = {"error_max_turns": "max_turns",
-               "error_during_execution": "error"}.get(subtype, "error")
-    emit(outcome, turns, cost, result, summarize(result))
+    emit(error_outcome(d), turns, cost, result, summarize(result))
 
 emit("finished", turns, cost, result, summarize(result))
 PYEOF
@@ -561,12 +557,14 @@ PYEOF
 # profile_interpret_run LOG [rc] — the Claude reading of a run's result.
 # Called by sprintbias_interpret_run (lib.sh). Parses the Claude Code result
 # JSON exactly once and fills the normalized record the audits consume:
-#   SPRINTBIAS_RUN_OUTCOME  finished | max_turns | no_start | error
+#   SPRINTBIAS_RUN_OUTCOME  finished | max_turns | budget | no_start | error
 #   SPRINTBIAS_RUN_TURNS / _COST / _VERDICT_TEXT / _SUMMARY
-# Mapping: subtype error_max_turns -> max_turns, error_during_execution ->
-# error, any other is_error subtype -> error, empty/absent log -> no_start,
-# a clean result -> finished. A non-JSON log is treated as finished so a caller
-# can still grep a verdict from raw text. This is where the Claude JSON shape
+# The result is the LAST "type":"result" event of a stream log (or the one
+# buffered object). Mapping: subtype error_max_turns -> max_turns,
+# error_max_budget* -> budget, any other is_error subtype -> error, a stream
+# with no result event -> error, empty/absent log -> no_start, a clean result
+# -> finished. A non-JSON log is treated as finished so a caller can still grep
+# a verdict from raw text. This is where the Claude JSON shape
 # lives — lib.sh's fallback is only a bridge for providers not yet ported.
 profile_interpret_run() {
   local log="$1"
@@ -582,6 +580,7 @@ profile_interpret_run() {
     IFS= read -r -d '' SPRINTBIAS_RUN_COST
     IFS= read -r -d '' SPRINTBIAS_RUN_VERDICT_TEXT
     IFS= read -r -d '' SPRINTBIAS_RUN_SUMMARY
-  } < <(python3 -c "$_SPRINTBIAS_INTERPRET_PY" "$log")
+  } < <(python3 -c "$_SPRINTBIAS_RESULT_PICK_PY
+$_SPRINTBIAS_INTERPRET_PY" "$log")
   return 0
 }

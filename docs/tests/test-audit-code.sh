@@ -28,6 +28,44 @@ STUBEOF
     chmod +x "$STUB"
 }
 
+# A stateful stub for the abort/salvage path: call N plays line N of the
+# sequence file ("silent" prints nothing: a run that never started). "edit" appends to sample.py first; "fixed"/"fail"/"pass" end
+# with that verdict; "maxturns" returns a Claude-shaped max-turns result. The
+# stub runs as `claude` on PATH, so the real Claude profile reads each result.
+# sample.py is staged (no commit), so polish's step deltas see each edit.
+setup_sequence() {
+    setup
+    (cd "$TMPDIR" && git init -q && git add sample.py)
+    printf '%s\n' "$@" > "$TMPDIR/seq"
+    printf '# Task 1: Sample\n\n## Completed\n\n### Files changed\n- sample.py\n' \
+        > "$TMPDIR/1-sample.md"
+    mkdir -p "$TMPDIR/bin"
+    cat > "$TMPDIR/bin/claude" <<'STUBEOF'
+#!/usr/bin/env bash
+dir="$(cd "$(dirname "$0")/.." && pwd)"
+n=$(( $(cat "$dir/count" 2>/dev/null || echo 0) + 1 ))
+echo "$n" > "$dir/count"
+for word in $(sed -n "${n}p" "$dir/seq"); do
+    case "$word" in
+        edit)     echo "y$n = $n" >> "$dir/sample.py" ;;
+        fixed)    echo '{"result": "## Summary\nFixed.\n\nVERDICT: FIXED"}' ;;
+        fail)     echo '{"result": "## Summary\nOpen issue.\n\nVERDICT: FAIL"}' ;;
+        pass)     echo '{"result": "## Summary\nHolds up.\n\nVERDICT: PASS"}' ;;
+        maxturns) echo '{"is_error":true,"subtype":"error_max_turns","num_turns":7,"total_cost_usd":0.3,"result":"ran"}' ;;
+        silent)   : ;;
+    esac
+done
+STUBEOF
+    chmod +x "$TMPDIR/bin/claude"
+}
+
+# Run polish --code on the sample task through the sequence stub.
+run_sequence() {
+    (cd "$TMPDIR" && PATH="$TMPDIR/bin:$PATH" SPRINTBIAS_MODE=exec \
+        SPRINTBIAS_CLI=claude SPRINTBIAS_RETRIES=0 SPRINTBIAS_STREAM=0 \
+        bash "$SCRIPT_UNDER_TEST" --code 1-sample.md 2>&1)
+}
+
 assert_contains() {
     local desc="$1" haystack="$2" needle="$3"
     if grep -qF "$needle" <<<"$haystack"; then
@@ -36,6 +74,17 @@ assert_contains() {
     else
         echo "  FAIL: $desc (expected to contain '$needle')"
         FAIL=$((FAIL + 1))
+    fi
+}
+
+assert_not_contains() {
+    local desc="$1" haystack="$2" needle="$3"
+    if grep -qF "$needle" <<<"$haystack"; then
+        echo "  FAIL: $desc (expected NOT to contain '$needle')"
+        FAIL=$((FAIL + 1))
+    else
+        echo "  PASS: $desc"
+        PASS=$((PASS + 1))
     fi
 }
 
@@ -91,6 +140,156 @@ rc=0
 output=$(cd "$TMPDIR" && SPRINTBIAS_CLI="$STUB" bash "$SCRIPT_UNDER_TEST" --code 2>&1) || rc=$?
 assert_exit_code "Exits 1" "1" "$rc"
 assert_contains "Shows usage" "$output" "Usage:"
+
+# Test 5: verifier abort after a fixer landed edits — the note and the report
+# name step 1's banked patch and step 2's log (no salvage verifier runs).
+echo "Test 5: verifier abort names the banked patch and the step log"
+setup_sequence "edit fixed" "maxturns"
+rc=0
+output=$(run_sequence) || rc=$?
+note=$(sed -n '/^## Audit (aborted/,$p' "$TMPDIR/1-sample.md")
+p1=$(cd "$TMPDIR" && ls docs/tmp/diff-polish-code-1-sample-step1-*.patch 2>/dev/null || true)
+l2=$(cd "$TMPDIR" && ls docs/tmp/log-polish-code-1-sample-step2-verifier-*.json 2>/dev/null || true)
+assert_exit_code "Exits 1" "1" "$rc"
+assert_contains "Report says aborted" "$output" "Code audit aborted"
+assert_contains "Step 1 patch was written" "$p1" "diff-polish-code-1-sample-step1-"
+assert_contains "Step 2 log was written" "$l2" "step2-verifier-"
+assert_contains "Report banks step 1's patch" "$output" "Banked delta: $p1"
+assert_contains "Report names step 2's log" "$output" "Log: $l2"
+assert_not_contains "No salvage log on a verifier abort" "$output" "salvage-"
+assert_contains "Note says edits landed" "$note" "**Edits landed**: yes"
+assert_contains "Note banks step 1's patch" "$note" "**Delta banked**: $p1"
+assert_contains "Note names step 2's log" "$note" "**Log**: $l2"
+
+# Test 6: fixer abort after an earlier fixer — the salvage verifier runs; the
+# note and the report name both patches (steps 1 and 3), step 3's log, and the
+# salvage log.
+echo "Test 6: fixer abort names every patch, the step log and the salvage log"
+setup_sequence "edit fixed" "fail" "edit maxturns" "pass"
+rc=0
+output=$(run_sequence) || rc=$?
+note=$(sed -n '/^## Audit (aborted/,$p' "$TMPDIR/1-sample.md")
+p1=$(cd "$TMPDIR" && ls docs/tmp/diff-polish-code-1-sample-step1-*.patch 2>/dev/null || true)
+p3=$(cd "$TMPDIR" && ls docs/tmp/diff-polish-code-1-sample-step3-*.patch 2>/dev/null || true)
+l3=$(cd "$TMPDIR" && ls docs/tmp/log-polish-code-1-sample-step3-fixer-*.json 2>/dev/null || true)
+ls=$(cd "$TMPDIR" && ls docs/tmp/log-polish-code-1-sample-salvage-*.json 2>/dev/null || true)
+assert_exit_code "Exits 1" "1" "$rc"
+assert_contains "Salvage verifier passed" "$output" "Salvage verify: PASS"
+assert_contains "Step 3 patch was written" "$p3" "diff-polish-code-1-sample-step3-"
+assert_contains "Step 3 log was written" "$l3" "step3-fixer-"
+assert_contains "Salvage log was written" "$ls" "salvage-"
+assert_contains "Report banks both patches in step order" "$output" "Banked delta: $p1, $p3"
+assert_contains "Report names step 3's log" "$output" "Log: $l3"
+assert_contains "Report names the salvage log" "$output" "Log: $ls"
+assert_contains "Note banks both patches in step order" "$note" "**Delta banked**: $p1, $p3"
+assert_contains "Note names step 3's log" "$note" "**Log**: $l3"
+assert_contains "Note names the salvage log" "$note" "**Log**: $ls"
+assert_contains "Note records the salvage verdict" "$note" "landed edits hold up (PASS)"
+
+# Breaker cases: the abort record in the shapes the two tests above skip.
+echo "Test 7: first-step abort with no edits names the step log, no patch, no salvage"
+setup_sequence "maxturns"
+rc=0
+output=$(run_sequence) || rc=$?
+note=$(sed -n '/^## Audit (aborted/,$p' "$TMPDIR/1-sample.md")
+l1=$(cd "$TMPDIR" && ls docs/tmp/log-polish-code-1-sample-step1-fixer-*.json 2>/dev/null || true)
+assert_exit_code "Exits 1" "1" "$rc"
+assert_contains "Step 1 log was written" "$l1" "step1-fixer-"
+assert_contains "Report names step 1's log" "$output" "Log: $l1"
+assert_contains "Note names step 1's log" "$note" "**Log**: $l1"
+assert_contains "Note says no edits landed" "$note" "**Edits landed**: no"
+assert_not_contains "No banked delta in the note" "$note" "Delta banked"
+assert_not_contains "No banked delta in the report" "$output" "Banked delta"
+assert_not_contains "No salvage log" "$output" "salvage-"
+
+echo "Test 8: double abort (salvage verifier also stalls) still names the salvage log"
+setup_sequence "edit maxturns" "maxturns"
+rc=0
+output=$(run_sequence) || rc=$?
+note=$(sed -n '/^## Audit (aborted/,$p' "$TMPDIR/1-sample.md")
+p1=$(cd "$TMPDIR" && ls docs/tmp/diff-polish-code-1-sample-step1-*.patch 2>/dev/null || true)
+l1=$(cd "$TMPDIR" && ls docs/tmp/log-polish-code-1-sample-step1-fixer-*.json 2>/dev/null || true)
+ls=$(cd "$TMPDIR" && ls docs/tmp/log-polish-code-1-sample-salvage-*.json 2>/dev/null || true)
+assert_contains "Salvage log was written" "$ls" "salvage-"
+assert_contains "Report banks step 1's patch" "$output" "Banked delta: $p1"
+assert_contains "Report names the step log" "$output" "Log: $l1"
+assert_contains "Report names the salvage log" "$output" "Log: $ls"
+assert_contains "Note names the salvage log" "$note" "**Log**: $ls"
+assert_contains "Note records the double abort" "$note" "salvage verifier also"
+[ "$(grep -c '^## Audit' "$TMPDIR/1-sample.md")" = "1" ] \
+    && { echo "  PASS: One audit note"; PASS=$((PASS + 1)); } \
+    || { echo "  FAIL: One audit note"; FAIL=$((FAIL + 1)); }
+
+echo "Test 9: fixer abort with no new delta after an earlier fixer banks only step 1"
+setup_sequence "edit fixed" "fail" "maxturns" "pass"
+rc=0
+output=$(run_sequence) || rc=$?
+note=$(sed -n '/^## Audit (aborted/,$p' "$TMPDIR/1-sample.md")
+p1=$(cd "$TMPDIR" && ls docs/tmp/diff-polish-code-1-sample-step1-*.patch 2>/dev/null || true)
+l3=$(cd "$TMPDIR" && ls docs/tmp/log-polish-code-1-sample-step3-fixer-*.json 2>/dev/null || true)
+assert_contains "Step 3 log was written" "$l3" "step3-fixer-"
+assert_contains "Note banks only step 1's patch" "$note" "**Delta banked**: $p1"
+assert_not_contains "No step 3 patch" "$note" "diff-polish-code-1-sample-step3-"
+assert_not_contains "No empty patch entry" "$note" "$p1, "
+assert_contains "Report names step 3's log" "$output" "Log: $l3"
+assert_contains "Salvage still verifies earlier edits" "$output" "Salvage verify: PASS"
+
+echo "Test 10: a run that never started names its (empty) step log"
+setup_sequence "silent"
+rc=0
+output=$(run_sequence) || rc=$?
+note=$(sed -n '/^## Audit (aborted/,$p' "$TMPDIR/1-sample.md")
+l1=$(cd "$TMPDIR" && ls docs/tmp/log-polish-code-1-sample-step1-fixer-*.json 2>/dev/null || true)
+assert_exit_code "Exits 1" "1" "$rc"
+assert_contains "Report names step 1's log" "$output" "Log: $l1"
+assert_contains "Note names step 1's log" "$note" "**Log**: $l1"
+
+echo "Test 11: re-run after an abort records only the second run's trail"
+setup_sequence "edit maxturns" "pass" "edit maxturns" "pass"
+run_sequence >/dev/null || true
+sleep 1
+rc=0
+output=$(run_sequence) || rc=$?
+note2=$(awk '/^## Audit \(aborted/{n++} n==2' "$TMPDIR/1-sample.md")
+banked=$(grep -F "Banked delta:" <<<"$output" || true)
+assert_contains "Second note exists" "$note2" "## Audit (aborted"
+[ "$(grep -o 'diff-polish-code-' <<<"$banked" | wc -l | tr -d ' ')" = "1" ] \
+    && { echo "  PASS: Second report banks one patch"; PASS=$((PASS + 1)); } \
+    || { echo "  FAIL: Second report banks one patch ($banked)"; FAIL=$((FAIL + 1)); }
+[ "$(grep -c '^- \*\*Log\*\*' <<<"$note2")" = "2" ] \
+    && { echo "  PASS: Second note names two logs"; PASS=$((PASS + 1)); } \
+    || { echo "  FAIL: Second note names two logs"; FAIL=$((FAIL + 1)); }
+
+# Parallel work runs polish --code per task in background jobs, often in the
+# same second; patch names carry the task name like the logs do, so one task's
+# record never points at another task's patch.
+echo "Test 12: patch names carry the task, so same-second runs on two tasks don't collide"
+setup_sequence "edit maxturns" "pass"
+run_sequence >/dev/null || true
+p_a=$(cd "$TMPDIR" && ls docs/tmp/diff-polish-code-*.patch 2>/dev/null || true)
+assert_contains "Patch name carries the task name" "$p_a" "diff-polish-code-1-sample-step1-"
+
+echo "Test 10: the fixer sees later tasks that changed its files, and keeps their decisions"
+setup
+mkdir -p "$TMPDIR/docs/tasks/review" "$TMPDIR/docs/tasks/done"
+printf '# Task 900: Set x\n\n**Plan**: none\n\n## Completed\n\n### Files changed\nsample.py\n\n**Proof**: 2026-10-01 · bash t.sh · pass\n' \
+    > "$TMPDIR/docs/tasks/review/900-set-x.md"
+printf '# Task 901: Keep x small\n\n## Completed\n\n### Decided\n- Decided: x stays at 1, because callers index by it.\n\n### Files changed\nsample.py\n\n**Proof**: 2026-10-05 · bash t.sh · pass\n' \
+    > "$TMPDIR/docs/tasks/done/901-keep-x-small.md"
+printf '# Task 899: Older\n\n## Completed\n\n### Files changed\nsample.py\n\n**Proof**: 2026-09-01 · bash t.sh · pass\n' \
+    > "$TMPDIR/docs/tasks/done/899-older.md"
+rc=0
+output=$(cd "$TMPDIR" && SPRINTBIAS_MODE=emit SPRINTBIAS_CLI="$STUB" \
+    bash "$SCRIPT_UNDER_TEST" --code docs/tasks/review/900-set-x.md 2>&1) || rc=$?
+assert_exit_code "Exits 0" "0" "$rc"
+assert_contains "Names the later task" "$output" "#901 (done, 2026-10-05) Keep x small — sample.py"
+assert_contains "Quotes its decision" "$output" "Decided: x stays at 1, because callers index by it."
+assert_contains "Later decisions win rule" "$output" "LATER DECISIONS WIN"
+if grep -qF "#899" <<<"$output"; then
+    echo "  FAIL: an older task is not a later decision"; FAIL=$((FAIL + 1))
+else
+    echo "  PASS: an older task is not listed"; PASS=$((PASS + 1))
+fi
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

@@ -5,15 +5,15 @@
 # temp board, no live AI, no touch of the real docs/tasks/. Covers both gates —
 # **Tests** gates the close, **Depends on** gates it too:
 #   - **Tests** green            → review/ → done/
-#   - a failing test             → stays in review/, run exits 1
+#   - a failing test             → back to next/ with a Rework item, run exits 1
 #   - none / missing field       → skipped, does not fail the run (exit 0)
-#   - out-of-tree **Tests** path → stays in review/ with the guardrail message
+#   - out-of-tree **Tests** path → back to next/ with the guardrail message
 #   - legacy **Proven by** alias → still read, green → done/
 #   - open **Depends on** prereq → held in review/, not moved (self-clears)
 #   - plan fully in done/        → prints the plan-retire hint
 #   - --reject <id> "report"     → linked fix task (**Fixes**, Crew, Plan),
 #     original Held in review/, dependent trace, hold until the fix closes
-#   - promote plan:N             → LANDED only; suite once; fix tasks on failure;
+#   - promote plan:N             → a plan that reads review only; suite once; fix tasks on failure;
 #     combined Signoff (human) checklist; one y moves every member to done/;
 #     a green run is reused on an unchanged tree, re-run on a change or --fresh;
 #     a held original reads "held: fix #N" once
@@ -87,6 +87,7 @@ run_promote() {  # captures stdout+stderr; sets RC and OUT
 
 in_done()   { [ -f "$BOARD/docs/tasks/done/$1" ] && echo true || echo false; }
 in_review() { [ -f "$BOARD/docs/tasks/review/$1" ] && echo true || echo false; }
+in_next()   { [ -f "$BOARD/docs/tasks/next/$1" ] && echo true || echo false; }
 
 assert_eq() {
     local desc="$1" expected="$2" actual="$3"
@@ -126,15 +127,20 @@ assert_eq "exit 0 on a clean green promote" "0" "$RC"
 assert_eq "moved to done/" "true" "$(in_done 700-tests-green.md)"
 assert_eq "no longer in review/" "false" "$(in_review 700-tests-green.md)"
 
-# --- Test 2: failing test → stays in review/, run exits 1 ---
-echo "Test 2: a failing **Tests** script keeps the task in review/ and exits 1"
+# --- Test 2: failing test → back to next/ with a Rework item, run exits 1 ---
+echo "Test 2: a failing **Tests** script sends the task back to next/ with a Rework item"
 setup
 write_fail_test red.sh
 make_review 701 tests-red "**Tests**: docs/tests/red.sh"
 run_promote
 assert_eq "exit 1 when a named test fails" "1" "$RC"
-assert_eq "stays in review/" "true" "$(in_review 701-tests-red.md)"
+assert_eq "back in next/" "true" "$(in_next 701-tests-red.md)"
 assert_eq "not moved to done/" "false" "$(in_done 701-tests-red.md)"
+_rw=$(cat "$BOARD/docs/tasks/next/701-tests-red.md" 2>/dev/null || true)
+assert_contains "Rework section written" "$_rw" "## Rework (round 1)"
+assert_contains "Rework names the failing test" "$_rw" '- [ ] **Tests pass: red.sh** — `bash docs/tests/red.sh` exits 0 (FAIL (exit 1)).'
+assert_contains "summary says sent back" "$OUT" "1 sent back to work"
+assert_contains "next command is work" "$OUT" "Next: ./sprint.sh work"
 
 # --- Test 3: none / missing → skipped, does not fail the run ---
 echo "Test 3: **Tests: none** is skipped for human sign-off and does not fail"
@@ -159,7 +165,7 @@ write_fail_test accept-red.sh
 make_review 707 accept-red "**Tests**: docs/tests/accept-red.sh"
 run_promote --accept 707
 assert_eq "named Tests still run: red exits 1" "1" "$RC"
-assert_eq "red task stays in review/" "true" "$(in_review 707-accept-red.md)"
+assert_eq "red task goes back to next/" "true" "$(in_next 707-accept-red.md)"
 make_task 708 accept-prereq backlog
 make_review 709 accept-held "**Tests**: none" "708"
 run_promote --accept 709
@@ -177,8 +183,8 @@ setup
 make_review 703 tests-outside "**Tests**: /etc/passwd"
 run_promote
 assert_eq "exit 1 on an out-of-tree path" "1" "$RC"
-assert_eq "stays in review/ (never ran an arbitrary path)" "true" "$(in_review 703-tests-outside.md)"
-assert_contains "names the docs/tests/ guardrail" "$OUT" "not under docs/tests/"
+assert_eq "back to next/ (never ran an arbitrary path)" "true" "$(in_next 703-tests-outside.md)"
+assert_contains "names the test-root guardrail" "$OUT" "/etc/passwd → not under a test root (docs/tests/)"
 
 # --- Test 5: legacy **Proven by** alias still read ---
 echo "Test 5: the legacy **Proven by** field is still read and gates the close"
@@ -188,6 +194,31 @@ make_review 704 proven-alias "**Proven by**: docs/tests/proven.sh"
 run_promote
 assert_eq "exit 0 via legacy alias" "0" "$RC"
 assert_eq "moved to done/ via **Proven by**" "true" "$(in_done 704-proven-alias.md)"
+
+# --- Test 5b: Tests entries — prose, a bash prefix, TEST_ROOTS, arguments ---
+echo "Test 5b: Tests reads whole entries: prose waits, bash prefix runs, TEST_ROOTS and args"
+setup
+write_pass_test ok.sh
+make_review 780 prose-tests "**Tests**: Fixed the one failing test"
+make_review 781 bash-prefix "**Tests**: \`bash docs/tests/ok.sh\`; docs/tests/ok.sh (new), docs/tests/ok.sh"
+printf 'TEST_ROOTS=scripts/\n' > "$BOARD/docs/sprintbias/config.local"
+make_review 783 outside-root "**Tests**: src/run.sh"
+run_promote
+assert_eq "prose-only Tests stays in review/" "true" "$(in_review 780-prose-tests.md)"
+assert_contains "prose-only Tests waits for --accept" "$OUT" "#780  **Tests** names no script"
+assert_eq "a bash prefix and a (note) still run the script" "true" "$(in_done 781-bash-prefix.md)"
+assert_eq "a script outside every root goes back" "true" "$(in_next 783-outside-root.md)"
+assert_contains "names the roots it checked" "$OUT" "src/run.sh → not under a test root (docs/tests/ scripts/)"
+setup
+mkdir -p "$BOARD/scripts"
+printf '#!/usr/bin/env bash\n[ "$1" = "tests/test_api.py" ] && [ "$2" = "-k" ] && [ "$3" = "login" ]\n' > "$BOARD/scripts/pytest.sh"
+printf 'TEST_ROOTS=scripts/\n' > "$BOARD/docs/sprintbias/config.local"
+make_review 784 args-pass "**Tests**: scripts/pytest.sh tests/test_api.py -k login"
+make_review 785 args-quoted "**Tests**: docs/tests/ok.sh \$(touch PWNED) \`touch PWNED2\`"
+write_pass_test ok.sh
+run_promote
+assert_eq "arguments reach the script" "true" "$(in_done 784-args-pass.md)"
+assert_eq "an argument is quoted, never run as shell" "false" "$( [ -e "$BOARD/PWNED" ] || [ -e "$BOARD/PWNED2" ] && echo true || echo false)"
 
 # --- Test 6: held by an open Depends-on prereq → not moved ---
 echo "Test 6: a task with green Tests but an OPEN Depends-on prereq is held, not moved"
@@ -334,6 +365,39 @@ run_promote --reject 731
 assert_eq "missing report prints usage" "2" "$RC"
 assert_contains "usage names the report" "$OUT" 'promote --reject <id> "what is wrong"'
 
+# --- Test 10a: --reject edges (breaker for #402) ---------------------------
+echo "Test 10a: --reject keeps pasted fences, odd titles and repeat rejections intact"
+setup
+cp "$SPRINTBIAS_SRC/../tasks/.TEMPLATE-task.md" "$BOARD/docs/tasks/.TEMPLATE-task.md"
+printf '# Task 770: Parse C:\\new\\temp paths\n\n**Held**: none\n**Tests**: none\n\n## Problem\n\nx\n' \
+    > "$BOARD/docs/tasks/review/770-parse.md"
+run_promote --reject 770 '
+
+- save fails:
+```
+Error: boom
+```
+- login looks up the wrong account'
+assert_eq "reject with a pasted fence exits 0" "0" "$RC"
+_fx=$(grep -l '^\*\*Fixes\*\*: #770$' "$BOARD"/docs/tasks/backlog/*.md 2>/dev/null | tail -1 || true)
+_fb=$(cat "$_fx" 2>/dev/null || true)
+assert_contains "a pasted \`\`\` block gets a longer outer fence" "$_fb" '````'
+assert_eq "the outer fence opens and closes" "2" "$(grep -c '^````$' "$_fx" 2>/dev/null || echo 0)"
+assert_contains "a backslash in the title survives" "$_fb" 'Task #770 (Parse C:\new\temp paths)'
+assert_contains "'looks up' is a bug to test, not a human check" "$_fb" "make it pass: login looks up the wrong account"
+_o=$(cat "$BOARD/docs/tasks/review/770-parse.md")
+assert_contains "log summary skips the blank first line and bullet" "$_o" "sent back: save fails: → fix #"
+assert_contains "a hand-written Held: none is replaced" "$_o" "**Held**: fix #"
+assert_not_contains "no 'none,' left on Held" "$_o" "**Held**: none,"
+run_promote --reject 770 "second problem"
+assert_contains "second rejection says the whole hold" "$OUT" "**Held**: fix #771, fix #772"
+assert_contains "second rejection appends to Held" "$(cat "$BOARD/docs/tasks/review/770-parse.md")" "**Held**: fix #771, fix #772"
+# One fix closed, the other open: the original still waits.
+mv "$BOARD"/docs/tasks/backlog/771-*.md "$BOARD/docs/tasks/done/"
+run_promote --accept 770
+assert_eq "held by the open second fix: stays in review/" "true" "$(in_review 770-parse.md)"
+assert_contains "names the open fix" "$OUT" "fix #772 → backlog"
+
 # --- Test 10b: a **Tests** file runs the way the project runs it -----------
 echo "Test 10b: .py runs through TEST_RUN or pytest, an executable directly"
 setup
@@ -344,7 +408,9 @@ make_review 761 py-red "**Tests**: docs/tests/red_check.py"
 printf '\nTEST_RUN=python3 {}\n' >> "$BOARD/docs/sprintbias/config"
 run_promote
 assert_eq "TEST_RUN runs a green .py: done/" "true" "$(in_done 760-py-green.md)"
-assert_eq "TEST_RUN runs a red .py: stays in review/" "true" "$(in_review 761-py-red.md)"
+assert_eq "TEST_RUN runs a red .py: back to next/" "true" "$(in_next 761-py-red.md)"
+assert_contains "Rework names the project's runner" "$(cat "$BOARD/docs/tasks/next/761-py-red.md")" '`python3 docs/tests/red_check.py` exits 0'
+mv "$BOARD/docs/tasks/next/761-py-red.md" "$BOARD/docs/tasks/review/"
 assert_contains "red .py names its exit" "$OUT" "docs/tests/red_check.py → FAIL (exit 1)"
 # {file} is the name alone, run from the tests folder (scripts/pytest.sh style).
 printf '#!/usr/bin/env bash\ncd docs/tests && python3 "$1"\n' > "$BOARD/run-py.sh"
@@ -415,17 +481,17 @@ set_suite() {
 suite_runs() { [ -f "$BOARD/docs/tmp/suite-runs" ] && grep -c run "$BOARD/docs/tmp/suite-runs" || echo 0; }
 all_review() { for f in 741-api 742-store 743-ui; do [ -f "$BOARD/docs/tasks/review/$f.md" ] || { echo false; return; }; done; echo true; }
 
-echo "Test 11: promote plan:N on a plan that is not LANDED names what is open and runs nothing"
+echo "Test 11: promote plan:N on a plan that is not review names what is open and runs nothing"
 plan_board
 set_suite 0 "all green"
 mv "$BOARD/docs/tasks/review/743-ui.md" "$BOARD/docs/tasks/doing/743-ui.md"
 run_promote plan:90 </dev/null
-assert_eq "not-LANDED exits 0" "0" "$RC"
-assert_contains "says the plan is not LANDED" "$OUT" "Plan 90 is STARTED, not LANDED"
+assert_eq "not-review exits 0" "0" "$RC"
+assert_contains "says the plan is not review" "$OUT" "Plan 90 reads doing, not review"
 assert_contains "names the open member and its folder" "$OUT" "#743  open — doing/"
 assert_eq "suite did not run" "0" "$(suite_runs)"
 
-echo "Test 12: a LANDED plan runs the suite once, shows the combined checklist, and moves nothing without an answer"
+echo "Test 12: a plan that reads review runs the suite once, shows the combined checklist, and moves nothing without an answer"
 plan_board
 set_suite 0 "all green"
 run_promote plan:90 </dev/null
@@ -455,7 +521,7 @@ assert_eq "741 in done/" "true" "$(in_done 741-api.md)"
 assert_eq "742 in done/" "true" "$(in_done 742-store.md)"
 assert_eq "743 in done/" "true" "$(in_done 743-ui.md)"
 assert_eq "the human test in done/" "true" "$(in_done "$(basename "$HT")")"
-assert_contains "plan reads SIGNED OFF" "$OUT" "Plan 90 is SIGNED OFF"
+assert_contains "plan reads done" "$OUT" "Plan 90 reads done"
 
 echo "Test 14: a failing suite files fix tasks for the member whose files failed, and moves nothing"
 plan_board
@@ -472,7 +538,7 @@ assert_eq "no fix task for an unrelated member" "" "$(ls "$BOARD"/docs/tasks/bac
 assert_eq "a failed run leaves no pass stamp" "false" \
     "$([ -f "$BOARD/docs/tmp/promote-plan-90-suite.pass" ] && echo true || echo false)"
 run_promote plan:90 </dev/null
-assert_contains "the open fix keeps the plan from LANDED" "$OUT" "for #742  open — backlog/"
+assert_contains "the open fix keeps the plan from review" "$OUT" "for #742  open — backlog/"
 FIXID=$(basename "${FIX:-0-x}" | cut -d- -f1)
 assert_contains "the held original reads held: fix #N" "$OUT" "#742  held: fix #$FIXID"
 assert_eq "the held original is listed once" "1" \
@@ -481,13 +547,91 @@ assert_contains "the fix reads as fix #N for #742" "$OUT" "fix #$FIXID for #742 
 assert_eq "the open fix is listed once, not also as a plain member" "1" \
     "$(printf '%s\n' "$OUT" | grep -c "#$FIXID " || true)"
 
-echo "Test 14b: a failure that names no member's files goes to the plan's last member"
+echo "Test 14b: a failure that names no member's files files one unattributed fix on the plan"
+plan_board
+printf '#!/usr/bin/env bash\nexit 1\n' > "$BOARD/docs/tests/test-old.sh"
+set_suite 1 "  ▸ script FAIL (test-old.sh) exit=1"
+run_promote plan:90 <<< "y"
+assert_eq "exits 1" "1" "$RC"
+assert_eq "nothing moved, even with y piped" "true" "$(all_review)"
+assert_eq "no fix filed against the last member" "" "$(ls "$BOARD"/docs/tasks/backlog/*-fix-743-*.md 2>/dev/null || true)"
+UFIX=$(ls "$BOARD"/docs/tasks/backlog/*-fix-plan-90-*.md 2>/dev/null || true)
+assert_eq "one unattributed fix task" "1" "$(printf '%s' "$UFIX" | grep -c . || true)"
+UFIXID=$(basename "${UFIX:-0-x}" | cut -d- -f1)
+UBODY=$(cat "${UFIX:-/dev/null}")
+assert_contains "its title is the stable marker" "$UBODY" "Fix plan 90: full suite failed at sign-off"
+assert_contains "Fixes none" "$UBODY" "**Fixes**: none"
+assert_contains "Crew none (the orcha routes it)" "$UBODY" "**Crew**: none"
+assert_contains "Tests names the failing script" "$UBODY" "**Tests**: docs/tests/test-old.sh"
+assert_contains "Plan 90" "$UBODY" "**Plan**: 90"
+assert_contains "Problem says it may predate the plan" "$UBODY" "may predate the plan"
+assert_contains "the failing output is logged" "$UBODY" "script FAIL (test-old.sh)"
+assert_contains "the plan lists it as a member" "$(cat "$BOARD/docs/plans/90-batch.md")" "- #$UFIXID — Fix plan 90"
+for f in 741-api 742-store 743-ui; do
+    assert_eq "#$f is not held" "0" "$(grep -c '^\*\*Held\*\*' "$BOARD/docs/tasks/review/$f.md" || true)"
+done
+assert_contains "output says no member's work matched" "$OUT" "matches no member's work"
+assert_contains "output names the fix task" "$OUT" "Filed fix task #$UFIXID"
+run_promote plan:90 </dev/null
+assert_eq "second run: suite not re-run" "1" "$(suite_runs)"
+assert_contains "second run lists the open fix" "$OUT" "#$UFIXID  open — backlog/"
+assert_eq "second run files no second fix" "1" \
+    "$(ls "$BOARD"/docs/tasks/backlog/*-fix-plan-90-*.md 2>/dev/null | grep -c . || true)"
+
+echo "Test 14c: an unattributed fix with no named failing script tests with the suite's own script"
 plan_board
 set_suite 1 "Error: something unrelated broke"
 run_promote plan:90 </dev/null
 assert_eq "exits 1" "1" "$RC"
-assert_eq "fix task filed for the last member (#743)" "true" \
-    "$(ls "$BOARD"/docs/tasks/backlog/*-fix-743-*.md >/dev/null 2>&1 && echo true || echo false)"
+assert_eq "every member still in review/" "true" "$(all_review)"
+UFIX=$(ls "$BOARD"/docs/tasks/backlog/*-fix-plan-90-*.md 2>/dev/null | head -1)
+assert_contains "Tests falls back to the suite script" "$(cat "${UFIX:-/dev/null}")" "**Tests**: docs/tests/full-suite.sh"
+
+echo "Test 14d (breaker #414): unattributed-fix edges — suite paths, many scripts, a missing script, the fix landing still red"
+plan_board
+set_suite 1 "Error: something unrelated broke"
+printf 'TEST_SUITE=bash ./docs/tests/full-suite.sh\n' >> "$BOARD/docs/sprintbias/config.local"
+run_promote plan:90 </dev/null
+UFIX=$(ls "$BOARD"/docs/tasks/backlog/*-fix-plan-90-*.md 2>/dev/null | head -1)
+assert_contains "a ./docs/tests/ suite path still names the suite script" "$(cat "${UFIX:-/dev/null}")" "**Tests**: docs/tests/full-suite.sh"
+plan_board
+write_fail_test test-a.sh; write_fail_test test-b.sh
+set_suite 1 "  ▸ script FAIL (test-a.sh) exit=1
+  ▸ script FAIL (test-b.sh) exit=1
+  Failed:
+  ▸ script FAIL (test-a.sh) exit=1"
+run_promote plan:90 </dev/null
+UFIX=$(ls "$BOARD"/docs/tasks/backlog/*-fix-plan-90-*.md 2>/dev/null | head -1)
+UBODY=$(cat "${UFIX:-/dev/null}")
+assert_contains "two failing scripts, each once" "$UBODY" "**Tests**: docs/tests/test-a.sh, docs/tests/test-b.sh"
+assert_contains "the proof reruns both" "$UBODY" "The failing tests pass: \`bash docs/tests/test-a.sh\`, \`bash docs/tests/test-b.sh\`"
+plan_board
+set_suite 1 "  ▸ script FAIL (test-gone.sh) exit=1"
+run_promote plan:90 </dev/null
+UFIX=$(ls "$BOARD"/docs/tasks/backlog/*-fix-plan-90-*.md 2>/dev/null | head -1)
+assert_contains "a named script not on disk falls back to the suite script" "$(cat "${UFIX:-/dev/null}")" "**Tests**: docs/tests/full-suite.sh"
+plan_board
+printf '\n**Crew**: olga\n' >> "$BOARD/docs/plans/90-batch.md"
+set_suite 1 "Error: unrelated"
+run_promote plan:90 </dev/null
+UFIX=$(ls "$BOARD"/docs/tasks/backlog/*-fix-plan-90-*.md 2>/dev/null | head -1)
+assert_contains "a plan's orcha is not copied onto the fix" "$(cat "${UFIX:-/dev/null}")" "**Crew**: none"
+# The unattributed fix lands (review/ + proof) and the suite is still red with
+# a failure that names nothing: the new fix goes back to it, not a second one.
+plan_board
+set_suite 1 "Error: something unrelated broke"
+run_promote plan:90 </dev/null
+UFIX=$(ls "$BOARD"/docs/tasks/backlog/*-fix-plan-90-*.md 2>/dev/null | head -1)
+UFIXID=$(basename "${UFIX:-0-x}" | cut -d- -f1)
+printf '\n## Completed\n\n**Proof**: 2026-11-11 · bash docs/tests/full-suite.sh · pass\n' >> "$UFIX"
+mv "$UFIX" "$BOARD/docs/tasks/review/"
+run_promote plan:90 </dev/null
+assert_eq "still red: exits 1" "1" "$RC"
+assert_eq "no second unattributed fix" "0" \
+    "$(grep -l '^\*\*Fixes\*\*: none' "$BOARD"/docs/tasks/backlog/*.md 2>/dev/null | grep -c . || true)"
+assert_eq "the new fix goes to the landed unattributed fix" "1" \
+    "$(ls "$BOARD"/docs/tasks/backlog/*-fix-$UFIXID-fix-plan-90-*.md 2>/dev/null | grep -c . || true)"
+assert_eq "members stay unheld" "0" "$(cat "$BOARD"/docs/tasks/review/74[123]-*.md | grep -c '^\*\*Held\*\*' || true)"
 
 echo "Test 15: with no TEST_SUITE the batch says no suite ran and still shows the checklist"
 plan_board
@@ -558,9 +702,9 @@ assert_contains "the fix task carries the report" "$(cat "${HFIX:-/dev/null}")" 
 assert_contains "the result line is marked filed" "$(cat "$HT")" "- filed #$(basename "${HFIX:-0-x}" | cut -d- -f1): the save button"
 run_promote plan:90 </dev/null
 assert_eq "no second fix task for the same line" "1" "$(ls "$BOARD"/docs/tasks/backlog/*-fix-"$HTID"-*.md | wc -l | tr -d ' ')"
-assert_contains "the open fix keeps the plan from LANDED" "$OUT" "Plan 90 is STARTED, not LANDED"
+assert_contains "the open fix keeps the plan from review" "$OUT" "Plan 90 reads doing, not review"
 
-echo "Test 18: members closed one by one leave the plan LANDED, not SIGNED OFF, until the human test closes"
+echo "Test 18: members closed one by one leave the plan in review, not done, until the human test closes"
 plan_board
 run_promote plan:90 </dev/null
 HT=$(ls "$BOARD"/docs/tasks/review/*-human-test-for-plan-90-*.md 2>/dev/null | head -1)
@@ -569,7 +713,70 @@ assert_eq "the members closed on their tests" "true" "$(in_done 741-api.md)"
 run_promote plan:90 <<< "y"
 assert_contains "the plan still asks for the human test" "$OUT" "Approve plan 90 and move 1 task(s) to done/? [y/N]"
 assert_eq "the human test closes with the y" "true" "$(in_done "$(basename "${HT:-x}")")"
-assert_contains "then the plan reads SIGNED OFF" "$OUT" "Plan 90 is SIGNED OFF"
+assert_contains "then the plan reads done" "$OUT" "Plan 90 reads done"
+
+
+# --- Breaker (task 403): forms people write, and state left by a hand edit ---
+echo "Test 19: a quoted TEST_SUITE runs the command, not a fix task for a missing \"command\""
+for _q in '"' "'"; do
+    plan_board
+    set_suite 0 "all green"
+    printf 'TEST_SUITE=%sbash docs/tests/full-suite.sh%s\n' "$_q" "$_q" >> "$BOARD/docs/sprintbias/config.local"
+    run_promote plan:90 </dev/null
+    assert_eq "TEST_SUITE=${_q}…${_q} exits 0" "0" "$RC"
+    assert_eq "TEST_SUITE=${_q}…${_q} ran the suite" "1" "$(suite_runs)"
+    assert_eq "TEST_SUITE=${_q}…${_q} filed no fix task" "" "$(ls "$BOARD"/docs/tasks/backlog/*-fix-* 2>/dev/null || true)"
+done
+plan_board
+set_suite 0 "all green"
+printf 'TEST_SUITE=bash docs/tests/full-suite.sh\r\n' >> "$BOARD/docs/sprintbias/config.local"
+run_promote plan:90 </dev/null
+assert_eq "a CRLF config line still runs the suite" "1" "$(suite_runs)"
+
+echo "Test 20: an edit to a non-ASCII-named file after a green run re-runs the suite"
+plan_board
+set_suite 0 "all green"
+echo "v1" > "$BOARD/café notes.md"
+run_promote plan:90 </dev/null
+assert_eq "first run ran the suite" "1" "$(suite_runs)"
+echo "v2" > "$BOARD/café notes.md"
+run_promote plan:90 </dev/null
+assert_eq "the edited non-ASCII file re-runs the suite" "2" "$(suite_runs)"
+
+echo "Test 21: the 'plan 90' form and a failure report full of shell and sed metacharacters"
+plan_board
+set_suite 1 "unused"
+# The suite prints the report from a data file, so only promote could run it.
+printf '%s\n' 'FAIL: src/store.js a|b & c \1 $(touch PWNED) `id` 100%' > "$BOARD/docs/tests/report.txt"
+printf '#!/usr/bin/env bash\ncat docs/tests/report.txt\nexit 1\n' > "$BOARD/docs/tests/full-suite.sh"
+run_promote plan 90 </dev/null
+assert_eq "plan 90 runs the batch and the failure exits 1" "1" "$RC"
+FIX=$(ls "$BOARD"/docs/tasks/backlog/*-fix-742-*.md 2>/dev/null | head -1)
+assert_contains "the report lands verbatim in the fix task" "$(cat "${FIX:-/dev/null}")" 'a|b & c \1 $(touch PWNED) `id` 100%'
+assert_eq "nothing in the report ran" "false" "$([ -e "$BOARD/PWNED" ] && echo true || echo false)"
+
+echo "Test 22: a plan with no members is not signed off by a y"
+setup
+cp "$SPRINTBIAS_SRC/../tasks/.TEMPLATE-task.md" "$BOARD/docs/tasks/.TEMPLATE-task.md"
+printf '# Plan 91: Empty\n\n**Status:** STARTED\n\n## Member tasks\n\n' > "$BOARD/docs/plans/91-empty.md"
+run_promote plan:91 <<< "y"
+assert_not_contains "an empty plan asks no approval" "$OUT" "Approve plan 91"
+assert_eq "and moves nothing" "" "$(ls "$BOARD/docs/tasks/done/" 2>/dev/null)"
+
+echo "Test 23: a member's landed fix and its held original sign off together, fix first"
+plan_board
+set_suite 0 "all green"
+make_member 744 fix-742 review none "src/store.js" ""
+printf '**Fixes**: 742\n' >> "$BOARD/docs/tasks/review/744-fix-742.md"
+sed -i.bak 's/^\*\*Crew\*\*: bob$/**Crew**: bob\n**Held**: fix #744/' "$BOARD/docs/tasks/review/742-store.md" && rm -f "$BOARD/docs/tasks/review/742-store.md.bak"
+sed -i.bak 's/^- #743 — ui$/&\
+- #744 — fix-742/' "$BOARD/docs/plans/90-batch.md"
+run_promote plan:90 <<< "y"
+assert_contains "the plan with a landed fix reads review" "$OUT" "Plan 90 reads review"
+ORDER=$(printf '%s\n' "$OUT" | grep -oE '^    #74[0-9]' | tr -d ' #' | tr '\n' ' ')
+assert_contains "the fix orders before its original" "$ORDER" "744 742"
+assert_eq "the original reaches done/" "true" "$(in_done 742-store.md)"
+assert_eq "its fix reaches done/" "true" "$(in_done 744-fix-742.md)"
 
 
 echo ""

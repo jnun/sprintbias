@@ -3,7 +3,7 @@
 SprintBias — teamwork, part 1: two agents claim an API fix and an iOS fix at once.
 
 A pretend, cinematic run: iOS users get logged out when a token refresh races a
-request. A crew of three (a lead, `api`, `ios`) splits the fix across two
+request. A crew of three (an orcha, `api`, `ios`) splits the fix across two
 codebases. Each agent claims its task by moving it into doing/, announces the
 files it is touching, messages the others, and checks theirs. When both reach
 for the shared contract file, the lower task id owns it and the other builds
@@ -116,7 +116,7 @@ def nextstep(t): line(f"  {DIM}next:{RESET} {CYAN}{t}{RESET}")
 def out(text):   line(f"  {GREY}{text}{RESET}")
 
 # ── crew atoms: who is talking ────────────────────────────────────────────────
-MEMBERS = {"lead": ORANGE, "api": BLUE, "ios": PURPLE}
+MEMBERS = {"orcha": ORANGE, "api": BLUE, "ios": PURPLE}
 DATE = "2026-10-08"
 API_TEST = "go test ./server/auth -run TestRefreshGrace"
 IOS_TEST = "xcodebuild test -only-testing:AuthTests/RetryOnceTests"
@@ -154,20 +154,20 @@ def banner():
 
 def act1():
     act("ACT 1  ·  the crew, one owner per codebase",
-        "a lead, plus one member for the API and one for the iOS app.")
+        "an orcha, plus one member for the API and one for the iOS app.")
     beat("The bug: iOS users get logged out when a token refresh races a request. "
          "The fix spans server/ and ios/.")
-    prompt_and_type('./sprint.sh crew add lead "Holds the plan, routes tasks" --lead')
-    ok("Added crew member: docs/crew/lead.md")
+    prompt_and_type('./sprint.sh crew add orcha "Holds the plan, routes tasks" --orcha')
+    ok("Added crew member: docs/crew/orcha.md")
     prompt_and_type('./sprint.sh crew add api "Owns the API server and the contract"')
     ok("Added crew member: docs/crew/api.md")
     prompt_and_type('./sprint.sh crew add ios "Owns the iOS app"')
     ok("Added crew member: docs/crew/ios.md")
     print()
     beat("Fill in May touch in each file. The shared contract gets exactly one owner.")
-    line(f"    {BOLD}lead{RESET}  {GREY}May touch:{RESET} {WHITE}plan files, task routing{RESET}")
-    line(f"    {BOLD}api{RESET}   {GREY}May touch:{RESET} {WHITE}server/, {CONTRACT}{RESET}")
-    line(f"    {BOLD}ios{RESET}   {GREY}May touch:{RESET} {WHITE}ios/  {DIM}(reads the contract; asks api to change it){RESET}")
+    line(f"    {BOLD}orcha{RESET}  {GREY}May touch:{RESET} {WHITE}plan files, task routing{RESET}")
+    line(f"    {BOLD}api{RESET}    {GREY}May touch:{RESET} {WHITE}server/, {CONTRACT}{RESET}")
+    line(f"    {BOLD}ios{RESET}    {GREY}May touch:{RESET} {WHITE}ios/  {DIM}(reads the contract; asks api to change it){RESET}")
 
 def act2():
     act("ACT 2  ·  three tasks, one plan",
@@ -191,18 +191,18 @@ def act2():
 
 def act3():
     act("ACT 3  ·  start the sessions",
-        "one plain terminal per member. the lead goes first.")
-    prompt_and_type("./sprint.sh crew lead plan:14", where="tab 1")
-    spinner("starting session 'lead' with the lead rules", done="ready")
-    says("lead", "Plan 14: iOS logout race. Approach: the API keeps the old token")
-    says("lead", "valid for a grace window; the app retries once. One contract file.")
+        "one plain terminal per member. the orcha goes first.")
+    prompt_and_type("./sprint.sh crew orcha plan:14", where="tab 1")
+    spinner("starting session 'orcha' with the orcha rules", done="ready")
+    says("orcha", "Plan 14: iOS logout race. Approach: the API keeps the old token")
+    says("orcha", "valid for a grace window; the app retries once. One contract file.")
     note("#88 refresh grace window          Crew: api")
     note("#89 retry once after refresh      Crew: ios")
     note("#90 end-to-end race test          Crew: ios   (after 88, 89)")
     ok("plan 14 → ## Crew board written")
-    tool("lead", "ListAgents  → lead, api, ios")
-    msg("lead", "api", "#88 is yours. You own the contract.")
-    msg("lead", "ios", "#89 is yours, then #90 once 88 and 89 land.")
+    tool("orcha", "ListAgents  → orcha, api, ios")
+    msg("orcha", "api", "#88 is yours. You own the contract.")
+    msg("orcha", "ios", "#89 is yours, then #90 once 88 and 89 land.")
     print()
     prompt_and_type("./sprint.sh crew api 88", where="tab 2")
     spinner("starting session 'api'", done="ready")
@@ -282,7 +282,7 @@ def outro():
     ):
         line(f"    {PURPLE}•{RESET} {WHITE}{head:<29}{RESET}{GREY}{why}{RESET}")
     print()
-    nextstep("part 2 — the work lands, the lead routes, you reject one:  ./sprint.sh learn team-landing")
+    nextstep("part 2 — the work lands, the orcha routes, you reject one:  ./sprint.sh learn team-landing")
     print()
     rule("═")
     print()

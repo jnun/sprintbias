@@ -32,14 +32,14 @@ Related commands:
 Precedence (highest first):
   1. env  SPRINTBIAS_MODEL_<ROLE> / SPRINTBIAS_CLI …   this-shell override
   2. per-run flag   --model <id>, or -c / -g            one invocation
-  3. docs/sprintbias/config.local                       personal, never shipped
+  3. docs/sprintbias/config.local                       personal, gitignored  
   4. docs/sprintbias/config                             what `config` writes
   5. tier default                                       opus / grok-4.5
 
 Notes:
   - Interactive: needs a terminal. In a script or pipe, edit
     docs/sprintbias/config directly or use `./sprint.sh model set`.
-  - For a personal override that never ships or gets committed, put the same
-    keys in docs/sprintbias/config.local — it wins over config per key.
+  - For a personal override that never gets committed, put the same keys in
+    docs/sprintbias/config.local — it wins over config per key.
   - This sets the default model. For different models per command, use
     `./sprint.sh model set <role> <model>` after running config.

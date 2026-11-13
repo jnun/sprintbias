@@ -36,6 +36,14 @@
 #   sprintbias_profile_check      — no-AI health check of project.md (paths, staleness)
 #   sprintbias_standards_rule     — design calls follow, improve or write a written standard (crew)
 #   sprintbias_doc_sync_rule      — the write side: keep sources accurate or record ### Doc follow-ups
+#   sprintbias_policy_doc PHASE   — the project's build|test|audit doc from the map's ## Policy (or empty)
+#   sprintbias_policy PHASE       — one prompt line pointing at the framework and project policy docs
+#   sprintbias_policy_checks      — doc<TAB>rule<TAB>command per Check: line in the policy docs
+#   sprintbias_policy_rules       — doc<TAB>rule<TAB>checked|attacked|judged per rule in the project policy docs
+#   sprintbias_rule_coverage      — the profile check line: ▸ Rules: N · checked · attacked · judged
+#   sprintbias_baseline_offer     — profile prompt offer of the baseline audit task (once)
+#   sprintbias_judged_fails [SKIP] — earlier rule fails with no Check: and no open check task
+#   sprintbias_run_checks [LIST]  — run them (300 s each); sets SPRINTBIAS_CHECKS_N/_FAILED/_REPORT
 #   sprintbias_doc_followups FILE — follow-up bullets from a finished task
 #   sprintbias_file_doc_followups — collect follow-ups from review/ + done/ into one backlog task
 #   sprintbias_conversation_method — contents of ai/conversation.md (loud fail if missing)
@@ -79,15 +87,15 @@
 #       for interactive CLI handoffs; falls back to /dev/tty
 #   sprintbias_run_interactive A… — like sprintbias_run, but the exec path is a live
 #       back-and-forth session (inherits the terminal) instead of one-shot
-#   sprintbias_edge_cases         — the edge-case classes (gate, proof rule, breaker)
-#   sprintbias_proof_rule         — worker test loop: targeted tests, edge cases,
-#       ## Test log, the **Proof**: line that lands a task (work + crew prompts)
+#   sprintbias_proof_rule         — worker test output: ## Test log, ### Edges found,
+#       the **Proof**: line that lands a task (work + crew prompts)
 #   sprintbias_break_on           — true when the breaker runs after work (BREAK)
 #   sprintbias_break_rule FILE    — the breaker's instruction for one landed task
 #   sprintbias_break_run FILE LOG — run the breaker headless (work, polish --break, promote)
 #   sprintbias_break_signoff JOBS DRY FILE… — breaker before promote sign-off
-#   sprintbias_plan_args [--bare] ARG… — normalize plan:N / plan N / bare plan id
-#       into SPRINTBIAS_ARGS (work, promote, polish, crew)
+#   sprintbias_plan_args [--bare [--cmd TEXT]] ARG… — normalize plan:N / plan N
+#       into SPRINTBIAS_ARGS; a bare number stays a task (work, promote, polish, crew)
+#   sprintbias_currency_block TASK_FILE FILES — plan + later tasks/commits on its files
 #   sprintbias_change_manifest TASK_FILE [FILE…] — build audit change manifest;
 #       sets SPRINTBIAS_CHANGED_FILES and SPRINTBIAS_CONTEXT_SOURCE
 #   sprintbias_change_snapshot take|diff SNAP [ROOT…] — before/after snapshot of
@@ -107,6 +115,8 @@
 #         $SPRINTBIAS_UNPROVEN_LABEL and holds its dependents; a review/ task
 #         with **Held**: fix #N counts only once fix #N lands)
 #     sprintbias_held_fixes FILE    — fix ids named on FILE's **Held** line
+#                                     and its ### Rules checked fail → #N lines
+#     sprintbias_rules_checked FILE — rule<TAB>pass|fixed|fail<TAB>evidence
 #     sprintbias_add_test_log FILE LINE — append LINE under FILE's ## Test log
 #     sprintbias_file_fix_task ID "report" — file a linked fix task for a
 #         rejected review/ task (**Fixes**, Crew, Plan, Held, dependent trace)
@@ -129,7 +139,7 @@
 #     sprintbias_held_open_fixes ID — fix ids on ID's **Held** line not yet landed
 #     sprintbias_held_label ID — 'held: fix #N' (one spelling for every listing)
 #     sprintbias_plan_counts PLAN_FILE — open landed signed unproven missing total fixes moved held human
-#     sprintbias_plan_state PLAN_FILE — SIGNED OFF | LANDED | STARTED | not started (computed)
+#     sprintbias_plan_state PLAN_FILE — done | review | open | backlog | empty (computed)
 #     sprintbias_plan_open_fixes PLAN_FILE — open **Fixes**: tasks aimed at the plan
 
 _SPRINTBIAS_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -144,6 +154,32 @@ else
     BLUE=$'\033[0;34m'; CYAN=$'\033[0;36m'; DIM=$'\033[2m'
     BOLD=$'\033[1m';   NC=$'\033[0m'
 fi
+
+# ── Fences ───────────────────────────────────────────────────────────
+# SPRINTBIAS_AWK_FENCE — one awk function every fence toggle shares; put it in
+# front of the program: awk "$SPRINTBIAS_AWK_FENCE"' sb_fence($0, fence) { ... }'.
+# sb_fence(s, open) is true for a line that opens a fence (open is 0) or closes
+# the one open (open is 1), as CommonMark 4.5 reads it: a run of three or more
+# backticks or tildes after any indent. A backtick fence's info string holds no
+# backtick, so prose that quotes a fence inside backticks stays text. A fence
+# closes only on a run of its own character, at least as long, with nothing
+# after it, so a ``` block quoted inside a ```` fence stays inside.
+# Callers pass their own state: sb_fence($0, fence) { fence = !fence; next }
+# shellcheck disable=SC2016
+SPRINTBIAS_AWK_FENCE='
+function sb_fence(s, open,    c, n) {
+    sub(/^[ \t]+/, "", s); sub(/[ \t\r]+$/, "", s)
+    c = substr(s, 1, 1)
+    if (c != "`" && c != "~") return 0
+    n = 1; while (substr(s, n + 1, 1) == c) n++
+    if (n < 3) return 0
+    s = substr(s, n + 1)
+    if (open) return (c == _sb_fc && n >= _sb_fn && s == "")
+    if (c == "`" && index(s, "`")) return 0
+    _sb_fc = c; _sb_fn = n
+    return 1
+}
+'
 
 # ── Shell utilities ──────────────────────────────────────────────────
 
@@ -181,7 +217,7 @@ move_file() {
 # Same behavior as move_file. Include this string once; show concrete
 # `git mv … || mv …` lines for each destination.
 sprintbias_move_rule() {
-    printf '%s' "Always move task files with: git mv SRC DEST || mv SRC DEST. Run git mv first (preserves history when tracked). When git mv fails — usual for new tasks not yet committed — finish that same move with plain mv, then continue. git commit and ./ship.sh are human-owned by default — run either only when the human explicitly asks for that action in this conversation."
+    printf '%s' "Move task files with: git mv SRC DEST || mv SRC DEST (git mv keeps history; plain mv finishes the move for a file not yet committed). Commit, push and releases belong to the person: run them only when the person asks in this conversation."
 }
 
 # Strip the task template's authoring scaffolding from a task file.
@@ -415,8 +451,8 @@ sprintbias_slug() {
 
 SPRINTBIAS_CONFIG_FILE="${SPRINTBIAS_CONFIG_FILE:-${_SPRINTBIAS_LIB_DIR}/config}"
 # Semi-permanent LOCAL overlay: same KEY=VALUE format, read with precedence
-# OVER the tracked config, never shipped (ship.sh excludes it) and gitignored
-# so a personal CLI/model pin never lands in the repo or the distribution.
+# OVER the tracked config, and gitignored so a personal CLI/model pin never
+# lands in the repo.
 # A key present here wins; present-but-empty (KEY=) deliberately clears the
 # tracked value. Pins here are still below env vars and per-run --model. See
 # DOCUMENTATION.md → Local config overlay.
@@ -623,12 +659,12 @@ sprintbias_tier_model() {
 # ── Task helpers ─────────────────────────────────────────────────────
 
 # ── Knowing what you need to know ────────────────────────────────────
-# docs/sprintbias/project.md (written by `./sprint.sh profile`) is the ONE map
+# docs/project.md (written by `./sprint.sh profile`) is the ONE map
 # of where a project's knowledge lives: stack, code layout, commands, sources of
 # truth, environments. Every AI prompt orients through sprintbias_orient — one
 # wording, every command, every mode and provider. Tasks ground themselves in
 # that map through sprintbias_grounding_rule (gate writes it, work fills gaps).
-SPRINTBIAS_PROJECT_MAP="${SPRINTBIAS_PROJECT_MAP:-docs/sprintbias/project.md}"
+SPRINTBIAS_PROJECT_MAP="${SPRINTBIAS_PROJECT_MAP:-docs/project.md}"
 
 # The instruction file the active provider auto-loads.
 _sprintbias_instructions_file() {
@@ -645,6 +681,7 @@ _sprintbias_instructions_file() {
 sprintbias_orient() {
     printf 'Project instructions: %s (auto-loaded when present). SprintBias task workflow: DOCUMENTATION.md.\n' \
         "$(_sprintbias_instructions_file)"
+    printf '%s\n' "Handoff: past half your context window, stop at a safe point, write what is done, the next step, open calls and files to read where the next session reads first, start or name that session, and help it take over before you end (DOCUMENTATION.md, rule 9)."
     if [ -f "$SPRINTBIAS_PROJECT_MAP" ]; then
         printf '%s' "Project map: $SPRINTBIAS_PROJECT_MAP — stack, code layout, commands, sources of truth, and environments. Start there and read the sources your work touches; check docs/history/ first for why an area is the way it is. Sources of truth are the authority: never change one to make your work fit it, and when your work conflicts with one, name the conflict instead of working around it. Deploys and secrets are human-owned."
         grep -q '^## Known edges' "$SPRINTBIAS_PROJECT_MAP" 2>/dev/null \
@@ -655,46 +692,303 @@ sprintbias_orient() {
     return 0
 }
 
+# sprintbias_policy_doc build|test|audit — the project's own policy doc, from
+# the map's ## Policy section: `path`, or `path` (## Section) in section form.
+# An old map with **Invariants:** and no Policy **Build:** line reads it as
+# build. A line may sit in a "- " bullet; a ./ prefix is dropped. Prints
+# nothing and returns 1 when the map names none, the path is missing, or it
+# names a framework guide (those load anyway). Reads CRLF maps.
+sprintbias_policy_doc() {
+    local map="$SPRINTBIAS_PROJECT_MAP" key line path rest
+    case "${1:-}" in build) key=Build ;; test) key=Test ;; audit) key=Audit ;; *) return 1 ;; esac
+    [ -f "$map" ] || return 1
+    line="$(tr -d '\r' < "$map" | awk -v k="**$key:**" '
+        /^## / { in_p = ($0 ~ /^## Policy[ \t]*$/); next }
+        { l = $0; sub(/^[-*] +/, "", l) }
+        in_p && index(l, k) == 1 { print l; exit }')"
+    if [ -z "$line" ] && [ "$key" = Build ]; then
+        line="$(tr -d '\r' < "$map" | grep -m1 -E '^([-*] +)?\*\*Invariants:\*\*' || true)"
+    fi
+    case "$line" in *'`'*'`'*) ;; *) return 1 ;; esac
+    rest="${line#*\`}"; path="${rest%%\`*}"; rest="${rest#*\`}"
+    path="${path#./}"
+    [ -n "$path" ] && [ -e "${path%/}" ] || return 1
+    # The framework guides load anyway: naming one is no project doc.
+    case "$path" in docs/sprintbias/guides/*) return 1 ;; esac
+    rest="${rest%% — *}"
+    case "$rest" in
+        ' ('*')'*) rest="${rest# }"; printf '`%s` %s)\n' "$path" "${rest%)*}" ;;
+        *) printf '`%s`\n' "$path" ;;
+    esac
+}
+
+# sprintbias_policy build|test|audit — the one pointer line a phase's prompt
+# carries: the framework guide, then the project's doc when the map names one
+# that exists. A pointer, never the rule text, so a rule has one home. Unknown
+# phase: prints nothing, returns 1.
+sprintbias_policy() {
+    local fw doc
+    case "${1:-}" in build|test|audit) ;; *) return 1 ;; esac
+    fw="docs/sprintbias/guides/$1.md"
+    if doc="$(sprintbias_policy_doc "$1")"; then
+        printf "We %s by \`%s\`, then the project's %s; read both before you start, and the project's doc wins where they differ.\n" "$1" "$fw" "$doc"
+    else
+        printf 'We %s by `%s`; read it before you start.\n' "$1" "$fw"
+    fi
+}
+
+# sprintbias_policy_checks — one line per `Check:` line in the policy docs:
+# doc<TAB>rule<TAB>command. Framework guides first (build, test, audit), then
+# the project docs the map's ## Policy names, each doc once (a whole-doc
+# pointer covers its sections). The rule is the nearest top-level bullet
+# above; the command is the line's first backticked span. Fenced lines are
+# examples and never run. A Check: line with no backticks warns on stderr.
+sprintbias_policy_checks() {
+    local refs="" ph d ref path sec seen="|"
+    for ph in build test audit; do refs="$refs\`docs/sprintbias/guides/$ph.md\`"$'\n'; done
+    for ph in build test audit; do
+        d="$(sprintbias_policy_doc "$ph")" && refs="$refs$d"$'\n'
+    done
+    while IFS= read -r ref; do
+        [ -n "$ref" ] || continue
+        path="${ref#\`}"; path="${path%%\`*}"; sec=""
+        case "$ref" in *'` ('*')') sec="${ref#*\` (}"; sec="${sec%)}" ;; esac
+        case "$seen" in *"|$path||"*|*"|$path|$sec|"*) continue ;; esac
+        if [ -n "$sec" ] && printf '%s' "$refs" | grep -Fxq "\`$path\`"; then continue; fi
+        seen="$seen$path|$sec|"
+        [ -f "$path" ] || continue
+        awk -v doc="$path" -v sec="$sec" "$SPRINTBIAS_AWK_FENCE"'
+            BEGIN { on = (sec == ""); if (!on) { match(sec, /^#+/); slvl = RLENGTH } }
+            { sub(/\r$/, "") }
+            sb_fence($0, fence) { fence = !fence; next }
+            fence { next }
+            /^#+[ \t]/ {
+                rule = ""
+                if (sec != "") {
+                    match($0, /^#+/); l = RLENGTH; t = $0; sub(/[ \t]+$/, "", t)
+                    if (t == sec) on = 1; else if (on && l <= slvl) on = 0
+                }
+                next
+            }
+            !on { next }
+            /^[ \t]*([-*][ \t]+)?Check:/ {
+                s = $0; i = index(s, "`"); c = ""
+                if (i) { s = substr(s, i + 1); j = index(s, "`"); if (j > 1) c = substr(s, 1, j - 1) }
+                if (c == "") printf "⚠ %s:%d: Check: line has no backticked command, skipped\n", doc, NR > "/dev/stderr"
+                else printf "%s\t%s\t%s\n", doc, rule, c
+                next
+            }
+            /^[-*][ \t]/ { rule = $0; sub(/^[-*][ \t]+/, "", rule) }
+        ' "$path"
+    done <<< "$refs"
+    return 0
+}
+
+# sprintbias_policy_rules — one line per rule in the project's own policy docs
+# (the map's ## Policy lines; an old **Invariants:** map reads as Build):
+# doc<TAB>rule<TAB>checked|attacked|judged. A rule is a top-level bullet: a
+# Check: line makes it checked, a Break: line and no Check: attacked, neither
+# judged. A Check: or Break: written as its own bullet belongs to the rule
+# above. Fenced lines are examples. Each doc once; a section pointer reads only
+# that section (a whole-doc pointer covers it). A missing doc is skipped.
+sprintbias_policy_rules() {
+    local refs="" ph d ref path sec seen="|"
+    for ph in build test audit; do
+        d="$(sprintbias_policy_doc "$ph")" && refs="$refs$d"$'\n'
+    done
+    while IFS= read -r ref; do
+        [ -n "$ref" ] || continue
+        path="${ref#\`}"; path="${path%%\`*}"; sec=""
+        case "$ref" in *'` ('*')') sec="${ref#*\` (}"; sec="${sec%)}" ;; esac
+        case "$seen" in *"|$path||"*|*"|$path|$sec|"*) continue ;; esac
+        if [ -n "$sec" ] && printf '%s' "$refs" | grep -Fxq "\`$path\`"; then continue; fi
+        seen="$seen$path|$sec|"
+        [ -f "$path" ] || continue
+        awk -v doc="$path" -v sec="$sec" "$SPRINTBIAS_AWK_FENCE"'
+            function flush() {
+                if (rule != "") printf "%s\t%s\t%s\n", doc, rule, (chk ? "checked" : (brk ? "attacked" : "judged"))
+                rule = ""; chk = 0; brk = 0
+            }
+            BEGIN { on = (sec == ""); if (!on) { match(sec, /^#+/); slvl = RLENGTH } }
+            { sub(/\r$/, "") }
+            sb_fence($0, fence) { fence = !fence; next }
+            fence { next }
+            /^#+[ \t]/ {
+                flush()
+                if (sec != "") {
+                    match($0, /^#+/); l = RLENGTH; t = $0; sub(/[ \t]+$/, "", t)
+                    if (t == sec) on = 1; else if (on && l <= slvl) on = 0
+                }
+                next
+            }
+            !on { next }
+            /^[ \t]*([-*][ \t]+)?Check:/ { if (rule != "") chk = 1; next }
+            /^[ \t]*([-*][ \t]+)?Break:/ { if (rule != "") brk = 1; next }
+            /^[-*][ \t]/ { flush(); rule = $0; sub(/^[-*][ \t]+/, "", rule) }
+            END { flush() }
+        ' "$path"
+    done <<< "$refs"
+    return 0
+}
+
+# sprintbias_rule_coverage — the one coverage line for profile check, or
+# nothing when the map's policy docs hold no rules:
+#   ▸ Rules: 12 · 7 checked · 3 attacked · 2 judged
+sprintbias_rule_coverage() {
+    sprintbias_policy_rules | awk -F'\t' '
+        { n++; c[$3]++ }
+        END { if (n) printf "▸ Rules: %d · %d checked · %d attacked · %d judged\n", n, c["checked"], c["attacked"], c["judged"] }'
+}
+
+# The baseline: one task that audits the existing code against new policy docs.
+SPRINTBIAS_BASELINE_TITLE="Audit the code against our policy docs"
+
+# sprintbias_baseline_offer — the profile prompt's one-time offer of the
+# baseline task: printed only when the map has no ## Policy section yet (or no
+# map exists) and no task with the baseline title is in any docs/tasks/ folder.
+sprintbias_baseline_offer() {
+    local map="$SPRINTBIAS_PROJECT_MAP"
+    if [ -f "$map" ] && tr -d '\r' < "$map" | grep -qE '^## Policy[[:space:]]*$'; then return 0; fi
+    # Each file's own first line (awk FNR; sed's 1s reads one title for all
+    # files). The one glob matches files only, so awk never meets a bare pattern.
+    if awk 'FNR == 1 { sub(/\r$/, ""); if (sub(/^# Task [0-9]+: /, "")) print }' \
+       docs/tasks/*/*.md 2>/dev/null | grep -qxF "$SPRINTBIAS_BASELINE_TITLE"; then
+        return 0
+    fi
+    cat <<OFFER
+- If the map you write gains a ## Policy section, end by offering this once:
+  ./sprint.sh newtask "$SPRINTBIAS_BASELINE_TITLE" — it checks the code that
+  already exists against the new rules and files each finding as a fix task.
+OFFER
+}
+
+# sprintbias_open_rule_checks — the open "Write the check for rule: <rule>"
+# tasks: path<TAB>rule, one line each, from backlog/ next/ doing/ blocked/
+# review/. Each file's own first line (awk FNR; sed's 1s reads one title for
+# all files), and only files that exist: awk stops at an unmatched glob. The
+# title phrase matches in any case, as newtask accepts it.
+sprintbias_open_rule_checks() {
+    local open_files=() g
+    for g in docs/tasks/backlog/*.md docs/tasks/next/*.md docs/tasks/doing/*.md \
+             docs/tasks/blocked/*.md docs/tasks/review/*.md; do
+        [ -f "$g" ] && open_files+=("$g")
+    done
+    [ "${#open_files[@]}" -gt 0 ] || return 0
+    awk 'FNR == 1 { sub(/\r$/, ""); l = tolower($0)
+        if (match(l, /^# task [0-9]+:[ \t]*write the check for rule:[ \t]*/)) print FILENAME "\t" substr($0, RLENGTH + 1) }' \
+        "${open_files[@]}" 2>/dev/null || true
+}
+
+# sprintbias_rule_check_open RULE — the path of an open check task that covers
+# RULE (case ignored; either text holds the other, as sprintbias_judged_fails
+# matches), or nothing. newtask calls it under the ID lock, so parallel
+# breakers filing the same rule make one task.
+sprintbias_rule_check_open() {
+    local rule="$1"
+    [ -n "$rule" ] || return 0
+    sprintbias_open_rule_checks | RULE="$rule" awk -F'\t' '
+        BEGIN { k = tolower(ENVIRON["RULE"]) }
+        { o = tolower($2); if (o != "" && (index(o, k) || index(k, o))) { print $1; exit } }'
+}
+
+# sprintbias_judged_fails [SKIP_FILE] — earlier rule fails the breaker can
+# match: rule<TAB>#id[,#id…], one line per rule, from each task's ### Rules
+# checked (fail or fail, fixed) across docs/tasks/*/, SKIP_FILE left out. A
+# rule that now has a Check: line, or that an open task titled "Write the
+# check for rule: <rule>" covers, is not listed. Rules match on their text,
+# ignoring case.
+sprintbias_judged_fails() {
+    local skip="${1:-}" f id r v ev raw="" checked open
+    while IFS= read -r f; do
+        [ -n "$f" ] && [ "$f" != "$skip" ] || continue
+        id="${f##*/}"; id="${id%%-*}"
+        while IFS=$'\t' read -r r v ev; do
+            case "$v" in fail|fixed) raw="$raw$r"$'\t'"#$id"$'\n' ;; esac
+        done < <(sprintbias_rules_checked "$f")
+    done < <(grep -il '^#* *rules checked' docs/tasks/*/*.md 2>/dev/null || true)
+    [ -n "$raw" ] || return 0
+    checked="$(sprintbias_policy_checks 2>/dev/null | cut -f2)"
+    open="$(sprintbias_open_rule_checks | cut -f2)"
+    printf '%s' "$raw" | CHECKED="$checked" OPEN="$open" awk -F'\t' '
+        BEGIN {
+            nc = split(tolower(ENVIRON["CHECKED"]), ck, "\n")
+            no = split(tolower(ENVIRON["OPEN"]), op, "\n")
+        }
+        {
+            k = tolower($1)
+            for (i = 1; i <= nc; i++) if (ck[i] != "" && (index(ck[i], k) || index(k, ck[i]))) next
+            for (i = 1; i <= no; i++) if (op[i] != "" && (index(op[i], k) || index(k, op[i]))) next
+            if (!(k in ids)) { order[++n] = k; name[k] = $1; ids[k] = $2 }
+            else if (index("," ids[k] ",", "," $2 ",") == 0) ids[k] = ids[k] "," $2
+        }
+        END { for (i = 1; i <= n; i++) printf "%s\t%s\n", name[order[i]], ids[order[i]] }'
+}
+
+# sprintbias_judged_fails_rule FILE — the breaker's file-once instruction with
+# the earlier rule fails it can match (after a leading newline, so it splices
+# onto the line before), or nothing when there are none.
+sprintbias_judged_fails_rule() {
+    local list
+    list="$(sprintbias_judged_fails "${1:-}")"
+    [ -n "$list" ] || return 0
+    cat <<'RULE'
+
+Earlier rule fails with no Check: line yet. When a rule this change fails is
+one of these, it has now failed twice: file one task for it with
+./sprint.sh newtask "Write the check for rule: <the rule as listed>". When
+newtask says one is already open, add this change's evidence to that task's
+## Problem instead. That task builds the check command and proposes the Check: line under ### Doc follow-ups
+(a person changes the policy doc).
+RULE
+    printf '%s\n' "$list" | awk -F'\t' '{ printf "- %s (%s)\n", $1, $2 }'
+}
+
+# sprintbias_run_checks [LIST] — run each check (default: sprintbias_policy_checks)
+# from the current folder, 300 s each. Sets SPRINTBIAS_CHECKS_N (count run),
+# SPRINTBIAS_CHECKS_FAILED (the failing lines) and SPRINTBIAS_CHECKS_REPORT
+# (rule, doc, command, exit or timeout, output tail). Returns 1 on a failure.
+sprintbias_run_checks() {
+    local list line doc rest rule cmd rc start out secs="${_SPRINTBIAS_CHECK_TIMEOUT:-300}"
+    SPRINTBIAS_CHECKS_N=0; SPRINTBIAS_CHECKS_FAILED=""; SPRINTBIAS_CHECKS_REPORT=""
+    if [ $# -gt 0 ]; then list="$1"; else list="$(sprintbias_policy_checks)"; fi
+    [ -n "$list" ] || return 0
+    out="$(mktemp "${TMPDIR:-/tmp}/sb-check.XXXXXX")"
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        doc="${line%%$'\t'*}"; rest="${line#*$'\t'}"; rule="${rest%%$'\t'*}"; cmd="${rest#*$'\t'}"
+        SPRINTBIAS_CHECKS_N=$((SPRINTBIAS_CHECKS_N + 1))
+        start=$SECONDS
+        run_with_timeout "$secs" bash -c "$cmd" > "$out" 2>&1 < /dev/null; rc=$?
+        [ "$rc" -eq 0 ] && continue
+        SPRINTBIAS_CHECKS_FAILED="$SPRINTBIAS_CHECKS_FAILED$line"$'\n'
+        if [ $((SECONDS - start)) -ge "$secs" ]; then rc="timed out after ${secs}s"; else rc="exited $rc"; fi
+        SPRINTBIAS_CHECKS_REPORT="$SPRINTBIAS_CHECKS_REPORT- ${rule:-(no rule)} ($doc): \`$cmd\` $rc. Output:"$'\n'"$(tail -n 20 "$out" | sed 's/^/    /')"$'\n'
+    done <<< "$list"
+    rm -f "$out"
+    [ -z "$SPRINTBIAS_CHECKS_FAILED" ]
+}
+
 # The grounding contract: before a task is worked, its file names the sources
 # it relies on, copies the terms it uses, and settles its conflicts. Shared by
 # the gate (writes it) and work (fills what is missing) so both say it once.
 sprintbias_grounding_rule() {
     cat <<'EOF'
-Grounding (before any other work on the task): the task file carries a
-## Grounding section, placed after ## References. Write it when missing; when it
-is present, keep it and add what is missing.
+Grounding (before any other work): the task file carries a ## Grounding
+section after ## References. Write it, or add what is missing, as build.md
+## Grounding says.
 
 ## Grounding
 
-**Sources:** the project-map entries this task touches — code structure,
-language and style, glossary / lexicon / taxonomy, other sources of truth — as
-`path` (what it governs), comma-separated.
-**Standards:** the written rule for each design call this task makes (how a
-screen, form or flow opens, its layout, buttons, words, style; an API, command
-or data shape), as `path` → section. Look in the project's standards docs
-first (the map's sources; commonly docs/guides/ and docs/designs/). A rule
-exists: follow it. A rule is unclear or leaves this case out: improve it. No
-rule exists: write one, in the standards doc it belongs to (docs/guides/ when
-none fits). Improve or write it from established best practice and good UI/UX,
-in step with the closest existing example that does the same job. Keep the
-rule short and general, and write it in this task, so every later change
-follows and upgrades the same rule. 'None — no design calls.' when there are
-none.
+**Sources:** `path` (what it governs), comma-separated: the map entries this task touches.
+**Standards:** `path` → section, the rule for each design call; 'None — no design calls.' when none.
 **Terms:**
-- **term** — definition copied word for word from the glossary / lexicon /
-  taxonomy. Only terms this task uses; 'None.' when the project has none.
+- **term** — definition copied word for word from the glossary; 'None.' when it has none.
 **Conflicts:**
 - <what disagrees with what> → <how the work proceeds>
 ('None found.' when there are none.)
 
-Conflicts cover the task vs a source of truth, two sources vs each other, the
-task vs the current code, the task vs a standard, and the task vs the SprintBias framework itself (its
-folders, rules, or commands). Settle each one here, before work, choosing the
-path that keeps the sources of truth intact. A term the glossary lacks is a
-conflict line: the reading you use, and a suggestion to add it. A conflict that
-changes scope or what done means is decided like any call: the most reasonable
-reading, recorded as a Decided: line. A conflict that leaves a source wrong or incomplete (a missing term, an outdated
-section) becomes a Doc follow-up when the task completes.
+A conflict that changes scope is decided like any call. A decision that goes against a policy rule is rewritten in place as
+- Consequence: <what changes for people>, was <what it replaces, or none>, because <why; it departs from "<the rule>" in `<its doc>`>
 EOF
 }
 
@@ -703,16 +997,10 @@ EOF
 # (a fix, a pass finding) reaches a member ungated, so the member carries it.
 sprintbias_standards_rule() {
     cat <<'EOF'
-Standards: every design call (how a screen, form or flow opens, its layout,
-buttons, words, style; an API, command or data shape) follows a written rule in
-the project's standards docs (the map's sources; commonly docs/guides/ and
-docs/designs/). A rule exists: follow it. A rule is unclear or leaves the case
-out: improve it. No rule exists: write one, from best practice and good UI/UX,
-in step with the closest existing example that does the same job. Keep each
-rule short and general, and write it in the same task. Building, name the rule
-on the task's ## Grounding **Standards:** line. Reviewing, check the work
-against the rule, and where the review finds the rule unclear or silent, write
-or improve it before you file the fix.
+Standards: every design call follows, improves or writes a written rule, as
+build.md ## Grounding says. Building, name the rule on the task's ## Grounding
+**Standards:** line. Reviewing, check the work against the rule, and where the
+review finds the rule unclear or silent, write or improve it before you file the fix.
 EOF
 }
 
@@ -721,23 +1009,26 @@ EOF
 # work (exec + emit). Follow-ups are collected into one backlog task by
 # sprintbias_file_doc_followups, so no gap is lost in a done/ file.
 sprintbias_doc_sync_rule() {
+    local ph d list="\`docs/sprintbias/guides/build.md\`, \`test.md\`, \`audit.md\`"
+    for ph in build test audit; do
+        d="$(sprintbias_policy_doc "$ph")" && list="$list, $d"
+    done
     cat <<'EOF'
-Docs stay in step with the work. When your change alters what a source of truth
-describes — an API, the architecture, a term, a command, an environment — update
-that document in this task so it states the new facts. Descriptive sources
-(glossary / lexicon / taxonomy, architecture, API, README, commands) you update
-directly. Governing sources (security policy, decision records, instruction
-files such as CLAUDE.md / AGENTS.md) and anything outside this task's scope go
-under ## Completed as:
+Docs stay in step with the work: build.md ## Docs in step says which sources
+you update in this task and which go under ### Doc follow-ups. Governing
+sources such as instruction files (CLAUDE.md, AGENTS.md) and the
+policy docs:
+EOF
+    printf '%s\n' "$list"
+    cat <<'EOF'
+stay as written, each rule and its Check: line; a change one needs is a Doc
+follow-up, because only a person changes a rule. The format:
 
 ### Doc follow-ups
 - `path` — what needs to change and why
 
-A standard you wrote or improved under **Standards:** is part of this task:
-list it under ### Files changed.
-Add a line the same way for a project-map change (a source added, moved, or
-removed; a changed command or environment) — the map is refreshed with
-./sprint.sh profile. Leave the subsection out when there is nothing to follow up.
+A standard you wrote or improved under **Standards:** is part of this task.
+Leave the subsection out when there is nothing to follow up.
 EOF
 }
 
@@ -782,50 +1073,24 @@ EOF
     return 0
 }
 
-# The edge-case classes every agent tests against: the gate (Done when checks),
-# the worker and crew (via sprintbias_proof_rule), and the breaker. One wording,
-# loaded once per prompt. Sent with every task, so keep it short.
-sprintbias_edge_cases() {
-    cat <<'EOF'
-Edge cases to test:
-1. Each case the task names, and the class its example stands for.
-2. Round trips: every form the project's docs, UI, templates or examples tell people
-   to write, and what the real tools people use emit (versions, locales, platforms).
-3. Again and after: run twice; state left by an earlier version, a half-finished run,
-   or a hand edit.
-4. Empty, one, many, malformed.
-5. Neighbors: other code that reads or writes the same data still works.
-EOF
-}
-
-# The test-and-proof loop (plan 28 Policy): targeted tests per task, a
-# ## Test log of failures, and the **Proof**: line that lands the task (the
-# format sprintbias_has_proof reads). Used by work (exec + emit) and crew next
-# to sprintbias_parallel_rule. Sent with every task, so keep it short.
+# The test output contract: the ## Test log, ### Edges found, ## Completed with
+# **Summary**:, the **Proof**: line that lands the task (the format
+# sprintbias_has_proof reads) and the blocked ## Outcome. The judgment (how to
+# test, which edge cases) lives once in test.md, named by the policy line.
+# Used by work (exec + emit) and crew next to sprintbias_parallel_rule.
 sprintbias_proof_rule() {
+    sprintbias_policy test
     cat <<'EOF'
-Test loop: build, test, adjust, resolve, fix, submit, in that order.
-1. Build what was defined: the smallest testable outcome first, then grow it.
-2. Test what was built: the tests ## Done when (automated) names and the tests
-   for code your **Touching:** files feed; the full suite runs once, at plan close.
-   Then add one assertion per ## Done when case and per realistic edge case below.
-3. Adjust what fails: log it under ## Test log (command, failing test, error excerpt).
-   Audit the test first (a wrong test gets corrected, with why).
-4. Resolve known conflicts (docs, a - Decided: line, a task in doing/) by best practice; record each.
-5. Fix all bugs: each known bug, in any code it reaches, as deep as a solid result
-   needs (a step only a crew lane's owner runs goes to that owner). List each under
-   ### Edges found: - <class>: <case>. Never park a known failure. Re-run until green.
-   Still unexplained: land without **Proof**.
-6. Submit for review: open ## Completed with **Summary**: <one plain sentence: what
-   changed, for someone reading the project's history> and the tests you ran, then
-   move to review/ with:
-   **Proof**: YYYY-MM-DD · <targeted test commands> · pass
-   Without it the task is "in review, unproven" and holds its dependents.
+Test loop: build, test, adjust, resolve, fix, submit, in that order (test.md ## Test loop and ## Edge cases say how). Record as you go:
+- A failing test: ## Test log (command, failing test, error excerpt).
+- Each edge case or bug you find: ### Edges found: - <class>: <case>.
+- Submit for review: open ## Completed with **Summary**: <one plain sentence: what
+  changed> and the tests you ran; move to review/ with
+  **Proof**: YYYY-MM-DD · <targeted test commands> · pass
+  (it ends in pass, nothing after). Without it the task is "in review, unproven".
 Cannot start (no reasonable reading, or access or credentials only the person
 holds): add ## Outcome with **Result**: blocked and a one-line **Reason**:. Stop.
-
 EOF
-    sprintbias_edge_cases
 }
 
 # The breaker: after a task lands, a fresh-context agent tries to break it.
@@ -838,20 +1103,131 @@ sprintbias_break_on() {
     return 0
 }
 
+# sprintbias_rules_contract — the per-rule verdict contract, said once and
+# spliced into the breaker and both polish --code prompts, so a manual audit
+# and the automatic one report alike. sprintbias_rules_checked reads it back;
+# a `fail → #N` line holds the task through _sprintbias_held_ids.
+sprintbias_rules_contract() {
+    cat <<'EOF'
+Rules checked: judge the change against each policy rule it touches (the
+policy docs named above; a rule is a top-level bullet). List only the rules
+the change touches, one line each, citing the file:line that shows it, under
+### Rules checked in the task's ## Completed:
+
+### Rules checked
+- <rule, short> — pass (<file:line>)
+- <rule, short> — fail, fixed (<file:line>)
+- <rule, short> — fail → #N
+
+A rule the change breaks: fix it and mark it fail, fixed. One you cannot fix:
+file it with ./sprint.sh newtask "<the rule and the case>" and name it as
+fail → #N. A rule fail keeps the task's **Proof**: line (its own tests pass);
+the fail → #N line holds it out of done/ until #N lands.
+EOF
+}
+
+# sprintbias_rules_checked FILE — the verdicts under FILE's ### Rules checked,
+# one tab-separated line each: rule, pass|fixed|fail, evidence (file:line) or
+# fix ids ("#N", or "#N #M" when one line names several). Order kept. Reads
+# `->` as `→`, an en dash as the em dash, runs of spaces or tabs as one space,
+# `*` bullets, a bold or backticked
+# verdict, any heading case, and CRLF files; fenced blocks are skipped. The
+# section ends at the next heading. A near-contract verdict (any case, then punctuation:
+# "fail - #12", "Pass (a:1)", "pass.") still reads; lines with no verdict word
+# after a dash are skipped. No section or an empty one prints nothing; always
+# returns 0.
+sprintbias_rules_checked() {
+    [ -f "$1" ] || return 0
+    tr -d '\r' < "$1" | awk "$SPRINTBIAS_AWK_FENCE"'
+        sb_fence($0, fence) { fence = !fence; next }
+        fence { next }
+        /^#+ / { in_r = (tolower($0) ~ /^#+ rules checked[ \t]*:?[ \t]*$/); next }
+        !in_r || !/^[-*+] / { next }
+        {
+            # Read the forms people and agents type: an en dash for the em
+            # dash, a tab for a space, a bold or backticked verdict.
+            # Runs of spaces read as one, so "—  fail" keeps its verdict.
+            line = substr($0, 3); gsub(/->/, "→", line); gsub(/[ \t]+/, " ", line)
+            sub(/^ /, "", line)
+            gsub(/ – /, " — ", line); gsub(/\*\*|__/, "", line)
+            while (match(line, / `(pass|fail)/)) line = substr(line, 1, RSTART) substr(line, RSTART + 2)
+            # The verdict follows the first " — " (or " - ") whose tail is a
+            # whole verdict, in any case: pass or passed then end or "(";
+            # fail, fixed then end or "("; fail or failed then end, "→" or
+            # "#N" (punctuation or a backtick may sit between). So the rule
+            # name may hold a dash, and the evidence or a note after the
+            # verdict may too.
+            # No whole verdict anywhere: fall back to the first separator
+            # whose tail starts with the word pass, passed, fail or failed in
+            # any case, then punctuation or end ("fail - #12", "fail: #12",
+            # "Pass (a:1)"). There a " — " hit beats a " - " hit, since the
+            # contract writes " — ", so a rule name may hold " - fail ...".
+            n = 0
+            for (tier = 1; tier <= 2 && n == 0; tier++)
+                for (k = 1; k <= 2 && !(tier == 2 && n > 0); k++) {
+                    d = (k == 1) ? " — " : " - "
+                    for (off = 0; (i = index(substr(line, off + 1), d)) > 0; off += i) {
+                        t = substr(line, off + i + length(d))
+                        if (tier == 1) hit = (tolower(t) ~ /^(pass(ed)?[`.:,; \t-]*(\(|$)|fail(ed)?[` \t]*,[ \t]*fixed[`.:,; \t-]*(\(|$)|fail(ed)?[`.:,; \t-]*(→|\(?#[0-9]|$))/)
+                        else hit = (tolower(t) ~ /^(pass|passed|fail|failed)([^a-z0-9_-]|$)/)
+                        if (hit && (n == 0 || off + i < n)) { n = off + i; sep = length(d) }
+                    }
+                }
+            if (n == 0) next
+            rule = substr(line, 1, n - 1); sub(/ +$/, "", rule); rest = substr(line, n + sep); lr = tolower(rest)
+            if (lr ~ /^fail(ed)?[ \t]*,[ \t]*fixed/) { v = "fixed"; sub(/^[^,]*,[ \t]*[^ \t(.,:;]*/, "", rest) }
+            else if (lr ~ /^fail/) { v = "fail"; rest = substr(rest, (lr ~ /^failed/) ? 7 : 5) }
+            else { v = "pass"; rest = substr(rest, (lr ~ /^passed/) ? 7 : 5) }
+            ev = rest
+            # The fix id is the #N after "→" when there is one, else the first.
+            # Ids after "→" are all kept ("→ #12, #13"), with or without "#".
+            if (v == "fail") {
+                ids = ""
+                if (match(ev, /→[ \t]*#?[0-9]+([ \t]*(,|and|&)?[ \t]*#?[0-9]+)*/)) {
+                    t = substr(ev, RSTART, RLENGTH)
+                    while (match(t, /[0-9]+/)) { ids = ids (ids == "" ? "" : " ") "#" substr(t, RSTART, RLENGTH); t = substr(t, RSTART + RLENGTH) }
+                }
+                else if (match(ev, /#[0-9]+/)) ids = substr(ev, RSTART, RLENGTH)
+                ev = ids
+            }
+            else {
+                # Evidence in parens is the balanced group right after the
+                # verdict; a note after its closing paren is dropped.
+                sub(/^[ \t.,:;`-]*/, "", ev)
+                if (substr(ev, 1, 1) == "(") {
+                    depth = 0
+                    for (j = 1; j <= length(ev); j++) {
+                        c = substr(ev, j, 1)
+                        if (c == "(") depth++
+                        else if (c == ")") { depth--; if (depth == 0) break }
+                    }
+                    ev = substr(ev, 2, j - 2)
+                }
+                sub(/[ \t.`]+$/, "", ev); sub(/^[ \t]+/, "", ev)
+            }
+            printf "%s\t%s\t%s\n", rule, v, ev
+        }'
+    return 0
+}
+
 # sprintbias_break_rule TASK_FILE — the breaker's whole instruction. Bounded:
-# targeted tests only. Includes the edge-case classes once.
+# targeted tests only. Attacks come from the Break: lines of the rules the
+# change touches, then test.md ## Edge cases (named by the test policy line).
 sprintbias_break_rule() {
     cat <<EOF
 You are the breaker: a fresh pair of eyes on a task that just landed. Find
 what its change gets wrong before a person sees it.
+$(sprintbias_policy test)
+$(sprintbias_policy audit)
 Task file: $1 — read its ## Done when and ## Completed (### Files changed),
 then the changed code (git diff on those files, or read them).
 - Start from real use: the commands and inputs as people type or paste them
   (the project's README, docs, help and examples; shell quoting; the tools
   they come from), and each form the docs promise. Reach for extremes after
   those pass.
-- Write tests designed to fail, drawn from the edge cases below and aimed at
-  the changed code, next to the task's tests. Run only them and the task's
+- Write tests designed to fail, aimed at the changed code, next to the
+  task's tests: first each Break: line of the policy rules the change
+  touches, then the classes in test.md ## Edge cases. Run only them and the task's
   targeted tests.
 - A failure that is a real defect: fix the code, re-run the targeted tests,
   and keep the **Proof**: line current. When a - Decided: line caused it,
@@ -868,27 +1244,79 @@ then the changed code (git diff on those files, or read them).
 - Add under ## Completed: **Breaker**: <N> cases tried · <N> fixed · <N> filed
 - Change the task file, the code each defect lives in, and its tests.
 
+$(sprintbias_rules_contract)$(sprintbias_judged_fails_rule "$1")
 EOF
-    sprintbias_edge_cases
 }
 
-# sprintbias_break_run FILE LOG — run the breaker headless on one landed task
-# (exec). Bounded: SPRINTBIAS_BREAK_MAX_TURNS (25) turns, BUDGET_BREAK where a
-# cap is set (--max clears it), MODEL_BREAK.
-# Returns the CLI's exit code; output goes to LOG. Used by work and polish --break.
+# sprintbias_break_run FILE LOG [KIND] — run the breaker headless on one landed task
+# (exec). Bounded: SPRINTBIAS_BREAK_MAX_TURNS (50) turns, SPRINTBIAS_BREAK_TIMEOUT
+# (2400; 0 = no limit) seconds of wall clock, BUDGET_BREAK where a cap is set
+# (--max clears it), MODEL_BREAK. Past the time limit the breaker and every
+# process under it are killed, FILE gets a "**Breaker**: not run (timed out …)"
+# line when it has none, and this returns 124: the task lands as the worker
+# left it, the way a breaker crash does.
+# Returns the CLI's exit code; output goes to LOG. Used by work, polish --break
+# and the sign-off check. KIND names a policy phase whose pointer line joins
+# the prompt; none, test or audit add none.
 sprintbias_break_run() {
     local file="$1" log="$2" model args
+    local secs turns pid watcher flag
+    secs="$(_sprintbias_break_cap "${SPRINTBIAS_BREAK_TIMEOUT:-}" 2400 0)"
+    turns="$(_sprintbias_break_cap "${SPRINTBIAS_BREAK_MAX_TURNS:-}" 50 1)"
     model="$(sprintbias_tier_model BREAK)"
     args=(--tools "Read,Edit,Write,Bash,Grep,Glob" --permissions auto \
-        --max-turns "${SPRINTBIAS_BREAK_MAX_TURNS:-25}")
+        --max-turns "$turns")
     [ -n "$model" ] && args+=(--model "$model")
     if sprintbias_budget_capable && [ -n "${SPRINTBIAS_BUDGET_BREAK:-}" ]; then
         args+=(--budget "$SPRINTBIAS_BUDGET_BREAK")
     fi
-    local rc=0
+    local rc=0 kind="${3:-}" policy=""
+    # Policy text for a kind; a test or audit run carries none. Set outside
+    # the prompt's $(...): bash 3.2 cannot parse a case pattern's ")" there.
+    # An unknown kind adds none and never fails the caller under set -e.
+    case "$kind" in ""|test|audit) ;; *) policy="$(sprintbias_policy "$kind")" || policy="" ;; esac
     sprintbias_run -p "$(sprintbias_orient)
+$policy
 
-$(sprintbias_break_rule "$file")" "${args[@]}" --output-format stream-json > "$log" 2>&1 || rc=$?
+$(sprintbias_break_rule "$file")" "${args[@]}" --output-format stream-json > "$log" 2>&1 &
+    pid=$!
+    if [ "$secs" -gt 0 ]; then
+        flag="$(mktemp "${TMPDIR:-/tmp}/sb-break-to.XXXXXX")"; rm -f "$flag"
+        # Watchdog: on expiry, mark the timeout and kill the breaker's whole
+        # tree, children first (the CLI is a grandchild of $pid). Its output is
+        # detached so it never holds a caller's $(…) capture open.
+        ( sleep "$secs"
+          kill -0 "$pid" 2>/dev/null || exit 0
+          : > "$flag"
+          all="$pid"; todo="$pid"
+          while [ -n "$todo" ]; do
+              kids=""
+              for p in $todo; do kids="$kids $(pgrep -P "$p" 2>/dev/null | tr '\n' ' ')"; done
+              todo="$(echo $kids)"; all="$todo $all"
+          done
+          kill $all 2>/dev/null ) </dev/null >/dev/null 2>&1 &
+        watcher=$!
+    fi
+    wait "$pid" 2>/dev/null || rc=$?
+    if [ -n "${watcher:-}" ]; then
+        # Its sleep first: once the watcher dies the sleep is re-parented.
+        pkill -P "$watcher" 2>/dev/null || true
+        kill "$watcher" 2>/dev/null || true
+        wait "$watcher" 2>/dev/null || true
+        if [ -f "$flag" ]; then
+            rm -f "$flag"; rc=124
+            if [ -f "$file" ] && [ -z "$(sprintbias_break_line "$file")" ]; then
+                printf '\n**Breaker**: not run (timed out after %ss, %s) — re-run: ./sprint.sh polish --break %s\n' \
+                    "$secs" "${SPRINTBIAS_TODAY:-$(date +%Y-%m-%d)}" "$(task_id "$file")" >> "$file"
+            fi
+        fi
+    fi
+    # A clean exit that wrote no **Breaker**: line gets the not-run form the
+    # timeout and sign-off paths write, so promote's sign-off sees it.
+    if [ "$rc" -eq 0 ] && [ -f "$file" ] && [ -z "$(sprintbias_break_line "$file")" ]; then
+        printf '\n**Breaker**: not run (no line written, %s) — re-run: ./sprint.sh polish --break %s\n' \
+            "${SPRINTBIAS_TODAY:-$(date +%Y-%m-%d)}" "$(task_id "$file")" >> "$file"
+    fi
     sprintbias_break_stamp_cost "$file" "$log"
     return "$rc"
 }
@@ -934,7 +1362,7 @@ PY
 
 # sprintbias_break_signoff JOBS DRY FILE… — the breaker before sign-off (promote).
 # Checks each FILE with no **Breaker**: line yet (the human test is skipped),
-# JOBS at a time, each bounded by SPRINTBIAS_BREAK_TIMEOUT seconds (900). A
+# JOBS at a time, each bounded by SPRINTBIAS_BREAK_TIMEOUT seconds (2400). A
 # crash or timeout never blocks: it warns and stamps the task checked-not-run.
 # DRY=1 lists what would be checked. Sets SPRINTBIAS_BREAK_LOST to the ids that
 # lost their **Proof**: line, and SPRINTBIAS_BREAK_EMIT=1 when, in emit mode,
@@ -978,9 +1406,10 @@ sprintbias_break_signoff() {
             had=0; sprintbias_has_proof "$f" && had=1
             rc=0
             # Detached from the caller's output: the timeout watcher must not
-            # hold a $(…) capture open.
-            run_with_timeout "${SPRINTBIAS_BREAK_TIMEOUT:-900}" sprintbias_break_run "$f" \
-                "$(sprintbias_log_path break "$(basename "$f")")" </dev/null >/dev/null 2>&1 || rc=$?
+            # hold a $(…) capture open. sprintbias_break_run owns the one
+            # timeout (it kills the whole CLI tree and stamps the task).
+            sprintbias_break_run "$f" \
+                "$(sprintbias_log_path break "$(basename "$f")")" audit </dev/null >/dev/null 2>&1 || rc=$?
             printf '%s %s\n' "$had" "$rc" > "$tmp/$k"
           done ) &
         pids+=("$!")
@@ -1072,6 +1501,77 @@ for lane in sorted(lanes.values(), key=lambda l: (-len(l), int(l[0]))):
 PY
 }
 
+# sprintbias_test_roots -> the folders a **Tests** script may live in, one per
+# line, each ending in /: docs/tests/ plus config TEST_ROOTS (space-separated,
+# e.g. TEST_ROOTS=scripts/ ios/scripts/). promote runs nothing outside them.
+# Read once per process (_sb_test_roots); no subshell per lookup.
+_sb_test_roots=""
+_sprintbias_test_roots_load() {
+    [ -n "$_sb_test_roots" ] && return 0
+    local r cfg
+    cfg="${SPRINTBIAS_TEST_ROOTS-$(sprintbias_cfg TEST_ROOTS)}"
+    _sb_test_roots="docs/tests/"
+    for r in $cfg; do
+        r="${r#./}"; r="${r%/}/"
+        case "$r" in /|/*|*../*) continue ;; esac
+        case " $_sb_test_roots " in *" $r "*) ;; *) _sb_test_roots="$_sb_test_roots $r" ;; esac
+    done
+}
+sprintbias_test_roots() {
+    local r
+    _sprintbias_test_roots_load
+    for r in $_sb_test_roots; do printf '%s\n' "$r"; done
+}
+
+# sprintbias_test_in_root PATH -> exit 0 when PATH sits under a test root.
+sprintbias_test_in_root() {
+    local r
+    case "$1" in /*|*../*) return 1 ;; esac
+    _sprintbias_test_roots_load
+    for r in $_sb_test_roots; do
+        case "$1" in "$r"?*) return 0 ;; esac
+    done
+    return 1
+}
+
+# sprintbias_tests_entries VALUE -> the checks in a **Tests** value, one line
+# each: "check<TAB>PATH<TAB>ARGS", or once "prose<TAB>WORDS" for the words that
+# are no check. Entries split on commas and semicolons; backticks, a leading
+# ./, a bash/sh runner word and (parenthesized notes) drop. In an entry, a word
+# under a test root starts a check; so does a first word shaped like a script
+# path elsewhere (a / and an extension, or absolute), only to be refused by the
+# root guard. Any other word after a check is its argument
+# (scripts/pytest.sh tests/test_api.py). `none`, `n/a`, `-` and empty
+# give nothing. Shared by validate and promote, so they read a field alike.
+sprintbias_tests_entries() {
+    local abs='^/[A-Za-z0-9_./-]+$' raw="$1" low entry w cur args prose="" words=() pre='^[A-Za-z0-9_.][A-Za-z0-9_./-]*/[A-Za-z0-9_./-]*\.[A-Za-z0-9]+$'
+    raw="${raw//\`/}"; raw="${raw//$'\r'/}"
+    low=$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')
+    case "$low" in ""|none|n/a|-) return 0 ;; esac
+    raw=$(printf '%s' "$raw" | sed -E 's/\([^)]*\)//g')
+    while IFS= read -r entry; do
+        cur=""; args=""; words=()
+        read -r -a words <<< "$entry" || true
+        for w in ${words[@]+"${words[@]}"}; do
+            w="${w#./}"
+            if [ -z "$cur" ] && { [ "$w" = bash ] || [ "$w" = sh ]; }; then continue; fi
+            if sprintbias_test_in_root "$w" || { [ -z "$cur" ] && { [[ "$w" =~ $pre ]] || [[ "$w" =~ $abs ]]; }; }; then
+                [ -n "$cur" ] && printf 'check\t%s\t%s\n' "$cur" "$args"
+                cur="$w"; args=""
+            elif [ -n "$cur" ]; then
+                args="${args:+$args }$w"
+            else
+                prose="${prose:+$prose }$w"
+            fi
+        done
+        [ -n "$cur" ] && printf 'check\t%s\t%s\n' "$cur" "$args"
+    done <<EOT
+$(printf '%s\n' "$raw" | tr ',;' '\n\n')
+EOT
+    [ -n "$prose" ] && printf 'prose\t%s\n' "$prose"
+    return 0
+}
+
 # sprintbias_test_cmd PATH — the command that runs one **Tests** file, as the
 # project runs it: a .sh file with bash; any other file with config TEST_RUN
 # ({} is the path, {file} its name; no placeholder appends the path), else a
@@ -1099,6 +1599,58 @@ sprintbias_break_line() {
     grep -m1 '^\*\*Breaker\*\*:' "$1" 2>/dev/null | sed 's/^\*\*Breaker\*\*:[[:space:]]*//' || true
 }
 
+# sprintbias_consequence_rule -> the rule for calls that change the product
+# for people: a word they read, a stored or public name, or what they can do.
+# Such a call is written as a Consequence line in place of its Decided line, so
+# sprintbias_consequence_list can show it first in every end report. Printed
+# by sprintbias_assume_rule and spliced alone into the chat prompts.
+sprintbias_consequence_rule() {
+    cat <<'EOF'
+- A call is a Consequence when it adds, renames or changes the meaning of a
+  word people read (glossary, UI copy), a stored or public name (table,
+  column, API field or path, permission, sync or config key), or what a
+  person can do (an action added, removed or replaced, a role's reach).
+  Write it in place of its Decided line, in the same spot:
+  - Consequence: <what changes for people>, was <what it replaces, or none>, because <why>
+  When the was side is a term in the glossary the project map lists under
+  Sources of truth, name that term.
+EOF
+}
+
+# sprintbias_consequence_list FILE... -> each "- Consequence:" line in the
+# files (indented continuation lines joined on; fenced code skipped; a line
+# repeated in one file, such as a Rework call copied into ## Completed, listed
+# once), as "<repo path>: Consequence: ...", then one "Change one:" line.
+# Prints nothing when no file has one. End reports (plan think, work, crew)
+# print it first.
+sprintbias_consequence_list() {
+    local f out
+    out="$(for f in "$@"; do
+        [ -f "$f" ] || continue
+        awk -v p="${f#"$PWD"/}" "$SPRINTBIAS_AWK_FENCE"'
+            function flush() { if (cur != "" && !(cur in seen)) { seen[cur] = 1; print p ": " cur }; cur = "" }
+            { sub(/\r$/, "") }
+            sb_fence($0, fence) { flush(); fence = !fence; next }
+            fence { next }
+            /^[[:space:]]*[-*+][[:space:]]+(\*\*)?Consequence(\*\*)?:/ {
+                flush(); match($0, /^[[:space:]]*/); ind = RLENGTH
+                cur = $0; sub(/^[[:space:]]*[-*+][[:space:]]+/, "", cur)
+                sub(/^\*\*Consequence:\*\*|^\*\*Consequence\*\*:/, "Consequence:", cur)
+                next
+            }
+            cur != "" && /^[[:space:]]+[^[:space:]]/ && !/^[[:space:]]*[-*+][[:space:]]/ {
+                match($0, /^[[:space:]]*/)
+                if (RLENGTH > ind) { l = $0; sub(/^[[:space:]]+/, "", l); cur = cur " " l; next }
+            }
+            { flush() }
+            END { flush() }
+        ' "$f"
+    done)"
+    [ -n "$out" ] || return 0
+    printf '%s\n' "$out"
+    printf 'Change one: ./sprint.sh newtask "<the change you want>"\n'
+}
+
 # sprintbias_assume_rule -> the finishing rule, one string for every mode:
 # decide and record, ask only goal questions in a live conversation, keep
 # blocked/ for work that cannot start. Spliced by work (exec + emit), the gate,
@@ -1110,35 +1662,46 @@ sprintbias_assume_rule() {
 Finish the work:
 - Decide each open call by best practice, good security, elegant code and the
   best UX. Record each call as one bullet in the file you work on (a task's
-  ## Notes before work, its ### Assumptions under ## Completed during work, a
+  ## Notes before work, its ### Decided under ## Completed during work, a
   plan's ## Decided section):
   - Decided: X, because Y
   The person sees every call at the end and changes one with
   ./sprint.sh newtask "<the change you want>".
   Decide and build each design choice inside the example's class (a rounding
   rule, a format, a limit). A scope-out names its task: - Decided: X is out of scope, because Y; filed as #N
+EOF
+    sprintbias_consequence_rule
+    cat <<'EOF'
 - A check only a person can make (real hardware, a live device or account,
   look and feel) goes under ## Signoff (human); build to the most reasonable
   assumption, prove what a test can reach (simulate, stub, fake it), and land.
-  These gather into the plan's one human test.
+  Name that assumption under ### Assumptions in ## Completed. Both gather into
+  the plan's one human test.
 - Ask the person only in a live conversation, and only when the answer changes
   the goal or the result: yes/no, or 1/2/3 with one marked (suggested). Go on
   with the suggested option meanwhile. Without a conversation, decide.
 - blocked/ is for work that cannot start: no reasonable reading of the task,
   or access or credentials only the person holds.
 - A tool or process idea becomes ./sprint.sh newtask "…"; then back to the goal.
-- Commit, push and ./ship.sh stay the person's.
+- Commit, push, release, promote --accept and promote plan:N stay the person's.
 EOF
 }
 
 # Print the bullets under '### Doc follow-ups' in FILE (one per line, "- "
-# kept). Stops at the next heading. Nothing when absent.
+# kept, "* " and "+ " filed as "- ", CRLF read as LF; a "- None" bullet
+# is skipped). The list ends at the next heading or at the first
+# margin line that is not a bullet (a bold field such as **Breaker**:, a
+# paragraph); blank lines and indented continuation lines keep it going.
+# Nothing when absent.
 sprintbias_doc_followups() {
     local f="$1"
     [ -f "$f" ] || return 0
     awk '
-        /^###? / { in_f = ($0 ~ /^### Doc follow-ups[[:space:]]*$/); next }
-        in_f && /^- / { if ($0 !~ /^- *None/) print }
+        { sub(/\r$/, "") }
+        /^#+ / { in_f = ($0 ~ /^### Doc follow-ups[[:space:]]*$/); next }
+        !in_f || /^[[:space:]]*$/ || /^[ \t]/ { next }
+        /^[-*+] / { sub(/^[-*+] /, "- "); if ($0 !~ /^- *None([^[:alnum:]]|$)/) print; next }
+        { in_f = 0 }
     ' "$f"
 }
 
@@ -1203,17 +1766,199 @@ sprintbias_file_doc_followups() {
     return 0
 }
 
+# sprintbias_grounding_missing FILE — the ## Grounding lines FILE lacks, on
+# one line, comma-separated (**Sources:**, **Standards:**, **Terms:**,
+# **Conflicts:**), or "## Grounding" when the section is missing. Nothing when
+# all four are there. Reads CRLF files; a line under another ## heading does
+# not count, nor does a fenced example. The gate resumes once on a gap, then warns.
+sprintbias_grounding_missing() {
+    [ -f "$1" ] || return 0
+    awk "$SPRINTBIAS_AWK_FENCE"'
+        { sub(/\r$/, "") }
+        sb_fence($0, fence) { fence = !fence; next }
+        fence { next }
+        /^## / { in_g = ($0 ~ /^## Grounding[[:space:]]*$/); if (in_g) seen = 1; next }
+        in_g && match($0, /^\*\*(Sources|Standards|Terms|Conflicts):\*\*/) { have[substr($0, 3, RLENGTH - 5)] = 1 }
+        END {
+            if (!seen) { print "## Grounding"; exit }
+            n = split("Sources Standards Terms Conflicts", k, " "); out = ""
+            for (i = 1; i <= n; i++) if (!(k[i] in have)) out = out (out == "" ? "" : ", ") "**" k[i] ":**"
+            if (out != "") print out
+        }
+    ' "$1"
+}
+
 # Print the conflict bullets recorded under ## Grounding → **Conflicts:** in
 # FILE (one per line, leading "- " kept). Nothing when absent or "None found."
+# Fenced examples are skipped.
 sprintbias_grounding_conflicts() {
     local f="$1"
     [ -f "$f" ] || return 0
-    awk '
+    awk "$SPRINTBIAS_AWK_FENCE"'
+        sb_fence($0, fence) { fence = !fence; next }
+        fence { next }
         /^## / { in_g = ($0 ~ /^## Grounding[[:space:]]*$/); in_c = 0; next }
         in_g && /^\*\*Conflicts:\*\*/ { in_c = 1; next }
         in_g && /^\*\*[A-Za-z ]+:\*\*/ { in_c = 0; next }
         in_c && /^- / { if ($0 !~ /^- *None/) print }
     ' "$f"
+}
+
+# The map method, one source for every command that writes the map (profile,
+# and crew setup when the project has none): the scan, the format, the rules.
+# Each caller adds its own session rules (profile confirms, crew setup decides).
+# Run from the project root so the stamp names its HEAD.
+sprintbias_map_checked_line() {
+    local line head
+    line="**Checked:** $(date +%Y-%m-%d)"
+    head="$(git rev-parse --short HEAD 2>/dev/null || true)"
+    [ -n "$head" ] && line="$line @ $head"
+    printf '%s\n' "$line"
+}
+
+sprintbias_map_scan() {
+    cat <<'EOF'
+Start by scanning the project to auto-detect what you can:
+- Stack: file extensions, manifests (package.json, Cargo.toml, go.mod,
+  pyproject.toml, Gemfile, pom.xml, …), linters/formatters (.eslintrc,
+  .prettierrc, rustfmt.toml, .editorconfig, …), test configs and test folders,
+  a few source files for error handling and patterns.
+- Code: the top-level layout — what lives where, and where new code goes.
+- Commands: how to run, test, lint, and build (manifest scripts, Makefile,
+  justfile, README, CI steps). The full test command is also TEST_SUITE in
+  docs/sprintbias/config (run once at plan sign-off); note when the two differ.
+- Sources of truth: documents that hold authority — README, CONTRIBUTING,
+  architecture notes, decision records (docs/adr, decisions/), glossary /
+  lexicon / taxonomy files, API specs (openapi, graphql schema, proto), design
+  system docs, SECURITY.md, style guides. Include the instruction files the
+  project owns (CLAUDE.md, AGENTS.md, .cursorrules, …) as sources, read-only.
+  Note the documents that hold the project's rules: how it builds (the rules
+  every change keeps: tenant isolation, money that must balance, records never
+  edited), how it tests, and how it audits work before review and release.
+- Environments: local setup (docker-compose, devcontainer, .env.example —
+  variable NAMES only), CI (.github/workflows, .gitlab-ci.yml, …), and deploy
+  (deploy workflows, Dockerfile, IaC such as *.tf, platform config such as
+  vercel.json / fly.toml / Procfile) with who may deploy.
+EOF
+}
+
+# The output format and the shared rules; $1 is the **Checked:** line. Ends on
+# a RULES list callers may extend with their own "- …" lines.
+sprintbias_map_format() {
+    local checked="$1"
+    cat <<EOF
+OUTPUT FORMAT — one screen, these sections, one line per field. Every path in
+backticks. Leave out a field the project does not have; add a line under
+Sources of truth for any other authority document you confirm.
+\`\`\`
+# Project Profile
+
+**Language:** ...
+**Framework:** ...
+**Tests:** ...
+**Style:** ...
+**Error handling:** ...
+**Patterns:** ...
+
+## Code
+**Structure:** \`src/\` app code · \`lib/\` shared · ...
+**New code goes:** ...
+
+## Commands
+**Run:** \`...\`
+**Test:** \`...\` — the full suite; set the same command as TEST_SUITE in \`docs/sprintbias/config\`
+**Lint:** \`...\`
+**Build:** \`...\`
+
+## Sources of truth
+**Glossary:** \`docs/GLOSSARY.md\` — terms and their meanings (lexicon / taxonomy)
+**Architecture:** \`...\` — ...
+**Decisions:** \`...\` — ...
+**API:** \`...\` — ...
+**Security:** \`...\` — ...
+**Instructions:** \`CLAUDE.md\` — agent instructions the project owns
+
+## Policy
+**Build:** \`docs/guides/build.md\` — how we build: rules every change keeps
+**Test:** \`docs/guides/test.md\` — how we prove work
+**Audit:** \`docs/guides/audit.md\` — what is checked before review and release
+
+## Environments
+**Local:** \`...\` — ...
+**CI:** \`...\` — ...
+**Deploy:** \`...\` — who may deploy (default: human-owned)
+
+## Known edges
+- <class>: <the concrete case that broke> (#id)
+
+$checked
+\`\`\`
+
+RULES:
+- Pointers and one-line facts only; never copy a document's content into the map.
+- ## Policy: **Build:**, **Test:** and **Audit:** point at the project's own
+  docs that already hold those rules (the framework's docs/sprintbias/guides/
+  ones load anyway); leave a line out when no doc holds them, and the section
+  when none does. Rules never go under ## Known edges. When the rules are one
+  section of a larger file, name it after the path:
+  \`CLAUDE.md\` (## Rules), never \`CLAUDE.md#rules\`.
+- ## Known edges: cases that broke before (promote --reject adds them; agents
+  test those their change touches). Keep its cases on update, merging lines
+  of one class, at ~15 lines. Leave the section out when there are none.
+- Record variable NAMES, never secret values. Do not open .env files that hold real values.
+- End the file with exactly this line: $checked
+EOF
+}
+
+# sprintbias_dead_pointers — repo paths cited in the files agents are told to
+# read (docs/crew/*.md and the map's Policy docs) that do not exist, one
+# "path (citing file)" line each. A token counts as a repo path when it holds
+# a / and its first segment is a folder at the project root, so names relative
+# to another folder (help/x.md) pass; a ../ link resolves from its file.
+# Section, anchor and line-ref suffixes, a leading @ and edge punctuation are
+# stripped; placeholders, globs, URLs, fenced examples, HTML comments (sb:hint
+# examples) and lines marked (new) are skipped. Run from the project root; no AI.
+sprintbias_dead_pointers() {
+    local files=() f ph doc p src
+    for f in docs/crew/*.md; do
+        [ -f "$f" ] && [ "${f##*/}" != ".TEMPLATE-crew.md" ] && files+=("$f")
+    done
+    for ph in build test audit; do
+        doc="$(sprintbias_policy_doc "$ph")" || continue
+        doc="${doc#\`}"; doc="${doc%%\`*}"
+        [ -f "$doc" ] && files+=("$doc")
+    done
+    [ ${#files[@]} -gt 0 ] || return 0
+    awk "$SPRINTBIAS_AWK_FENCE"'
+        FNR == 1 { fence = 0; cmt = 0 }
+        { sub(/\r$/, "") }
+        !cmt && sb_fence($0, fence) { fence = !fence; next }
+        fence || index($0, "(new)") { next }
+        { line = ""; rest = $0
+          while (rest != "") {
+            if (cmt) { k = index(rest, "-->"); if (!k) { rest = ""; break }; cmt = 0; rest = substr(rest, k + 3) }
+            else { k = index(rest, "<!--"); if (!k) { line = line rest; break }; line = line substr(rest, 1, k - 1) " "; cmt = 1; rest = substr(rest, k + 4) }
+          }
+          gsub(/\]\(/, " ", line); gsub(/[`,]/, " ", line)
+          n = split(line, tok, /[ \t]+/)
+          for (i = 1; i <= n; i++) {
+            t = tok[i]
+            sub(/^[("'\''*@]+/, "", t); sub(/[)\],.:;!?"'\''*]+$/, "", t)
+            sub(/^\.\//, "", t)
+            if (t !~ /\// || t ~ /^\// || t ~ /[<>{}\[\]*$~]/ || t ~ /:\/\// \
+                || index(t, "...") || index(t, "…") || t ~ /^path\/to\//) continue
+            sub(/#.*/, "", t); sub(/(:[0-9][0-9-]*)+$/, "", t); sub(/[)\],.:;]+$/, "", t)
+            if (t != "" && t !~ /^-/) print t "\t" FILENAME
+          } }
+    ' "${files[@]}" | sort -u | while IFS=$'\t' read -r p src; do
+        case "$p" in
+            ../*) f="${src%/*}"; [ "$f" = "$src" ] && f=.  # a root file's folder is .
+                  f="$f/$p" ;;  # a link relative to its citing file
+            */*) [ -d "${p%%/*}" ] || continue; f="$p" ;;
+            *) continue ;;
+        esac
+        [ -e "${f%/}" ] || printf '%s (%s)\n' "$p" "$src"
+    done
 }
 
 # Deterministic health check of the project map (no AI). Prints one line per
@@ -1237,6 +1982,14 @@ sprintbias_profile_check() {
         issues=1
     fi
 
+    # A map from before ## Policy: its **Invariants:** line still reads as
+    # Build (sprintbias_policy_doc); ask for the refresh that moves it.
+    if tr -d '\r' < "$map" | grep -qE '^([-*] +)?\*\*Invariants:\*\*' \
+       && ! tr -d '\r' < "$map" | awk '/^## / { in_p = ($0 ~ /^## Policy[ \t]*$/); next } in_p && /^([-*] +)?\*\*Build:\*\*/ { f = 1 } END { exit !f }'; then
+        echo "▸ Project map uses **Invariants:** — it now reads as ## Policy **Build:**; move it there: ./sprint.sh profile"
+        issues=1
+    fi
+
     # Listed paths: backticked, space-free tokens outside ## Commands and
     # ## Known edges, each tagged with its section. Every path must exist; only paths outside
     # ## Code are tracked for change (code folders change on every task).
@@ -1245,7 +1998,10 @@ sprintbias_profile_check() {
         /^## / { sec = $0; next }
         sec ~ /^## (Commands|Known edges)/ || /^\*\*Checked:\*\*/ { next }
         { t = (sec ~ /^## Code/) ? "code" : "src"
-          while (match($0, /`[^` ]+`/)) { print t "\t" substr($0, RSTART + 1, RLENGTH - 2); $0 = substr($0, RSTART + RLENGTH) } }
+          while (match($0, /`[^` ]+`/)) {
+              p = substr($0, RSTART + 1, RLENGTH - 2); $0 = substr($0, RSTART + RLENGTH)
+              sub(/#.*/, "", p)  # CLAUDE.md#rules names CLAUDE.md
+              if (p != "") print t "\t" p } }
     ' "$map" | grep -vE $'\t''([*<>$]|-|https?:)' || true)
     paths=$(printf '%s\n' "$tagged" | cut -f2 | sed '/^$/d' | sort -u)
     tracked=$(printf '%s\n' "$tagged" | awk -F'\t' '$1 == "src" { print $2 }' | sort -u)
@@ -1255,6 +2011,15 @@ sprintbias_profile_check() {
     done <<< "$paths"
     if [ ${#missing[@]} -gt 0 ]; then
         echo "▸ Project map lists ${#missing[@]} path(s) that no longer exist: ${missing[*]} — refresh: ./sprint.sh profile"
+        issues=1
+    fi
+
+    # Pointers inside the files agents are told to read (crew files, Policy
+    # docs). A missing Policy doc itself is the listed-path line above.
+    local dead
+    dead="$(sprintbias_dead_pointers)"
+    if [ -n "$dead" ]; then
+        echo "▸ $(printf '%s\n' "$dead" | wc -l | tr -d ' ') pointer(s) lead nowhere: $(printf '%s\n' "$dead" | awk 'NR <= 4 { s = s (NR > 1 ? ", " : "") $0 } NR == 5 { s = s ", …" } END { print s }') — fix the file or refresh: ./sprint.sh profile"
         issues=1
     fi
 
@@ -1274,7 +2039,7 @@ sprintbias_profile_check() {
                    git ls-files --others --exclude-standard 2>/dev/null; } || true)
         while IFS= read -r f; do
             [ -z "$f" ] && continue
-            [ "$f" = "$map" ] && continue
+            [ "$f" = "${map#./}" ] && continue
             case "${f##*/}" in
                 package.json|Cargo.toml|go.mod|pyproject.toml|Gemfile|pom.xml|build.gradle*|composer.json|requirements*.txt|Makefile|Dockerfile*|docker-compose*|compose.y*ml|*.tf)
                     rel+=("$f"); continue ;;
@@ -1287,6 +2052,8 @@ sprintbias_profile_check() {
             done <<< "$tracked"
         done <<< "$changed"
         while IFS= read -r f; do
+            # the map itself sits at docs/project.md, a top-level doc
+            [ "$f" = "${map#./}" ] && continue
             case "$f" in [!/]*.md) [ "${f%/*}" = "$f" ] && rel+=("$f") ;; esac
             case "$f" in docs/[!/]*.md) [ "${f#docs/*/}" = "$f" ] && rel+=("$f") ;; esac
         done <<< "$added"
@@ -1370,22 +2137,22 @@ sprintbias_checklist_line() {
 sprintbias_next_blocked_resolution() {
     local path_a
     if [ "$(sprintbias_ai_mode)" = "emit" ] && sprintbias_orchestration_capable; then
-        path_a="Hand this off to a FRESH context — do NOT resolve the dependency inline here. $(sprintbias_subagent_spawn_phrase "the dependency that cannot start yet (in blocked/)" chain), aimed at the MOST-UPSTREAM one first (the dependency whose own '**Depends on**' has no unresolved blocked deps left; break ties by lowest id). Its entire instruction: 'Run ./sprint.sh chat <dep-id> and carry that task as far toward READY as you can on your own — read any *Context from chat* note in its file, refine it, decide each open question by the finishing rule, write the pick into the body, record it as - Decided: X, because Y, and report those calls back.' Tell the user you spun up a fresh agent for <dep-id> and say in one line what it is picking up."
+        path_a="Hand it to a fresh context; resolve nothing inline. $(sprintbias_subagent_spawn_phrase "the most-upstream dependency still in blocked/ (the one whose own **Depends on** has no blocked deps left; lowest id breaks ties)" chain). Its whole instruction: 'Run ./sprint.sh chat <dep-id> and carry that task as far toward READY as you can: read any *Context from chat* note in its file, refine it, decide each open question by the finishing rule, write the pick into the body as - Decided: X, because Y, and report those calls back.' Tell the user in one line which task the fresh agent picked up."
     else
-        path_a="Hand this off — do NOT resolve the dependency inline here. Tell the user the exact command to run in a FRESH window:  ./sprint.sh chat <dep-id>  (for the most-upstream dependency still in blocked/). Keeping each session's context small is the point of chaining out."
+        path_a="Hand it off; resolve nothing inline. Give the user the command to run in a fresh window:  ./sprint.sh chat <dep-id>  (the most-upstream dependency still in blocked/). Each session stays small that way."
     fi
-    printf '%s' "─── DEPENDENT ON HOLD: <D> in next/ depends on <B> still in blocked/ ───
-Lexicon: <D> is DEPENDENT (on hold until its prerequisite is done) — not blocked. <B> is BLOCKED (<B> cannot start yet). The executor ('work') HOLDS <D> in next/ until every '**Depends on**' prerequisite has landed (in review/ with a **Proof**: line) or is in done/. Do not merely report this — close the loop. Pick the path best practice supports (A when the dependency is real and still needed, B when <D> should leave the sprint), say which and why in one line, and act on it; the user can redirect with one keystroke. Do NOT frame 'drop the Depends on line' as a way out of a genuine prerequisite — that only makes <D> LOOK runnable while the work it needs is still undone (the folder-satisfaction trap).
+    printf '%s' "─── DEPENDENT ON HOLD: <D> in next/ depends on <B> in blocked/ ───
+<D> is dependent (waiting on its prerequisite), not blocked; <B> is blocked (cannot start yet). work holds <D> in next/ until every **Depends on** prerequisite has landed (review/ with a **Proof**: line) or is in done/. Close the loop: pick the path best practice supports (A when the dependency is real and still needed, B when <D> should leave the sprint), say which and why in one line, and act; the user can redirect with one keystroke.
 
-PATH A — RESOLVE THE BLOCKED DEPENDENCY <B> (choose when the dependency is real and still needed):
+PATH A — resolve <B> (the dependency is real and still needed):
 ${path_a}
-Either way, chat's own close-the-loop branch re-enters the sprint only through the shared gate (bash docs/sprintbias/scripts/promote-to-sprint.sh <B-file>) — READY → next/, BLOCKED stays when it still cannot start — which releases <D> from hold when gate grades READY. You do not rebuild that machinery here; you point at chat <B>.
+chat <B> re-enters the sprint through the shared gate (bash docs/sprintbias/scripts/promote-to-sprint.sh <B-file>): READY goes to next/ and releases <D>; still unable to start stays in blocked/.
 
-PATH B — DEMOTE THE DEPENDENT TASK <D> BACK TO backlog/ (choose to pull it out of the sprint):
-Action this INLINE: move <D> out of the sprint so next/ holds no work waiting on a task that cannot start yet —  git mv docs/tasks/next/<D-file> docs/tasks/backlog/<D-file> || mv docs/tasks/next/<D-file> docs/tasks/backlog/<D-file>. THEN RE-SCAN next/ for any OTHER task that also depends on <B>: the preflight already emitted a SEPARATE finding for each (next dependent, dep in blocked/) pair, so <B>'s other dependents are already in the findings list — recognize them by the same blocked id <B>, do not run a fresh board scan. Only when NONE remain may you say 'the sprint no longer contains work waiting on <B>.' If siblings remain, name them and offer to resolve each in turn (A or B).
+PATH B — move <D> back to backlog/ (pull it out of the sprint), inline:
+  git mv docs/tasks/next/<D-file> docs/tasks/backlog/<D-file> || mv docs/tasks/next/<D-file> docs/tasks/backlog/<D-file>
+Other next/ tasks that depend on <B> are already separate findings in this list (same blocked id <B>); name them and offer A or B for each. Say 'the sprint no longer holds work waiting on <B>' only when none remain.
 
-THE DROP PATH — a metadata correction for a STALE or SPURIOUS edge ONLY, and only after an on-the-spot audit:
-Dropping the '**Depends on**:' line is NOT one of the two resolution paths above. It is reserved for an edge that is not a genuine dependency. Before you may even offer it, AUDIT THE EDGE on the spot — a bounded, READ-ONLY reasoning step, NOT a gate pass: read WHY <D> needed <B> (what <D>'s Problem/Success actually required from <B>) and check whether that need is already satisfied elsewhere or has become obsolete. ONLY an edge that FAILS this audit (need already met / no longer needed) may be dropped from <D>'s Depends on line. An edge whose need still stands IS a real dependency: route to A or B, never drop. No audit, no drop."
+DROP THE EDGE — only for a stale or spurious dependency, and only after a quick read-only audit: read what <D>'s Problem and Done when need from <B>, and check whether that need is already met elsewhere or gone. Only then remove <B> from <D>'s **Depends on** line. A need that still stands is a real dependency: take A or B."
 }
 
 # Resolve a task file by numeric ID. Prints "path<TAB>stage-dir" on success.
@@ -1412,37 +2179,189 @@ sprintbias_find_task() {
 # shellcheck disable=SC2034
 SPRINTBIAS_STAGES=(backlog next doing blocked review "done")
 
+# ── The per-run task index (read-only views) ─────────────────────────
+# plan check and status read every member's folder and a few header fields
+# many times over. sprintbias_task_index_build reads the task folders once
+# (bash globs) and the fields once (one awk over every file) into sparse
+# arrays keyed by task id, so each later lookup is pure bash. Only the
+# read-only views build it, in the parent shell before any $(...) (a
+# subshell's index dies with it); scripts that move files never do.
+# Antifragile: a lookup whose id is not indexed, or whose indexed file has
+# moved, rescans the folders with find before reading missing, and a cached
+# field is used only while the file still sits at its indexed path.
+# Sourcing lib.sh clears the index, so nothing inherited from the
+# environment is ever trusted; it is never exported.
+unset SPRINTBIAS_TASK_INDEXED SPRINTBIAS_IDX_PATH SPRINTBIAS_IDX_OWNER \
+    SPRINTBIAS_IDX_HELD SPRINTBIAS_IDX_FIXES SPRINTBIAS_IDX_REWORKED \
+    SPRINTBIAS_IDX_CREW SPRINTBIAS_IDX_PROOF SPRINTBIAS_IDX_RESULT \
+    SPRINTBIAS_IDX_FIX_PAIRS
+
+# sprintbias_task_index_build -> fill the index from docs/tasks/. Stage
+# precedence matches the scan: the first SPRINTBIAS_STAGES folder holding an
+# id wins. Header fields follow sprintbias_meta_value (first match anywhere,
+# stored with a leading '=' when present), the proof flag follows
+# sprintbias_has_proof and the result sprintbias_outcome_result. Also
+# collects SPRINTBIAS_IDX_FIX_PAIRS, "FIX_ID TARGET_ID" per open task
+# carrying **Fixes**: #N, for sprintbias_plan_open_fixes.
+sprintbias_task_index_build() {
+    local stage f b id files=() us o h x r c p res target
+    unset SPRINTBIAS_IDX_PATH SPRINTBIAS_IDX_OWNER SPRINTBIAS_IDX_HELD \
+        SPRINTBIAS_IDX_FIXES SPRINTBIAS_IDX_REWORKED SPRINTBIAS_IDX_CREW \
+        SPRINTBIAS_IDX_PROOF SPRINTBIAS_IDX_RESULT
+    SPRINTBIAS_IDX_PATH=(); SPRINTBIAS_IDX_FIX_PAIRS=""
+    # Every file the open-fix scan reads ([0-9]*.md in the open folders) goes
+    # to awk in scan order; only a canonical id's first file is indexed. A
+    # padded id or a twin still yields its fix pair, as the scan does.
+    for stage in "${SPRINTBIAS_STAGES[@]}"; do
+        for f in "docs/tasks/$stage"/[0-9]*.md; do
+            [ -f "$f" ] || continue
+            b="${f##*/}"; id="${b%%-*}"
+            if [[ "$b" == *-*.md && "$id" =~ ^([1-9][0-9]{0,17}|0)$ ]] \
+                && [ -z "${SPRINTBIAS_IDX_PATH[$id]:-}" ]; then
+                SPRINTBIAS_IDX_PATH[$id]="$f"
+            else
+                case "$stage" in backlog|next|doing|blocked) ;; *) continue ;; esac
+            fi
+            files+=("$f")
+        done
+    done
+    us=$'\037'
+    if [ ${#files[@]} -gt 0 ]; then
+        while IFS="$us" read -r f o h x r c p res; do
+            [ -n "$f" ] || continue
+            b="${f##*/}"; id="${b%%-*}"
+            case "$f" in docs/tasks/backlog/*|docs/tasks/next/*|docs/tasks/doing/*|docs/tasks/blocked/*)
+                if [[ "$x" =~ [0-9]+ ]]; then
+                    target="${BASH_REMATCH[0]}"
+                    SPRINTBIAS_IDX_FIX_PAIRS="$SPRINTBIAS_IDX_FIX_PAIRS$id $target"$'\n'
+                fi ;;
+            esac
+            [[ "$id" =~ ^([1-9][0-9]{0,17}|0)$ ]] && [ "${SPRINTBIAS_IDX_PATH[$id]:-}" = "$f" ] || continue
+            # Fields are cached only for a file awk emitted (PROOF marks it):
+            # one awk could not open (moved mid-build, unreadable) reads live.
+            SPRINTBIAS_IDX_OWNER[$id]="$o"; SPRINTBIAS_IDX_HELD[$id]="$h"
+            SPRINTBIAS_IDX_FIXES[$id]="$x"; SPRINTBIAS_IDX_REWORKED[$id]="$r"
+            SPRINTBIAS_IDX_CREW[$id]="$c"; SPRINTBIAS_IDX_PROOF[$id]="$p"
+            SPRINTBIAS_IDX_RESULT[$id]="$res"
+        # LC_ALL=C: every label matched is ASCII, and a stray non-UTF-8 byte
+        # (a Latin-1 title) makes a UTF-8 awk abort, losing every later file.
+        # xargs: one awk at any normal size, more batches only past ARG_MAX
+        # (done/ grows forever); one argv holding every file fails outright.
+        done < <(printf '%s\0' "${files[@]}" | LC_ALL=C xargs -0 awk -v US="$us" "$SPRINTBIAS_AWK_FENCE"'
+            # A file that cannot be opened (moved since the glob, unreadable)
+            # is dropped up front: some awks abort on it, losing every later file.
+            BEGIN { for (i = 1; i < ARGC; i++) if ((getline _l < ARGV[i]) < 0) delete ARGV[i]; else close(ARGV[i]) }
+            function flush() {
+                if (fn != "") print fn US m["owner"] US m["held"] US m["fixes"] US m["reworked"] US m["crew"] US proof US res
+            }
+            FNR == 1 { flush(); fn = FILENAME; split("", m); fence = 0; inc = 0; proof = 0; cap = 0; res = ""; gotres = 0 }
+            {
+                raw = $0; low = tolower(raw)
+                # Header fields, as sprintbias_meta_value reads them.
+                if (low ~ /^[[:space:]]*\*\*(owner|held|fixes|reworked|crew)(\*\*[[:space:]]*:|:\*\*)/) {
+                    k = low; sub(/^[[:space:]]*\*\*/, "", k); sub(/[*:].*$/, "", k)
+                    if (!(k in m)) { v = raw; gsub(/\r/, "", v); sub(/^[^:]*:(\*\*)?[[:space:]]*/, "", v); m[k] = "=" v }
+                }
+                # The ## Outcome **Result**:, as sprintbias_outcome_field reads it.
+                if (raw ~ /^## Outcome[[:space:]\r]*$/) cap = 1
+                else {
+                    if (cap && raw ~ /^## /) cap = 0
+                    if (cap && !gotres && index(raw, "**Result**:") == 1) {
+                        v = substr(raw, 12); gsub(/[[:space:]]/, "", v); res = tolower(v); gotres = 1
+                    }
+                }
+                # The proof line, as sprintbias_has_proof reads it.
+                if (sb_fence(raw, fence)) fence = !fence
+                else if (!fence && !proof) {
+                    if (raw ~ /^## Completed[[:space:]]*$/) inc = 1
+                    else {
+                        if (raw ~ /^## /) inc = 0
+                        if (inc && low ~ /^(- )?\*\*proof(\*\*:|:\*\*)[[:space:]]*[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/ \
+                            && low ~ /[[:space:]]pass\.?[[:space:]]*$/) proof = 1
+                    }
+                }
+            }
+            END { flush() }' 2>/dev/null)
+    fi
+    SPRINTBIAS_TASK_INDEXED=1
+}
+
+# _sprintbias_idx_has FILE -> 0 when the index holds FILE at its indexed path
+# (sets _sb_id), so its cached fields may be read.
+_sprintbias_idx_has() {
+    [ -n "${SPRINTBIAS_TASK_INDEXED:-}" ] || return 1
+    local b="${1##*/}"
+    _sb_id="${b%%-*}"
+    [[ "$_sb_id" =~ ^([1-9][0-9]{0,17}|0)$ ]] || return 1
+    [ "${SPRINTBIAS_IDX_PATH[$_sb_id]:-}" = "$1" ] && [ -n "${SPRINTBIAS_IDX_PROOF[$_sb_id]:-}" ] && [ -f "$1" ]
+}
+
+# _sprintbias_locate ID -> 0 and sets _sb_loc to the task file's path, or 1
+# when no lifecycle folder holds it. No subshell. The index answers when it
+# holds the id and the file is still there; else one find over the folders in
+# SPRINTBIAS_STAGES order (the first folder listed wins).
+_sprintbias_locate() {
+    local id="$1" p="" s dirs=()
+    _sb_loc=""
+    if [ -n "${SPRINTBIAS_TASK_INDEXED:-}" ] && [[ "$id" =~ ^([1-9][0-9]{0,17}|0)$ ]]; then
+        p="${SPRINTBIAS_IDX_PATH[$id]:-}"
+        if [ -n "$p" ] && [ -f "$p" ]; then _sb_loc="$p"; return 0; fi
+    fi
+    for s in "${SPRINTBIAS_STAGES[@]}"; do
+        if [ -d "docs/tasks/$s" ]; then dirs+=("docs/tasks/$s"); fi
+    done
+    [ ${#dirs[@]} -gt 0 ] || return 1
+    _sb_loc=$(find "${dirs[@]}" -maxdepth 1 -name "${id}-*.md" 2>/dev/null | head -1) || true
+    # An indexed file that vanished is mid-move: one more scan catches it
+    # landing in a folder this scan had already passed.
+    if [ -z "$_sb_loc" ] && [ -n "$p" ]; then
+        _sb_loc=$(find "${dirs[@]}" -maxdepth 1 -name "${id}-*.md" 2>/dev/null | head -1) || true
+    fi
+    [ -n "$_sb_loc" ]
+}
+
 # sprintbias_task_stage ID -> stage folder name (backlog|next|doing|blocked|review|done)
 # or empty if no file matches. Scans every lifecycle folder.
 sprintbias_task_stage() {
-    local id="$1" stage match
-    for stage in "${SPRINTBIAS_STAGES[@]}"; do
-        match=$(find "docs/tasks/$stage" -maxdepth 1 -name "${id}-*.md" 2>/dev/null | head -1) || true
-        if [ -n "$match" ]; then
-            printf '%s' "$stage"
-            return 0
-        fi
-    done
-    return 1
+    _sprintbias_locate "$1" || return 1
+    local s="${_sb_loc#docs/tasks/}"
+    printf '%s' "${s%%/*}"
 }
 
 # sprintbias_task_path ID -> absolute-or-relative path to the task file, or empty.
 sprintbias_task_path() {
-    local id="$1" stage match
-    for stage in "${SPRINTBIAS_STAGES[@]}"; do
-        match=$(find "docs/tasks/$stage" -maxdepth 1 -name "${id}-*.md" 2>/dev/null | head -1) || true
-        if [ -n "$match" ]; then
-            printf '%s' "$match"
-            return 0
-        fi
-    done
-    return 1
+    _sprintbias_locate "$1" || return 1
+    printf '%s' "$_sb_loc"
 }
 
 # Timestamped log path: sprintbias_log_path gate 42-fix-thing.md
 sprintbias_log_path() {
     local kind="$1" name="$2"
     printf 'docs/tmp/log-%s-%s-%s.json' "$kind" "${name%.md}" "$(date +%Y%m%d-%H%M%S)"
+}
+
+# sprintbias_run_live NAME -> 0 when the work run that last started task NAME
+# (a doing/ basename) is still going, so another run must leave the task alone.
+# Reads the run journals work writes (docs/tmp/run-work-*.jsonl): the newest
+# task_started event for NAME names its run; that run is over when its journal
+# holds a run_end event, or its "run" event's pid is gone or is no longer a
+# work.sh process (a reused pid). No journal for NAME (a task left before
+# journals, or moved in by hand) counts as over.
+sprintbias_run_live() {
+    local name="$1" last j pid cmd
+    last="$(grep -HF "\"event\":\"task_started\",\"task\":\"$name\"" \
+        docs/tmp/run-work-*.jsonl 2>/dev/null \
+        | sed -n 's/^\(.*\.jsonl\):{"ts":"\([^"]*\)".*/\2 \1/p' | sort | tail -1)" || last=""
+    [ -n "$last" ] || return 1
+    j="${last#* }"
+    grep -q '"event":"run_end"' "$j" 2>/dev/null && return 1
+    pid="$(grep -m1 '"event":"run"' "$j" 2>/dev/null \
+        | sed -n 's/.*"pid":"\([0-9][0-9]*\)".*/\1/p')" || pid=""
+    [ -n "$pid" ] || return 1
+    kill -0 "$pid" 2>/dev/null || return 1
+    cmd="$(ps -o command= -p "$pid" 2>/dev/null || true)"
+    case "$cmd" in ''|*work.sh*) return 0 ;; esac
+    return 1
 }
 
 # task_id "12-fix-auth.md" (or a full path) -> "12"
@@ -1455,7 +2374,42 @@ task_id() {
 # Guards grep so a heading-less file yields empty (not a pipefail non-zero
 # that would trip set -e in `x=$(task_title f)`).
 task_title() {
-    { grep -m1 '^# ' "$1" 2>/dev/null || true; } | sed 's/^# *//; s/^Task [0-9]*: *//'
+    { grep -m1 '^# ' "$1" 2>/dev/null || true; } | tr -d '\r' | sed 's/^# *//; s/^Task [0-9]*: *//'
+}
+
+# sprintbias_plan_title FILE -> the plan's heading without "# " or "Plan N: ",
+# CR stripped. Shared by every plan listing.
+sprintbias_plan_title() {
+    task_title "$1" | sed 's/^Plan [0-9]*: *//'
+}
+
+# sprintbias_is_task_name NAME -> exit 0 when NAME (a basename) has the task
+# file shape <id>-<slug>.md. README.md, notes.md or a bare 3.md in a task
+# folder is not a task and never counts as work.
+sprintbias_is_task_name() {
+    [[ "$1" =~ ^[0-9]+-.+\.md$ ]]
+}
+
+# sprintbias_is_folder_doc NAME -> exit 0 when NAME (a basename) describes or
+# lists its folder instead of being a work item: README.md, INDEX.md (any
+# case) and the TEMPLATE / .TEMPLATE files. Every walk over a work folder skips these;
+# validate flags any other name that is not a task (foo.md, 12.md).
+sprintbias_is_folder_doc() {
+    case "$1" in
+        [Rr][Ee][Aa][Dd][Mm][Ee].md|[Ii][Nn][Dd][Ee][Xx].md|TEMPLATE*|.TEMPLATE*) return 0 ;;
+    esac
+    return 1
+}
+
+# sprintbias_count_tasks DIR -> how many task files (<id>-<slug>.md) sit
+# directly in DIR; 0 for a missing folder.
+sprintbias_count_tasks() {
+    local f n=0
+    for f in "$1"/*.md; do
+        [ -f "$f" ] || continue
+        sprintbias_is_task_name "${f##*/}" && n=$((n + 1))
+    done
+    printf '%s\n' "$n"
 }
 
 # sprintbias_task_summary FILE -> one sentence for a history record: the
@@ -1500,8 +2454,8 @@ task_feature() {
 sprintbias_review_verdict() {
     local v
     v=$(awk '/^## Questions[[:space:]]*$/{s=""; f=1} f{s=s $0 "\n"} END{printf "%s", s}' "$1" 2>/dev/null \
-        | { grep -m1 -oE '^\*\*Status: (READY|BLOCKED|COMPLETE|DONE)\*\*' || true; } \
-        | sed 's/\*//g; s/Status: //')
+        | { grep -m1 -E '^\*\*Status: (READY|BLOCKED|COMPLETE|DONE)\*\*[[:space:]]*$' || true; } \
+        | sed 's/\*//g; s/Status: //; s/[[:space:]]*$//')
     [ "$v" = "DONE" ] && v="COMPLETE"
     printf '%s' "$v"
 }
@@ -1602,8 +2556,9 @@ sprintbias_done_when_testable() {
 }
 
 # sprintbias_set_review_status FILE STATUS
-# Rewrite **Status: …** in the LAST ## Questions section (creates stamp line if
-# the section exists without one). STATUS is READY | BLOCKED | COMPLETE.
+# Rewrite **Status: …** in the LAST ## Questions section as its one stamp line
+# (creates it if the section exists without one; drops any later stamp line).
+# STATUS is READY | BLOCKED | COMPLETE.
 sprintbias_set_review_status() {
     local file="$1" status="$2"
     [ -f "$file" ] || return 1
@@ -1620,13 +2575,13 @@ if len(parts) < 2:
     sys.exit(1)
 head, last = "".join(parts[:-1]), parts[-1]
 stamp = f"**Status: {status}**"
-if re.search(r"(?m)^\*\*Status: (READY|BLOCKED|COMPLETE|DONE)\*\*", last):
-    last = re.sub(
-        r"(?m)^\*\*Status: (READY|BLOCKED|COMPLETE|DONE)\*\*",
-        stamp,
-        last,
-        count=1,
-    )
+# A stamp is a line of its own; prose that quotes one stays as written.
+line = re.compile(r"(?m)^\*\*Status: (READY|BLOCKED|COMPLETE|DONE)\*\*[ \t]*$")
+m = line.search(last)
+if m:
+    # Rewrite at the match, then drop any later stamp line (a resume that stamped again).
+    rest = re.sub(r"(?m)^\*\*Status: (READY|BLOCKED|COMPLETE|DONE)\*\*[ \t]*(\n|\Z)", "", last[m.end():])
+    last = last[:m.start()] + stamp + rest
 else:
     # Insert stamp right after the ## Questions heading.
     last = re.sub(
@@ -1641,7 +2596,7 @@ PY
 
 # sprintbias_accept_suggestions FILE
 # For each still-open question that carries (Suggestion: …), fold the suggestion
-# into ## Notes as a settled decision line and delete the question. Questions
+# into ## Notes as a "- Decided:" line and delete the question. Questions
 # without a suggestion stay. When the list is empty, write
 # "None — task is fully defined." under ### Questions for the developer.
 # Prints: settled=N remaining=M
@@ -1742,9 +2697,11 @@ new_tail = tail[:dev_body_rel] + new_body + after_body
 text = text[:qh_start] + new_tail
 
 if settled:
-    notes_lines = ["- **Settled (accept suggestions):**"]
+    notes_lines = []
     for topic, sug in settled:
-        notes_lines.append(f"  - {topic}: {sug}" if topic else f"  - {sug}")
+        sug = sug.rstrip(" .")
+        call = f"{topic}: {sug}" if topic else sug
+        notes_lines.append(f"- Decided: {call}, because it was the suggested answer")
     block = "\n".join(notes_lines) + "\n"
     nm = re.search(r"(?m)^## Notes\s*$", text)
     if nm:
@@ -1847,6 +2804,7 @@ sprintbias_sweep_ready_open_questions() {
     [ -d "$next_dir" ] || return 0
     for f in "$next_dir"/*.md; do
         [ -f "$f" ] || continue
+        sprintbias_is_task_name "${f##*/}" || continue
         if sprintbias_has_open_questions "$f"; then
             if sprintbias_demote_open_questions "$f" "$blocked_dir"; then
                 n=$((n + 1))
@@ -1862,13 +2820,36 @@ sprintbias_sweep_ready_open_questions() {
     return 0
 }
 
-# sprintbias_meta_value FILE FIELD -> value of '**FIELD**:' (empty if absent).
+# _sprintbias_meta_cached FILE FIELD -> 0 when the task index answers FIELD
+# for FILE (Owner, Held, Fixes, Reworked, Crew), setting _sb_meta (the value)
+# and _sb_meta_found (1 when the field is present). 1 = read the file.
+_sprintbias_meta_cached() {
+    _sprintbias_idx_has "$1" || return 1
+    case "$2" in
+        Owner)    _sb_meta="${SPRINTBIAS_IDX_OWNER[$_sb_id]:-}" ;;
+        Held)     _sb_meta="${SPRINTBIAS_IDX_HELD[$_sb_id]:-}" ;;
+        Fixes)    _sb_meta="${SPRINTBIAS_IDX_FIXES[$_sb_id]:-}" ;;
+        Reworked) _sb_meta="${SPRINTBIAS_IDX_REWORKED[$_sb_id]:-}" ;;
+        Crew)     _sb_meta="${SPRINTBIAS_IDX_CREW[$_sb_id]:-}" ;;
+        *)        return 1 ;;
+    esac
+    _sb_meta_found=0
+    case "$_sb_meta" in =*) _sb_meta_found=1; _sb_meta="${_sb_meta#=}" ;; esac
+    return 0
+}
+
+# sprintbias_meta_value FILE FIELD -> value of '**FIELD**:' or the hand-written
+# '**FIELD:**' (empty if absent).
 # FIELD is the label without asterisks, e.g. "Depends on" or "Dependents".
 # Guards so a missing field never trips set -e under command substitution.
 sprintbias_meta_value() {
     local file="$1" field="$2"
-    { grep -m1 -iE "^[[:space:]]*\*\*${field}\*\*[[:space:]]*:" "$file" 2>/dev/null || true; } \
-        | sed -E 's/^[^:]*:[[:space:]]*//'
+    if _sprintbias_meta_cached "$file" "$field"; then
+        [ "$_sb_meta_found" = 1 ] && printf '%s\n' "$_sb_meta"
+        return 0
+    fi
+    { grep -m1 -iE "^[[:space:]]*\*\*${field}(\*\*[[:space:]]*:|:\*\*)" "$file" 2>/dev/null || true; } \
+        | tr -d '\r' | sed -E 's/^[^:]*:(\*\*)?[[:space:]]*//'
 }
 
 # sprintbias_plan_followups PLAN_ID
@@ -1880,10 +2861,12 @@ sprintbias_plan_followups() {
     for stage in "${SPRINTBIAS_OPEN_STAGES[@]}"; do
         for f in "docs/tasks/$stage"/*.md; do
             [ -f "$f" ] || continue
+            sprintbias_is_task_name "${f##*/}" || continue
             from=$(sprintbias_meta_value "$f" "From plan"); from="${from//[[:space:]#]/}"
             [ "$from" = "$pid" ] || continue
             plan=$(sprintbias_meta_value "$f" "Plan"); plan="${plan//[[:space:]#]/}"
             case "$plan" in ""|none|None|"$pid") ;; *) continue ;; esac
+            sprintbias_is_plan_human_test "$f" && continue   # a deferred human test is no follow-up
             id=$(basename "$f" | grep -oE '^[0-9]+' || true)
             [ -n "$id" ] && printf '%s\n' "$id"
         done
@@ -1909,11 +2892,11 @@ sprintbias_iter_id_list() {
     # Leading '#' is stripped so both "291" and "#291" (plan/chat prose style)
     # parse as the same task id.
     # shellcheck disable=SC2086
-    for tok in $(printf '%s' "$raw" | tr ',' ' '); do
+    for tok in $(printf '%s' "$raw" | tr ',\r' '  '); do
         [ -z "$tok" ] && continue
         tok="${tok#\#}"
         if [[ "$tok" =~ ^([0-9]+)-([0-9]+)$ ]]; then
-            lo="${BASH_REMATCH[1]}"; hi="${BASH_REMATCH[2]}"
+            lo=$((10#${BASH_REMATCH[1]})); hi=$((10#${BASH_REMATCH[2]}))
             if [ "$lo" -gt "$hi" ]; then
                 printf 'bad %s\n' "$tok"
                 continue
@@ -1931,18 +2914,28 @@ sprintbias_iter_id_list() {
 }
 
 # sprintbias_has_proof FILE -> 0 when FILE records passing test proof: a
-# '**Proof**:' line under its column-0 '## Completed' heading, in the plan 28
+# '**Proof**:' line under its column-0 '## Completed' heading, in the
 # format '**Proof**: YYYY-MM-DD · <targeted test commands> · pass'. The line
 # must start with a date and end in 'pass'; a proof line that records a
-# failure, or one outside ## Completed (template hints, Notes), does not count.
+# failure, one outside ## Completed (template hints, Notes), or one inside a
+# fenced code block does not count. Common hand-written variants read the
+# same: '**Proof:**', a '- ' bullet, 'PASS', a closing period.
 sprintbias_has_proof() {
     local file="$1"
     [ -f "$file" ] || return 1
-    awk '
+    if _sprintbias_idx_has "$file"; then
+        [ "${SPRINTBIAS_IDX_PROOF[$_sb_id]:-0}" = 1 ]
+        return
+    fi
+    # LC_ALL=C: a non-UTF-8 byte would make a UTF-8 awk abort on tolower.
+    LC_ALL=C awk "$SPRINTBIAS_AWK_FENCE"'
+        sb_fence($0, fence) { fence = !fence; next }
+        fence { next }
         /^## Completed[[:space:]]*$/ { inc = 1; next }
         /^## / { inc = 0 }
-        inc && /^\*\*Proof\*\*:[[:space:]]*[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/ \
-            && /[[:space:]]pass[[:space:]]*$/ { found = 1; exit }
+        { line = tolower($0) }
+        inc && line ~ /^(- )?\*\*proof(\*\*:|:\*\*)[[:space:]]*[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/ \
+            && line ~ /[[:space:]]pass\.?[[:space:]]*$/ { found = 1; exit }
         END { exit found ? 0 : 1 }
     ' "$file"
 }
@@ -1959,17 +2952,22 @@ SPRINTBIAS_UNPROVEN_LABEL="in review, unproven"
 # (sprintbias_unmet_deps reads it as archived-complete, promote holds on it).
 # The one rule for "is this prerequisite met": work, loop (through work),
 # promote's close gate and the queue prompts all route through it.
+# A **Held**: line that loops back (a hand edit naming the task itself, or two
+# fixes naming each other) reads as not landed instead of recursing forever.
 sprintbias_dep_landed() {
-    local path fix
-    path=$(sprintbias_task_path "$1") || return 1
+    local path fix fixes seen="${2:-} "
+    case " $seen" in *" $1 "*) return 1 ;; esac
+    _sprintbias_locate "$1" || return 1
+    path="$_sb_loc"
     case "$path" in
         docs/tasks/done/*)   return 0 ;;
         docs/tasks/review/*)
             sprintbias_has_proof "$path" || return 1
             # A rejected original (**Held**: fix #N) releases nothing until
             # every fix it names has landed.
-            for fix in $(sprintbias_held_fixes "$path"); do
-                sprintbias_dep_landed "$fix" || return 1
+            _sprintbias_held_ids "$path"; fixes="$_sb_held"
+            for fix in $fixes; do
+                sprintbias_dep_landed "$fix" "$seen$1" || return 1
             done
             return 0 ;;
         *)                   return 1 ;;
@@ -1978,9 +2976,39 @@ sprintbias_dep_landed() {
 
 # sprintbias_held_fixes FILE -> the fix task ids named on FILE's '**Held**:'
 # line ('**Held**: fix #412' or, after a second rejection, 'fix #412, fix
-# #415'), one per line. Empty when the task carries no hold.
+# #415'), one per line. Only '#N' counts, so a date or note on the line is not
+# read as a fix id. Empty when the task carries no hold.
 sprintbias_held_fixes() {
-    sprintbias_meta_value "$1" "Held" | { grep -oE '[0-9]+' || true; }
+    local fix
+    _sprintbias_held_ids "$1"
+    for fix in $_sb_held; do printf '%s\n' "$fix"; done
+}
+
+# _sprintbias_held_ids FILE -> sets _sb_held to the '#N' ids on FILE's
+# **Held**: line, space-separated, in order. No subshell when indexed.
+_sprintbias_held_ids() {
+    local v re='#([0-9]+)'
+    _sb_held=""
+    if _sprintbias_meta_cached "$1" Held; then v="$_sb_meta"
+    else v="$(sprintbias_meta_value "$1" Held)"; fi
+    while [[ "$v" =~ $re ]]; do
+        _sb_held="$_sb_held${BASH_REMATCH[1]} "
+        v="${v#*"${BASH_REMATCH[0]}"}"
+    done
+    # A rules fail (`fail → #N` under ### Rules checked) holds like a fix.
+    # A fork-free read first, so a file with no section spawns nothing.
+    local body=""
+    [ -f "$1" ] && IFS= read -r -d '' body < "$1" || true
+    if [[ "$body" == *[Rr]ules\ [Cc]hecked* ]]; then
+        local r verdict ev id
+        while IFS=$'\t' read -r r verdict ev; do
+            [ "$verdict" = fail ] || continue
+            for id in $ev; do
+                id="${id#\#}"
+                case " $_sb_held" in *" $id "*) ;; *) _sb_held="$_sb_held$id " ;; esac
+            done
+        done < <(sprintbias_rules_checked "$1")
+    fi
 }
 
 # sprintbias_add_test_log FILE LINE -> append LINE to FILE's '## Test log'
@@ -2009,16 +3037,24 @@ sprintbias_add_test_log() {
     rm -f "$tmp"
 }
 
+# sprintbias_edge_text "report" — the one-line form a ## Known edges entry
+# takes: list markers dropped, tabs, CRs and runs of spaces squeezed, 200 chars.
+sprintbias_edge_text() {
+    local text
+    text=$(printf '%s\n' "$1" | tr '\t\r' '  ' | sed -E 's/^[[:space:]]*([-*]|[0-9]+[.)])[[:space:]]+//' \
+        | sed '/^[[:space:]]*$/d' | paste -sd' ' - | tr -s ' ' | sed -E 's/^ //; s/ $//')
+    [ "${#text}" -gt 200 ] && text="${text:0:197}..."
+    printf '%s' "$text"
+}
+
 # sprintbias_add_known_edge ID "report" — append one line to the project map's
 # ## Known edges (created when missing): the rejected case, so later work on
 # that area tests it. Silent no-op without a map. Called by promote --reject.
 sprintbias_add_known_edge() {
     local id="$1" text map="$SPRINTBIAS_PROJECT_MAP" tmp
     [ -f "$map" ] || return 0
-    text=$(printf '%s\n' "$2" | sed -E 's/^[[:space:]]*([-*]|[0-9]+[.)])[[:space:]]+//' \
-        | sed '/^[[:space:]]*$/d' | paste -sd' ' - | tr -s ' ')
+    text=$(sprintbias_edge_text "$2")
     [ -n "$text" ] || return 0
-    [ "${#text}" -gt 200 ] && text="${text:0:197}..."
     tmp="$map.edge.$$"
     SB_EDGE="- $text (#$id)" awk '
         BEGIN { e = ENVIRON["SB_EDGE"] }
@@ -2035,7 +3071,8 @@ sprintbias_add_known_edge() {
 
 # sprintbias_lift_edges FILE… — copy each "- <class>: <case>" line under a
 # task's ### Edges found (the defects its worker or breaker confirmed) into the
-# project map's ## Known edges, once. Run at sign-off, one task at a time, so
+# project map's ## Known edges, once (a case wrapped onto indented lines
+# joins its bullet). Run at sign-off, one task at a time, so
 # parallel agents never edit the map together. Silent no-op without a map.
 sprintbias_lift_edges() {
     local f id line n=0
@@ -2044,12 +3081,24 @@ sprintbias_lift_edges() {
         [ -f "$f" ] || continue
         id="$(task_id "$f")"
         while IFS= read -r line; do
-            line="${line#- }"
+            line="$(sprintbias_edge_text "$line")"
             [ -n "$line" ] || continue
-            grep -qF -- "${line:0:80}" "$SPRINTBIAS_PROJECT_MAP" && continue
+            # Once: the same text already under ## Known edges, from any task.
+            SB_EDGE="$line" awk '
+                /^## / { in_k = ($0 ~ /^## Known edges/); next }
+                in_k && /^- / { b = substr($0, 3); sub(/[ \t\r]*\(#[0-9]+\)[ \t\r]*$/, "", b)
+                    if (b == ENVIRON["SB_EDGE"]) { found = 1; exit } }
+                END { exit !found }' "$SPRINTBIAS_PROJECT_MAP" && continue
             sprintbias_add_known_edge "$id" "$line"
             n=$((n + 1))
-        done < <(awk '/^### Edges found/ { on = 1; next } /^#/ { on = 0 } on && /^- / { print }' "$f")
+        done < <(tr -d '\r' < "$f" | awk '
+            function out() { if (cur != "") print cur; cur = "" }
+            /^### Edges found/ { out(); on = 1; next }
+            /^#/ { out(); on = 0; next }
+            on && /^[-*] / { out(); cur = $0; next }
+            on && cur != "" && /^[ \t]+[^ \t]/ { sub(/^[ \t]+/, ""); cur = cur " " $0; next }
+            { out() }
+            END { out() }')
     done
     [ "$n" -gt 0 ] && echo "▸ Added $n case(s) to ## Known edges in $SPRINTBIAS_PROJECT_MAP"
     return 0
@@ -2072,13 +3121,28 @@ sprintbias_lift_edges() {
 # ## Test log; done/ dependents are flagged in the output and never moved.
 # Sets SPRINTBIAS_FIX_ID / SPRINTBIAS_FIX_TASK. Returns 1 (message on stderr)
 # when ORIGINAL_ID is not in review/, the report is empty, or creation fails.
+#
+# Unattributed mode: sprintbias_file_fix_task "" "report" [TITLE] PLAN_FILE [TESTS]
+# — a plan's full suite failed and no member's files match. The fix is on the
+# plan, not a task: **Fixes**: none, **Crew**: none (the orcha routes it),
+# **Tests**: TESTS (else none), a member line at the end of the plan's
+# ## Member tasks. Nothing is held and no dependent is re-checked. Its title,
+# 'Fix plan N: full suite failed at sign-off', is the stable marker: an open
+# task with that title is the plan's open unattributed fix, and promote plan:N
+# sends a still-red, unmatched suite back to a landed one.
 sprintbias_file_fix_task() {
     local orig_id="$1" report="$2" orig title out fix fid today
     local crew plan tests held items item first testable="" human="" proofcmd=""
-    local dep dpath stage p kind signed=0
+    local dep dpath stage p kind signed=0 summary fence plan_file="${4:-}" unattr=0
     SPRINTBIAS_FIX_ID=""; SPRINTBIAS_FIX_TASK=""
-    orig=$(sprintbias_task_path "$orig_id") || orig=""
-    case "$orig" in
+    if [ -z "$orig_id" ]; then
+        [ -n "$plan_file" ] && [ -f "$plan_file" ] || {
+            echo "✗ An unattributed fix needs its plan file." >&2; return 1; }
+        unattr=1
+        plan=$(sprintbias_plan_file_id "$plan_file")
+    fi
+    [ "$unattr" -eq 1 ] && orig="$plan_file" || orig=$(sprintbias_task_path "$orig_id") || orig=""
+    [ "$unattr" -eq 1 ] || case "$orig" in
         docs/tasks/review/*) ;;
         # Found broken after sign-off: the fix is linked, the original stays done.
         docs/tasks/done/*) signed=1 ;;
@@ -2092,24 +3156,40 @@ sprintbias_file_fix_task() {
         return 1
     fi
     today="${SPRINTBIAS_TODAY:-$(date +%Y-%m-%d)}"
-    title=$(task_title "$orig")
-    out=$(bash "$_SPRINTBIAS_LIB_DIR/scripts/create-task.sh" "${3:-Fix #$orig_id: $title}" 2>&1) || {
+    if [ "$unattr" -eq 1 ]; then title="Fix plan $plan: full suite failed at sign-off"
+    else title=$(task_title "$orig"); fi
+    # The log summary is the report's first non-blank line, bullet dropped.
+    summary=$(printf '%s\n' "$report" | awk '/[^[:space:]]/ {
+        sub(/^[[:space:]]*([-*]|[0-9]+[.)])[[:space:]]+/, ""); sub(/^[[:space:]]+/, ""); print; exit }')
+    # The report is kept verbatim in a code fence one backtick longer than any
+    # backtick run inside it, so a pasted ``` block cannot close it early.
+    fence=$(printf '%s\n' "$report" | awk '{ while (match($0, /`+/)) { if (RLENGTH > m) m = RLENGTH; $0 = substr($0, RSTART + RLENGTH) } }
+        END { n = (m >= 3) ? m + 1 : 3; while (n-- > 0) printf "`" }')
+    if [ "$unattr" -eq 1 ]; then first="${3:-$title}"; else first="${3:-Fix #$orig_id: $title}"; fi
+    out=$(bash "$_SPRINTBIAS_LIB_DIR/scripts/create-task.sh" "$first" 2>&1) || {
         printf '%s\n' "$out" >&2; return 1; }
     fix=$(printf '%s\n' "$out" | grep -oE 'docs/tasks/backlog/[^ ]+\.md' | tail -1)
     [ -n "$fix" ] && [ -f "$fix" ] || { printf '%s\n' "$out" >&2; return 1; }
     fid=$(task_id "$fix")
 
-    crew=$(sprintbias_meta_value "$orig" "Crew")
-    plan=$(sprintbias_meta_value "$orig" "Plan")
-    tests=$(sprintbias_meta_value "$orig" "Tests")
-    _sprintbias_write_field "$fix" "Fixes" "#$orig_id" || true
+    if [ "$unattr" -eq 1 ]; then
+        crew=""; tests="${5:-}"
+        _sprintbias_write_field "$fix" "Fixes" "none" || true
+    else
+        crew=$(sprintbias_meta_value "$orig" "Crew")
+        plan=$(sprintbias_meta_value "$orig" "Plan")
+        tests=$(sprintbias_meta_value "$orig" "Tests")
+        _sprintbias_write_field "$fix" "Fixes" "#$orig_id" || true
+    fi
     [ -n "$crew" ] && _sprintbias_write_field "$fix" "Crew" "$crew"
     [ -n "$tests" ] && _sprintbias_write_field "$fix" "Tests" "$tests"
-    case "$tests" in ""|none|None) ;; *)
-        for p in $(printf '%s' "$tests" | tr ',' ' '); do
-            proofcmd="${proofcmd:+$proofcmd, }\`$(sprintbias_test_cmd "$p")\`"
-        done ;;
-    esac
+    local _k _a
+    while IFS=$'\t' read -r _k p _a; do
+        [ "$_k" = check ] || continue
+        proofcmd="${proofcmd:+$proofcmd, }\`$(sprintbias_test_cmd "$p")${_a:+ $_a}\`"
+    done <<EOT
+$(sprintbias_tests_entries "$tests")
+EOT
 
     # Each reported item → a test to add, or a human check.
     items=$(printf '%s\n' "$report" | awk '
@@ -2126,7 +3206,8 @@ sprintbias_file_fix_task() {
         if printf '%s' "$item" | grep -qiE '^(human|signoff):'; then
             human="$human- [ ] $(printf '%s' "$first" | sed -E 's/^[A-Za-z]+:[[:space:]]*//')
 "
-        elif printf '%s' "$item" | grep -qiE '(^|[^a-z])(looks?|feels?|wording|tone|ugly|confusing|hard to read)([^a-z]|$)'; then
+        elif printf '%s' "$item" | grep -qiE '(^|[^a-z])(looks?|feels?|wording|tone|ugly|confusing|hard to read)([^a-z]|$)' \
+            && ! printf '%s' "$item" | grep -qiE '(^|[^a-z])looks? (up|for|into)([^a-z]|$)'; then
             human="$human- [ ] $first
 "
         else
@@ -2136,17 +3217,27 @@ sprintbias_file_fix_task() {
     done <<EOF
 $items
 EOF
-    [ -n "$proofcmd" ] && testable="$testable- [ ] The original's tests still pass: $proofcmd
+    if [ -n "$proofcmd" ]; then
+        if [ "$unattr" -eq 1 ]; then first="The failing tests pass"; else first="The original's tests still pass"; fi
+        testable="$testable- [ ] $first: $proofcmd
 "
-    [ -n "$testable" ] || testable="- [ ] Name the test that proves #$orig_id is fixed, in backticks.
+    fi
+    if [ "$unattr" -eq 1 ]; then first="the full suite of plan $plan"; else first="#$orig_id"; fi
+    [ -n "$testable" ] || testable="- [ ] Name the test that proves $first is fixed, in backticks.
 "
 
-    SB_DW="$testable" SB_SO="$human" SB_REP="$report" \
-    awk -v oid="$orig_id" -v otitle="$title" -v opath="$orig" -v today="$today" -v signed="$signed" '
-        BEGIN { dw = ENVIRON["SB_DW"]; so = ENVIRON["SB_SO"]; rep = ENVIRON["SB_REP"] }
+    SB_DW="$testable" SB_SO="$human" SB_REP="$report" SB_TITLE="$title" SB_PATH="$orig" \
+    awk -v oid="$orig_id" -v today="$today" -v signed="$signed" -v fence="$fence" \
+        -v unattr="$unattr" -v pid="$plan" '
+        BEGIN { dw = ENVIRON["SB_DW"]; so = ENVIRON["SB_SO"]; rep = ENVIRON["SB_REP"]
+                otitle = ENVIRON["SB_TITLE"]; opath = ENVIRON["SB_PATH"] }
         /^## Problem[[:space:]]*$/ {
             print; print ""
-            if (signed) {
+            if (unattr) {
+                print "Plan " pid "\047s full suite failed at sign-off on " today ". The failure matched no"
+                print "member\047s files, so it may predate the plan. The failing output is under"
+                print "## Test log. Fix it in this task; the plan signs off once the suite is green."
+            } else if (signed) {
                 print "Task #" oid " (" otitle ") was signed off, then found broken on " today "."
                 print "The reported problems are under ## Test log. Fix them in this task."
             } else {
@@ -2160,8 +3251,10 @@ EOF
         /^## References[[:space:]]*$/ {
             print; print ""; print opath; print ""
             print "## Test log"; print ""
-            print "- " today " · " (signed ? "found broken after sign-off" : "sent back from review") " (#" oid "):"; print ""
-            print "```"; print rep; print "```"; print ""
+            if (unattr) print "- " today " · full suite failed at plan " pid " sign-off (no member matched):"
+            else print "- " today " · " (signed ? "found broken after sign-off" : "sent back from review") " (#" oid "):"
+            print ""
+            print fence; print rep; print fence; print ""
             skip = 1; next }
         /^## / { skip = 0 }
         /^<!-- sb:hint  After work only/ || /^<!-- sb:hint[[:space:]]*$/ { skip = 0 }
@@ -2169,6 +3262,15 @@ EOF
         { print }
     ' "$fix" > "$fix.tmp" && mv "$fix.tmp" "$fix"
 
+    # Unattributed: the fix joins the plan as its last member; nothing is held.
+    if [ "$unattr" -eq 1 ]; then
+        sprintbias_plan_add_member "$plan_file" "$fid" || true
+        SPRINTBIAS_FIX_ID="$fid"; SPRINTBIAS_FIX_TASK="$fix"
+        echo "✓ Filed fix task #$fid → $fix"
+        echo "  **Fixes**: none · **Crew**: none · **Plan**: $plan · **Tests**: ${tests:-none}"
+        echo "  The failure matches no member's work, so no member is held; the orcha routes the fix."
+        return 0
+    fi
     # **Plan**: list the fix on the original's plan (the plan file is the
     # membership authority), right under the original's member line.
     case "$plan" in ""|none|None) ;; *)
@@ -2186,20 +3288,23 @@ EOF
     SPRINTBIAS_FIX_ID="$fid"; SPRINTBIAS_FIX_TASK="$fix"
     if [ "$signed" -eq 1 ]; then
         # Already signed off: a log line links the fix; nothing is held.
-        sprintbias_add_test_log "$orig" "- $today · found broken after sign-off: $(printf '%s\n' "$report" | head -1) → fix #$fid"
+        sprintbias_add_test_log "$orig" "- $today · found broken after sign-off: $summary → fix #$fid"
         echo "✓ Filed fix task #$fid → $fix"
         echo "  **Fixes**: #$orig_id · **Crew**: ${crew:-none} · **Plan**: ${plan:-none}"
         echo "  #$orig_id stays in done/ (signed off); the fix is linked in its ## Test log"
         return 0
     fi
     # The original stays in review/ and holds its dependents until the fix lands.
+    # A hand-written 'none' is no hold; earlier fixes stay listed.
     held=$(sprintbias_meta_value "$orig" "Held")
-    _sprintbias_write_field "$orig" "Held" "${held:+$held, }fix #$fid" || true
-    sprintbias_add_test_log "$orig" "- $today · sent back: $(printf '%s\n' "$report" | head -1) → fix #$fid"
+    case "$held" in none|None|NONE) held="" ;; esac
+    held="${held:+$held, }fix #$fid"
+    _sprintbias_write_field "$orig" "Held" "$held" || true
+    sprintbias_add_test_log "$orig" "- $today · sent back: $summary → fix #$fid"
 
     echo "✓ Filed fix task #$fid → $fix"
     echo "  **Fixes**: #$orig_id · **Crew**: ${crew:-none} · **Plan**: ${plan:-none}"
-    echo "  #$orig_id stays in review/ with **Held**: fix #$fid"
+    echo "  #$orig_id stays in review/ with **Held**: $held"
 
     # Dependent trace.
     for dep in $(sprintbias_dependents_of "$orig_id"); do
@@ -2291,13 +3396,11 @@ EOF
 # rewrite edges when one id folds into another. Built on sprintbias_task_stage /
 # sprintbias_task_path / sprintbias_meta_value / sprintbias_iter_id_list. Pure enough
 # to unit-test without AI — they read and rewrite files under docs/tasks/ from
-# the repo root, no network and no model. Call sites migrate in #329/#330; this
-# task only lays the seam. Reverse-edge reads honour both the canonical
-# **Dependents** and the legacy **Blocks** spelling (#327 pins the wording).
+# the repo root, no network and no model. Reverse-edge reads honour both the
+# canonical **Dependents** and the legacy **Blocks** spelling.
 
 # Open lifecycle stages — the folders that still hold incomplete work. review/
-# and done/ are complete. One source of truth so scripts stop copying the list
-# (chat-sprint's local OPEN_STAGES migrates onto this in #329).
+# and done/ are complete. One source of truth so scripts stop copying the list.
 # shellcheck disable=SC2034
 SPRINTBIAS_OPEN_STAGES=(backlog next doing blocked)
 
@@ -2344,8 +3447,7 @@ sprintbias_fold_target() {
 # A folded file reports `folded` regardless of the stage it still occupies, so a
 # kept-but-folded task never masquerades as open work.
 #
-# Missing-id policy is deliberately unbaked (plan 15 open decision; #330 sets the
-# default). When an id resolves to no file this prints MISSING_AS if given (or
+# Missing-id policy is the caller's. When an id resolves to no file this prints MISSING_AS if given (or
 # $SPRINTBIAS_DEP_MISSING_AS), else the literal `missing`. Pass `done` to adopt the
 # archived-is-complete reading sprintbias_unmet_deps uses today.
 sprintbias_classify_dep() {
@@ -2370,22 +3472,33 @@ sprintbias_classify_dep() {
 #   • every task whose **Depends on** names ID (authoritative forward edge)
 #   • ID's own **Dependents** / legacy **Blocks** field (declared reverse edge)
 # Scans all lifecycle folders so an edge from an archived task still surfaces.
+# --forward keeps only the first source (the stored field can lag): status <id>.
+# One grep picks the files whose Depends on line could name ID (the id itself
+# or a range); only those are parsed.
 sprintbias_dependents_of() {
-    local id="$1" stage f raw kind tok out="" self
+    local forward=0
+    [ "${1:-}" = "--forward" ] && { forward=1; shift; }
+    local id="$1" stage f raw kind tok out="" self files=()
     for stage in "${SPRINTBIAS_STAGES[@]}"; do
         for f in docs/tasks/"$stage"/*.md; do
-            [ -e "$f" ] || continue
+            [ -e "$f" ] && sprintbias_is_task_name "${f##*/}" && files+=("$f")
+        done
+    done
+    if [ ${#files[@]} -gt 0 ] && [[ "$id" =~ ^[0-9]+$ ]]; then
+        while IFS= read -r f; do
+            [ -n "$f" ] || continue
             raw=$(sprintbias_meta_value "$f" "Depends on")
             [ -z "$raw" ] && continue
             while read -r kind tok; do
                 [ "$kind" = "id" ] || continue
-                [ "$tok" = "$id" ] && out="$out $(task_id "$f")"
+                [ "$((10#$tok))" = "$((10#$id))" ] && out="$out $(task_id "$f")"
             done <<EOF
 $(sprintbias_iter_id_list "$raw")
 EOF
-        done
-    done
-    self=$(sprintbias_task_path "$id") || self=""
+        done < <(grep -liE "depends on.*((^|[^0-9])0*${id}([^0-9]|\$)|[0-9]-[0-9])" "${files[@]}" 2>/dev/null)
+    fi
+    self=""
+    [ "$forward" -eq 1 ] || self=$(sprintbias_task_path "$id") || self=""
     if [ -n "$self" ]; then
         raw=$(sprintbias_reverse_edge_value "$self")
         while read -r kind tok; do
@@ -2445,6 +3558,7 @@ sprintbias_rewrite_dep_id() {
     for stage in "${SPRINTBIAS_STAGES[@]}"; do
         for f in docs/tasks/"$stage"/*.md; do
             [ -e "$f" ] || continue
+            sprintbias_is_task_name "${f##*/}" || continue
             changed=0
             _sprintbias_rewrite_field "$f" "Depends on" "$from" "$to" && changed=1
             _sprintbias_rewrite_field "$f" "Dependents" "$from" "$to" && changed=1
@@ -2493,8 +3607,7 @@ _sprintbias_write_field() {
 # Make "DEPENDENT depends on DEP" reciprocal: ensure DEP's reverse-edge field
 # lists DEPENDENT. No-op when DEP has no file or already lists DEPENDENT. Writes
 # to the canonical **Dependents** unless only the legacy **Blocks** is present.
-# Prints DEP's file path when it changed it. Optional convenience — call sites
-# stay on chat-sprint's inline check until #329 migrates them.
+# Prints DEP's file path when it changed it. Optional convenience.
 sprintbias_ensure_reciprocal() {
     local dep="$1" dependent="$2" depfile field raw kind tok new seen=" "
     depfile=$(sprintbias_task_path "$dep") || depfile=""
@@ -2524,7 +3637,7 @@ EOF
 # task **Plan** field is only a reverse index onto it. These helpers keep the
 # two in sync without inventing a second membership algorithm: one reader over
 # docs/plans/*.md decides membership, and the task field is rewritten to match
-# — never the other direction. Locked (plan 15): a task carries ONE primary
+# — never the other direction. A task carries ONE primary
 # **Plan** id (the lowest-numbered plan that lists it); any extra memberships
 # live only on the plan files. Migrate on touch — done/ is never mass-rewritten.
 
@@ -2533,12 +3646,51 @@ SPRINTBIAS_PLANS_DIR="${SPRINTBIAS_PLANS_DIR:-docs/plans}"
 # sprintbias_plan_member_ids PLAN_FILE -> member task ids, one per line, de-duped
 # in first-seen order. Reads the "- #ID — title" member lines (checkbox
 # optional). Same extraction plan-start.sh uses to collect members, so the two
-# never disagree on who a plan lists.
+# never disagree on who a plan lists. A padded id reads as the task's own id
+# (#007 is task 7), because task files carry unpadded ids.
 sprintbias_plan_member_ids() {
-    local f="$1"
-    [ -f "$f" ] || return 0
-    { grep -oE '^- (\[[ xX]\] )?#[0-9]+' "$f" 2>/dev/null || true; } \
-        | { grep -oE '[0-9]+' || true; } | awk '!seen[$0]++'
+    local id
+    _sprintbias_plan_read "$1"
+    for id in $_sb_members; do printf '%s\n' "$id"; done
+}
+
+# _sprintbias_plan_read PLAN_FILE -> one pure-bash pass over the plan file,
+# no subshell: sets _sb_members (the member ids, space-separated, as
+# sprintbias_plan_member_ids lists them), _sb_title (as sprintbias_plan_title
+# reads it) and _sb_latch (the **Status:** latch, whitespace removed).
+# Members come from the ## Member tasks section only (up to the next ##
+# heading), so a "- #N is decided" note elsewhere never makes N a member. A
+# plan with no such heading (hand-written, older) lists members from the whole
+# file, as before.
+_sprintbias_plan_read() {
+    local line n re='^- (\[[ xX]\] )?#([0-9]+)' tre='^Task [0-9]*: *' pre='^Plan [0-9]*: *' gott=0 gotl=0
+    local sec=0 seen=0 all="" mre='^## Member tasks[[:space:]]*$'
+    _sb_members=""; _sb_title=""; _sb_latch=""
+    [ -f "$1" ] || return 0
+    while IFS= read -r line || [ -n "$line" ]; do
+        line="${line%$'\r'}"
+        if [[ "$line" =~ $mre ]]; then
+            sec=1; seen=1; continue
+        elif [ "$sec" = 1 ] && [ "${line#\#\# }" != "$line" ]; then
+            sec=0
+        fi
+        if [[ "$line" =~ $re ]]; then
+            n="${BASH_REMATCH[2]}"; n="${n#"${n%%[!0]*}"}"; n="${n:-0}"
+            case " $all " in *" $n "*) ;; *) all="${all:+$all }$n" ;; esac
+            [ "$sec" = 1 ] || continue
+            case " $_sb_members " in *" $n "*) ;; *) _sb_members="${_sb_members:+$_sb_members }$n" ;; esac
+        elif [ "$gott" = 0 ] && [ "${line#\# }" != "$line" ]; then
+            gott=1; line="${line//$'\r'/}"; line="${line#\#}"; line="${line#"${line%%[! ]*}"}"
+            # task_title drops "Task N: ", then sprintbias_plan_title "Plan N: ".
+            [[ "$line" =~ $tre ]] && line="${line:${#BASH_REMATCH[0]}}"
+            [[ "$line" =~ $pre ]] && line="${line:${#BASH_REMATCH[0]}}"
+            _sb_title="$line"
+        elif [ "$gotl" = 0 ] && [ "${line#\*\*Status:\*\*}" != "$line" ]; then
+            gotl=1; line="${line##*\*\*Status:\*\*}"; _sb_latch="${line//[[:space:]]/}"
+        fi
+    done < "$1"
+    [ "$seen" = 1 ] || _sb_members="$all"
+    return 0
 }
 
 # sprintbias_plan_waves PLAN_FILE -> the plan's open members laid out in waves
@@ -2608,10 +3760,15 @@ EOF
     return 0
 }
 
-# sprintbias_plan_file_id PLAN_FILE -> the numeric plan id from its filename.
+# sprintbias_plan_file_id PLAN_FILE -> the numeric plan id from its filename,
+# leading zeros dropped (007-x.md is plan 7), so every view names the id the
+# pickers accept. A name with no numeric id (notes.md) returns its prefix
+# unchanged and callers skip it.
 sprintbias_plan_file_id() {
     local b="${1##*/}"
-    printf '%s' "${b%%-*}"
+    b="${b%%-*}"
+    if [[ "$b" =~ ^[0-9]+$ ]]; then b="${b#"${b%%[!0]*}"}"; b="${b:-0}"; fi
+    printf '%s' "$b"
 }
 
 # sprintbias_primary_plan_of TASK_ID -> the task's single primary plan id, or
@@ -2627,7 +3784,9 @@ sprintbias_primary_plan_of() {
         [[ "$pid" =~ ^[0-9]+$ ]] || continue
         while IFS= read -r mid; do
             [ "$mid" = "$id" ] || continue
-            if [ -z "$best" ] || [ "$pid" -lt "$best" ]; then best="$pid"; fi
+            # Lowest id by length, then digits: [ -lt ] errors past 64 bits.
+            if [ -z "$best" ] || [ "${#pid}" -lt "${#best}" ] \
+                || { [ "${#pid}" -eq "${#best}" ] && [[ "$pid" < "$best" ]]; }; then best="$pid"; fi
             break
         done <<EOF
 $(sprintbias_plan_member_ids "$f")
@@ -2651,7 +3810,7 @@ sprintbias_set_task_plan() {
         printf '%s\n' "$file"
         return 0
     fi
-    # No **Plan** field (pre-#327 task) — insert after **Docs**, else **Created**.
+    # No **Plan** field (older task) — insert after **Docs**, else **Created**.
     local anchor="Docs"
     if ! grep -qiE '^[[:space:]]*\*\*Docs\*\*[[:space:]]*:' "$file" 2>/dev/null; then
         grep -qiE '^[[:space:]]*\*\*Created\*\*[[:space:]]*:' "$file" 2>/dev/null || return 1
@@ -2696,7 +3855,7 @@ sprintbias_plan_index_drift() {
     for stage in backlog next doing blocked review; do
         for f in docs/tasks/"$stage"/*.md; do
             [ -e "$f" ] || continue
-            case "${f##*/}" in .TEMPLATE-*|TEMPLATE-*) continue ;; esac
+            sprintbias_is_task_name "${f##*/}" || continue
             id=$(task_id "$f")
             [[ "$id" =~ ^[0-9]+$ ]] || continue
             cur=$(sprintbias_meta_value "$f" "Plan"); [ -n "$cur" ] || cur="none"
@@ -2709,25 +3868,115 @@ sprintbias_plan_index_drift() {
     return 0
 }
 
-# sprintbias_find_plan ID -> path to docs/plans/ID-*.md, or fail (return 1).
-# Shared by plan start/done/think and chat plan so pickers never diverge.
+# sprintbias_find_plan ID -> path to the plan file with id ID, or fail
+# (return 1). Reads sprintbias_plan_files, so 7, 07 and 007-x.md all match and
+# a duplicated id gives its lowest-sorting file. Shared by plan start/done/think
+# and chat plan so pickers never diverge.
 sprintbias_find_plan() {
     local id="$1" match
     [[ "$id" =~ ^[0-9]+$ ]] || return 1
-    match=$(find "$SPRINTBIAS_PLANS_DIR" -maxdepth 1 -name "${id}-*.md" 2>/dev/null | head -1) || true
+    match=$(sprintbias_plan_files "$id" 2>/dev/null | head -1) || true
     [ -n "$match" ] && printf '%s' "$match" && return 0
     return 1
 }
 
-# sprintbias_plan_args [--bare] ARG… — the one plan-target reader. Fills
-# SPRINTBIAS_ARGS with ARG… where `plan:N` and `plan N` both become `plan:N`.
-# With --bare, a bare number in target position is a task id first: no task but
-# a plan N → `plan:N` (one line says so); both → the task, with a one-line hint.
-# A number right after count / --jobs / --rounds / --model, or after `--`, is
-# left alone. Messages go to stderr. Used by work, promote, polish and crew.
+# sprintbias_pick_plan ID -> sprintbias_find_plan for a command that acts on
+# one plan (plan start/done/think/polish, chat plan): a duplicated id keeps
+# the listing's warning on stderr and names the file it uses, so the person
+# sees which plan 7 a command touched.
+sprintbias_pick_plan() {
+    local files first
+    [[ "${1:-}" =~ ^[0-9]+$ ]] || return 1
+    files=$(sprintbias_plan_files "$1") || true
+    first="${files%%$'\n'*}"
+    [ -n "$first" ] || return 1
+    [ "$first" = "$files" ] || echo "Using $first for plan $1." >&2
+    printf '%s' "$first"
+}
+
+# sprintbias_plan_add_member PLAN_FILE ID -> add task ID to an existing plan:
+# append "- #ID — <task title>" as the last line of its ## Member tasks list
+# (the template placeholder line is replaced; a missing section is added at the
+# end), then refresh the task's **Plan** field. Refuses, changing nothing, when
+# ID names no task or a plan already lists it: one membership per task, so the
+# **Plan** field always shows it. The one writer of membership for the sweep.
+sprintbias_plan_add_member() {
+    local plan="$1" id="$2" hit path in tmp
+    [ -f "$plan" ] || { echo "No plan file: $plan" >&2; return 1; }
+    [[ "$id" =~ ^[0-9]+$ ]] || { echo "Not a task id: $id" >&2; return 1; }
+    hit=$(sprintbias_find_task "$id" docs/tasks/backlog docs/tasks/next docs/tasks/doing \
+            docs/tasks/blocked docs/tasks/review docs/tasks/done) \
+        || { echo "No task $id." >&2; return 1; }
+    path="${hit%%$'\t'*}"
+    in=$(sprintbias_primary_plan_of "$id")
+    if [ -n "$in" ]; then
+        echo "Task $id is already in plan $in ($(sprintbias_find_plan "$in" || echo "docs/plans/$in-*.md")); move it by editing the plan files." >&2
+        return 1
+    fi
+    tmp=$(mktemp "${TMPDIR:-/tmp}/sprintbias-plan.XXXXXX") || return 1
+    # The line rides in through ENVIRON: awk -v would expand a backslash in the
+    # title (C:\new). A CRLF plan gets a CRLF line.
+    SPRINTBIAS_MEMBER_LINE="- #$id — $(task_title "$path" | tr -d '\r')" awk '
+        BEGIN { line = ENVIRON["SPRINTBIAS_MEMBER_LINE"] }
+        NR == 1 && /\r$/ { line = line "\r" }
+        { l[++n] = $0 }
+        /^## Member tasks[[:space:]]*$/ { sec = n; next }
+        sec && !end && /^## / { end = n }
+        sec && !end && /^- (\[[ xX]\] )?#([0-9]+|ID)( |$)/ { last = n }
+        END {
+            eol = (line ~ /\r$/) ? "\r" : ""
+            if (!sec) { while (n && (l[n] == "" || l[n] == "\r")) n--; for (i = 1; i <= n; i++) print l[i]
+                        print eol; print "## Member tasks" eol; print eol; print line; exit }
+            if (!last) { last = end ? end - 1 : n; while (last > sec && (l[last] == "" || l[last] == "\r")) last-- }
+            for (i = 1; i <= n; i++) {
+                if (i == last && l[i] ~ /^- #ID /) { print line; continue }
+                print l[i]
+                if (i == last) { if (l[i] !~ /^- /) print eol; print line }
+            }
+        }' "$plan" > "$tmp" && cat "$tmp" > "$plan"
+    rm -f "$tmp"
+    sprintbias_reconcile_task_plan "$id" >/dev/null || true
+    return 0
+}
+
+# sprintbias_is_orcha FILE -> true when a crew member file marks the
+# orchestrator (**Orcha**: yes, or the older alias **Lead**: yes).
+sprintbias_is_orcha() {
+    local v
+    v="$(sprintbias_meta_value "$1" Orcha)"
+    [ -n "$v" ] || v="$(sprintbias_meta_value "$1" Lead)"
+    [ "$(printf '%s' "$v" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')" = "yes" ]
+}
+
+# sprintbias_has_orcha -> true when a member file in docs/crew/ is the orcha.
+sprintbias_has_orcha() {
+    local f
+    for f in docs/crew/*.md; do
+        [ -f "$f" ] || continue
+        case "${f##*/}" in .TEMPLATE-*|TEMPLATE-*) continue ;; esac
+        sprintbias_is_orcha "$f" && return 0
+    done
+    return 1
+}
+
+# sprintbias_plan_args [--bare [--cmd TEXT]] ARG… — the one plan-target reader.
+# Fills SPRINTBIAS_ARGS with ARG… where `plan:N` and `plan N` both become
+# `plan:N`. A bare number is always a task id. With --bare (the command takes a
+# task or a plan), a bare N that names no task but a plan stops the command:
+# `No task N. Did you mean: ./sprint.sh work plan N?` on stderr (other commands
+# spell it `<cmd> plan:N`), exit 1.
+# --cmd TEXT is the command words in that line (default: the script's name;
+# crew.sh gets `crew <name>` from its $_name). A number right after count /
+# --jobs / --rounds / --model, or after `--`, is left alone. Used by work,
+# promote, polish and crew.
 sprintbias_plan_args() {
-    local bare=0 a skip=0 rest=0 prev_plan=0
+    local bare=0 a skip=0 rest=0 prev_plan=0 cmd=""
     [ "${1:-}" = "--bare" ] && { bare=1; shift; }
+    [ "$bare" -eq 1 ] && [ "${1:-}" = "--cmd" ] && { cmd="${2:-}"; shift 2; }
+    if [ -z "$cmd" ]; then
+        cmd="$(basename "$0" .sh)"
+        [ "$cmd" = "crew" ] && [ -n "${_name:-}" ] && cmd="crew $_name"
+    fi
     SPRINTBIAS_ARGS=()
     for a in "$@"; do
         if [ "$prev_plan" -eq 1 ]; then
@@ -2740,13 +3989,14 @@ sprintbias_plan_args() {
             count|--jobs|--rounds|--model) skip=1 ;;
             plan) prev_plan=1; continue ;;
             [0-9]*)
-                if [ "$bare" -eq 1 ] && [[ "$a" =~ ^[0-9]+$ ]] && sprintbias_find_plan "$a" >/dev/null; then
-                    if sprintbias_task_path "$a" >/dev/null; then
-                        echo "(plan $a also exists: plan $a)" >&2
-                    else
-                        echo "▸ No task $a — using plan $a." >&2
-                        a="plan:$a"
-                    fi
+                if [ "$bare" -eq 1 ] && [[ "$a" =~ ^[0-9]+$ ]] \
+                    && ! sprintbias_task_path "$a" >/dev/null \
+                    && sprintbias_find_plan "$a" >/dev/null; then
+                    case "$cmd" in
+                        work*) echo "No task $a. Did you mean: ./sprint.sh $cmd plan $a?" >&2 ;;
+                        *)     echo "No task $a. Did you mean: ./sprint.sh $cmd plan:$a?" >&2 ;;
+                    esac
+                    exit 1
                 fi ;;
         esac
         SPRINTBIAS_ARGS+=("$a")
@@ -2770,38 +4020,49 @@ EOF
     printf '%s/%s' "$done" "$total"
 }
 
-# sprintbias_member_standing ID -> where a plan member stands, by plan 28's
-# policy: open (backlog/next/doing/blocked) · landed (review/ with proof) ·
+# sprintbias_member_standing ID -> where a plan member stands:
+# open (backlog/next/doing/blocked) · landed (review/ with proof) ·
 # held (review/ with proof, a **Held**: fix not yet landed — show it with
 # sprintbias_held_label) · unproven (review/ without proof, held or not —
 # $SPRINTBIAS_UNPROVEN_LABEL) · signed-off (done/) · missing (no task file) ·
-# human (the plan's human test, not yet in done/ — the person's turn, never
-# agent work, so it never keeps a plan from LANDED).
+# human (the plan's human test or a person-only task, not yet in done/ — the
+# person's turn, never agent work, so it never keeps a plan from review).
 # The landed test is sprintbias_dep_landed, the one rule dependents use;
 # nothing is stamped.
 sprintbias_member_standing() {
+    _sprintbias_standing "$1"
+    printf '%s' "$_sb_standing"
+}
+
+# _sprintbias_standing ID -> sprintbias_member_standing without a subshell:
+# sets _sb_standing, and _sb_spath to the task file (empty when missing).
+_sprintbias_standing() {
     local path
-    path=$(sprintbias_task_path "$1") || { printf 'missing'; return 0; }
+    _sb_spath=""
+    _sprintbias_locate "$1" || { _sb_standing="missing"; return 0; }
+    path="$_sb_loc"; _sb_spath="$path"
     case "$path" in
-        docs/tasks/done/*)   printf 'signed-off'; return 0 ;;
+        docs/tasks/done/*)   _sb_standing="signed-off"; return 0 ;;
     esac
-    sprintbias_is_human_task "$path" && { printf 'human'; return 0; }
+    if sprintbias_is_human_task "$path"; then _sb_standing="human"; return 0; fi
     case "$path" in
         docs/tasks/review/*)
-            if ! sprintbias_has_proof "$path"; then printf 'unproven'
-            elif sprintbias_dep_landed "$1"; then printf 'landed'
-            else printf 'held'
+            if ! sprintbias_has_proof "$path"; then _sb_standing="unproven"
+            elif sprintbias_dep_landed "$1"; then _sb_standing="landed"
+            else _sb_standing="held"
             fi ;;
-        *)                   printf 'open' ;;
+        *)                   _sb_standing="open" ;;
     esac
+    return 0
 }
 
 # sprintbias_held_open_fixes ID -> the fix ids on ID's **Held**: line that
 # have not landed yet, one per line. Empty when ID holds on nothing.
 sprintbias_held_open_fixes() {
-    local path fix
-    path=$(sprintbias_task_path "$1") || return 0
-    for fix in $(sprintbias_held_fixes "$path"); do
+    local fix fixes
+    _sprintbias_locate "$1" || return 0
+    _sprintbias_held_ids "$_sb_loc"; fixes="$_sb_held"
+    for fix in $fixes; do
         sprintbias_dep_landed "$fix" || printf '%s\n' "$fix"
     done
     return 0
@@ -2819,19 +4080,38 @@ sprintbias_held_label() {
 # a task in backlog/next/doing/blocked carrying '**Fixes**: #N', where N or the
 # fix task itself is a member of the plan. An open fix is open plan work.
 sprintbias_plan_open_fixes() {
-    local members stage f fid target
-    members=" $(sprintbias_plan_member_ids "$1" | tr '\n' ' ') "
-    for stage in "${SPRINTBIAS_OPEN_STAGES[@]}"; do
-        for f in docs/tasks/"$stage"/[0-9]*.md; do
-            [ -f "$f" ] || continue
-            target=$(sprintbias_meta_value "$f" "Fixes" | grep -oE '[0-9]+' | head -1) || true
-            [ -n "$target" ] || continue
-            fid=$(task_id "$f")
-            case "$members" in
-                *" $target "*|*" $fid "*) printf '%s %s\n' "$fid" "$target" ;;
-            esac
+    _sprintbias_plan_read "$1"
+    _sprintbias_open_fixes "$_sb_members"
+    printf '%s' "$_sb_fixes"
+}
+
+# _sprintbias_open_fixes "MEMBER_IDS" -> sets _sb_fixes to the plan's open
+# fix pairs, "FIX_ID TARGET_ID" one per line, and _sb_nfixes to their count.
+# Reads the index's one fix list when built (no file read per plan), else
+# scans the open folders.
+_sprintbias_open_fixes() {
+    local members=" $1 " pairs="" stage f fid target re='[0-9]+'
+    _sb_fixes=""; _sb_nfixes=0
+    if [ -n "${SPRINTBIAS_TASK_INDEXED:-}" ]; then
+        pairs="${SPRINTBIAS_IDX_FIX_PAIRS:-}"
+    else
+        for stage in "${SPRINTBIAS_OPEN_STAGES[@]}"; do
+            for f in docs/tasks/"$stage"/[0-9]*.md; do
+                [ -f "$f" ] || continue
+                target="$(sprintbias_meta_value "$f" "Fixes")"
+                [[ "$target" =~ $re ]] || continue
+                pairs="$pairs$(task_id "$f") ${BASH_REMATCH[0]}"$'\n'
+            done
         done
-    done
+    fi
+    while IFS=' ' read -r fid target; do
+        [ -n "$fid" ] || continue
+        case "$members" in
+            *" $target "*|*" $fid "*) _sb_fixes="$_sb_fixes$fid $target"$'\n'; _sb_nfixes=$((_sb_nfixes + 1)) ;;
+        esac
+    done <<EOF
+$pairs
+EOF
     return 0
 }
 
@@ -2839,20 +4119,38 @@ sprintbias_plan_open_fixes() {
 #   "open landed signed unproven missing total fixes moved held human"
 # The plan's human test is not agent work: until it reaches done/ it counts
 # only as human (an open human test), never in total.
-# open/landed/signed are plan 28's three counts; unproven = review/ without
+# open/landed/signed are the three counts; unproven = review/ without
 # proof; fixes = open fix tasks (sprintbias_plan_open_fixes); moved = members
-# past next/ (doing/review/done); held = review/ with proof and a fix not yet
+# past next/ (doing/review/done, and a blocked/ task stamped budget: a run
+# began it); held = review/ with proof and a fix not yet
 # landed. held and human come last so readers of the first eight fields stay
 # correct.
+# _sprintbias_budget_stop ID -> exit 0 when the task sits in blocked/ stamped
+# budget with no open question and no gate BLOCKED verdict: a budget stop,
+# which leaves its plan reading doing (paused), never blocked (plan 38, P3).
+# Once the gate stamps it BLOCKED (not fully defined), it reads blocked.
+_sprintbias_budget_stop() {
+    local path
+    _sprintbias_locate "$1" || return 1
+    path="$_sb_loc"
+    case "$path" in docs/tasks/blocked/*) ;; *) return 1 ;; esac
+    [ "$(sprintbias_outcome_result "$path")" = "budget" ] || return 1
+    [ "$(sprintbias_review_verdict "$path")" != "BLOCKED" ] || return 1
+    [ -z "$(sprintbias_open_questions "$path" | head -1)" ]
+}
+
 sprintbias_plan_counts() {
-    local f="$1" mid st open=0 landed=0 signed=0 unproven=0 missing=0 total=0 moved=0 held=0 human=0 fixes
-    while IFS= read -r mid; do
-        [ -n "$mid" ] || continue
+    local f="$1" mid members open=0 landed=0 signed=0 unproven=0 missing=0 total=0 moved=0 held=0 human=0
+    _sprintbias_plan_read "$f"; members="$_sb_members"
+    for mid in $members; do
         total=$((total + 1))
-        st=$(sprintbias_member_standing "$mid")
-        case "$st" in
+        _sprintbias_standing "$mid"
+        case "$_sb_standing" in
             open)       open=$((open + 1))
-                        [ "$(sprintbias_task_stage "$mid")" = "doing" ] && moved=$((moved + 1)) ;;
+                        case "$_sb_spath" in
+                            docs/tasks/doing/*) moved=$((moved + 1)) ;;
+                            docs/tasks/blocked/*) if _sprintbias_budget_stop "$mid"; then moved=$((moved + 1)); fi ;;
+                        esac ;;
             landed)     landed=$((landed + 1)); moved=$((moved + 1)) ;;
             unproven)   unproven=$((unproven + 1)); moved=$((moved + 1)) ;;
             held)       held=$((held + 1)); moved=$((moved + 1)) ;;
@@ -2860,37 +4158,429 @@ sprintbias_plan_counts() {
             human)      total=$((total - 1)); human=$((human + 1)) ;;
             *)          missing=$((missing + 1)) ;;
         esac
-    done <<EOF
-$(sprintbias_plan_member_ids "$f")
-EOF
-    fixes=$(sprintbias_plan_open_fixes "$f" | grep -c . || true)
+    done
+    _sprintbias_open_fixes "$members"
     printf '%s %s %s %s %s %s %s %s %s %s\n' "$open" "$landed" "$signed" "$unproven" \
-        "$missing" "$total" "${fixes:-0}" "$moved" "$held" "$human"
+        "$missing" "$total" "$_sb_nfixes" "$moved" "$held" "$human"
 }
 
-# sprintbias_plan_state PLAN_FILE -> the plan state, computed from the folders
-# and never stamped into the file (the **Status:** latch stays DRAFT/READY/
-# STARTED):
-#   SIGNED OFF  every member in done/ — plan done can retire it
-#   LANDED      every member landed or signed off, none open, no open fix —
-#               ready for the full suite and sign-off (and the human test,
-#               which stays open until the batch closes it)
-#   STARTED     work open
-#   not started latch not STARTED and no member past next/
-#   empty       no members
+# sprintbias_plan_state PLAN_FILE -> the coarse plan state in the folder
+# words, computed from the folders and never stamped into the file (the
+# **Status:** line is plan start's record, not a state):
+#   done     every member in done/ — plan done can retire it
+#   review   every member landed or signed off, none open, no open fix —
+#            ready for the full suite and sign-off (and the human test,
+#            which stays open until the batch closes it)
+#   open     work open; sprintbias_plan_summary splits it into next, doing
+#            or blocked
+#   backlog  plan start has not run and no member is past next/
+#   empty    no members
+# A member with no task file counts as open work ahead of the record: a plan
+# that lists one reads open, never ready to start.
+# A caller that already holds sprintbias_plan_counts' line passes it second.
 sprintbias_plan_state() {
     local f="$1" open landed signed unproven missing total fixes moved held human latch
     read -r open landed signed unproven missing total fixes moved held human <<EOF
-$(sprintbias_plan_counts "$f")
+${2:-$(sprintbias_plan_counts "$f")}
 EOF
-    latch=$({ grep -m1 -E '^\*\*Status:\*\*' "$f" 2>/dev/null || true; } \
-        | sed 's/.*\*\*Status:\*\*[[:space:]]*//' | tr -d '[:space:]')
+    _sprintbias_plan_read "$f"; latch="$_sb_latch"
     if [ "$total" -eq 0 ]; then printf 'empty'
-    elif [ "$signed" -eq "$total" ] && [ "$human" -eq 0 ]; then printf 'SIGNED OFF'
-    elif [ $((landed + signed)) -eq "$total" ] && [ "$fixes" -eq 0 ]; then printf 'LANDED'
-    elif [ "$latch" != "STARTED" ] && [ "$moved" -eq 0 ] && [ "$fixes" -eq 0 ]; then printf 'not started'
-    else printf 'STARTED'
+    elif [ "$signed" -eq "$total" ] && [ "$human" -eq 0 ]; then printf 'done'
+    elif [ $((landed + signed)) -eq "$total" ] && [ "$fixes" -eq 0 ]; then printf 'review'
+    elif [ "$latch" != "STARTED" ] && [ "$moved" -eq 0 ] && [ "$fixes" -eq 0 ] \
+        && [ "${missing:-0}" -eq 0 ]; then printf 'backlog'
+    else printf 'open'
     fi
+}
+
+# ── One plan line in the folder words ────────────────────────────────
+# A plan reads in the lifecycle folder words (plan 38, P3), computed from its
+# members' folders and never stamped:
+#   backlog  scoped, not in the sprint; "(draft)" while the latch is DRAFT
+#   next     started, nothing worked yet
+#   doing    work begun, nothing wrong; "(K of T open, running)" while a live
+#            run or session holds a member, else "(K of T open, paused)"
+#   blocked  something went wrong; the note names the first cause; outranks
+#            every other word
+#   review   every member landed; sign-off next
+#   done     every member signed off
+# status and plan check print the same line through sprintbias_plan_summary;
+# the causes come from sprintbias_plan_causes alone.
+
+# sprintbias_outcome_field FILE FIELD -> FIELD's value inside the task's
+# ## Outcome section (the stamp work writes), CR stripped; empty when the
+# task has no stamp. A **Result**: line elsewhere (a test log) is not a stamp.
+sprintbias_outcome_field() {
+    awk -v k="**$2**:" '/^## Outcome[[:space:]\r]*$/ { cap = 1; next }
+         cap && /^## / { cap = 0 }
+         cap && index($0, k) == 1 { v = substr($0, length(k) + 1); sub(/^[[:space:]]+/, "", v); print v; exit }' \
+        "$1" 2>/dev/null | tr -d '\r'
+}
+
+# sprintbias_outcome_result FILE -> the ## Outcome **Result**: value
+# (failed|incomplete|budget|blocked|…), lowercase, or empty.
+sprintbias_outcome_result() {
+    if _sprintbias_idx_has "$1"; then printf '%s' "${SPRINTBIAS_IDX_RESULT[$_sb_id]:-}"; return 0; fi
+    sprintbias_outcome_field "$1" Result | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]'
+}
+
+# sprintbias_file_age_min FILE -> minutes since FILE last changed.
+sprintbias_file_age_min() {
+    local m=0
+    # Probe first: GNU stat reads -f as "file system" and prints to stdout.
+    if stat -f %m "$1" >/dev/null 2>&1; then m="$(stat -f %m "$1")"
+    elif stat -c %Y "$1" >/dev/null 2>&1; then m="$(stat -c %Y "$1")"
+    fi
+    printf '%s' $(( ($(date +%s) - m) / 60 ))
+}
+
+# sprintbias_first_rework FILE -> the last ## Rework section's **Why:** line,
+# cut short; empty when the task was never sent back.
+sprintbias_first_rework() {
+    awk '/^## Rework/ { cap = 1; w = ""; next }
+         cap && /^## / { cap = 0 }
+         cap && /^\*\*Why:\*\*/ { sub(/^\*\*Why:\*\*[[:space:]]*/, ""); w = $0 }
+         END { print w }' "$1" 2>/dev/null | tr -d '\r' | cut -c1-110
+}
+
+# sprintbias_crew_live NAME -> 0 when a live AI session named NAME runs in
+# this project: the session registry ./sprint.sh agents reads
+# ($CLAUDE_CONFIG_DIR or ~/.claude, sessions/*.json), its pid alive and its
+# cwd this folder. No registry, no match.
+sprintbias_crew_live() {
+    local name="$1" dir f pid here
+    [ -n "$name" ] || return 1
+    dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/sessions"
+    [ -d "$dir" ] || return 1
+    here="$(pwd -P)"
+    for f in "$dir"/*.json; do
+        [ -f "$f" ] || continue
+        grep -qF "\"name\":\"$name\"" "$f" 2>/dev/null || continue
+        grep -qF "\"cwd\":\"$here\"" "$f" 2>/dev/null || continue
+        pid="$(sed -n 's/.*"pid":\([0-9][0-9]*\).*/\1/p' "$f" | head -1)"
+        [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || continue
+        # A registry file left by a crashed session whose pid a newer process
+        # took is stale, as ./sprint.sh agents reads it (agents.py started_after).
+        _sprintbias_pid_started_after "$pid" "$f" && continue
+        return 0
+    done
+    return 1
+}
+
+# _sprintbias_pid_started_after PID FILE -> 0 when PID's process began after
+# FILE last changed (the pid was reused). Unknown elapsed time reads 1.
+_sprintbias_pid_started_after() {
+    local et d=0 h=0 m=0 s=0 secs age
+    et="$(ps -o etime= -p "$1" 2>/dev/null | tr -d '[:space:]')"
+    [ -n "$et" ] || return 1
+    case "$et" in *-*) d="${et%%-*}"; et="${et#*-}" ;; esac
+    case "$et" in
+        *:*:*) h="${et%%:*}"; et="${et#*:}"; m="${et%%:*}"; s="${et#*:}" ;;
+        *:*)   m="${et%%:*}"; s="${et#*:}" ;;
+        *)     return 1 ;;
+    esac
+    case "$d$h$m$s" in *[!0-9]*) return 1 ;; esac
+    secs=$(( 10#$d * 86400 + 10#$h * 3600 + 10#$m * 60 + 10#$s ))
+    age=$(( $(sprintbias_file_age_min "$2") * 60 ))
+    # Minute-grained file age: a minute of slack before calling it reused.
+    [ "$secs" -lt $((age - 60)) ]
+}
+
+# sprintbias_task_held_live FILE -> 0 when a live work run or a live session
+# of its **Crew** member holds this doing/ task.
+sprintbias_task_held_live() {
+    local crew
+    sprintbias_run_live "$(basename "$1")" && return 0
+    crew="$(sprintbias_meta_value "$1" Crew | tr -d '[:space:]')"
+    case "$crew" in ""|none) return 1 ;; esac
+    sprintbias_crew_live "$crew"
+}
+
+# A doing/ claim with no live run, no live session and no Outcome stamp reads
+# stalled once its file has not changed for this many minutes.
+SPRINTBIAS_STALL_MIN="${SPRINTBIAS_STALL_MIN:-60}"
+case "$SPRINTBIAS_STALL_MIN" in ""|*[!0-9]*) SPRINTBIAS_STALL_MIN=60 ;; esac
+
+# sprintbias_plan_causes PLAN_FILE [COUNTS] -> one record per finding that
+# makes the plan read blocked, in member order:
+#   plan|id|cause|evidence
+# cause is one of: failed (its last run crashed), stalled (a doing/ claim no
+# run or session holds, no stamp, untouched past SPRINTBIAS_STALL_MIN),
+# sent-back (sent back twice or more), blocked (in blocked/, except a budget
+# stop: see _sprintbias_budget_stop), missing (no task
+# file), unproven (review/ with no **Proof**: line). Free text goes last, so
+# IFS='|' read hands it whole. The one place causes are computed: plan check
+# prints these records, the summary names the first, plan fix reads them.
+# COUNTS (sprintbias_plan_counts' line) lets a plan with nothing open or
+# missing skip the member walk.
+sprintbias_plan_causes() {
+    local f="$1" counts="${2:-}" pid id open unproven missing _x members
+    [ -n "$counts" ] || counts="$(sprintbias_plan_counts "$f")"
+    read -r open _x _x unproven missing _x <<EOF
+$counts
+EOF
+    [ $((open + unproven + missing)) -gt 0 ] || return 0
+    # plan_file_id strips leading zeros as a string; $((10#...)) would wrap.
+    pid="$(sprintbias_plan_file_id "$f")"; pid="${pid:-0}"
+    _sprintbias_plan_read "$f"; members="$_sb_members"
+    for id in $members; do
+        sprintbias_task_causes "$pid" "$id"
+    done
+    return 0
+}
+
+# sprintbias_task_causes PLAN_ID ID [STALL_MIN] -> one task's cause records,
+# as sprintbias_plan_causes prints them (it calls this per member). PLAN_ID is
+# empty for a task in no plan; STALL_MIN defaults to SPRINTBIAS_STALL_MIN.
+# status <id> prints these for its one task.
+sprintbias_task_causes() {
+    local pid="$1" id="$2" stall="${3:-$SPRINTBIAS_STALL_MIN}" path stage standing q result reason age crew rw
+    _sprintbias_standing "$id"
+    standing="$_sb_standing"; path="$_sb_spath"
+    if [ "$standing" = "missing" ]; then
+        printf '%s|%s|missing|listed in the plan, no task file on disk\n' "$pid" "$id"
+        return 0
+    fi
+    case "$standing" in open|unproven) ;; *) return 0 ;; esac
+    stage="${path#docs/tasks/}"; stage="${stage%%/*}"
+    case "$stage" in
+        blocked)
+            # A budget stop is the plan paused, not blocked (P3).
+            _sprintbias_budget_stop "$id" && return 0
+            q="$(sprintbias_open_questions "$path" | head -1 | tr -d '\r' | cut -c1-110)"
+            result="$(sprintbias_outcome_result "$path")"
+            if [ -n "$q" ]; then
+                printf '%s|%s|blocked|open question: %s\n' "$pid" "$id" "$q"
+            elif [ -n "$result" ]; then
+                printf '%s|%s|blocked|last run ended %s: %s\n' "$pid" "$id" "$result" \
+                    "$(sprintbias_outcome_field "$path" Reason | cut -c1-90)"
+            else
+                printf '%s|%s|blocked|no open question and no stamp saying why\n' "$pid" "$id"
+            fi ;;
+        doing)
+            result="$(sprintbias_outcome_result "$path")"
+            if [ "$result" = "failed" ]; then
+                reason="$(sprintbias_outcome_field "$path" Reason | cut -c1-90)"
+                printf '%s|%s|failed|%s\n' "$pid" "$id" "${reason:-no reason recorded; see its run log}"
+            elif [ -z "$result" ] && ! sprintbias_task_held_live "$path"; then
+                age="$(sprintbias_file_age_min "$path")"
+                if [ "$age" -ge "$stall" ]; then
+                    crew="$(sprintbias_meta_value "$path" Crew | tr -d '[:space:]')"
+                    [ "$crew" = "none" ] && crew=""
+                    printf '%s|%s|stalled|no live run, no stamp, untouched for %sm%s\n' \
+                        "$pid" "$id" "$age" "${crew:+ (crew: $crew)}"
+                fi
+            fi ;;
+        review)
+            q="$(sprintbias_first_rework "$path")"
+            printf '%s|%s|unproven|in review/ with no **Proof**: line%s\n' "$pid" "$id" "${q:+; last rework: $q}" ;;
+    esac
+    if _sprintbias_meta_cached "$path" Reworked; then rw="$_sb_meta"
+    else rw="$(sprintbias_meta_value "$path" Reworked)"; fi
+    # The leading count only: a hand note ("1 (2026-11-10)") adds no digits.
+    rw="${rw#"${rw%%[0-9]*}"}"; rw="${rw%%[!0-9]*}"; rw="${rw#"${rw%%[!0]*}"}"
+    if [ "${rw:-0}" -ge 2 ]; then
+        q="$(sprintbias_first_rework "$path")"
+        printf '%s|%s|sent-back|sent back %s times%s\n' "$pid" "$id" "$rw" "${q:+; last: $q}"
+    fi
+    return 0
+}
+
+# sprintbias_cause_cmd CAUSE ID [PLAN_ID] -> the command that clears one cause
+# record. With no PLAN_ID (a task in no plan) the plan command falls back to
+# the task form.
+sprintbias_cause_cmd() {
+    case "$1" in
+        missing)           if [ -n "${3:-}" ]; then printf 'chat plan %s' "$3"; else printf 'chat %s' "$2"; fi ;;
+        blocked|sent-back) printf 'chat %s' "$2" ;;
+        *)                 printf 'work %s' "$2" ;;
+    esac
+}
+
+# sprintbias_has_success_criteria FILE -> 0 when the task's ## Done when
+# (automated) section (or an old ## Success criteria, see sprintbias_done_when)
+# holds at least one checkbox with real text. Empty "- [ ]" placeholders from
+# a fresh task template do not count.
+sprintbias_has_success_criteria() {
+    sprintbias_done_when "$1" | grep -qE '^-[[:space:]]*\[[ xX]\][[:space:]]*[^[:space:]]'
+}
+
+# sprintbias_dep_list IDS -> "#12 (doing/), #14 (next/)" for a space-separated
+# id list; an id with no task file reads (missing/).
+sprintbias_dep_list() {
+    local id out="" st
+    for id in $1; do
+        st="$(sprintbias_task_stage "$id")" || st="missing"
+        out="${out:+$out, }#$id ($st/)"
+    done
+    printf '%s' "$out"
+}
+
+# sprintbias_member_why ID STAGE FILE STANDING [PLAN_ID] -> sets
+# SPRINTBIAS_WHY_TEXT (why a task with no cause record is not landed yet) and
+# SPRINTBIAS_WHY_CMD (the command that clears it; empty while it waits on a
+# prerequisite, whose own line carries the command, or while a run has it).
+# Empty text = not stuck. A task with a cause record (sprintbias_task_causes)
+# prints that record instead. With no PLAN_ID (a task in no plan) `work plan N`
+# falls back to `work ID`. Call it directly, never in $(...): the globals
+# carry the answer. Shared by plan check <id> and status <id>.
+sprintbias_member_why() {
+    local id="$1" stage="$2" file="$3" standing="$4" plan="${5:-}" deps result reason age crew q
+    SPRINTBIAS_WHY_TEXT="" SPRINTBIAS_WHY_CMD=""
+    case "$standing" in
+        held)
+            SPRINTBIAS_WHY_TEXT="landed, but waits on $(sprintbias_held_open_fixes "$id" | sed 's/^/fix #/' | paste -sd, - | sed 's/,/, /g')"
+            # A fix with no task file (a hand edit) has nothing to work: chat it out.
+            deps="$(sprintbias_held_open_fixes "$id" | head -1)"
+            if [ -n "$(sprintbias_task_stage "$deps")" ]; then SPRINTBIAS_WHY_CMD="work $deps"
+            else SPRINTBIAS_WHY_CMD="chat $id"; fi
+            return 0 ;;
+        open) ;;
+        *) return 0 ;;
+    esac
+    case "$stage" in
+        backlog)
+            if sprintbias_has_open_questions "$file"; then
+                SPRINTBIAS_WHY_TEXT="not defined: open question: $(sprintbias_open_questions "$file" | head -1 | cut -c1-100)"; SPRINTBIAS_WHY_CMD="chat $id"
+            elif ! sprintbias_has_success_criteria "$file"; then
+                SPRINTBIAS_WHY_TEXT="not defined: its Done when is still the placeholder"; SPRINTBIAS_WHY_CMD="chat $id"
+            elif deps="$(sprintbias_deps_not_sprint_ready "$file")" && [ -n "$deps" ]; then
+                SPRINTBIAS_WHY_TEXT="waits on $(sprintbias_dep_list "$deps")"
+            else
+                SPRINTBIAS_WHY_TEXT="defined, not yet in the sprint"
+                if [ -n "$plan" ]; then SPRINTBIAS_WHY_CMD="work plan $plan"; else SPRINTBIAS_WHY_CMD="work $id"; fi
+            fi ;;
+        next)
+            deps="$(sprintbias_unmet_deps "$file")"
+            q="$(sprintbias_first_rework "$file")"
+            if [ -n "$deps" ]; then
+                SPRINTBIAS_WHY_TEXT="waits on $(sprintbias_dep_list "$deps")"
+            elif [ -n "$q" ]; then
+                SPRINTBIAS_WHY_TEXT="sent back: $q"; SPRINTBIAS_WHY_CMD="work $id"
+            else
+                SPRINTBIAS_WHY_TEXT="ready; no run has taken it yet"; SPRINTBIAS_WHY_CMD="work $id"
+            fi ;;
+        doing)
+            result="$(sprintbias_outcome_result "$file")"
+            crew="$(sprintbias_meta_value "$file" Crew | tr -d '[:space:]')"
+            [ "$crew" = "none" ] && crew=""
+            if sprintbias_task_held_live "$file"; then
+                SPRINTBIAS_WHY_TEXT="in progress: a live run or session has it now"
+            elif [ -n "$result" ]; then
+                reason="$(sprintbias_outcome_field "$file" Reason | cut -c1-90)"
+                SPRINTBIAS_WHY_TEXT="paused: last run ended $result${reason:+: $reason}"; SPRINTBIAS_WHY_CMD="work $id"
+            else
+                age="$(sprintbias_file_age_min "$file")"
+                # A subagent the registry never lists may still hold it: no command.
+                SPRINTBIAS_WHY_TEXT="paused${crew:+ (crew: $crew)}, last change ${age}m ago"
+            fi ;;
+        blocked)
+            # Only a budget stop reaches here; every other blocked/ task is a cause.
+            reason="$(sprintbias_outcome_field "$file" Reason | cut -c1-90)"
+            SPRINTBIAS_WHY_TEXT="paused: budget stop${reason:+: $reason}"; SPRINTBIAS_WHY_CMD="chat $id" ;;
+    esac
+    return 0
+}
+
+# sprintbias_cause_label CAUSE -> the few words a plan line's note uses.
+sprintbias_cause_label() {
+    case "$1" in
+        failed)    printf 'run failed' ;;
+        stalled)   printf 'claim stalled' ;;
+        sent-back) printf 'sent back twice or more' ;;
+        blocked)   printf 'in blocked/' ;;
+        missing)   printf 'no task file' ;;
+        unproven)  printf 'in review/ with no proof' ;;
+        *)         printf '%s' "$1" ;;
+    esac
+}
+
+# sprintbias_plan_summary PLAN_FILE -> prints one line,
+#   plan N  <word>  <title>  (note)
+# and sets, for the caller (call it directly, never inside $(...), which
+# would lose them):
+#   SPRINTBIAS_PLAN_ID     the plan id
+#   SPRINTBIAS_PLAN_WORD   backlog | next | doing | blocked | review | done
+#   SPRINTBIAS_PLAN_HOLD   running | paused (doing only), else empty
+#   SPRINTBIAS_PLAN_NOTE   the line's note, without its parentheses
+#   SPRINTBIAS_PLAN_OPEN   open members (backlog/next/doing/blocked)
+#   SPRINTBIAS_PLAN_LIVE   open members a live run or session holds now
+#                          (doing only; OPEN - LIVE is work nobody holds)
+#   SPRINTBIAS_PLAN_LATCH  the **Status:** latch (DRAFT | READY | STARTED)
+#   SPRINTBIAS_PLAN_CAUSES the cause records (sprintbias_plan_causes)
+# The one summary: bare plan check and status both print it.
+sprintbias_plan_summary() {
+    local f="$1" counts state word note="" title latch first c_id c_cause n k parts="" members
+    local open landed signed unproven missing total fixes moved held human mid mpath
+    # plan_file_id strips leading zeros as a string; $((10#...)) would wrap an
+    # oversized id onto another plan's number.
+    SPRINTBIAS_PLAN_ID="$(sprintbias_plan_file_id "$f")"
+    SPRINTBIAS_PLAN_ID="${SPRINTBIAS_PLAN_ID:-0}"
+    _sprintbias_plan_read "$f"
+    title="$_sb_title"; latch="$_sb_latch"; members="$_sb_members"
+    counts="$(sprintbias_plan_counts "$f")"
+    read -r open landed signed unproven missing total fixes moved held human <<EOF
+$counts
+EOF
+    state="$(sprintbias_plan_state "$f" "$counts")"
+    SPRINTBIAS_PLAN_LATCH="$latch"
+    SPRINTBIAS_PLAN_OPEN="$open"
+    SPRINTBIAS_PLAN_HOLD=""
+    SPRINTBIAS_PLAN_LIVE=0
+    SPRINTBIAS_PLAN_CAUSES="$(sprintbias_plan_causes "$f" "$counts")"
+    if [ -n "$SPRINTBIAS_PLAN_CAUSES" ]; then
+        word="blocked"
+        first="${SPRINTBIAS_PLAN_CAUSES%%$'\n'*}"
+        IFS='|' read -r _ c_id c_cause _ <<EOF
+$first
+EOF
+        note="#$c_id $(sprintbias_cause_label "$c_cause")"
+        n=0
+        while IFS= read -r c_id; do [ -n "$c_id" ] && n=$((n + 1)); done <<EOF
+$SPRINTBIAS_PLAN_CAUSES
+EOF
+        [ "$n" -gt 1 ] && note="$note, +$((n - 1)) more"
+    else
+        case "$state" in
+            done)   word="done" ;;
+            review) word="review" ;;
+            empty)
+                word="backlog"
+                if [ "$human" -gt 0 ]; then note="only its human test"; else note="no members yet"; fi ;;
+            backlog)
+                word="backlog"
+                [ "$latch" = "DRAFT" ] && note="draft" ;;
+            *)
+                if [ "$moved" -eq 0 ] && [ "$fixes" -eq 0 ] && [ "$held" -eq 0 ]; then
+                    word="next"
+                else
+                    word="doing"
+                    SPRINTBIAS_PLAN_HOLD="paused"
+                    # A live run or session on a member, or on one of the
+                    # plan's open fix tasks, is the plan running.
+                    _sprintbias_open_fixes "$members"
+                    k="$members"
+                    while read -r c_id _; do [ -n "$c_id" ] && k="$k $c_id"; done <<EOF
+$_sb_fixes
+EOF
+                    for mid in $k; do
+                        _sprintbias_locate "$mid" || continue
+                        mpath="$_sb_loc"
+                        case "$mpath" in docs/tasks/doing/*) ;; *) continue ;; esac
+                        sprintbias_task_held_live "$mpath" || continue
+                        SPRINTBIAS_PLAN_HOLD="running"
+                        case " $members " in *" $mid "*) SPRINTBIAS_PLAN_LIVE=$((SPRINTBIAS_PLAN_LIVE + 1)) ;; esac
+                    done
+                    k=$((open + held))
+                    [ "$k" -gt 0 ] && parts="$k of $total open"
+                    [ "$fixes" -gt 0 ] && parts="${parts:+$parts, }$fixes open fix"
+                    note="${parts:+$parts, }$SPRINTBIAS_PLAN_HOLD"
+                fi ;;
+        esac
+    fi
+    SPRINTBIAS_PLAN_WORD="$word"
+    SPRINTBIAS_PLAN_NOTE="$note"
+    printf 'plan %-4s %-8s %s%s\n' "$SPRINTBIAS_PLAN_ID" "$word" "${title:-${f##*/}}" "${note:+  ($note)}"
 }
 
 # ── The human test: one per plan ─────────────────────────────────────
@@ -2904,24 +4594,81 @@ EOF
 # and promote plan:N turns each into a fix task the agents build. It moves to
 # done/ with the plan's batch.
 
-# sprintbias_is_human_task FILE -> exit 0 when the task is **Owner**: human.
+# sprintbias_is_human_task FILE -> exit 0 when the task is **Owner**: human:
+# any case, the value in backticks or bold, or a note after it
+# ("human (store account)").
 sprintbias_is_human_task() {
-    [ "$(sprintbias_meta_value "$1" "Owner" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')" = "human" ]
+    local v re='^[[:space:]]*([A-Za-z]*)'
+    if _sprintbias_meta_cached "$1" Owner; then v="$_sb_meta"
+    else v="$(sprintbias_meta_value "$1" "Owner")"; fi
+    v="${v//[\`*]/}"
+    [[ "$v" =~ $re ]] || return 1
+    case "${BASH_REMATCH[1]}" in [Hh][Uu][Mm][Aa][Nn]) return 0 ;; esac
+    return 1
+}
+
+# sprintbias_is_plan_human_test FILE -> exit 0 when the task is a plan's human
+# test: **Owner**: human with a ## Results section (what
+# sprintbias_plan_ensure_human_test writes).
+sprintbias_is_plan_human_test() {
+    sprintbias_is_human_task "$1" && grep -q '^## Results[[:space:]]*$' "$1" 2>/dev/null
+}
+
+# sprintbias_is_person_task FILE -> exit 0 when the task is person-only work:
+# **Owner**: human and not a plan's human test (a store listing, a production
+# switch, an approval). Agents never work one; it stays in its folder until the
+# person closes it with ./sprint.sh promote --accept <id>.
+sprintbias_is_person_task() {
+    sprintbias_is_human_task "$1" && ! grep -q '^## Results[[:space:]]*$' "$1" 2>/dev/null
+}
+
+# sprintbias_person_tasks DIR [all] -> the person-only task files in DIR, in id
+# order. With "all", every **Owner**: human task (a plan's human test too): what
+# agents skip in a queue.
+sprintbias_person_tasks() {
+    local f
+    [ -d "$1" ] || return 0
+    while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        if [ "${2:-}" = "all" ]; then
+            sprintbias_is_human_task "$1/$f" && printf '%s\n' "$1/$f"
+        else
+            sprintbias_is_person_task "$1/$f" && printf '%s\n' "$1/$f"
+        fi
+    done <<EOF
+$(ls -1 "$1" 2>/dev/null | grep -E '^[0-9]+-.+\.md$' | sort -t- -k1,1n)
+EOF
+    return 0
+}
+
+# sprintbias_human_close FILE -> the command that closes an **Owner**: human
+# task: promote plan:N for a plan's human test, promote --accept <id> otherwise.
+sprintbias_human_close() {
+    local id plan
+    id=$(basename "$1" | grep -oE '^[0-9]+' || true)
+    if sprintbias_is_plan_human_test "$1"; then
+        plan=$(sprintbias_meta_value "$1" "Plan" | tr -dc '0-9')
+        printf './sprint.sh promote plan:%s' "${plan:-N}"
+    else
+        printf './sprint.sh promote --accept %s' "$id"
+    fi
 }
 
 # sprintbias_plan_human_test PLAN_FILE -> path of the plan's human test (the
-# first member marked **Owner**: human), or nothing.
+# first member that is one, see sprintbias_is_plan_human_test), or nothing. A
+# person-only member is never the human test.
 sprintbias_plan_human_test() {
     local mid path
     for mid in $(sprintbias_plan_member_ids "$1"); do
         path=$(sprintbias_task_path "$mid") || continue
-        sprintbias_is_human_task "$path" && { printf '%s' "$path"; return 0; }
+        sprintbias_is_plan_human_test "$path" && { printf '%s' "$path"; return 0; }
     done
     return 0
 }
 
 # _sprintbias_items FILE MODE -> one item per line, bullet and checkbox
-# stripped, comments dropped; a wrapped bullet joins its first line.
+# stripped, comments and trailing whitespace dropped; a wrapped bullet joins
+# its first line.
 #   MODE signoff  the ## Signoff (human) body
 #   MODE assumed  the ### Assumptions body under ## Completed
 _sprintbias_items() {
@@ -2937,7 +4684,12 @@ _sprintbias_items() {
         {
             gsub(/<!--.*-->/, "")
             if (index($0, "<!--")) { sub(/<!--.*/, ""); incom = 1 }
+            # Trailing spaces and a CRLF "\r" are dropped: an editor that
+            # trims or converts on save must not make a check read as new.
+            sub(/[[:space:]]+$/, "")
             if ($0 !~ /[^[:space:]]/) { flush(); next }
+            # A bold line at the margin is a step line, never part of a check.
+            if ($0 ~ /^\*\*[^*]/) { flush(); next }
             if ($0 ~ /^[[:space:]]*[-*][[:space:]]/) {
                 flush(); line = $0
                 sub(/^[[:space:]]*[-*][[:space:]]+(\[[ xX]\][[:space:]]*)?/, "", line)
@@ -2950,17 +4702,51 @@ _sprintbias_items() {
     ' "$1" 2>/dev/null | { grep -E '[^[:space:]]' || true; }
 }
 
+# _sprintbias_plan_member_order PLAN_FILE -> every member id, prerequisites
+# first: a member follows its in-plan **Depends on** ids, whatever their stage
+# (landed members count, unlike sprintbias_plan_waves); ties keep the plan's
+# member list order, and a cycle keeps it too rather than loop.
+_sprintbias_plan_member_order() {
+    local all=" " deps=" " id d kind tok remaining ready x waits
+    for id in $(sprintbias_plan_member_ids "$1"); do all="$all$id "; done
+    for id in $all; do
+        d=""
+        while read -r kind tok; do
+            [ "$kind" = id ] && [ "$tok" != "$id" ] && case "$all" in *" $tok "*) d="$d$tok " ;; esac
+        done <<EOF
+$(sprintbias_iter_id_list "$(sprintbias_meta_value "$(sprintbias_task_path "$id" 2>/dev/null || true)" "Depends on")")
+EOF
+        deps="$deps$id:$d; "
+    done
+    remaining="$all"
+    while [ -n "${remaining// /}" ]; do
+        ready=""
+        for id in $remaining; do
+            d="${deps#* $id:}"; d="${d%%;*}"; waits=0
+            for x in $d; do case "$remaining" in *" $x "*) waits=1 ;; esac; done
+            [ "$waits" -eq 0 ] && ready="$ready$id "
+        done
+        [ -n "$ready" ] || ready="$remaining"
+        for id in $ready; do echo "$id"; remaining="${remaining/ $id / }"; done
+    done
+}
+
+# _sprintbias_check_tag LINE -> the '#ID' a check is tagged with ('#ID:' and
+# '#ID assumed:' share it), or '-' for an untagged check (a plan-level item).
+_sprintbias_check_tag() {
+    local s="$1"
+    s="${s#"${s%%[![:space:]]*}"}"; s="${s#[-*] }"; s="${s#\[[ xX]\] }"
+    [[ "$s" =~ ^(#[0-9]+)(\ assumed)?: ]] && { printf '%s' "${BASH_REMATCH[1]}"; return 0; }
+    printf '%s' "-"
+}
+
 # sprintbias_plan_human_checks PLAN_FILE -> the human test's checklist, one
-# '- [ ] …' line per check: the plan's own Signoff (human) items, then each
-# agent member's, tagged '#ID:', then its assumptions, tagged '#ID assumed:'.
+# '- [ ] …' line per check, in walkthrough order: each agent member's
+# Signoff (human) items, tagged '#ID:', then its assumptions, tagged
+# '#ID assumed:', members prerequisites first; then the plan's own items.
 sprintbias_plan_human_checks() {
     local plan="$1" mid path item
-    while IFS= read -r item; do
-        [ -n "$item" ] && printf -- '- [ ] %s\n' "$item"
-    done <<EOT
-$(_sprintbias_items "$plan" signoff)
-EOT
-    for mid in $(sprintbias_plan_member_ids "$plan"); do
+    for mid in $(_sprintbias_plan_member_order "$plan"); do
         path=$(sprintbias_task_path "$mid") || continue
         sprintbias_is_human_task "$path" && continue
         while IFS= read -r item; do
@@ -2977,7 +4763,93 @@ EOT
 $(_sprintbias_items "$path" assumed)
 EOT
     done
+    while IFS= read -r item; do
+        [ -n "$item" ] && printf -- '- [ ] %s\n' "$item"
+    done <<EOT
+$(_sprintbias_items "$plan" signoff)
+EOT
     return 0
+}
+
+# _sprintbias_human_test_walkthrough CHECKS -> the body of a new human test's
+# ## Signoff (human): the opening line, the Before you start paragraph, then
+# one numbered bold step per run of same-tagged checks, titled with the
+# member task's title; the plan's own (untagged) checks close as The whole
+# plan. Step lines sit between blank lines so they are never read as checks.
+_sprintbias_human_test_walkthrough() {
+    local line tag prev="" n=0 title
+    printf '%s\n\n' 'Work top to bottom: each step sets up the next.'
+    printf '%s\n' '**Before you start.** Work top to bottom and check each line that works; for'
+    printf '%s\n' 'each one that does not, add one `- fail:` line under Results below.'
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        tag=$(_sprintbias_check_tag "$line")
+        if [ "$tag" != "$prev" ]; then
+            n=$((n + 1)); prev="$tag"
+            if [ "$tag" = "-" ]; then title="The whole plan"
+            else title=$(task_title "$(sprintbias_task_path "${tag#\#}" 2>/dev/null || true)")
+                 [ -n "$title" ] || title="Task ${tag#\#}"
+            fi
+            case "$title" in *[.!?]) ;; *) title="$title." ;; esac
+            printf '\n**%s. %s**\n\n' "$n" "$title"
+        fi
+        printf '%s\n' "$line"
+    done <<EOT
+$1
+EOT
+}
+
+# _sprintbias_human_test_place FILE -> add $SB_ADD ('- [ ] …' lines) to the
+# human test's ## Signoff (human) without moving a line already there: each
+# new check goes right after the last check with its tag (a wrapped check
+# counts to its last line), the rest under a final **New since the last
+# pass.** step (made once, then reused).
+_sprintbias_human_test_place() {
+    awk '
+        function tag(s) {
+            sub(/^[[:space:]]*[-*][[:space:]]+(\[[ xX]\][[:space:]]*)?/, "", s)
+            if (match(s, /^#[0-9]+( assumed)?:/)) { s = substr(s, 1, RLENGTH); sub(/( assumed)?:$/, "", s); return s }
+            return "-"
+        }
+        { buf[NR] = $0 }
+        !head && /^## Signoff \(human\)[[:space:]]*$/ { head = NR; sec = 1; next }
+        sec && /^#/ { sec = 0 }
+        !sec { next }
+        incom { if (index($0, "-->")) incom = 0; lastnb = NR; next }
+        {
+            line = $0
+            gsub(/<!--.*-->/, "", line)
+            if (index(line, "<!--")) { sub(/<!--.*/, "", line); incom = 1 }
+            if ($0 ~ /[^[:space:]]/) lastnb = NR
+            if (line !~ /[^[:space:]]/) { inb = 0; next }
+            if (line ~ /^[[:space:]]*[-*][[:space:]]/) {
+                cur = tag(line); inb = 1
+            } else if (!inb || line ~ /^\*\*[^*]/) {
+                inb = 0
+                if (line ~ /^\*\*New since the last pass\.\*\*/) { newstep = NR; newlast = 0 }
+                next
+            }
+            last[cur] = NR
+            if (newstep) newlast = NR
+        }
+        END {
+            n = split(ENVIRON["SB_ADD"], add, "\n")
+            for (i = 1; i <= n; i++) {
+                if (add[i] == "") continue
+                t = tag(add[i])
+                if (t in last) ins[last[t]] = ins[last[t]] add[i] "\n"
+                else pend = pend add[i] "\n"
+            }
+            if (pend != "") {
+                if (newstep && newlast) ins[newlast] = ins[newlast] pend
+                else if (newstep) ins[newstep] = ins[newstep] "\n" pend
+                else if (head) { a = lastnb ? lastnb : head; ins[a] = ins[a] "\n**New since the last pass.**\n\n" pend }
+                else tail = "\n## Signoff (human)\n\n**New since the last pass.**\n\n" pend
+            }
+            for (i = 1; i <= NR; i++) { print buf[i]; if (i in ins) printf "%s", ins[i] }
+            printf "%s", tail
+        }
+    ' "$1" > "$1.tmp" && mv "$1.tmp" "$1"
 }
 
 # _sprintbias_insert_after FILE HEADING_RE ITEM_RE -> insert $SB_ADD (lines,
@@ -3002,30 +4874,181 @@ _sprintbias_insert_after() {
     ' "$1" > "$1.tmp" && mv "$1.tmp" "$1"
 }
 
+# _sprintbias_human_test_refresh HT CHECKS -> bring the human test HT up to
+# date with CHECKS ('- [ ] …' lines, as sprintbias_plan_human_checks prints).
+# A check it already lists is left alone. A new check whose #ID tag matches a
+# listed check that member no longer has, with most of the same words, is a
+# rewording: it replaces that line in place, unchecked again. Every other new
+# check is added (_sprintbias_human_test_place). Never reorders or drops a
+# line, so a re-run that finds nothing new writes nothing.
+_sprintbias_human_test_refresh() {
+    local ht="$1" checks="$2" have new="" line kind a b tmp
+    have=$(_sprintbias_items "$ht" signoff)
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        grep -qxF -- "${line#- \[ \] }" <<<"$have" && continue
+        new="$new$line
+"
+    done <<EOT
+$checks
+EOT
+    [ -n "$new" ] || return 0
+    # Pair each new tagged check with the closest stale one of its tag.
+    local plan_out
+    plan_out=$(SB_HAVE="$have" SB_CHECKS="$checks" SB_NEW="$new" awk '
+        function tag(s) { return match(s, /^#[0-9]+( assumed)?:/) ? substr(s, 1, RLENGTH) : "" }
+        function strip(s) { sub(/^- \[[ xX]\] /, "", s); return s }
+        function words(s, set,   n, i, w, a) {
+            s = tolower(s); gsub(/[^a-z0-9 ]/, " ", s); n = split(s, a, / +/)
+            for (k in set) delete set[k]
+            for (i = 1; i <= n; i++) if (a[i] != "") set[a[i]] = 1
+        }
+        function overlap(x, y,   A, B, k, both, any) {
+            words(x, A); words(y, B); both = 0; any = 0
+            for (k in A) { any++; if (k in B) both++ }
+            for (k in B) if (!(k in A)) any++
+            return any ? both / any : 0
+        }
+        BEGIN {
+            n = split(ENVIRON["SB_CHECKS"], c, "\n"); for (i = 1; i <= n; i++) cur[strip(c[i])] = 1
+            n = split(ENVIRON["SB_HAVE"], h, "\n")
+            for (i = 1; i <= n; i++) if (h[i] != "" && !(h[i] in cur) && tag(h[i]) != "") stale[h[i]] = 1
+            m = split(ENVIRON["SB_NEW"], w, "\n")
+            for (j = 1; j <= m; j++) {
+                if (w[j] == "") continue
+                t = strip(w[j]); g = tag(t); best = ""; score = 0.5
+                if (g != "") for (o in stale) if (tag(o) == g) {
+                    v = overlap(substr(o, length(g) + 1), substr(t, length(g) + 1))
+                    if (v >= score) { score = v; best = o }
+                }
+                if (best != "") { printf "swap\t%s\t%s\n", best, t; delete stale[best] }
+                else printf "add\t%s\n", w[j]
+            }
+        }')
+    new=""
+    while IFS=$'\t' read -r kind a b; do
+        case "$kind" in
+            add) new="$new$a
+" ;;
+            swap)
+                # Only a line the member's own task file once held is a stale
+                # copy; one a person wrote in the test stays, and the new
+                # wording is added beside it.
+                _sprintbias_was_member_check "$a" || { new="$new- [ ] $b
+"; continue; }
+                tmp=$(SB_OLD="$a" SB_NEW="$b" awk '
+                    BEGIN { o = ENVIRON["SB_OLD"]; nw = ENVIRON["SB_NEW"] }
+                    /^## Signoff \(human\)[[:space:]]*$/ { sec = 1; print; next }
+                    sec && /^## / { sec = 0 }
+                    sec && !done { l = $0; sub(/^- \[[ xX]\] /, "", l); sub(/[[:space:]]+$/, "", l)
+                        if (l == o) { print "- [ ] " nw; done = 1; next } }
+                    { print }
+                    END { if (!done) exit 3 }' "$ht") && printf '%s\n' "$tmp" > "$ht" \
+                    || new="$new- [ ] $b
+" ;;
+        esac
+    done <<EOT
+$plan_out
+EOT
+    [ -n "$new" ] && SB_ADD="$new" _sprintbias_human_test_place "$ht"
+    return 0
+}
+
+# _sprintbias_was_member_check "#ID: text" -> exit 0 when that check line once
+# sat in task ID's own file (git history of docs/tasks/*/ID-*.md, any
+# checkbox). No git, or never there: exit 1, so the caller keeps the line.
+# awk reads to the end: quitting early would SIGPIPE git under pipefail.
+_sprintbias_was_member_check() {
+    local id text
+    [[ "$1" =~ ^#([0-9]+)(\ assumed)?:\ ?(.*)$ ]] || return 1
+    id="${BASH_REMATCH[1]}"; text="${BASH_REMATCH[3]}"
+    git rev-parse --git-dir >/dev/null 2>&1 || return 1
+    git log -p --format= -- ":(glob)docs/tasks/*/$id-*.md" 2>/dev/null | SB_T="$text" awk '
+        BEGIN { t = ENVIRON["SB_T"] }
+        /^[-+][-*][[:space:]]/ { l = substr($0, 2); sub(/^[-*][[:space:]]+(\[[ xX]\][[:space:]]*)?/, "", l)
+                                 sub(/[[:space:]]+$/, "", l); if (l == t) hit = 1 }
+        END { exit hit ? 0 : 1 }'
+}
+
+# sprintbias_is_deferred_human_test FILE -> exit 0 when FILE is a human test
+# set aside to run later: **Owner**: human with ## Results, **Plan**: none and
+# **From plan**: N. Its plan may close without it; it closes on its own with
+# promote --accept <id>.
+sprintbias_is_deferred_human_test() {
+    local plan from
+    sprintbias_is_plan_human_test "$1" || return 1
+    plan=$(sprintbias_meta_value "$1" "Plan"); plan="${plan//[[:space:]#\`*]/}"
+    case "$plan" in ""|none|None) ;; *) return 1 ;; esac
+    from=$(sprintbias_meta_value "$1" "From plan"); from="${from//[[:space:]#\`*]/}"
+    [[ "$from" =~ ^[0-9]+$ ]]
+}
+
+# sprintbias_plan_deferred_human_test PLAN_FILE -> path of the open deferred
+# human test that came from this plan, or nothing.
+sprintbias_plan_deferred_human_test() {
+    local pid f from
+    pid=$(sprintbias_plan_file_id "$1")
+    [ -n "$pid" ] || return 0
+    for f in $(grep -lE '^\*\*From plan\*\*:' docs/tasks/backlog/*.md docs/tasks/next/*.md \
+                 docs/tasks/doing/*.md docs/tasks/blocked/*.md docs/tasks/review/*.md 2>/dev/null || true); do
+        sprintbias_is_task_name "${f##*/}" || continue
+        from=$(sprintbias_meta_value "$f" "From plan"); from="${from//[[:space:]#\`*]/}"
+        from="${from#"${from%%[!0]*}"}"
+        [ "$from" = "$pid" ] || continue
+        sprintbias_is_deferred_human_test "$f" && { printf '%s' "$f"; return 0; }
+    done
+    return 0
+}
+
+# sprintbias_defer_human_test PLAN_FILE HT -> set the plan's human test aside
+# to run later: drop it from the plan's ## Member tasks, set **Plan**: none and
+# **From plan**: N, stamp **Deferred**: <date>, and park it in review/. The plan
+# then closes without it; later refreshes add the plan's new checks to it.
+# Prints the test's new path.
+sprintbias_defer_human_test() {
+    local plan="$1" ht="$2" pid hid today tmp f
+    pid=$(sprintbias_plan_file_id "$plan"); hid=$(task_id "$ht")
+    today="${SPRINTBIAS_TODAY:-$(date +%Y-%m-%d)}"
+    tmp=$(mktemp "${TMPDIR:-/tmp}/sprintbias-defer.XXXXXX") || return 1
+    awk -v id="$hid" '
+        /^## Member tasks[[:space:]]*$/ { sec = 1; print; next }
+        sec && /^## / { sec = 0 }
+        sec { l = $0; sub(/^- (\[[ xX]\] )?#0*/, "", l)
+              if (l != $0 && match(l, /^[0-9]+/) && substr(l, 1, RLENGTH) == id) next }
+        { print }' "$plan" > "$tmp" && cat "$tmp" > "$plan"
+    rm -f "$tmp"
+    for f in "Plan:none" "From plan:$pid" "Deferred:$today — plan $pid closes without this test; run it later, then ./sprint.sh promote --accept $hid"; do
+        _sprintbias_write_field "$ht" "${f%%:*}" "${f#*:}" || {
+            tmp=$(mktemp "${TMPDIR:-/tmp}/sprintbias-defer.XXXXXX") || return 1
+            awk -v line="**${f%%:*}**: ${f#*:}" 'NR == 1 { print; print ""; print line; next } { print }' "$ht" > "$tmp" \
+                && cat "$tmp" > "$ht"; rm -f "$tmp"; }
+    done
+    case "$ht" in docs/tasks/review/*) ;; *)
+        mkdir -p docs/tasks/review
+        move_file "$ht" "docs/tasks/review/${ht##*/}"; ht="docs/tasks/review/${ht##*/}" ;;
+    esac
+    printf '%s' "$ht"
+}
+
 # sprintbias_plan_ensure_human_test PLAN_FILE -> create or refresh the plan's
 # human test and print its path. Creates it (in review/, listed last in the
-# plan) only when the plan has human checks; a refresh appends only checks it
-# does not already list, so a re-run that finds nothing new writes nothing.
+# plan) only when the plan has human checks, laid out as one walkthrough.
+# Refreshing goes through _sprintbias_human_test_refresh. A plan whose test was
+# deferred (sprintbias_defer_human_test) refreshes that test, never makes a
+# second one, and prints nothing: the plan closes without it.
 sprintbias_plan_ensure_human_test() {
-    local plan="$1" pid title checks ht new line have out fix fid today
+    local plan="$1" pid title checks ht out fix fid today
     pid=$(sprintbias_plan_file_id "$plan")
     checks=$(sprintbias_plan_human_checks "$plan")
     ht=$(sprintbias_plan_human_test "$plan")
     if [ -n "$ht" ]; then
-        have=$(_sprintbias_items "$ht" signoff)
-        new=""
-        while IFS= read -r line; do
-            [ -n "$line" ] || continue
-            grep -qxF -- "${line#- \[ \] }" <<<"$have" && continue
-            new="$new$line
-"
-        done <<EOT
-$checks
-EOT
-        if [ -n "$new" ]; then
-            SB_ADD="$new" _sprintbias_insert_after "$ht" '^## Signoff \\(human\\)[[:space:]]*$' '^[[:space:]]*[-*][[:space:]]'
-        fi
+        _sprintbias_human_test_refresh "$ht" "$checks"
         printf '%s' "$ht"
+        return 0
+    fi
+    ht=$(sprintbias_plan_deferred_human_test "$plan")
+    if [ -n "$ht" ]; then
+        _sprintbias_human_test_refresh "$ht" "$checks"
         return 0
     fi
     [ -n "$checks" ] || return 0
@@ -3051,11 +5074,11 @@ EOT
 Agents built plan $pid on reasonable assumptions and simulated tests, and kept
 moving. This is the one pass a person makes in the real world: on hardware,
 in the live product, by eye. Run it when \`./sprint.sh plan check $pid\` reads
-LANDED (earlier is fine; what you find feeds the agents sooner).
+review (earlier is fine; what you find feeds the agents sooner).
 
 ## Signoff (human)
 
-$checks
+$(_sprintbias_human_test_walkthrough "$checks")
 
 ## Results
 
@@ -3104,22 +5127,60 @@ EOT
     printf '%s' "$n"
 }
 
-# sprintbias_list_plans -> one line per plan for interactive pickers:
-#   "  ID  Title  [STATUS]  done/total"
-sprintbias_list_plans() {
-    local f id title status rollup
+# sprintbias_plan_files [ID] -> the plan files, one path per line, in numeric
+# id order (2 before 10; one id's files by name). Skips templates and any file
+# whose name has no numeric id (notes.md). Two files with one id both list, and
+# one line on stderr names them, so neither plan's work disappears. With ID,
+# only that id's files. The one plan listing: plan check, status and the
+# pickers read plans through it.
+sprintbias_plan_files() {
+    local want="${1:-}" f id list="" dups="" names tab
+    tab=$(printf '\t')
+    # Ids compare as strings with leading zeros stripped: $((10#...)) wraps an
+    # oversized id onto some other plan's number.
+    want="${want#"${want%%[!0]*}"}"; [ -z "${1:-}" ] || want="${want:-0}"
     for f in "$SPRINTBIAS_PLANS_DIR"/*.md; do
         [ -f "$f" ] || continue
         case "${f##*/}" in .TEMPLATE-*|TEMPLATE-*) continue ;; esac
         id=$(sprintbias_plan_file_id "$f")
         [[ "$id" =~ ^[0-9]+$ ]] || continue
-        title=$(grep -m1 '^# ' "$f" 2>/dev/null | sed 's/^# *//; s/^Plan [0-9]*: *//')
+        id="${id#"${id%%[!0]*}"}"; id="${id:-0}"
+        [ -z "$want" ] || [ "$id" = "$want" ] || continue
+        list="$list$id$tab$f
+"
+    done
+    [ -n "$list" ] || return 0
+    list=$(printf '%s' "$list" | LC_ALL=C sort -t"$tab" -k1,1n -k2,2)
+    # One warning per duplicated id, naming every file that carries it.
+    dups=$(printf '%s\n' "$list" | awk -F'\t' '
+        { n[$1]++; files[$1] = files[$1] (n[$1] > 1 ? " and " : "") $2; if (n[$1] == 1) order[++k] = $1 }
+        END { for (i = 1; i <= k; i++) if (n[order[i]] > 1) print order[i] "\t" files[order[i]] }')
+    if [ -n "$dups" ]; then
+        while IFS="$tab" read -r id names; do
+            echo "Plan id $id is on more than one file: $names. Give one a new id so each plan is named once." >&2
+        done <<EOF
+$dups
+EOF
+    fi
+    printf '%s\n' "$list" | cut -f2-
+}
+
+# sprintbias_list_plans -> one line per plan for interactive pickers:
+#   "  ID  Title  [STATUS]  done/total"
+sprintbias_list_plans() {
+    local f id title status rollup
+    while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        id=$(sprintbias_plan_file_id "$f")
+        title=$(sprintbias_plan_title "$f")
         status=$(grep -m1 -E '^\*\*Status:\*\*' "$f" 2>/dev/null \
             | sed 's/.*\*\*Status:\*\*[[:space:]]*//' | tr -d '[:space:]')
         [ -n "$status" ] || status="(no status)"
         rollup=$(sprintbias_plan_member_rollup "$f")
         printf '  %s  %s  [%s]  %s done\n' "$id" "${title:-${f##*/}}" "$status" "$rollup"
-    done
+    done <<EOF
+$(sprintbias_plan_files)
+EOF
 }
 
 # ── DOC_STATE (ID allocation) and templates ──────────────────────────
@@ -3601,7 +5662,7 @@ sprintbias_interactive_ok() {
 # Why this exists: Claude Code and Grok Build TUIs need stdin on the *actual*
 # pty slave (lsof shows healthy sessions as `0u /dev/ttysNN`). Opening
 # `<>/dev/tty` is read-write but still attaches device 2,0 — and both TUIs
-# wedge after the first turn under that shape (task 335: O_RDONLY was
+# wedge after the first turn under that shape (O_RDONLY was
 # necessary but not sufficient; the device path matters too). Callers that
 # launch a nested interactive session from a menu (chat-folder [d], chat-bugs
 # [t]) should open stdin with:  … <>"$(sprintbias_tty)"
@@ -3657,6 +5718,99 @@ sprintbias_run_interactive() {
 # ── Audit helpers ────────────────────────────────────────────────────
 # Shared by polish.sh code-audit and deep-judge modes. Extracted so a fix
 # to the manifest priority chain or the summary parser lands in both.
+
+# sprintbias_currency_block TASK_FILE CHANGED_FILES -> stdout, a CURRENCY block
+# that tells a judge or fixer whether the task still describes today's code:
+#   - its plan: the state, and whether the plan still lists the task;
+#   - later tasks (landed after it, in any open or done folder) whose
+#     ### Files changed overlap its own, with their - Decided: and
+#     - Consequence: lines. These
+#     are the decision record, committed or not;
+#   - commits since it landed that touched its files.
+# Shared files every task edits (CHANGELOG.md, task files) never count as
+# overlap. Prints a block even when nothing is known, so a prompt always reads
+# the same way.
+sprintbias_currency_block() {
+    local task_file="$1" changed="$2" id plan pfile since files log
+    id="$(task_id "$task_file")"
+    plan="$(sprintbias_meta_value "$task_file" Plan | tr -d '`*#[:space:]')"
+    echo "CURRENCY:"
+    if [ -z "$plan" ] || [ "$plan" = "none" ]; then
+        echo "- Plan: none"
+    elif pfile="$(sprintbias_find_plan "$plan" 2>/dev/null)"; then
+        # The folder word status and plan check print (never the coarse
+        # "open"); called directly so its globals survive.
+        sprintbias_plan_summary "$pfile" >/dev/null
+        if sprintbias_plan_member_ids "$pfile" | grep -qx -- "$id"; then
+            echo "- Plan: $plan (reads $SPRINTBIAS_PLAN_WORD), lists this task — $pfile"
+        else
+            echo "- Plan: $plan (reads $SPRINTBIAS_PLAN_WORD), NO LONGER lists this task — $pfile"
+        fi
+    else
+        echo "- Plan: $plan (plan file not found)"
+    fi
+    since="$(grep -m1 -oE '^\*\*Proof\*\*: [0-9]{4}-[0-9]{2}-[0-9]{2}' "$task_file" | grep -oE '[0-9-]{10}' || true)"
+    [ -z "$since" ] && since="$(sprintbias_meta_value "$task_file" Created | grep -oE '[0-9-]{10}' || true)"
+    files="$(printf '%s\n' "$changed" | grep -vE '^$|^docs/tasks/|(^|/)CHANGELOG\.md$' || true)"
+    python3 - "$task_file" "$id" "$since" "$files" <<'PY' || true
+import glob, os, re, sys
+me, my_id, since, files = sys.argv[1], sys.argv[2], sys.argv[3], set(sys.argv[4].split())
+if not files:
+    print("- Later tasks on its files: unknown (no file list)"); sys.exit(0)
+def changed(text):
+    m = re.search(r"(?ms)^### Files changed\s*\n(.*?)(?=^#{2,3} |^\*\*Proof\*\*|\Z)", text)
+    out = set()
+    for line in (m.group(1).splitlines() if m else []):
+        line = re.sub(r"^[-*]\s*", "", line.strip()).strip("`")
+        line = re.split(r"\s+[(—-]", line)[0].strip("`")
+        if line: out.add(line)
+    return out
+hits = []
+for path in glob.glob("docs/tasks/*/*.md"):
+    if os.path.samefile(path, me) or "/.TEMPLATE" in path: continue
+    text = open(path, encoding="utf-8", errors="replace").read()
+    pm = re.search(r"(?m)^\*\*Proof\*\*: (\d{4}-\d{2}-\d{2})", text)
+    tid = re.match(r"\d+", os.path.basename(path))
+    if not tid: continue
+    tid = tid.group(0)
+    when = pm.group(1) if pm else ""
+    later = (when and since and when > since) or (when == since and int(tid) > int(my_id or 0)) \
+        or (not when and int(tid) > int(my_id or 0) and "/doing/" in path)
+    if not later: continue
+    both = sorted(files & changed(text))
+    if not both: continue
+    title = re.search(r"(?m)^# (?:Task \d+: )?(.*)$", text)
+    # A Decided or Consequence bullet may wrap; join its continuation lines.
+    decided = [k + ": " + re.sub(r"\s+", " ", d).strip() for k, d in
+               re.findall(r"(?m)^\s*-\s*(Decided|Consequence):\s*(.+(?:\n[ \t]+\S.*)*)", text)]
+    hits.append((when or "in progress", tid, path.split("/")[2], title.group(1) if title else path, both, decided[:3]))
+# A hub file (the manual, a command catalog) is touched by most later tasks;
+# overlap there says little. Files 4+ later tasks touched count as hubs.
+count = {}
+for h in hits:
+    for f in h[4]: count[f] = count.get(f, 0) + 1
+hubs = {f for f, n in count.items() if n >= 4}
+real = [h for h in hits if set(h[4]) - hubs]
+if not real:
+    print("- Later tasks on its own files: none — no later task changed the code it built.")
+else:
+    real.sort(reverse=True)
+    print("- Later tasks that changed its files (newest first; their decisions are current):")
+    for when, tid, folder, title, both, decided in real[:6]:
+        print(f"  #{tid} ({folder}, {when}) {title} — {', '.join(f for f in both if f not in hubs)}")
+        for d in decided: print(f"    - {d[:240]}")
+if hubs:
+    print(f"- Shared files many later tasks edited (normal churn, not a reversal): {', '.join(sorted(hubs))}")
+PY
+    if [ -n "$since" ] && [ -n "$files" ]; then
+        # shellcheck disable=SC2086
+        log="$(git log --since="$since" --date=short --format='  %h %ad %s' -- $files 2>/dev/null | head -10 || true)"
+        if [ -n "$log" ]; then
+            echo "- Commits since $since that touched its files (newest first):"
+            echo "$log"
+        fi
+    fi
+}
 
 # sprintbias_change_manifest TASK_FILE [EXPLICIT_FILE…]
 # Build the change manifest an audit runs against. Priority:
@@ -3997,28 +6151,30 @@ sprintbias_excellence_strip_section() {
 # plan-scoped orchestrator (plan-polish.sh) hands this compact fragment to each
 # fan-out subagent so both paths state the same rules and the same VERDICT line
 # every caller parses. The full method lives in docs/sprintbias/ai/audit-excellence.md.
+#
+# SPRINTBIAS_WARM_ROUTE_CAP is the most filed tasks one excellence run may
+# warm-route into next/. Every prompt reads it; polish-judge.sh and plan-polish.sh
+# warn (never fail) when a run goes over it. The static prose in
+# ai/audit-excellence.md and help/polish.md states the same number.
+SPRINTBIAS_WARM_ROUTE_CAP=2
 sprintbias_excellence_rules() {
-    cat <<'EOF'
-Follow docs/sprintbias/ai/audit-excellence.md exactly. Your writes are exactly
-two: a new backlog task (via ./sprint.sh newtask "<desc>", plus --from-plan <id>
-when the audited task names a **Plan**) for each enhancement
-you find, and an appended '## Excellence' section on the audited task file —
-write it EXACTLY as the pre-rendered block you are given for this task, filling
-only the placeholders (verdict, tasks filed, routing, Summary) and copying every
-other field verbatim; do not invent, drop, or reorder fields. Everything else is
-read-only here — the task's Success criteria,
-its ## Completed section, its folder, and all product code — so an enhancement is
-filed, never built, and the task is never reopened. Default every filed task to
-backlog/; warm-route at most 1–2 that clear the "a senior engineer would act now"
-bar into next/ by promoting them through the shared gate (promote-to-sprint.sh),
-never a raw git mv. Record the split as routing (e.g. "1 → next/, 2 → backlog/").
-Presume the code correct
-ONLY when a passing code audit is on record: a plain '## Audit' section (not an
-'aborted' note) whose **Final verdict** is PASS or FIXED — stamp correctness:
-audited. Otherwise stamp correctness: unverified (no ## Audit) or correctness:
-failed (a ## Audit recording FAIL/BLOCKED/UNCLEAR — worse than unverified), do
-NOT presume correctness, and treat any defect you stumble on as a DEFECT finding
-recommending ./sprint.sh polish --code rather than waving it by.
+    cat <<EOF
+Follow docs/sprintbias/ai/audit-excellence.md. You make exactly two kinds of
+write: a new task for each enhancement you find (./sprint.sh newtask "<desc>",
+plus --from-plan <id> when the audited task names a **Plan**), and the
+'## Excellence' section appended to the audited task file, written as the
+pre-rendered block you are given with only its placeholders filled (verdict,
+tasks filed, routing, Summary); every other field stays as given. Everything
+else is read-only: the task's ## Done when, its ## Completed, its folder and all
+product code. An enhancement is filed, not built, and the task stays where it
+is. Filed tasks go to backlog/; move at most $SPRINTBIAS_WARM_ROUTE_CAP that a senior engineer would
+act on now into next/ through the shared gate (promote-to-sprint.sh). Record
+the split as routing (e.g. "1 → next/, 2 → backlog/").
+Correctness: stamp audited only when a passing code audit is on record (a plain
+'## Audit' section, not an 'aborted' note, whose **Final verdict** is PASS or
+FIXED). Otherwise stamp unverified (no ## Audit) or failed (an ## Audit that
+records FAIL/BLOCKED/UNCLEAR), and file any defect you find as a DEFECT finding
+that recommends ./sprint.sh polish --code.
 End with: VERDICT: EXCELLENT | FILED — <n> enhancement task(s) (<x> → next/, <y> → backlog/) | BLOCKER — <reason>.
 EOF
 }
@@ -4047,7 +6203,7 @@ sprintbias_parse_verdict() {
 # reading the same log three times (grep for a verdict, parse is_error, parse a
 # summary) and stops re-deriving the failure kind from a human-readable string.
 # Sets these globals (the normalized record):
-#   SPRINTBIAS_RUN_OUTCOME      finished | max_turns | no_start | error
+#   SPRINTBIAS_RUN_OUTCOME      finished | max_turns | budget | no_start | error
 #   SPRINTBIAS_RUN_VERDICT_TEXT the run's result text (caller greps its own
 #                               VERDICT token set from this on outcome=finished)
 #   SPRINTBIAS_RUN_TURNS        turns spent (best-effort; may be empty)
@@ -4090,14 +6246,66 @@ _sprintbias_interpret_run_fallback() {
         IFS= read -r -d '' SPRINTBIAS_RUN_OUTCOME
         IFS= read -r -d '' SPRINTBIAS_RUN_VERDICT_TEXT
         IFS= read -r -d '' SPRINTBIAS_RUN_SUMMARY
-    } < <(python3 -c "$_SPRINTBIAS_FALLBACK_INTERPRET_PY" "$log")
+    } < <(python3 -c "$_SPRINTBIAS_RESULT_PICK_PY
+$_SPRINTBIAS_FALLBACK_INTERPRET_PY" "$log")
     : "${SPRINTBIAS_RUN_OUTCOME:=finished}"
     return 0
 }
 
+# The one rule for "which object is this run's result", shared by every run
+# reader (cli/claude.sh, cli/grok.sh, the fallback below) and Claude's retry
+# parse. Each reader runs as python3 -c "$_SPRINTBIAS_RESULT_PICK_PY<its code>".
+#   last_result(raw) -> (event, stream)
+#     a stream log (NDJSON, one event per line, as work writes it): the LAST
+#       "type":"result" event, so a retried run reads its final attempt;
+#     a buffered log (one object, single-line or pretty-printed): that object;
+#     a stream with no result event (the run died mid-stream): (None, True);
+#     plain text: (None, False), so the caller greps the raw text.
+#   error_outcome(event) -> the outcome of an is_error result, from its subtype:
+#     error_max_turns -> max_turns; error_max_budget* -> budget (a spent
+#     --max-budget-usd cap; live shape error_max_budget_usd, 2026-10-27);
+#     anything else -> error.
+# No single quotes in this code: callers embed it in one.
+_SPRINTBIAS_RESULT_PICK_PY="$(cat <<'PY'
+import json
+def last_result(raw):
+    result = None
+    stream = False
+    for line in raw.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(ev, dict) and "type" in ev:
+            stream = True
+            if ev.get("type") == "result":
+                result = ev
+    if result is not None:
+        return result, True
+    try:
+        ev = json.loads(raw)
+    except ValueError:
+        ev = None
+    if isinstance(ev, dict):
+        return ev, False
+    return None, stream
+def error_outcome(ev):
+    subtype = str(ev.get("subtype") or "error")
+    if subtype == "error_max_turns":
+        return "max_turns"
+    if subtype.startswith("error_max_budget"):
+        return "budget"
+    return "error"
+PY
+)"
+
 # The fallback interpreter's single-pass reader (see above). Kept in a variable
 # so the here-string parser never has to nest a heredoc inside <(…). Emits three
-# NUL-terminated fields: outcome, verdict text, summary.
+# NUL-terminated fields: outcome, verdict text, summary. Runs after
+# _SPRINTBIAS_RESULT_PICK_PY.
 _SPRINTBIAS_FALLBACK_INTERPRET_PY="$(cat <<'PY'
 import json, sys, re
 def summarize(text):
@@ -4120,28 +6328,27 @@ try:
     raw = open(sys.argv[1]).read()
 except Exception:
     raw = ''
-try:
-    d = json.loads(raw)
-except Exception:
+d, stream = last_result(raw)
+if d is None:
+    if stream:
+        # A stream with no result event: the run died mid-stream.
+        emit('error', '', ''); sys.exit(0)
     # non-JSON log: caller greps the raw text for a verdict
     emit('finished', raw, summarize(raw)); sys.exit(0)
 if not d.get('is_error'):
-    result = d.get('result', '')
+    result = d.get('result', '') or ''
     emit('finished', result, summarize(result)); sys.exit(0)
-subtype = d.get('subtype') or 'error'
-outcome = {'error_max_turns': 'max_turns',
-           'error_during_execution': 'error'}.get(subtype, 'error')
-emit(outcome, '', '')
+emit(error_outcome(d), '', '')
 PY
 )"
 
 # sprintbias_run_hint OUTCOME [lever] -> one honest, actionable line for a run
 # that did not produce a usable verdict. Shared so every audit speaks the same
 # run-mechanics vocabulary; only the verdict tokens stay caller-owned. OUTCOME
-# is an interpreter outcome (max_turns | no_start | error) or the pseudo-token
+# is an interpreter outcome (max_turns | budget | no_start | error) or the pseudo-token
 # no_verdict (the run finished but its final line held no VERDICT token). The
 # optional lever overrides the default next-step copy, so a caller with its own
-# recovery flow (e.g. polish --code salvage, task 371) supplies its own lever
+# recovery flow (e.g. polish --code salvage) supplies its own lever
 # rather than inheriting a hard-coded one.
 sprintbias_run_hint() {
     local outcome="$1" lever="${2:-}"
@@ -4149,6 +6356,9 @@ sprintbias_run_hint() {
         max_turns)
             printf 'hit its turn limit before finishing — %s' \
                 "${lever:-raise --max-turns or narrow scope}" ;;
+        budget)
+            printf 'spent its budget cap before finishing — %s' \
+                "${lever:-raise the budget or narrow scope}" ;;
         no_start)
             printf "produced no output, so the '%s' CLI likely failed to start — %s" \
                 "$SPRINTBIAS_CLI" "${lever:-check its install/auth}" ;;
@@ -4176,17 +6386,48 @@ SPRINTBIAS_PROVIDER="${SPRINTBIAS_PROVIDER:-${SPRINTMD_PROVIDER:-$(sprintbias_cf
 
 # Budgets: empty = no cap, so agents finish the work. A project that wants a
 # ceiling sets one (BUDGET_WORK=5.00 keeps each task under $5).
-SPRINTBIAS_BUDGET_WORK="${SPRINTBIAS_BUDGET_WORK-$(sprintbias_cfg BUDGET_WORK)}"
+# _sprintbias_budget NAME VALUE — sets SPRINTBIAS_NAME to the USD amount the
+# CLI's cap flag accepts. Takes the forms people write (5, 5.00, "5.00", $5,
+# $ 5, 5.00 # note, CRLF); 0 or empty is no cap. Anything else warns once per
+# run (child scripts re-source this file) and runs uncapped, so a typo never
+# fails every run at the CLI.
+_sprintbias_budget() {
+    local name="$1" v="$2"
+    v="${v//$'\r'/}"
+    v="${v%%#*}"
+    v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"
+    v="${v#[\"\']}"; v="${v%[\"\']}"
+    v="${v#\$}"; v="${v#"${v%%[![:space:]]*}"}"
+    if [ -z "$v" ] || [[ "$v" =~ ^0*(\.0*)?$ ]]; then
+        v=""
+    elif ! [[ "$v" =~ ^([0-9]+\.?[0-9]*|\.[0-9]+)$ ]]; then
+        case " ${_SPRINTBIAS_BUDGET_WARNED:-} " in
+            *" $name "*) ;;
+            *) echo "⚠ $name=$2 is not a dollar amount (e.g. $name=5.00); running with no cap" >&2
+               export _SPRINTBIAS_BUDGET_WARNED="${_SPRINTBIAS_BUDGET_WARNED:-} $name" ;;
+        esac
+        v=""
+    fi
+    printf -v "SPRINTBIAS_$name" '%s' "$v"
+}
+_sprintbias_budget BUDGET_WORK "${SPRINTBIAS_BUDGET_WORK-$(sprintbias_cfg BUDGET_WORK)}"
+_sprintbias_budget BUDGET_AUDIT "${SPRINTBIAS_BUDGET_AUDIT-$(sprintbias_cfg BUDGET_AUDIT)}"
+_sprintbias_budget BUDGET_BREAK "${SPRINTBIAS_BUDGET_BREAK-$(sprintbias_cfg BUDGET_BREAK)}"
 
-SPRINTBIAS_BUDGET_AUDIT="${SPRINTBIAS_BUDGET_AUDIT-$(sprintbias_cfg BUDGET_AUDIT)}"
-
-SPRINTBIAS_BUDGET_BREAK="${SPRINTBIAS_BUDGET_BREAK-$(sprintbias_cfg BUDGET_BREAK)}"
-
-SPRINTBIAS_BREAK_MAX_TURNS="${SPRINTBIAS_BREAK_MAX_TURNS:-$(sprintbias_cfg BREAK_MAX_TURNS)}"
-: "${SPRINTBIAS_BREAK_MAX_TURNS:=25}"
-
-SPRINTBIAS_BREAK_TIMEOUT="${SPRINTBIAS_BREAK_TIMEOUT:-$(sprintbias_cfg BREAK_TIMEOUT)}"
-: "${SPRINTBIAS_BREAK_TIMEOUT:=900}"
+# _sprintbias_break_cap VALUE DEFAULT MIN — VALUE when it is a whole number
+# >= MIN, else DEFAULT: a malformed cap (abc, -5, blank) never reaches the CLI
+# or the watchdog. Reads the forms config takes for budgets: a trailing
+# comment, quotes, spaces, CRLF.
+_sprintbias_break_cap() {
+    local v="${1%%#*}"
+    v="$(printf '%s' "$v" | tr -d "\"' \t\r")"
+    case "$v" in ''|*[!0-9]*) printf '%s' "$2"; return 0 ;; esac
+    v="$(printf '%s' "$v" | sed 's/^0*//')"; v="${v:-0}"
+    [ "${#v}" -le 9 ] && [ "$v" -ge "$3" ] && { printf '%s' "$v"; return 0; }
+    printf '%s' "$2"
+}
+SPRINTBIAS_BREAK_MAX_TURNS="$(_sprintbias_break_cap "${SPRINTBIAS_BREAK_MAX_TURNS:-$(sprintbias_cfg BREAK_MAX_TURNS)}" 50 1)"
+SPRINTBIAS_BREAK_TIMEOUT="$(_sprintbias_break_cap "${SPRINTBIAS_BREAK_TIMEOUT:-$(sprintbias_cfg BREAK_TIMEOUT)}" 2400 0)"
 
 SPRINTBIAS_AUDIT_MAX_PASSES="${SPRINTBIAS_AUDIT_MAX_PASSES:-$(sprintbias_cfg AUDIT_MAX_PASSES)}"
 : "${SPRINTBIAS_AUDIT_MAX_PASSES:=2}"

@@ -1,7 +1,5 @@
 Discuss a task with an AI to turn it into a well-defined, workable task.
-`chat` is now the single conversational command — it absorbs what the old
-`plan` and `find` stress-test flows used to do. It sizes the task up first,
-then routes to the right depth:
+It sizes the task up first, then routes to the right depth:
 
   - Blank stub → fills the durable brief (## Problem + ## Done when (automated)
     + ## Signoff (human))
@@ -10,9 +8,8 @@ then routes to the right depth:
   - Several jobs bundled together → proposes a breakdown, and on your OK
     creates the sub-tasks with `./sprint.sh newtask` (real IDs, standard
     template, **Parent** linked back so `newplan "…" parent:N` gathers
-    them), then chats through each to add real detail. Edges are kept
-    reciprocal — the parent is folded into its first child so nothing points
-    at a deleted id — and the original is retired once its children exist.
+    them), then chats through each to add real detail. The parent folds into
+    its first child, so every dependency edge stays valid.
   - Genuinely one rough job → refines it in place, one detail at a time:
     ask a question, polish your answer with you, edit the file right then,
     move to the next gap.
@@ -20,30 +17,28 @@ then routes to the right depth:
     criteria, assumptions, risk, dependencies, and alternatives, recording
     what it finds in a ## Think Notes block.
 
-It can move between these modes mid-session as facts emerge. Either way the
-result is a user-story brief: clear problem, what done looks like, optional
-hints and file paths — how to implement stays the developer's call; no code.
+It moves between these modes as facts emerge. The result is a user-story
+brief: clear problem, what done looks like, optional hints and file paths; no
+code. To split a task without the conversation, use `split`.
 
-Use this whenever a task you wrote feels off — blank, half-baked, too big,
-or deceptively finished — and you want to think it through out loud. To
-split a task without the conversation, use `split`.
+Several tasks to define? Give `chat` several ids — `./sprint.sh chat 11 12 13`
+— and it talks them through one after another, each in a fresh session. When
+one conversation ends (`/quit`), it shows `[2/3]` and the next id: Enter goes
+on, `q` stops. The run ends with the ids done and the ids left, any that failed
+offered again with them as a copyable `./sprint.sh chat …` line. A missing id is reported and skipped, a
+repeated id runs once, and `--model` applies to every task. An id-first list is
+ids only (no ranges, no words); `chat bugs` ends with such a line for its new
+tasks.
 
-With NO task id, on a real terminal `chat` opens a short entry menu — the five
-front doors the command matrix names: **new task**, **new plan**, **sweep a
-folder** (backlog / next / blocked), **author a plan**, and **bug inbox** — and
-routes to whichever you pick. Prefer skipping the menu? Every choice has a direct
-word: `chat newtask [name]`, `chat newplan [name]`, `chat <folder>`, `chat plan`,
-`chat bugs`. Two more front doors stay direct words rather than menu rows —
-`chat <id>` (define one task you already know by number) and `chat sprint` (the
-whole-sprint walk). Off a terminal (agent or CI, where nothing can answer a
-prompt) bare `chat` goes straight to the sprint walk, so scripted callers keep
-their old behaviour.
+With no task id, on a real terminal `chat` opens a short menu: **new task**,
+**new plan**, **sweep a folder** (backlog / next / blocked), **author a plan**,
+and **bug inbox**. Each has a direct word: `chat newtask [name]`,
+`chat newplan [name]`, `chat <folder>`, `chat plan`, `chat bugs`. Off a
+terminal (agent or CI) bare `chat` goes straight to the sprint walk.
 
 `chat sprint` (and bare `chat` off a terminal) widens the lens from one task to
-the whole sprint — a fast structural-health stand-up over `next/` and `blocked/`.
-A shell
-preflight (no AI, so cost scales with problems found, not sprint size)
-checks dependency integrity, stage correctness, and stale markers, then the
+the whole sprint — a fast health check over `next/` and `blocked/`. A shell
+preflight (no AI, so cost scales with problems found, not sprint size) checks dependency integrity, stage correctness, and stale markers, then the
 conversation walks what it found one finding at a time, most-blocking first:
 
   - broken dependency edges (a Depends on / Dependents id with no task on disk;
@@ -63,15 +58,31 @@ conversation walks what it found one finding at a time, most-blocking first:
 It opens with a ≤3-line summary (queued count, runnable frontier, findings
 count) and offers to act on each finding — fix an edge, move a mis-parked
 file, stamp a marker — or chain into `chat <id>` for anything that needs
-real definition work. This is a health pass ("are dependencies sound and is
-every task in the right condition?"), distinct from `plan think`, which is a
-dual-persona planning critique of a *plan* ("is this the right grouping?"). A
-clean board or an empty `next/` reports and exits without spending a token.
+real definition work. (`plan think` critiques a *plan* instead.) A clean
+board or an empty `next/` reports and exits without spending a token.
 
 With a STAGE FOLDER name (`blocked`, `next`, or `backlog`), `chat` sweeps that
-whole folder one task at a time — an express, verdict-first sort that absorbed
-the old `triage` command. For each task it gives a fast verdict (status, a
-one-line summary, a recommendation) on a cheap model, then lets you decide.
+whole folder one task at a time, verdict first. Each task gets a card from a
+cheap model, so you can keep, define or kill it without opening the file:
+
+    [1/12] 214-export-button.md  backlog/
+      Created 2026-09-10 (47 days), alignment 7/10, RELEVANT
+      Solves: <what the task does or fixes>
+      Impact: <what landing it changes today: files or behavior>
+      WORKABLE                      (or NEEDS UPDATE: <the one thing to change>)
+      Status: READY
+      <recommendation>
+      [w] … (suggested)  [d] …  [p] Add to plan  [k] …  [s] Skip  [q] Quit
+
+Created and its age come from the task header. Alignment (1-10) and
+**OUTDATED** (already done, not a real problem, or superseded) are judged
+against the code, `docs/project.md` when present, and the
+`- Decided:` lines in `review/` and `done/` tasks that touch the same files. A
+value the model leaves out prints `?`. One key is marked `(suggested)`:
+COMPLETE on `backlog/` or `blocked/` suggests [w] (the gate files it to
+`review/`), otherwise OUTDATED suggests [k], NEEDS UPDATE [d], WORKABLE [w].
+The next card's verdict loads in the background while you read this one; a
+card whose file changed meanwhile (say, by [d]) is fetched again.
 Verdict **BLOCKED** means *this* task cannot start — no reasonable reading of
 it, or it needs access or credentials only you hold — not “has an open Depends
 on.” An open choice with a reasonable pick is decided and recorded as
@@ -87,18 +98,27 @@ the dependent stays on hold; the prerequisite is the blocked one.
                     gate** (READY → `next/`, BLOCKED → `blocked/` with a reason,
                     COMPLETE → `review/`). Never a raw promote into `next/`.
   - [d] define it — go deep: hand the task to the full `chat <id>` conversation
-                    (the strongest model), the only step that escalates past the
-                    fast verdict — this two-tier split keeps the rip-through tempo.
-                    When define is done, type `/quit` (or `quit`) to leave the
+                    (the strongest model). When define is done, type `/quit` (or `quit`) to leave the
                     nested session and return to the next task in the sweep
+  - [p] add to plan — file the task into a plan; it stays in its folder. The
+                    open plans (no members yet, or one not in `done/`) list
+                    one per line, `N  title  STATUS`, then `n  new plan`. One
+                    key picks a plan; `n` asks for a name and runs `newplan`.
+                    Enter cancels. A task already in a plan is refused and the
+                    plan named. After a [d] session returns, [p] is offered
+                    again before the sweep moves on
   - [k] kill it   — delete after confirming
   - [s] skip / [q] quit
 
-Dependency resolution is intrinsic to `chat` and runs on every task the sweep
-opens, exactly as it does for `chat <id>` and the no-arg walk: when a swept
-task's **Depends on** points into `blocked/`, the sweep lifts and defines that
-dependency (via the same fresh-context chain) so the dependent task can actually
-be worked. The folder argument only chooses WHICH files are opened.
+The sweep files tasks into plans but never starts one or edits its
+**Status:**. Its summary lists each plan it touched, once, with its member count
+and the next command in full: `./sprint.sh plan start N` for a plan with
+`**Status:** STARTED` (the re-run gates the new member); otherwise
+`./sprint.sh plan think N`, then `./sprint.sh crew up plan:N` when a crew member
+is the orcha, else `./sprint.sh plan start N`.
+
+When a swept task's **Depends on** points into `blocked/`, the sweep defines
+that dependency too (in a fresh context), as `chat <id>` does.
 
 **Decisions come one at a time.** In any chat session, when the AI has two or
 more calls for you, it writes them as a checklist in
@@ -119,11 +139,12 @@ on), and `**Status:** DRAFT → READY` when you confirm — and does the plannin
 work around it: creates missing tasks with `newtask`, edits member tasks and
 other plans' tasks, sets **Depends on** / **Dependents** across plans on both
 sides (noting `Touched by plan N` on the other plan), and moves READY tasks
-between `backlog/` and `next/`. With fast on it also acts as the plan's lead:
-it gets subagents, may run `plan start` and `work`, and builds a missing piece
+between `backlog/` and `next/`. With fast on it also builds and starts the
+plan: it gets subagents, may run `plan start` and `work`, and builds a missing piece
 itself or through a subagent, landing it in `review/` with a proof line. With
 fast off, building and starting agents stay with `plan start` and `work`.
-Commit, push, `ship.sh` and moving tasks to `done/` stay yours in every mode.
+Commit, push, release, `promote --accept` and `promote plan:N` stay yours in
+every mode.
 When `plan think` has listed decisions for you (docs/tmp/plan-<id>_discuss.md),
 `chat plan <id>` runs the work loop over that checklist first: plan-level
 lines, then each task's lines in plan order. Each held task is raised by its verdict: DONE ALREADY shows where the
@@ -150,26 +171,25 @@ sweep acts on its lane:
   - TASK   — a clear defect: a fix task lands in `backlog/`, gleaned from the
              report as far as the code allows (Problem with steps, Done when
              naming the Standard, Decided lines where the report is thin)
-  - DECIDE — only you can settle it (unclear, or a decision bigger than one
-             fix): the same backlog task, carrying the one question under
-             `### Questions for the developer`. An open question keeps a task
-             out of `next/` and `work` until it is answered. Answer them with
-             `chat <id>`, or all with `chat backlog` — that talk can also turn
-             the answer into a plan.
+  - DECIDE — you should settle it (unclear, or a decision bigger than one
+             fix): the same backlog task, carrying the one question and its
+             `(Suggestion: …)` under `### Questions for the developer`. Answer
+             it with `chat <id>`, or all with `chat backlog` (that talk can
+             also turn the answer into a plan). If `work` reaches it first, it
+             takes the suggestion and records `- Decided:`.
 
 The summary ends with one copyable `./sprint.sh chat <id>` line per new task,
 marking the ones waiting on your answer with their question.
 
-Unlike the task-folder sweep, this runs no dependency resolution — bugs have no
-dependencies. File a bug first with `./sprint.sh newbug "…"`. Prefer filing a
-clear fix as `newtask` when you already know it is real work; use the bug inbox
-when reports still need triage.
+File a bug with `./sprint.sh newbug "…"`; a fix you already know is real
+work goes straight in as `newtask`.
 
 Usage:
   ./sprint.sh chat              # entry menu on a terminal (else the sprint walk)
   ./sprint.sh chat newtask [name]  # create a task and define it right away
   ./sprint.sh chat newplan [name]  # create a plan and author it right away
   ./sprint.sh chat <task-id>    # chat one task through
+  ./sprint.sh chat <id> <id> …   # several tasks, one after another
   ./sprint.sh chat <folder>     # sweep one folder: blocked, next, or backlog
   ./sprint.sh chat plan [id]    # author a plan (plan id; bare = pick one)
   ./sprint.sh chat bugs         # sort the bug inbox → backlog tasks
@@ -189,26 +209,15 @@ Precedence, highest first:
 See and set persistent pins with ./sprint.sh model (help model).
 
 What it does:
-  - Sizes the task up first, then splits or refines accordingly
-  - Checks the task against the current code — paths, dependencies, and
-    assumptions that have moved on — and updates the brief to match
-  - Asks one focused question at a time, targeting the biggest gap
-  - Lays out open technical decisions with a recommended default and its
-    rationale, flagging security and performance trade-offs
-  - Polishes each answer, then edits immediately: convert the answer into
-    instruction in Problem / Done when / Signoff / Notes, delete the question
-  - Fills ## Problem, ## Done when (automated) and ## Signoff (human) as a
-    user-story brief (problem + what done looks like, with the tests that
-    prove it, + what a person checks); optional ## Notes (hints + guidance from answered
-    questions) and ## References (paths)
-  - Closes the loop on a blocked task: when every question is answered and
-    turned into body instruction, it re-enters the sprint through the shared
-    workability gate (same review as `plan start` / folder `[w]`) — READY →
-    next/, or BLOCKED only when it still cannot start
-  - Chains to the next dependency that still needs work in a *fresh* context
-    so a long session doesn't pile up tokens: it seeds the next task's
-    file with a short "Context from chat" note (the decisions that flow
-    downstream), then — inside an agent — spins up a new agent for it, or
-    in a plain terminal prints the `./sprint.sh chat <id>` to run next.
+  - Checks the task against the current code (paths, dependencies,
+    assumptions that moved on) and updates the brief to match
+  - Asks one focused question at a time, each with a suggested answer and its
+    trade-offs (security, performance), then edits the file right away: the
+    answer becomes instruction and the question is deleted
+  - Re-gates a blocked task once it is clear: READY → next/, or BLOCKED only
+    when it still cannot start
+  - Chains to the next dependency that needs work in a fresh context, seeding
+    its file with a short "Context from chat" note (inside an agent it starts a
+    subagent; in a terminal it prints `./sprint.sh chat <id>`)
 
 Searches: blocked/, backlog/, next/, doing/

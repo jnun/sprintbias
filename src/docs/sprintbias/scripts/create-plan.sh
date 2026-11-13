@@ -84,6 +84,7 @@ expand_parent_token() {
     for stage in "${SPRINTBIAS_OPEN_STAGES[@]}"; do
         for f in "docs/tasks/$stage"/*.md; do
             [ -f "$f" ] || continue
+            sprintbias_is_task_name "${f##*/}" || continue  # README.md, 3.md: not tasks
             id=$(task_id "$(basename "$f")")
             [ -n "$id" ] || continue
             [ "$id" = "$pid" ] && continue
@@ -106,6 +107,7 @@ expand_backlog_token() {
     local f id pval
     for f in docs/tasks/backlog/*.md; do
         [ -f "$f" ] || continue
+        sprintbias_is_task_name "${f##*/}" || continue  # README.md, 3.md: not tasks
         id=$(task_id "$(basename "$f")")
         [ -n "$id" ] || continue
         pval=$(sprintbias_meta_value "$f" "Plan")
@@ -203,6 +205,7 @@ elif [ -t 0 ] && [ -t 1 ]; then
     _any=0
     for f in docs/tasks/backlog/*.md; do
         [ -f "$f" ] || continue
+        sprintbias_is_task_name "${f##*/}" || continue  # README.md, 3.md: not tasks
         _any=1
         printf "  ${BOLD}%s${NC}  %s\n" "$(task_id "$(basename "$f")")" "$(task_title "$f")"
     done

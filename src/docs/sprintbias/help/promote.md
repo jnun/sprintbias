@@ -1,8 +1,9 @@
 Close `review/` tasks to `done/` — two gates, your choice of proof.
 
-`work` finishes a task and moves it `doing/ → review/`. From there `done/` is a
-human sign-off (`git mv review/… done/`). `promote` automates that last hop two
-ways:
+`work` finishes a task and moves it `doing/ → review/`. `promote` is the one way
+on to `done/`. An agent may run `promote <id>` or bare `promote`, which closes
+only what its Tests prove. `--accept`, `--audit --move` and the `plan:N` approval
+are your sign-off. It closes tasks two ways:
 
 - **Default (test-gated, pure shell)** — a task whose **Tests** field names suite
   scripts that all run green closes itself; everything else waits for a human.
@@ -10,8 +11,8 @@ ways:
 - **The breaker first** — before signing off, promote runs the breaker once on
   each landed task without a `**Breaker**:` line (the human test is skipped),
   2 at a time (4 in fast mode; `--steady` one at a time, `--jobs N` sets it). A
-  task whose proof the breaker removed stays in `review/` with the reason and
-  `./sprint.sh work <id>`. A breaker crash or timeout never blocks: the task is
+  task whose proof the breaker removed goes back to `next/` with a Rework item
+  pointing at its `## Test log`. A breaker crash or timeout never blocks: the task is
   stamped checked-not-run and signs off as it was. `--dry-run` lists what would
   be checked; inside an AI session promote prints the `polish --break` command
   to run first. Off: `BREAK=off` in config, or `--no-break`.
@@ -20,9 +21,11 @@ ways:
   that landed meets them. It reports by default and moves nothing; add `--move`
   to close the DONE ones. See **Acceptance audit** below.
 - **`--accept <id>`** — your sign-off for one task with no **Tests**: it
-  closes to `done/`. Named Tests still run and must pass, and the **Held** and
-  **Depends on** holds still apply. This is the close line work's end-of-run
-  checklist prints.
+  closes to `done/`. Named Tests still run and must pass, and the hold rule
+  still applies. This is the close line work's end-of-run
+  checklist prints. A person-only task (**Owner**: human, not a plan's human
+  test) closes on it from `backlog/`, `next/` or `review/`: you did the work,
+  so no breaker or Tests run.
 - **`--reject <id> "what is wrong"`** — send a `review/` task back as a
   linked fix task, or report a `done/` task found broken later. See
   **Reject** below.
@@ -33,15 +36,14 @@ Before closing anything, promote files the ### Doc follow-ups recorded in
 review/ and done/ into the one open backlog task that tracks them (see
 `./sprint.sh help work`); --dry-run files nothing.
 
-**Two gates, one lifecycle.** The same dependency edge that gates the *run*
-also gates the *close*: **`Depends on` gates `work`** (a task does not run until
-every prerequisite has landed — `review/` with a `**Proof**:` line — or reached
-`done/`), and **`Tests` gates `promote`**
-(a task does not close until its suite scripts pass **and** its prerequisites
-are already closed). So a dependent never lands in `done/` ahead of the work it
-needs — a review/ task whose prerequisite is still open (or in review,
-unproven) is *held*, named with its stage, and released automatically on a later run once that prerequisite
-closes (a chain closes over successive `promote` runs).
+**The hold rule.** A `review/` task closes only when every **Depends on**
+prerequisite has landed (in `review/` with a `**Proof**:` line, or in `done/`)
+and every fix its **Held** line names is in `done/`. Otherwise it is *held*: it
+stays in `review/`, each open item is named with its stage, and a later
+`promote` releases it once that changes. "Landed" is the same test `work` uses
+to start a dependent, so a dependent never reaches `done/` ahead of the work it
+needs, and a chain closes over successive runs. **Tests** is the second gate:
+the task's suite scripts must pass too.
 
 ## The contract
 
@@ -52,12 +54,11 @@ Each task in `docs/tasks/review/` may name the suite scripts that prove it:
 - One path, or several (comma- or space-separated) — **all** must pass.
 - Paths must live under `docs/tests/`. A path elsewhere is treated as a
   mis-authored field and the task stays put — promote never runs an arbitrary
-  script.
+  script. To prove a task with your project's own runner, add a small script
+  there that calls it (`docs/tests/test-login.sh` running `npm test -- login`).
 - Product test *loops* (`./sprint.sh newtest` markdown) are not **Tests**.
 - `none` (the template default) or no field → not automatable. The task stays
   in `review/` for your sign-off: `./sprint.sh promote --accept <id>` closes it.
-  Automation never guesses a task is done.
-- Write **Tests**. Readers still accept legacy **Proven by** for one window.
 
 **Docs** vs **Tests**: **Docs** is what you read while building; **Tests** is
 what promote runs to close.
@@ -66,20 +67,19 @@ what promote runs to close.
 
 For each task in `review/` (or just `[id]`):
 
-1. Read **Tests** (or legacy **Proven by**). `none`/missing → skip (report it,
-   leave in `review/`).
-2. A **Held** task waits until every fix it names is in `done/`. Check
-   **Depends on**: any prerequisite not yet in `review/`/`done/` (still in
-   `backlog/next/doing/blocked`, folded, or missing) → *hold* the task, name the
-   open prereq and its stage, and leave it in `review/`. Holds self-clear.
-3. Run each named test (once per run, even if two tasks share it), the way
+1. A task polish stamped `**Overwritten**:` (later work replaced it) → `done/`
+   without running its tests.
+2. Read **Tests**. `none`/missing → skip (report it, leave in `review/`).
+3. Apply the hold rule (above). A held task keeps its place in `review/`; its
+   tests do not run.
+4. Run each named test (once per run, even if two tasks share it), the way
    the project runs it: `.sh` with bash; other files with config `TEST_RUN`
    (`{}` = path, `{file}` = name, e.g. `TEST_RUN=scripts/pytest.sh {file}`),
    else `.py` with `python3 -m pytest -q`, an executable directly.
-4. Every test green **and** every prerequisite closed → `git mv review/… done/`
-   (`|| mv`). Messaging may say “proven green”; the field name is still
-   **Tests**. Any test failing, missing, or out-of-tree → stay in `review/`,
-   report why.
+5. Every test green **and** nothing held → `git mv review/… done/`
+   (`|| mv`). Any test failing, missing, or out-of-tree → back to `next/`
+   with a `## Rework (round N)` item per failure (the test command and the
+   lines that show the failure), so `work` fixes it and lands it again.
 
 After promoting, it names any plan whose every member now sits in `done/` so you
 can retire it. Retirement stays explicit — promote never retires a plan itself:
@@ -107,13 +107,13 @@ moves nothing:
 - Every dependent that has landed (`review/` with proof) or is signed off
   (`done/`) gets a re-check line in its `## Test log`. `done/` dependents are
   flagged in the output and stay where they are.
-- When a project map exists (docs/sprintbias/project.md), the report becomes
+- When a project map exists (docs/project.md), the report becomes
   one line under its `## Known edges` (the section is created when missing),
   so later work in that area tests the case. Phrase it as class and case:
   "re-import: the same file twice duplicates contacts". No map, no line.
 - **Found broken after sign-off** (the task is in `done/`): the same fix task
   and Known edges line; the original stays in `done/`, nothing is held, and
-  its `## Test log` links the fix. the status scorecard counts it as an escape.
+  its `## Test log` links the fix. The `status --edges` scorecard counts it as an escape.
 
 Output:
 
@@ -122,9 +122,6 @@ Output:
       #412 stays in review/ with **Held**: fix #415
       ↺ #413 (landed) builds on #412 — re-check line added to its ## Test log
       ⚑ #409 is signed off (done/) and builds on #412 — re-check line added, not moved
-
-Scripts reuse the same path: `sprintbias_file_fix_task ID "report"` in
-`lib.sh`.
 
 ## Plan sign-off (`plan:N`)
 
@@ -142,7 +139,7 @@ the batch, and whether the suite would run. Nothing runs or moves.
    moves; exit 1. This runs at any plan state, so an early test run feeds the
    agents at once.
 
-1. The plan must read **LANDED** (every member in `review/` with a proof line,
+1. The plan must read **review** (every member in `review/` with a proof line,
    no open fix task; see `./sprint.sh plan check`). Otherwise promote names each
    open, unproven or missing member, each held original once as
    `held: fix #N`, and each open fix task, then stops.
@@ -156,30 +153,34 @@ the batch, and whether the suite would run. Nothing runs or moves.
    `docs/tmp/promote-plan-N-suite.pass`, keyed to a fingerprint of the working
    tree (every tracked and untracked, non-ignored file, minus `docs/tmp/`) and
    the `TEST_SUITE` command. The next `plan:N` on the same tree skips the suite
-   and says so in one line with the run's time, so the lead's run at plan close
-   makes yours free. Any change re-runs it; `--fresh` always does; a failed run
+   and says so in one line with the run's time, so the orcha's run at plan
+   close makes yours free. Any change re-runs it; `--fresh` always does; a failed run
    clears the stamp. Without git there is no fingerprint, and the suite runs
    every time. The stamp is a cache: delete it freely.
 3. **Suite fails** → a fix task per member whose `### Files changed`,
-   **Touching:** or **Tests** paths appear in the failing lines (the plan's
-   last member when none match), filed like `--reject` with the failing output.
-   Nothing moves; exit 1.
+   **Touching:** or **Tests** paths appear in the failing lines, filed like
+   `--reject` with the failing output. When none match, the failure may predate
+   the plan: one fix task on the plan, `Fix plan N: full suite failed at
+   sign-off`, with **Fixes**: none, **Crew**: none (the orcha routes it), no
+   member held, and **Tests** naming the failing scripts. Re-running lists it
+   as open and files no second one. Nothing moves; exit 1.
 4. **Suite passes** → the human test, refreshed first: the plan's and every
    member's `## Signoff (human)` items, tagged `#ID:`, and each member's
-   `### Assumptions`, tagged `#ID assumed:`. An older plan gets its human test
+   `### Assumptions`, tagged `#ID assumed:` (`### Decided` calls are not checks;
+   the end-of-run report lists them). A plan without a human test gets one
    here. Answer `y` and every member and the human test move to `done/`. Any
    other answer, or no answer (stdin closed), moves nothing and says how to
    report a failure.
 
 Output (suite green):
 
-    Plan 90 is LANDED. 4 task(s) to sign off, in dependency order:
+    Plan 90 reads review. 4 task(s) to sign off, in dependency order:
       #742  store
       #741  api
       #743  ui
       #744  Human test for plan 90: Batch
 
-    Running the full suite once:  bash docs/tests/run-all.sh
+    Running the full suite once:  npm test
     ✓ Full suite passed. Output: docs/tmp/promote-plan-90-suite.log
 
     Human test #744 — run these, then approve once:
@@ -204,8 +205,7 @@ Three questions sit at the end of the lifecycle; keep them straight:
 - **promote --audit** asks *"is **Done when (automated)** met?"* — acceptance.
 
 `--audit` judges each `review/` task independently in a fresh context against its
-own Done when (automated) (an older `## Success criteria` reads as it) and
-`## Completed` section (protocol
+own Done when (automated) and `## Completed` section (protocol
 `docs/sprintbias/ai/accept.md`), never editing anything, and prints a
 `DONE` / `NOT-DONE` verdict with a reason per task. It is opt-in because it
 crosses the default's "never guess" line on purpose — you are trusting an AI
@@ -213,10 +213,9 @@ sign-off in place of a suite.
 
 It **moves nothing by default** — that's report-only, so you can read the
 verdicts first. Add **`--move`** to actually close the DONE tasks
-`review/ → done/`. The same **Depends on** hold applies: a DONE task whose
-prerequisite is still open is held in `review/`, never moved ahead of the work
-it needs. When you are unsure, the judge is told to return NOT-DONE — closing to
-`done/` is a one-way door.
+`review/ → done/`. The hold rule applies: a DONE task that is held stays in
+`review/`. When you are unsure, the judge is told to return NOT-DONE — closing
+to `done/` is a one-way door.
 
 `--audit` honors a leading `-c`/`-g` provider flag and `--model` like the other
 AI passes, and `SPRINTBIAS_MODEL_ACCEPT` / config `MODEL_ACCEPT` pin its model.
@@ -225,7 +224,7 @@ AI passes, and `SPRINTBIAS_MODEL_ACCEPT` / config `MODEL_ACCEPT` pin its model.
 
     ./sprint.sh promote              # gate every review/ task with **Tests**
     ./sprint.sh promote 293          # only task #293
-    ./sprint.sh promote plan 28      # same as plan:28; a bare 28 with no task 28 means the plan
+    ./sprint.sh promote plan 28      # same as plan:28 (a bare 28 is always task 28)
     ./sprint.sh promote plan 28 --dry-run  # preview the plan sign-off, move nothing
     ./sprint.sh promote --no-break   # sign off without the breaker pass
     ./sprint.sh promote --steady     # breaker one task at a time (--jobs N: N at a time)
@@ -239,12 +238,14 @@ AI passes, and `SPRINTBIAS_MODEL_ACCEPT` / config `MODEL_ACCEPT` pin its model.
     ./sprint.sh promote plan:28 --fresh  # …re-running the suite even when a green run is reusable
 
 Exit 0 when nothing failed its test; 1 when a named test failed (those tasks
-stay in `review/`). Tasks skipped for having no **Tests**, and tasks *held* by
-an open `Depends on` prerequisite, do not fail the run — the summary prints how
-to close each (`promote --accept <id>` or set **Tests** for skips; promote/finish
-the prerequisite for holds, then re-run). Failed rows already list the suite
-path reason; the footer repeats the re-run command. `plan:N` exits 1 when the
-full suite fails, 0 otherwise.
+went back to `next/`). Tasks skipped for having no **Tests**, and held tasks, do
+not fail the run. Each run ends with one result line, then the one command to
+run next:
+
+    ▸ 1 promoted, 0 sent back to work, 1 held, 0 skipped (no **Tests**)
+    Next: ./sprint.sh status   # see what the held tasks wait for; promote again once it lands
+
+`plan:N` exits 1 when the full suite fails, 0 otherwise.
 
 ## Related commands
 
@@ -253,4 +254,3 @@ full suite fails, 0 otherwise.
     plan done — retire a plan once every member reached done/ (promote points here)
     gate    — workability gate on next/ (a different gate, before work, not after)
 
-See also: `docs/guides/running-tests.md` (platform suite ladder).

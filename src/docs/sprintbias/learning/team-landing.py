@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-SprintBias — teamwork, part 2: the work lands, the lead routes, you reject one.
+SprintBias — teamwork, part 2: the work lands, the orcha routes, you reject one.
 
 A pretend, cinematic run that picks up where `learn teamwork` left off: the
 `api` agent holds #88 and the `ios` agent holds #89 in doing/. Each runs only
 its task's tests, writes a proof line, and lands in review/. Landed releases
-the next task, so the lead routes #90 without waiting for done/. Then you try
+the next task, so the orcha routes #90 without waiting for done/. Then you try
 the build on a slow network and reject #89: `promote --reject` files a linked
 fix task for the same member, who logs the failing test, fixes it, and lands.
 Part 2 of 3. Before: `learn teamwork`. Next: `learn team-signoff`.
@@ -115,7 +115,7 @@ def nextstep(t): line(f"  {DIM}next:{RESET} {CYAN}{t}{RESET}")
 def out(text):   line(f"  {GREY}{text}{RESET}")
 
 # ── crew atoms: who is talking ────────────────────────────────────────────────
-MEMBERS = {"lead": ORANGE, "api": BLUE, "ios": PURPLE}
+MEMBERS = {"orcha": ORANGE, "api": BLUE, "ios": PURPLE}
 DATE = "2026-10-08"
 API_TEST = "go test ./server/auth -run TestRefreshGrace"
 IOS_TEST = "xcodebuild test -only-testing:AuthTests/RetryOnceTests"
@@ -152,7 +152,7 @@ def banner():
     nap(1.0)
 
 def act1():
-    act("ACT 1  ·  land, and the lead routes on landing",
+    act("ACT 1  ·  land, and the orcha routes on landing",
         "targeted tests, a proof line, review/. landed releases the next task.")
     prompt_and_type("./sprint.sh crew", where="tab 4")
     line(f"  {BOLD}api{RESET} — Owns the API server and the contract")
@@ -160,30 +160,29 @@ def act1():
     line(f"  {BOLD}ios{RESET} — Owns the iOS app")
     out("  next/  90  End-to-end: a refresh race keeps the user logged in")
     out("  doing/  89  iOS: retry once after a token refresh")
-    line(f"  {BOLD}lead{RESET} (lead) — Holds the plan, routes tasks")
-    out("  leads plan 14: iOS logout race")
-    out("  holds nothing")
+    line(f"  {BOLD}orcha{RESET} (orcha) — Holds the plan, routes tasks")
+    out("  orchestrates plan 14: iOS logout race")
     print()
     beat("Each member runs only its task's tests, writes the proof line, and lands.")
     tool("api", f"Bash {API_TEST}  → ok")
     tool("api", f"Edit 88 · ## Completed  + **Proof**: {DATE} · {API_TEST} · pass")
     moved("doing/88", "review/88  · landed")
-    msg("api", "lead", "#88 landed. Proof line is in the file.")
+    msg("api", "orcha", "#88 landed. Proof line is in the file.")
     tool("ios", f"Bash {IOS_TEST}  → passed")
     tool("ios", f"Edit 89 · ## Completed  + **Proof**: {DATE} · {IOS_TEST} · pass")
     moved("doing/89", "review/89  · landed")
-    msg("ios", "lead", "#89 landed. Proof line is in the file.")
+    msg("ios", "orcha", "#89 landed. Proof line is in the file.")
     print()
-    tool("lead", "Bash ./sprint.sh plan check 14")
+    tool("orcha", "Bash ./sprint.sh plan check 14")
     out("Member Folder    Definition  Standing")
     out("#88    review    defined     landed")
     out("#89    review    defined     landed")
     out("#90    next      defined     open")
-    says("lead", "88 and 89 landed, so #90 is released. Routing it now.")
-    tool("lead", "Edit plan 14 · ## Crew")
+    says("orcha", "88 and 89 landed, so #90 is released. Routing it now.")
+    tool("orcha", "Edit plan 14 · ## Crew")
     out("- ios — #89 landed; now #90 (built on #88 (landed), #89 (landed))")
     out("- api — #88 landed; next: on call for contract questions")
-    msg("lead", "ios", "#90 is yours now, built on #88 and #89 (landed).")
+    msg("orcha", "ios", "#90 is yours now, built on #88 and #89 (landed).")
     moved("next/90", "doing/90  Crew: ios")
     beat("Landed releases. Nobody waited for done/, and the board records what #90 is built on.")
     tool("ios", "Edit 90 · ## Completed  + **Proof**: … · pass")
@@ -201,13 +200,13 @@ def act2():
     out("↺ #90 (landed) builds on #89 — re-check line added to its ## Test log")
     out("Next: shape and run the fix —  ./sprint.sh work 91")
     out("promote closes #89 once #91 is in done/.")
-    tool("lead", "Bash ./sprint.sh plan check 14")
+    tool("orcha", "Bash ./sprint.sh plan check 14")
     out("Counts:      open 1 · landed 2 · signed off 0  (of 4) · held 1")
     out("#89    review    defined     held: fix #91")
     out("#91    backlog   defined     open")
     beat("Same member, linked fix. #89 is held until #91 lands, and #90 is flagged because it was built on #89.")
-    tool("lead", "Edit plan 14 · ## Crew  + ios — now #91 (fixes #89); then re-run #90's tests")
-    msg("lead", "ios", "#91 fixes your #89: two retries on a slow network. Then re-check #90.")
+    tool("orcha", "Edit plan 14 · ## Crew  + ios — now #91 (fixes #89); then re-run #90's tests")
+    msg("orcha", "ios", "#91 fixes your #89: two retries on a slow network. Then re-check #90.")
     tool("ios", "Bash ./sprint.sh work 91  → gate READY")
     moved("backlog/91", "doing/91  Crew: ios")
     tool("ios", f"Bash {FIX_TEST}  → FAILED: retried 2 times, expected 1")
@@ -216,7 +215,7 @@ def act2():
     tool("ios", f"Bash {FIX_TEST}  → passed   {DIM}(#90's tests too){RESET}")
     tool("ios", f"Edit 91 · ## Completed  + **Proof**: {DATE} · {FIX_TEST} · pass")
     moved("doing/91", "review/91  · landed")
-    msg("ios", "lead", "#91 landed. #90 re-checked, still green.")
+    msg("ios", "orcha", "#91 landed. #90 re-checked, still green.")
 
 def outro():
     print()
@@ -226,7 +225,7 @@ def outro():
     line(f"  {DIM}the through-line:{RESET}")
     for head, why in (
         ("land with proof", "targeted tests, a **Proof** line, then review/"),
-        ("landed releases", "the lead routes the next task on landing"),
+        ("landed releases", "the orcha routes the next task on landing"),
         ("a rejection is a fix task", "same member, linked by **Fixes**"),
         ("dependents get a re-check", "work built on the rejected task is flagged"),
     ):

@@ -1,72 +1,52 @@
 #!/usr/bin/env bash
-# plan-check.sh — Read-only plan health report. See: ./sprint.sh help plan
+# plan-check.sh — Passive plan health report. See: ./sprint.sh help plan
 #
 # Invoked as: ./sprint.sh plan check [id]
 #
-# Bare `plan check` lists the plans and asks which to check; Enter checks them
-# all. Without a terminal it checks them all (the sole plan is checked directly).
+# Bare `plan check` prints one line per plan in the folder words (backlog,
+# next, doing, blocked, review, done) from lib.sh's sprintbias_plan_summary, the
+# line status prints too. `plan check <id>` is one plan's full report.
 #
-# Pure shell, NO AI. Reads a plan and its members and prints one glance at where
-# the plan stands. Changes NOTHING — no task or plan file is created, edited,
-# moved, or deleted, and no model is called. This is the read-only inverse of
+# Passive: shell only. Reads a plan and its members and prints one glance at
+# where the plan stands. Changes NOTHING — no task or plan file is created,
+# edited, moved, or deleted — and calls no AI. This is the passive inverse of
 # `plan start` (gates + moves) and `plan done` (retires on a full pass).
 #
-# It answers three questions:
-#   1. Plan state — computed from the folders, never stamped: STARTED (work
-#      open) · LANDED (every member landed: review/ with proof) · SIGNED OFF
-#      (every member in done/, the point `plan done` would retire it); "not
-#      started" while the **Status:** latch is not STARTED and nothing has moved.
-#      Three counts back it — open, landed, signed off — and the report flags
-#      review/ members without proof and open fix tasks (**Fixes**: #N).
-#   2. Lifecycle — which folder each member sits in (backlog/next/doing/blocked/
-#      review/done), with a count rollup so the spread is visible at a glance.
-#   3. Definition — undefined / defined / in process / abandoned, derived from
-#      the task body (never a stored stamp): undefined = not fully defined
-#      (placeholder success criteria, open Questions, or sitting in blocked/);
-#      defined = real success criteria and no open questions; in process = a
-#      live doing/ claim; abandoned = a stale doing/ claim left with a failure
-#      stamp (the same state `work` reclaims). blocked is undefined, not
-#      abandoned.
+# Exit: 0 nothing blocked · 1 misuse (bad id, no plan) · 3 a plan reads blocked.
+# The causes come from lib.sh's sprintbias_plan_causes alone: a failed run, a
+# stalled doing/ claim, sent back twice or more, in blocked/, no task file, or
+# in review/ with no proof. `plan check <id>` prints each as one line.
+#
+# The full report answers four questions:
+#   1. Plan state — computed from the folders, never stamped, with three
+#      counts behind it — open, landed, signed off — and flags for review/
+#      members without proof and open fix tasks (**Fixes**: #N).
+#   2. Lifecycle — which folder each member sits in, with a count rollup.
+#   3. Blocked and why — each cause record, then one line per other member not
+#      landed naming the reason from the files (open question, unmet
+#      dependency, Rework item, Outcome stamp, live run, open fix), each with
+#      the command that clears it.
+#   4. Definition — undefined / defined / in process / abandoned, derived from
+#      the task body (never a stored stamp).
 
 set -euo pipefail
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib.sh"
+PLAN_NEXT=""
 
 PLANS_DIR="docs/plans"
 
-# ── Args: plan id (any position) ─────────────────────────────────────
-PLAN_ID=""
-for _arg in "$@"; do
-  case "$_arg" in
-    *) [ -z "$PLAN_ID" ] && PLAN_ID="$_arg" ;;
-  esac
-done
-unset _arg
+usage() {
+  echo "Usage: ./sprint.sh plan check [id]   # plan id, not a task id"
+}
 
+# ── Args: one optional plan id ───────────────────────────────────────
+if [ "$#" -gt 1 ]; then usage; exit 1; fi
+PLAN_ID="${1:-}"
+# Set to 1 once any reported plan reads blocked; the run then exits 3.
+BLOCKED=0
 list_plans() { sprintbias_list_plans; }
 find_plan()  { sprintbias_find_plan "$1"; }
-
-# plan_status FILE -> DRAFT | READY | STARTED | "(no status)"
-plan_status() {
-  local s
-  s=$(grep -m1 -E '^\*\*Status:\*\*' "$1" 2>/dev/null \
-      | sed 's/.*\*\*Status:\*\*[[:space:]]*//' | tr -d '[:space:]')
-  printf '%s' "${s:-(no status)}"
-}
-
-# has_success_criteria FILE -> exit 0 when the task's ## Done when (automated)
-# section (or an old ## Success criteria, see lib.sh sprintbias_done_when) holds
-# at least one checkbox with real text (checked or unchecked). Empty "- [ ]"
-# placeholders from a fresh task template do not count.
-has_success_criteria() {
-  sprintbias_done_when "$1" | grep -qE '^-[[:space:]]*\[[ xX]\][[:space:]]*[^[:space:]]'
-}
-
-# outcome_result FILE -> the ## Outcome **Result**: value (failed|incomplete|…) or empty.
-outcome_result() {
-  { grep -m1 -E '^\*\*Result\*\*:' "$1" 2>/dev/null || true; } \
-    | sed 's/.*\*\*Result\*\*:[[:space:]]*//' | tr -d '[:space:]'
-}
 
 # def_state FILE STAGE -> undefined | defined | in-process | abandoned
 # The well-formedness question (undefined vs defined) only applies to work not
@@ -78,7 +58,7 @@ def_state() {
   local file="$1" stage="$2"
   case "$stage" in
     doing)
-      case "$(outcome_result "$file")" in
+      case "$(sprintbias_outcome_result "$file")" in
         failed|incomplete|blocked) printf 'abandoned' ;;
         *) printf 'in-process' ;;
       esac
@@ -90,7 +70,7 @@ def_state() {
   esac
   # backlog / next: defined only when it has real success criteria and no open
   # questions holding it out of work.
-  if sprintbias_has_open_questions "$file" || ! has_success_criteria "$file"; then
+  if sprintbias_has_open_questions "$file" || ! sprintbias_has_success_criteria "$file"; then
     printf 'undefined'
   else
     printf 'defined'
@@ -106,16 +86,17 @@ count_field() {
   printf '%s' "$c"
 }
 
-# report_plan ID -> print one plan's health report (the plan file must exist).
+# report_plan ID [FILE] -> print one plan's health report (the plan file must
+# exist). FILE picks one of several files that share the id.
 report_plan() {
-  local PLAN_ID="$1" PLAN_FILE PLAN_TITLE STATUS MEMBER_IDS PLAN_STATE
+  local PLAN_ID="$1" PLAN_FILE="${2:-}" PLAN_TITLE MEMBER_IDS PLAN_STATE
   local UNPROVEN_IDS="" HELD_LINES="" id stage file dstate standing rec
-  local OPEN LANDED SIGNED UNPROVEN MISSING TOTAL FIXES _moved HELD _human
-  local _counts _roll _def _ht c d
-  PLAN_FILE="$(find_plan "$PLAN_ID")" || return 1
+  local OPEN N_REVIEW N_DONE UNPROVEN MISSING TOTAL FIXES _moved HELD _human
+  local _counts _roll _def _ht c d WHY_LINES _wid _wtext _wcmd _countline CAUSES _cause_ids
+  local _cp _cid _ccause _cev
+  [ -n "$PLAN_FILE" ] || PLAN_FILE="$(find_plan "$PLAN_ID")" || return 1
 
-  PLAN_TITLE=$(grep -m1 '^# ' "$PLAN_FILE" 2>/dev/null | sed 's/^# *//')
-  STATUS=$(plan_status "$PLAN_FILE")
+  PLAN_TITLE=$(grep -m1 '^# ' "$PLAN_FILE" 2>/dev/null | tr -d '\r' | sed 's/^# *//')
 
   # ── Collect members and tally ────────────────────────────────────────
 
@@ -125,9 +106,10 @@ report_plan() {
   echo ""
 
   if [ -z "$MEMBER_IDS" ]; then
-    echo "  Plan state:  empty (no member tasks)  [**Status:** $STATUS]"
+    echo "  Plan state:  backlog (no members yet)   (computed from the members' folders)"
     echo ""
-    echo "  Add members with: ./sprint.sh chat plan $PLAN_ID"
+    echo "Plan $PLAN_ID has no member tasks yet."
+    echo "Next: ./sprint.sh chat plan $PLAN_ID"
     return 0
   fi
 
@@ -137,6 +119,14 @@ report_plan() {
   RECORDS=()
   UNPROVEN_IDS=""
   HELD_LINES=""
+  WHY_LINES=""
+
+  # The counts once, then the causes from them: the one cause computation
+  # (lib.sh sprintbias_plan_causes), never re-derived here.
+  _countline="$(sprintbias_plan_counts "$PLAN_FILE")"
+  CAUSES="$(sprintbias_plan_causes "$PLAN_FILE" "$_countline")"
+  _cause_ids=" $(printf '%s\n' "$CAUSES" | cut -d'|' -f2 | tr '\n' ' ') "
+  [ -n "$CAUSES" ] && BLOCKED=1
 
   for id in $MEMBER_IDS; do
     if ! stage="$(sprintbias_task_stage "$id")"; then
@@ -146,27 +136,36 @@ report_plan() {
     file="$(sprintbias_task_path "$id")"
     dstate="$(def_state "$file" "$stage")"
     standing="$(sprintbias_member_standing "$id")"
+    case "$_cause_ids" in
+      *" $id "*) ;;
+      *)
+        sprintbias_member_why "$id" "$stage" "$file" "$standing" "$PLAN_ID"
+        # Free text goes last: read hands the rest of the line, '|' and all,
+        # to the last field.
+        [ -n "$SPRINTBIAS_WHY_TEXT" ] && WHY_LINES="${WHY_LINES}$id|$SPRINTBIAS_WHY_CMD|$SPRINTBIAS_WHY_TEXT
+" ;;
+    esac
     [ "$standing" = "unproven" ] && UNPROVEN_IDS="$UNPROVEN_IDS #$id"
     [ "$standing" = "held" ] && HELD_LINES="$HELD_LINES    #$id $(sprintbias_held_label "$id")
-  "
+"
     RECORDS+=("$id $stage $dstate $standing")
   done
 
   # ── Plan state ───────────────────────────────────────────────────────
-  # Computed from the folders by lib.sh (sprintbias_plan_state), never stamped:
-  # STARTED (work open) · LANDED (every member landed — ready for the full suite
-  # and sign-off) · SIGNED OFF (every member in done/ — plan done retires it).
-  # The **Status:** latch shown in brackets is plan start's, unchanged here.
-  read -r OPEN LANDED SIGNED UNPROVEN MISSING TOTAL FIXES _moved HELD _human <<EOF
-$(sprintbias_plan_counts "$PLAN_FILE")
+  # Computed from the folders by lib.sh, never stamped. The line shows the
+  # word and note bare plan check prints (sprintbias_plan_summary: backlog,
+  # next, doing, blocked, review, done); PLAN_STATE is the coarse word
+  # (sprintbias_plan_state: backlog, open, review, done) the Result switches
+  # on. The **Status:** line is plan start's record, not a state.
+  read -r OPEN N_REVIEW N_DONE UNPROVEN MISSING TOTAL FIXES _moved HELD _human <<EOF
+$_countline
 EOF
-  PLAN_STATE="$(sprintbias_plan_state "$PLAN_FILE")"
-  case "$PLAN_STATE" in
-    "not started") PLAN_STATE="not started ($STATUS)" ;;
-  esac
+  PLAN_STATE="$(sprintbias_plan_state "$PLAN_FILE" "$_countline")"
+  # Called directly, never in $(...): its globals carry the word and note.
+  sprintbias_plan_summary "$PLAN_FILE" >/dev/null
 
-  echo "  Plan state:  $PLAN_STATE  [**Status:** $STATUS]"
-  _counts="open $OPEN · landed $LANDED · signed off $SIGNED  (of $TOTAL)"
+  echo "  Plan state:  $SPRINTBIAS_PLAN_WORD${SPRINTBIAS_PLAN_NOTE:+ ($SPRINTBIAS_PLAN_NOTE)}   (computed from the members' folders)"
+  _counts="open $OPEN · landed $N_REVIEW · signed off $N_DONE  (of $TOTAL)"
   [ "$HELD" -gt 0 ] && _counts="$_counts · held $HELD"
   [ "$UNPROVEN" -gt 0 ] && _counts="$_counts · $SPRINTBIAS_UNPROVEN_LABEL $UNPROVEN"
   [ "$MISSING" -gt 0 ] && _counts="$_counts · missing $MISSING"
@@ -205,7 +204,7 @@ EOF
     fi
   done
 
-  # ── Flags: what keeps the plan from LANDED ───────────────────────────
+  # ── Flags: what keeps the plan from review ───────────────────────────
   if [ -n "$HELD_LINES" ]; then
     echo ""
     echo "  ⚠ Held (review/ with proof, waiting on its fix task):"
@@ -228,62 +227,168 @@ EOF
     echo ""
     echo "  ⚠ $MISSING member(s) have no task file — listed in the plan but not on disk."
   fi
+
+  # ── Blocked: one line per cause record ────────────────────────────
+  if [ -n "$CAUSES" ]; then
+    echo ""
+    echo "  Blocked:"
+    while IFS='|' read -r _cp _cid _ccause _cev; do
+      [ -n "$_cid" ] || continue
+      printf '  #%-5s %s: %s\n' "$_cid" "$_ccause" "$_cev"
+      printf '         → ./sprint.sh %s\n' "$(sprintbias_cause_cmd "$_ccause" "$_cid" "$PLAN_ID")"
+    done <<EOF
+$CAUSES
+EOF
+  fi
+
+  # ── Why: one line per other member not landed, from the files ──────
+  if [ -n "$WHY_LINES" ]; then
+    echo ""
+    echo "  Why it is not landed:"
+    while IFS='|' read -r _wid _wcmd _wtext; do
+      [ -n "$_wid" ] || continue
+      printf '  #%-5s %s\n' "$_wid" "$_wtext"
+      [ -n "$_wcmd" ] && printf '         → ./sprint.sh %s\n' "$_wcmd"
+    done <<EOF
+$WHY_LINES
+EOF
+  fi
+
+  # ── Result, then the one next command ────────────────────────────────
+  local _next _first
+  echo ""
+  if [ -n "$CAUSES" ]; then
+    IFS='|' read -r _cp _cid _ccause _cev <<EOF
+$CAUSES
+EOF
+    echo "Plan $PLAN_ID reads blocked: $(printf '%s\n' "$CAUSES" | grep -c .) cause(s); the first is #$_cid ($(sprintbias_cause_label "$_ccause"))."
+    _next="$(sprintbias_cause_cmd "$_ccause" "$_cid" "$PLAN_ID")"
+    PLAN_NEXT="$_next"
+    return 0
+  fi
   case "$PLAN_STATE" in
-    LANDED)
-      echo ""
+    review)
       _ht="$(sprintbias_plan_human_test "$PLAN_FILE")"
-      [ -n "$_ht" ] && echo "  Run the human test: $_ht (failures go under its ## Results)."
-      echo "  Every member landed. Sign the plan off (full suite once, one approval): ./sprint.sh promote plan:$PLAN_ID" ;;
-    "SIGNED OFF")
-      echo ""
-      echo "  Every member signed off. Retire it: ./sprint.sh plan done $PLAN_ID" ;;
+      case "$_ht" in docs/tasks/done/*) _ht="" ;; esac
+      [ -n "$_ht" ] && echo "Run the human test: $_ht (failures go under its ## Results)."
+      echo "Every member landed. Sign-off runs the full suite once, then asks for one approval."
+      _next="promote plan:$PLAN_ID" ;;
+    done)
+      echo "Every member signed off. Retiring writes its history record."
+      _next="plan done $PLAN_ID" ;;
+    *)
+      if [ "$OPEN" -gt 0 ] && [ "$OPEN" -eq "$SPRINTBIAS_PLAN_LIVE" ]; then
+        echo "Plan $PLAN_ID's open member(s) are all in progress in a live run or session."
+        _next="agents"
+      elif [ "$OPEN" -gt 0 ]; then
+        echo "Plan $PLAN_ID has $OPEN open member(s); work plan starts any still in backlog/."
+        _next="work plan $PLAN_ID"
+      elif [ "$FIXES" -gt 0 ]; then
+        _first="$(sprintbias_plan_open_fixes "$PLAN_FILE" | awk 'NF {print $1; exit}')"
+        echo "An open fix task keeps plan $PLAN_ID from landing."
+        _next="work $_first"
+      elif [ -n "$UNPROVEN_IDS" ]; then
+        _first="$(printf '%s' "$UNPROVEN_IDS" | awk '{sub(/^#/, "", $1); print $1}')"
+        echo "A member in review/ has no proof; re-running it adds the proof line."
+        _next="work $_first"
+      elif [ "$MISSING" -gt 0 ]; then
+        echo "Plan $PLAN_ID lists $MISSING member(s) with no task file; restore them or drop them from the plan."
+        _next="chat plan $PLAN_ID"
+      elif [ "$HELD" -gt 0 ]; then
+        echo "Plan $PLAN_ID is waiting on a held member's fix."
+        _next="plan check $PLAN_ID"
+      else
+        echo "Plan $PLAN_ID has no agent work yet, only its human test."
+        _next="chat plan $PLAN_ID"
+      fi ;;
   esac
+  # A blocked report above (a duplicated id) keeps its command.
+  [ -n "$PLAN_NEXT" ] || PLAN_NEXT="$_next"
+}
+
+# finish -> end with the one next command, then exit 3 when a plan reads
+# blocked (a finding, not a crash), else 0.
+finish() {
+  if [ -n "$PLAN_NEXT" ]; then echo "Next: ./sprint.sh $PLAN_NEXT"; fi
+  [ "$BLOCKED" -eq 1 ] && exit 3
+  exit 0
+}
+
+# rank_plan -> keep this plan's step as the bare run's Next when it outranks
+# the one held (1 first): blocked, doing (paused), review, next, backlog (a
+# READY plan before a draft), then doing (running) and done. Reads the globals
+# sprintbias_plan_summary just set.
+NEXT_RANK=99
+rank_plan() {
+  local id="$SPRINTBIAS_PLAN_ID" r cmd
+  case "$SPRINTBIAS_PLAN_WORD" in
+    blocked) r=1; cmd="plan check $id"; BLOCKED=1 ;;
+    doing)
+      if [ "$SPRINTBIAS_PLAN_HOLD" = "running" ]; then r=7; cmd="plan check $id"
+      else r=2; cmd="work plan $id"; fi ;;
+    review)  r=3; cmd="promote plan:$id" ;;
+    next)    r=4; cmd="work plan $id" ;;
+    backlog)
+      if [ "$SPRINTBIAS_PLAN_LATCH" = "READY" ] && [ "$SPRINTBIAS_PLAN_OPEN" -gt 0 ]; then
+        r=5; cmd="plan start $id"
+      else r=6; cmd="chat plan $id"; fi ;;
+    *)       r=8; cmd="plan done $id" ;;
+  esac
+  if [ "$r" -lt "$NEXT_RANK" ]; then NEXT_RANK="$r"; PLAN_NEXT="$cmd"; fi
 }
 
 # ── Pick / resolve plan ──────────────────────────────────────────────
+# Bare: one line per plan. An id: that plan's full report.
+
+# Passive view: read the task folders and fields once for the whole run
+# (lib.sh sprintbias_task_index_build), here in the parent shell.
+sprintbias_task_index_build
 
 if [ -z "$PLAN_ID" ]; then
-  if ! ls "$PLANS_DIR"/*.md >/dev/null 2>&1; then
-    echo "No plans to check."
-    exit 1
+  ALL_FILES="$(sprintbias_plan_files)"
+  if [ -z "$ALL_FILES" ]; then
+    echo "No plans yet."
+    echo "Next: ./sprint.sh newplan \"<name>\""
+    exit 0
   fi
-  ALL_IDS=$(sprintbias_list_plans | awk '{print $1}')
-  if [ "$(printf '%s\n' "$ALL_IDS" | grep -c .)" -eq 1 ]; then
-    PLAN_ID="$ALL_IDS"
-  else
-    if [ -t 0 ] && [ -t 1 ]; then
-      echo "▸ plan check — read-only plan health report"
-      echo ""
-      echo "Plans:"
-      list_plans
-      echo ""
-      printf "Plan id to check (Enter checks them all): "
-      read -r PLAN_ID </dev/tty 2>/dev/null || PLAN_ID=""
-    fi
-    if [ -z "$PLAN_ID" ]; then
-      _first=1
-      for _id in $ALL_IDS; do
-        [ "$_first" -eq 1 ] || { echo ""; echo "────────"; echo ""; }
-        _first=0
-        report_plan "$_id"
-      done
-      exit 0
-    fi
-  fi
+  while IFS= read -r _f; do
+    [ -n "$_f" ] || continue
+    # Called directly, never in $(...): the line's globals feed rank_plan.
+    sprintbias_plan_summary "$_f"
+    rank_plan
+  done <<EOF
+$ALL_FILES
+EOF
+  echo ""
+  echo "One plan's report and why: ./sprint.sh plan check <id>"
+  finish
 fi
 
 if ! [[ "$PLAN_ID" =~ ^[0-9]+$ ]]; then
   echo "Error: '$PLAN_ID' is not a plan id."
-  echo "Usage: ./sprint.sh plan check [id]   # plan id, not a task id"
+  usage
   exit 1
 fi
 
-if ! find_plan "$PLAN_ID" >/dev/null; then
+# Strip leading zeros as a string, never $((10#...)): an oversized id would
+# wrap to another number and the error would name a plan nobody typed.
+PLAN_ID="${PLAN_ID#"${PLAN_ID%%[!0]*}"}"; PLAN_ID="${PLAN_ID:-0}"
+if [ -z "$(sprintbias_plan_files "$PLAN_ID" 2>/dev/null)" ]; then
   echo "Error: No plan found with ID $PLAN_ID in $PLANS_DIR/"
   echo "Existing plans:"
   list_plans
   exit 1
 fi
 
-report_plan "$PLAN_ID"
-exit 0
+# Every file that carries the id reports in turn (after the one duplicate
+# warning), so a duplicated id hides neither plan.
+_first=1
+while IFS= read -r _f; do
+  [ -n "$_f" ] || continue
+  [ "$_first" -eq 1 ] || echo ""
+  _first=0
+  report_plan "$PLAN_ID" "$_f"
+done <<EOF
+$(sprintbias_plan_files "$PLAN_ID")
+EOF
+finish

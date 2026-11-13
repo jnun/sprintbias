@@ -16,7 +16,9 @@ set -euo pipefail
 # workability gate before next/ — never a raw promote.
 #
 # TWO-TIER by model to keep triage's fast tempo: the per-task verdict runs on
-# the cheap TRIAGE model (single-shot STATUS/SUMMARY/RECOMMENDATION); only
+# the cheap TRIAGE model (single-shot card: STATUS, alignment, relevance,
+# solves, impact, workable, recommendation), fetched one card ahead in the
+# background while the person reads the current card; only
 # escalating a task to "define it" hands it to chat.sh, whose full conversation
 # runs on the strongest TALK model. Fast cheap sort by default, full depth only
 # where you ask for it.
@@ -57,6 +59,33 @@ _triage_model="$(sprintbias_tier_model TRIAGE)"
 _model_args=()
 [ -n "$_triage_model" ] && _model_args=(--model "$_triage_model")
 
+# One-ahead prefetch: the next card's verdict runs silently in the background
+# while the person reads this one. Its files live in PF_DIR; the EXIT trap (hit
+# by [q], Ctrl-C and the end of the sweep alike) stops it and removes them.
+PF_DIR=""
+pf_pid=""
+pf_file=""
+pf_sum=""
+
+# _pf_tree PID -> PID and every descendant, children first, so none is
+# re-parented (and lost to pgrep -P) before it is killed.
+_pf_tree() {
+  local c
+  for c in $(pgrep -P "$1" 2>/dev/null); do _pf_tree "$c"; done
+  printf '%s\n' "$1"
+}
+
+stop_prefetch() {
+  if [ -n "$pf_pid" ]; then
+    # shellcheck disable=SC2046
+    { kill $(_pf_tree "$pf_pid") 2>/dev/null; wait "$pf_pid" 2>/dev/null; } 2>/dev/null || true
+  fi
+  pf_pid=""; pf_file=""; pf_sum=""
+  [ -n "$PF_DIR" ] && rm -f "$PF_DIR/verdict" "$PF_DIR/rc" 2>/dev/null
+  return 0
+}
+
+trap 'stop_prefetch; [ -n "$PF_DIR" ] && rm -rf "$PF_DIR"' EXIT
 trap 'echo ""; echo "Sweep interrupted."; exit 130' INT TERM
 
 # ── Collect tasks in this folder, numerically ─────────────────────────
@@ -80,10 +109,23 @@ fi
 
 echo -e "${CYAN}=== Sweep $STAGE/: $total task(s), one at a time ===${NC}"
 
-# ── Shared dependency-resolution block (task 225's helper) ────────────
+# ── Shared dependency-resolution block ────────────
 # Written once in lib.sh so the no-arg sprint walk, `chat <id>`, and this folder
 # sweep all resolve a dependency that points into blocked/ identically.
 NEXT_BLOCKED_RESOLUTION="$(sprintbias_next_blocked_resolution)"
+
+# ── The card: one shape for exec and emit (doc-style.md → Terminal Cards) ──
+# Created and its age are shell facts (read_created); the model judges the rest.
+CARD_FIELDS="ALIGNMENT: <a whole number 1-10: how closely the task still matches the code; 10 = its paths, names and assumptions all hold, 1 = almost none do>
+RELEVANCE: <RELEVANT or OUTDATED>
+SOLVES: <one sentence: what the task does or fixes>
+IMPACT: <one sentence: what landing it changes today, naming the files or behavior it touches>
+WORKABLE: <WORKABLE, or NEEDS UPDATE: the one thing to change before it can be worked>"
+
+CARD_RULES="- OUTDATED: the work is already done, the problem is not real in the code, or another task or decision superseded it. A task that is still relevant but drifted is RELEVANT with NEEDS UPDATE.
+- Judge alignment and OUTDATED against these sources: the code the task names (read it); $SPRINTBIAS_PROJECT_MAP when present; and the '- Decided:' lines in docs/tasks/review/ and docs/tasks/done/ that touch the same files. Search those lines (grep -rn -- '- Decided:' docs/tasks/review docs/tasks/done, then keep the ones naming the task's files); do not load those folders whole. A task that would undo a settled Decided call reads OUTDATED or NEEDS UPDATE and names the call."
+
+CARD_SUGGEST="Mark one key (suggested): STATUS COMPLETE on backlog/ or blocked/ suggests [w] (the gate files it to review/); otherwise OUTDATED suggests [k], NEEDS UPDATE suggests [d], and WORKABLE suggests [w]."
 
 # record_decided FILE RECOMMENDATION -> when the sweep decided an open choice
 # ('- Decided: X, because Y' in its RECOMMENDATION), write that line at the end
@@ -126,12 +168,58 @@ blocked_deps() {
   printf '%s' "${out# }"
 }
 
+# ── Plans: [p] files a task into a plan; the sweep never starts one ───
+# open_plans -> plan files, lowest id first, that still have work: no members,
+# or a member outside done/ (a member id with no task file counts as not done).
+open_plans() {
+  local f id st open
+  for f in "$SPRINTBIAS_PLANS_DIR"/[0-9]*-*.md; do
+    [ -f "$f" ] || continue
+    open=1
+    for id in $(sprintbias_plan_member_ids "$f"); do
+      open=1
+      st="$(sprintbias_task_stage "$id" 2>/dev/null || true)"
+      [ "$st" = "done" ] || break
+      open=0
+    done
+    if [ "$open" -eq 1 ]; then printf '%s\t%s\n' "$(sprintbias_plan_file_id "$f")" "$f"; fi
+  done | sort -n | cut -f2
+}
+
+plan_status() { local s; s="$(sprintbias_meta_value "$1" Status | tr -d '[:space:]')"; printf '%s' "${s:-?}"; }
+plan_name() { task_title "$1" | sed 's/^Plan [0-9]*: *//'; }
+
+# plan_list -> one line per open plan, "N  title  STATUS", then "n  new plan".
+plan_list() {
+  local f
+  for f in $(open_plans); do
+    printf '    %s  %s  %s\n' "$(sprintbias_plan_file_id "$f")" "$(plan_name "$f")" "$(plan_status "$f")"
+  done
+  echo "    n  new plan"
+}
+
+# plan_next PLAN_FILE -> the full next command for a plan the sweep touched.
+plan_next() {
+  local pid; pid="$(sprintbias_plan_file_id "$1")"
+  if [ "$(plan_status "$1")" = "STARTED" ]; then
+    # A re-run on **Status:** STARTED gates the members still in backlog/, the new one too.
+    printf './sprint.sh plan start %s' "$pid"
+  elif sprintbias_has_orcha; then
+    printf './sprint.sh plan think %s, then ./sprint.sh crew up plan:%s' "$pid" "$pid"
+  else
+    printf './sprint.sh plan think %s, then ./sprint.sh plan start %s' "$pid" "$pid"
+  fi
+}
+
 # ── Emit mode: hand the whole sweep to the surrounding agent ──────────
 # The agent IS the model here, so there is no separate cheap/strong split to
 # make — instead the tempo is a prompt contract: fast verdict first, go deep
 # ONLY on request. Dependency resolution rides along on every file.
 if [ "$AI_MODE" = "emit" ]; then
   _file_list=$(printf '%s\n' "${all_files[@]}")
+  _plan_list="$(plan_list)"
+  if sprintbias_has_orcha; then _after_think="./sprint.sh crew up plan:<N> (a docs/crew/ member is the orcha)"
+  else _after_think="./sprint.sh plan start <N>"; fi
   sprintbias_run -p "You are sweeping the $STAGE/ task folder with the developer, one task at a time — a fast verdict-first sort, NOT a full conversation on every file. Rip through the queue; go deep only where asked.
 
 $(sprintbias_orient)
@@ -141,8 +229,21 @@ $_file_list
 
 For EACH task in order:
 1. Read the task file and do a QUICK check of the current codebase — a fast size-up, not a deep review.
-2. Give a fast VERDICT: task name, stage ($STAGE/), a STATUS (COMPLETE/BLOCKED/UNDEFINED/READY/STALE), a one-sentence summary, and a one-sentence recommendation. Keep it tight — this is the cheap sort pass.
-   COMPLETE = work already in the codebase (not "file is in done/").
+2. Show the task as one card, in this order (keep it tight; this is the cheap sort pass):
+   [n/total] task name ($STAGE/)
+   Created YYYY-MM-DD (N days), alignment N/10, RELEVANT or OUTDATED   (Created from the task header; age in days to today; 'Created ?' when missing, malformed or in the future)
+   Solves: <one sentence>
+   Impact: <one sentence>
+   WORKABLE, or NEEDS UPDATE: <the one thing to change>
+   Status: COMPLETE/BLOCKED/UNDEFINED/READY/STALE
+   <one-sentence recommendation>
+   the [w]/[d]/[p]/[k]/[s]/[q] keys, one marked (suggested)
+   A value you cannot judge prints '?' (alignment ?/10, Solves: ?), never an empty line.
+   The card's model fields mean:
+$CARD_FIELDS
+$CARD_RULES
+   $CARD_SUGGEST
+   COMPLETE = work already in the codebase (not 'file is in done/').
    READY = clear enough to work. Open **Depends on** alone is NOT blocked — the task is dependent (on hold); work holds ordered tasks until deps finish.
    BLOCKED = THIS task cannot start: no reasonable reading of it, or it needs access or credentials only the person holds. An open choice with a reasonable pick is not BLOCKED: decide it, record it in the task's ## Notes as '- Decided: X, because Y', and carry on. UNDEFINED = too thin to act on yet. Never mark BLOCKED only because another task is still open.
    For a BLOCKED task, name the next step: ./sprint.sh chat <id>.
@@ -154,6 +255,15 @@ For EACH task in order:
                      That runs the workability gate: READY → next/, BLOCKED → blocked/
                      (reason in file), COMPLETE → review/. NEVER raw git mv into next/.
    [d] define it — go DEEP: run './sprint.sh chat <id>' so the full chat conversation (strongest model) refines the task and closes the loop. This is the only step that escalates past the fast verdict.
+   [p] add to plan — file the task into a plan; it stays in its folder. Show the open plans, one line each, then 'n  new plan':
+$_plan_list
+                   A number adds it to that plan with exactly this shell line (never hand-edit a member list):
+                     bash -c 'source docs/sprintbias/lib.sh && sprintbias_plan_add_member \"\$(sprintbias_find_plan <N>)\" <id>'
+                   It refuses a task already in a plan and says which; report that and move on.
+                   n asks for a name, refuses a task already in a plan the same way, then runs: ./sprint.sh newplan \"<name>\" <id>
+                   An empty answer, an empty name or a number not in the list cancels with nothing written; a failed newplan: show its error and move on.
+                   Never edit a plan's **Status:** line and never run plan start: the sweep files tasks, the person starts plans.
+                   After a [d] session on a task, offer [p] for it before moving on.
    [k] kill it   — delete after confirming: git rm -f PATH || rm -f PATH
    [s] skip      — leave it where it is
    [q] quit      — stop the sweep
@@ -163,6 +273,8 @@ DEPENDENCY RESOLUTION — only when a dep sits in blocked/ (cannot start yet), n
 When a swept task's '**Depends on**:' names a task that currently sits in blocked/, that dependency cannot start yet and must be resolved before the dependent can run. Resolve it per the shared rule below. A dep that is merely still in backlog/next/doing is normal ordering — the dependent is on hold, not BLOCKED; do not force a define on the dependent.
 
 $NEXT_BLOCKED_RESOLUTION
+
+END SUMMARY: the counts, then each plan [p] touched, listed once, with its member count and its next command in full: a plan with **Status:** STARTED reads ./sprint.sh plan start <N> (the re-run gates the new member); any other plan reads ./sprint.sh plan think <N>, then $_after_think.
 
 Be concise and move briskly. One task at a time; wait for the developer between tasks." \
     ${_model_args[@]+"${_model_args[@]}"} \
@@ -175,8 +287,168 @@ worked=0
 defined=0
 killed=0
 skipped=0
+planned=0
+touched=" "   # plan ids [p] wrote to, in order, each once
+
+# add_to_plan ID -> the [p] flow: list the open plans, read one key, and file
+# task ID into the chosen plan (sprintbias_plan_add_member) or a new one
+# (newplan). An empty answer, an empty name or an unlisted answer cancels with
+# nothing written. Never touches a plan's **Status:** line.
+add_to_plan() {
+  local id="$1" ans name f p out in pid
+  echo ""
+  echo "  Add #$id to plan:"
+  plan_list
+  printf "  Plan (Enter cancels): "
+  read -r ans </dev/tty 2>/dev/null || ans=""
+  ans="$(printf '%s' "$ans" | tr -d '[:space:]')"
+  case "$ans" in
+    "")
+      echo -e "  ${DIM}-> Cancelled, nothing written${NC}"; return 0 ;;
+    n|N)
+      in="$(sprintbias_primary_plan_of "$id")"
+      if [ -n "$in" ]; then
+        echo -e "  ${YELLOW}Task $id is already in plan $in ($(sprintbias_find_plan "$in" || true)); move it by editing the plan files.${NC}"
+        return 0
+      fi
+      printf "  New plan name (Enter cancels): "
+      read -r name </dev/tty 2>/dev/null || name=""
+      if [ -z "${name//[[:space:]]/}" ]; then
+        echo -e "  ${DIM}-> Cancelled, nothing written${NC}"; return 0
+      fi
+      if out="$(./sprint.sh newplan "$name" "$id" 2>&1)"; then
+        pid="$(sprintbias_primary_plan_of "$id")"
+      else
+        pid=""
+      fi
+      if [ -z "$pid" ]; then
+        echo -e "  ${RED}newplan failed:${NC}"
+        printf '%s\n' "$out" | sed 's/^/    /'
+        return 0
+      fi ;;
+    *)
+      f=""
+      if [[ "$ans" =~ ^[0-9]+$ ]]; then
+        # Leading zeros stripped as a string: $((10#...)) wraps an oversized id.
+        ans="${ans#"${ans%%[!0]*}"}"; ans="${ans:-0}"
+        for p in $(open_plans); do
+          if [ "$(sprintbias_plan_file_id "$p")" = "$ans" ]; then f="$p"; fi
+        done
+      fi
+      if [ -z "$f" ]; then
+        echo -e "  ${DIM}-> $ans is not a plan in the list; nothing written${NC}"; return 0
+      fi
+      if ! out="$(sprintbias_plan_add_member "$f" "$id" 2>&1)"; then
+        echo -e "  ${YELLOW}$out${NC}"; return 0
+      fi
+      pid="$(sprintbias_plan_file_id "$f")" ;;
+  esac
+  case "$touched" in *" $pid "*) ;; *) touched="$touched$pid " ;; esac
+  planned=$((planned + 1))
+  echo -e "  ${CYAN}-> Added #$id to plan $pid: $(plan_name "$(sprintbias_find_plan "$pid")")${NC}"
+}
 
 mkdir -p docs/tasks/next docs/tasks/doing docs/tasks/review
+
+# verdict_prompt FILE -> the single-shot card prompt for one task.
+verdict_prompt() {
+  printf '%s' "You are sweeping a task file from $STAGE/.
+
+$(sprintbias_orient)
+Read the task file at: $1
+
+Then do a quick check of the current codebase to assess the task's status.
+
+Output EXACTLY these lines in this format:
+
+STATUS: <one of: COMPLETE, BLOCKED, UNDEFINED, READY, STALE>
+$CARD_FIELDS
+RECOMMENDATION: <one sentence telling the user what to do with it>
+
+Status definitions:
+- COMPLETE: Work has already been completed on this task (already present in the codebase). Not the same as the done/ folder — the file may still sit in $STAGE/ until the developer moves it.
+- BLOCKED: THIS task cannot start — no reasonable reading of it, or it needs access or credentials only the person holds. An open **Depends on** line alone is NOT blocked — that is dependent/on hold.
+- UNDEFINED: Too thin to act on yet — lacks a clear problem statement or actionable success criteria (prefer UNDEFINED for thin writing; BLOCKED only when the task cannot start).
+- An open choice, open question or contradiction with a reasonable pick is NOT blocked: decide it and say READY, with the RECOMMENDATION naming the pick as '- Decided: X, because Y' to record in the task's ## Notes.
+- READY: The task is well-defined, relevant, and ready to be worked. Unfinished prerequisites listed under **Depends on** mean the task is dependent (on hold) — normal pipeline ordering; ./sprint.sh work holds it until those deps finish. Still say READY (not BLOCKED).
+- STALE: The task is not wrong but feels low-priority or superseded by other work
+
+Card fields:
+$CARD_RULES
+
+Rules:
+- Be conservative: if in doubt, say READY
+- NEVER choose BLOCKED or UNDEFINED only because **Depends on** names another open task
+- Keep SOLVES, IMPACT and RECOMMENDATION each to ONE sentence
+- Do not output anything else"
+}
+
+# start_prefetch FILE -> fetch FILE's verdict in the background into PF_DIR,
+# silently: no dots, no banner, stdin and output off the terminal (a nested
+# [d] session may own it). run_with_timeout, not _dots, which writes the tty.
+start_prefetch() {
+  stop_prefetch
+  [ -f "$1" ] || return 0
+  if [ -z "$PF_DIR" ]; then
+    PF_DIR="$(mktemp -d "${TMPDIR:-/tmp}/sprintbias-sweep.XXXXXX")" || { PF_DIR=""; return 0; }
+  fi
+  pf_file="$1"
+  pf_sum="$(cksum <"$1")"
+  (
+    _SPRINTBIAS_HEARTBEAT_ON=1
+    _SPRINTBIAS_PROVIDER_ANNOUNCED=1
+    rc=0
+    run_with_timeout "$timeout_sec" sprintbias_run -p "$(verdict_prompt "$pf_file")" \
+      ${_model_args[@]+"${_model_args[@]}"} --max-turns "$MAX_TURNS" --skip-permissions \
+      >"$PF_DIR/verdict" 2>/dev/null || rc=$?
+    echo "$rc" >"$PF_DIR/rc"
+  ) </dev/null >/dev/null 2>&1 &
+  pf_pid=$!
+}
+
+# take_prefetch FILE -> set $verdict from the prefetch and return 0 when it is
+# FILE's, finished cleanly, and FILE is unchanged since it started ([d] on the
+# card before can rewrite this one). Otherwise return 1: fetch in the foreground.
+take_prefetch() {
+  local ok=1
+  if [ -n "$pf_pid" ] && [ "$pf_file" = "$1" ]; then
+    if kill -0 "$pf_pid" 2>/dev/null; then
+      echo ""
+      echo -e "${DIM}[$idx/$total] $taskname — thinking, wait just a minute…${NC}"
+    fi
+    wait "$pf_pid" 2>/dev/null || true
+    if [ "$(cat "$PF_DIR/rc" 2>/dev/null)" = "0" ] && [ -s "$PF_DIR/verdict" ] \
+       && [ "$(cksum <"$1")" = "$pf_sum" ]; then
+      verdict="$(cat "$PF_DIR/verdict")"
+      ok=0
+    fi
+  fi
+  stop_prefetch
+  return "$ok"
+}
+
+# read_created FILE -> "Created YYYY-MM-DD (N days)" from the header; a missing,
+# malformed or future date reads "Created ?" (a shell fact, never a model guess).
+read_created() {
+  python3 - "$1" <<'PY_CREATED' 2>/dev/null || echo "Created ?"
+import datetime, re, sys
+head = open(sys.argv[1], encoding="utf-8", errors="replace").read(4000)
+m = re.search(r"(?mi)^\s*\*\*Created(?:\*\*\s*:|:\*\*)\s*(\d{4}-\d{2}-\d{2})\s*$", head)
+try:
+    d = datetime.datetime.strptime(m.group(1), "%Y-%m-%d").date() if m else None
+except ValueError:
+    d = None
+age = (datetime.date.today() - d).days if d else -1
+print("Created %s (%d day%s)" % (d, age, "" if age == 1 else "s") if age >= 0 else "Created ?")
+PY_CREATED
+}
+
+# card_field NAME -> NAME's value from $verdict (tolerates bold, indent and a
+# leading '- ' bullet).
+card_field() {
+  printf '%s\n' "$verdict" | tr -d '\r' \
+    | sed -n "s/^[[:space:]*-]*$1[*]*:[*]*[[:space:]]*//p" | head -1 | sed 's/[[:space:]*]*$//' || true
+}
 
 for i in "${!all_files[@]}"; do
   file="${all_files[$i]}"
@@ -190,64 +462,89 @@ for i in "${!all_files[@]}"; do
 
   taskname=$(basename "$file")
 
-  # Headless one-shot can take a while with no CLI output until it returns.
-  echo ""
-  echo -e "${DIM}[$idx/$total] $taskname — thinking, wait just a minute…${NC}"
+  # ── Fast verdict — cheap TRIAGE model, single shot, one card ahead ─
+  verdict=""
+  _have=0
+  take_prefetch "$file" && _have=1
+  # The next card's verdict fetches while this one is fetched and read.
+  if [ "$idx" -lt "$total" ]; then
+    start_prefetch "${all_files[$idx]}"
+  fi
+  if [ "$_have" -eq 0 ]; then
+    # Headless one-shot can take a while with no CLI output until it returns.
+    echo ""
+    echo -e "${DIM}[$idx/$total] $taskname — thinking, wait just a minute…${NC}"
+    verdict=$(run_with_timeout_dots "$timeout_sec" sprintbias_run -p "$(verdict_prompt "$file")" \
+      ${_model_args[@]+"${_model_args[@]}"} --max-turns "$MAX_TURNS" --skip-permissions) || true
+  fi
 
-  # ── Fast verdict — cheap TRIAGE model, single shot ─────────────────
-  _verdict_prompt="You are sweeping a task file from $STAGE/.
-
-$(sprintbias_orient)
-Read the task file at: $file
-
-Then do a quick check of the current codebase to assess the task's status.
-
-Output EXACTLY three lines in this format:
-
-STATUS: <one of: COMPLETE, BLOCKED, UNDEFINED, READY, STALE>
-SUMMARY: <one sentence describing what this task is about>
-RECOMMENDATION: <one sentence telling the user what to do with it>
-
-Status definitions:
-- COMPLETE: Work has already been completed on this task (already present in the codebase). Not the same as the done/ folder — the file may still sit in $STAGE/ until the developer moves it.
-- BLOCKED: THIS task cannot start — no reasonable reading of it, or it needs access or credentials only the person holds. An open **Depends on** line alone is NOT blocked — that is dependent/on hold.
-- UNDEFINED: Too thin to act on yet — lacks a clear problem statement or actionable success criteria (prefer UNDEFINED for thin writing; BLOCKED only when the task cannot start).
-- An open choice, open question or contradiction with a reasonable pick is NOT blocked: decide it and say READY, with the RECOMMENDATION naming the pick as '- Decided: X, because Y' to record in the task's ## Notes.
-- READY: The task is well-defined, relevant, and ready to be worked. Unfinished prerequisites listed under **Depends on** mean the task is dependent (on hold) — normal pipeline ordering; ./sprint.sh work holds it until those deps finish. Still say READY (not BLOCKED).
-- STALE: The task is not wrong but feels low-priority or superseded by other work
-
-Rules:
-- Be conservative: if in doubt, say READY
-- NEVER choose BLOCKED or UNDEFINED only because **Depends on** names another open task
-- Keep SUMMARY and RECOMMENDATION each to ONE sentence
-- Do not output anything else"
-
-  verdict=$(run_with_timeout_dots "$timeout_sec" sprintbias_run -p "$_verdict_prompt" \
-    ${_model_args[@]+"${_model_args[@]}"} --max-turns "$MAX_TURNS" --skip-permissions) || true
-
-  status=$(echo "$verdict" | grep -oE '^STATUS: (COMPLETE|DONE|BLOCKED|UNDEFINED|READY|STALE)' | head -1 | sed 's/^STATUS: //' || true)
+  status=$(card_field STATUS | grep -oE '^(COMPLETE|DONE|BLOCKED|UNDEFINED|READY|STALE)' | head -1 || true)
   if [ -z "$status" ]; then
-    status=$(echo "$verdict" | grep -oE '\b(COMPLETE|DONE|BLOCKED|UNDEFINED|READY|STALE)\b' | head -1 || true)
+    # A bare status word, outside the card's free-text fields (a SOLVES line
+    # that says "marks a task COMPLETE" is not a status).
+    status=$(printf '%s\n' "$verdict" \
+      | grep -vE '^[[:space:]*-]*(ALIGNMENT|RELEVANCE|SOLVES|IMPACT|WORKABLE|NEEDS UPDATE|RECOMMENDATION)[*]*:' \
+      | grep -oE '\b(COMPLETE|DONE|BLOCKED|UNDEFINED|READY|STALE)\b' | head -1 || true)
   fi
   # Legacy model slip: older prompts used DONE for the same meaning.
   [ "$status" = "DONE" ] && status="COMPLETE"
   [ -z "$status" ] && status="UNKNOWN"
 
-  summary=$(echo "$verdict" | grep '^SUMMARY:' | head -1 | sed 's/^SUMMARY: //' || true)
-  [ -z "$summary" ] && summary="(no summary returned)"
+  recommendation=$(card_field RECOMMENDATION)
 
-  recommendation=$(echo "$verdict" | grep '^RECOMMENDATION:' | head -1 | sed 's/^RECOMMENDATION: //' || true)
-  [ -z "$recommendation" ] && recommendation="(no recommendation returned)"
+  # Card fields fail soft: a missing or malformed value prints '?'.
+  created="$(read_created "$file")"
+  align="$(card_field ALIGNMENT | grep -oE '^[0-9]+' || true)"
+  if [ -n "$align" ] && [ "$align" -ge 1 ] 2>/dev/null && [ "$align" -le 10 ]; then
+    align="$align/10"
+  else
+    align="?/10"
+  fi
+  relevance="$(card_field RELEVANCE | grep -oE 'RELEVANT|OUTDATED' | head -1 || true)"
+  [ -z "$relevance" ] && relevance="?"
+  solves="$(card_field SOLVES)";  [ -z "$solves" ] && solves="?"
+  impact="$(card_field IMPACT)";  [ -z "$impact" ] && impact="?"
+  workable="$(card_field WORKABLE)"
+  [ -z "$workable" ] && workable="$(card_field 'NEEDS UPDATE' | sed 's/^/NEEDS UPDATE: /')"
+  case "$workable" in
+    "NEEDS UPDATE"*)
+      _change="$(printf '%s' "${workable#NEEDS UPDATE}" | sed 's/^[[:space:]:—-]*//')"
+      workable="NEEDS UPDATE: ${_change:-?}" ;;
+    WORKABLE*) workable="WORKABLE" ;;
+    *) workable="" ;;
+  esac
+
+  # One suggested key. COMPLETE on backlog/ or blocked/ goes to [w]: the gate
+  # files finished work to review/, where [k] would erase the record. No field
+  # → no mark; a hint the model never gave misleads.
+  suggest=""
+  if [ "$status" = "COMPLETE" ] && [ "$STAGE" != "next" ]; then suggest=w
+  elif [ "$relevance" = "OUTDATED" ]; then suggest=k
+  elif [ "${workable%%:*}" = "NEEDS UPDATE" ]; then suggest=d
+  elif [ "$workable" = "WORKABLE" ]; then suggest=w
+  fi
 
   # Dependency awareness — deps of this task that are stuck in blocked/. A
   # dependent task can't be worked until these are defined; [d] resolves them
   # (chat.sh's chain lifts the most-upstream one first).
   bdeps="$(blocked_deps "$file")"
 
-  # ── Display ────────────────────────────────────────────────────────
+  # ── Display: one card (doc-style.md → Terminal Cards) ──────────────
   echo ""
-  echo -e "${BOLD}[$idx/$total] $taskname${NC}"
-  echo -e "  Stage:  ${BLUE}$STAGE/${NC}"
+  echo -e "${BOLD}[$idx/$total] $taskname${NC}  ${BLUE}$STAGE/${NC}"
+  case "$relevance" in
+    RELEVANT) _rel="${GREEN}RELEVANT${NC}" ;;
+    OUTDATED) _rel="${YELLOW}OUTDATED${NC}" ;;
+    *)        _rel="?" ;;
+  esac
+  echo -e "  $created, alignment $align, $_rel"
+  echo "  Solves: $solves"
+  echo "  Impact: $impact"
+  case "$workable" in
+    WORKABLE) echo -e "  ${GREEN}WORKABLE${NC}" ;;
+    "")       echo "  Workable: ?" ;;
+    *)        printf '  %bNEEDS UPDATE%b: %s\n' "$YELLOW" "$NC" "${workable#NEEDS UPDATE: }" ;;
+  esac
   if [ "$status" = "UNKNOWN" ]; then
     echo -e "  Status: ${DIM}(timed out)${NC}"
   elif [ "$status" = "COMPLETE" ]; then
@@ -263,8 +560,11 @@ Rules:
   else
     echo -e "  Status: $status"
   fi
-  echo "  $summary"
-  echo -e "  ${DIM}$recommendation${NC}"
+  if [ -n "$recommendation" ]; then
+    printf '  %b%s%b\n' "$DIM" "$recommendation" "$NC"
+  else
+    echo "  Recommendation: ?"
+  fi
   if [ -n "$bdeps" ]; then
     # Dep in the blocked/ *folder* (cannot start yet) — not ordinary open Depends on.
     echo -e "  ${RED}⚠ depends on $bdeps (in blocked/ — cannot start yet); [d] lifts it${NC}"
@@ -274,7 +574,13 @@ Rules:
     next) _w_label="Start it" ;;
     *)    _w_label="Commit to sprint (gate)" ;;
   esac
-  echo -e "  ${BOLD}[w]${NC} $_w_label  ${BOLD}[d]${NC} Define it (go deep)  ${BOLD}[k]${NC} Kill it  ${BOLD}[s]${NC} Skip  ${BOLD}[q]${NC} Quit"
+  _row=""
+  for _k in "w:$_w_label" "d:Define it (go deep)" "p:Add to plan" "k:Kill it" "s:Skip" "q:Quit"; do
+    _mark=""
+    [ "${_k%%:*}" = "$suggest" ] && _mark=" (suggested)"
+    _row="$_row  ${BOLD}[${_k%%:*}]${NC} ${_k#*:}$_mark"
+  done
+  echo -e "$_row"
   printf "  > "
   read -r choice </dev/tty 2>/dev/null || choice="s"
 
@@ -312,18 +618,29 @@ Rules:
         # context chain — the intrinsic dep resolution, not reimplemented here.
         # Open the REAL pty slave READ-WRITE (not the /dev/tty alias, not
         # O_RDONLY): Claude and Grok TUIs need `0u /dev/ttysNN` — `<>/dev/tty`
-        # is rw but still wedges after turn 1 (device 2,0; task 335). sprintbias_tty
+        # is rw but still wedges after turn 1 (device 2,0). sprintbias_tty
         # resolves the slave path; `<>` re-opens it so a drained parent stdin
         # cannot break the nested chat. Child `read -r … </dev/tty` prompts
         # reopen the tty themselves and are unaffected.
         bash "$(dirname "${BASH_SOURCE[0]}")/chat.sh" "$task_id" <>"$(sprintbias_tty)" || true
         echo ""
-        echo -e "  ${DIM}Chat session complete. Continuing the sweep...${NC}"
+        echo -e "  ${DIM}Chat session complete.${NC}"
         defined=$((defined + 1))
+        # The task is clear now: offer to file it into a plan before moving on.
+        if sprintbias_task_path "$task_id" >/dev/null 2>&1; then
+          echo -e "  ${BOLD}[p]${NC} Add to plan  ${BOLD}[s]${NC} Move on"
+          printf "  > "
+          read -r _after </dev/tty 2>/dev/null || _after="s"
+          case "$_after" in p|P) add_to_plan "$task_id" ;; esac
+        fi
       else
         echo -e "  ${YELLOW}Could not extract task ID. Skipping define.${NC}"
         skipped=$((skipped + 1))
       fi
+      ;;
+    p|P)
+      # The task stays in its folder; a plan only lists it.
+      add_to_plan "$(task_id "$file")"
       ;;
     k|K)
       printf "  Delete %s? [y/N]: " "$taskname"
@@ -348,9 +665,25 @@ Rules:
 done
 
 # ── Summary ──────────────────────────────────────────────────────────
+stop_prefetch
 echo ""
 echo -e "${CYAN}=== Sweep complete ===${NC}"
 echo "  Worked:   $worked"
 echo "  Defined:  $defined"
 echo "  Killed:   $killed"
 echo "  Skipped:  $skipped"
+echo "  Planned:  $planned"
+# Each plan [p] touched, once, with the next command in full (doc-style.md →
+# Terminal Cards). The sweep files tasks; the person starts the plan.
+if [ "$touched" != " " ]; then
+  echo ""
+  echo "Plans:"
+  for _pid in $(printf "%s\n" $touched | sort -n); do
+    _pf="$(sprintbias_find_plan "$_pid" || true)"
+    [ -n "$_pf" ] || continue
+    _n="$(sprintbias_plan_member_ids "$_pf" | grep -c . || true)"
+    _t="tasks"; [ "$_n" = "1" ] && _t="task"
+    echo "  Plan $_pid  $(plan_name "$_pf")  $(plan_status "$_pf"), $_n $_t"
+    echo "    Next: $(plan_next "$_pf")"
+  done
+fi

@@ -31,6 +31,6 @@ if ! sprintbias_promote_to_sprint "$FILE" promote; then
 fi
 sprintbias_promote_summary "$(basename "$FILE")"
 case "${SPRINTBIAS_GATE_VERDICT:-}" in
-  READY|BLOCKED|COMPLETE|EMIT) exit 0 ;;
+  READY|PERSON|BLOCKED|COMPLETE|EMIT) exit 0 ;;
   *) exit 1 ;;
 esac

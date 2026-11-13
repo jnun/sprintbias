@@ -111,10 +111,9 @@ Verdict labels (not lifecycle folders):
 | **UNDEFINED** | Too thin to act on yet — **not** “has an open dep” |
 | **STALE** | Low value / superseded |
 
-From `backlog/` or `blocked/`, **`[w]` commits to the sprint only through the
-shared workability gate** (READY → `next/`, BLOCKED → `blocked/` with a reason,
-COMPLETE → `review/`). Never a raw promote into `next/`. From `next/`, `[w]`
-starts the task (`doing/`).
+From `backlog/` or `blocked/`, **`[w]` commits to the sprint through the gate**
+(READY → `next/`, BLOCKED → `blocked/` with a reason, COMPLETE → `review/`).
+From `next/`, `[w]` starts the task (`doing/`).
 
 A dep sitting in the **`blocked/` folder** (cannot start yet)
 is called out separately — the dependent is on hold; the prerequisite is blocked.
@@ -152,5 +151,5 @@ when there's more to define, keeps the chain moving without ballooning context.
 
 `chat` uses `MODEL_CHAT` (then `MODEL_DEFAULT`) from config. On the
 `claude-code` and `grok-build` tiers, an empty model falls back to a strong
-default (`opus` / `grok-4.5`) via `sprintbias_tier_model`. Pin a model in config
-when you want a specific one.
+default (`opus` / `grok-4.5`). Pin a model in config when you want a specific
+one.

@@ -31,14 +31,18 @@ fi
 args=()
 case "${1:-}" in
   -h|--help|help) usage; exit 0 ;;
-  label) shift; args+=(--label) ;;
 esac
 
-# Configured hosts first; --host on the command line adds more.
-for host in $(sprintbias_cfg AGENT_HOSTS); do args+=(--host "$host"); done
+# Configured hosts first; --host on the command line adds more. The value may
+# be quoted or carry a trailing # comment, as shell-style configs often do.
+hosts=$(sprintbias_cfg AGENT_HOSTS | sed 's/[[:space:]]#.*//' | tr -d "\"'")
+set -f
+for host in $hosts; do args+=(--host "$host"); done
+set +f
 
 while [ $# -gt 0 ]; do
   case "$1" in
+    label)   args+=(--label) ;;
     --local) args+=(--local) ;;
     --json)  args+=(--json) ;;
     --host)

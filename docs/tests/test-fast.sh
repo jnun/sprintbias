@@ -244,34 +244,56 @@ check "work exec: fast off omits it"         '[[ "$out" != *"$FR"* && "$out" == 
 
 # ── Crew holds and lanes (task 419) ──────────────────────────────────
 # Fast lets a member take over a stalled hold and treats May touch as a
-# routing preference; the lead builds and asks only goal questions. Steady
+# routing preference; the orcha builds and asks only goal questions. Steady
 # keeps rules 2 and 3 and "Leave product code to the members" as they were.
 echo "Crew holds and lanes"
-sb crew add orcha "Holds the plan and routes tasks" --lead >/dev/null
+sb crew add orcha "Holds the plan and routes tasks" --orcha >/dev/null
 TK="Takeover: #id from <holder> to dill"
 out="$(emit on crew dill 100)"
-check "member (on): message the holder first"  '[[ "$out" == *"message the holder first"* ]]'
-check "member (on): agents shows no live session" '[[ "$out" == *"./sprint.sh agents shows no live session for the holder"* ]]'
+check "member (on): message holder or orcha"   '[[ "$out" == *"message the holder or the orcha first"* ]]'
+check "member (on): orcha confirms a stall"     '[[ "$out" == *"Take it only when the orcha confirms the holder has stalled"* ]]'
+check "member (on): subagents not in agents"    '[[ "$out" == *"the orcha tracks its subagents, which ./sprint.sh agents never lists"* ]]'
+check "member (on): neither live in agents"     '[[ "$out" == *"./sprint.sh agents shows a live session for neither the holder nor the orcha"* ]]'
+check "member (on): no holder-only agents test" '[[ "$out" != *"shows no live session for the holder"* ]]'
 check "member (on): set Crew to itself"        '[[ "$out" == *"set **Crew** to dill"* ]]'
 check "member (on): one takeover line on the board" '[[ "$out" == *"one takeover line to the plan'"'"'s ## Crew board ($TK"* ]]'
 check "member (on): May touch is a preference"  '[[ "$out" == *"May touch in your member file is your routing preference"* ]]'
 check "member (on): Touching announcement stays" '[[ "$out" == *"**Touching:**"* ]]'
 check "member (on): never revert others stays"  '[[ "$out" == *"stash, reset, checkout, or revert them"* ]]'
-check "member (on): human ships (rule 6)"      '[[ "$out" == *"6. The human approves, commits and ships."* ]]'
-check "member (on): no steady wall"            '[[ "$out" != *"Leave it alone and tell the lead"* && "$out" != *"Stay inside what your member file says"* ]]'
+check "member (on): human ships"              '[[ "$out" == *"Commit, push, release, promote --accept and promote plan:N stay the person'"'"'s."* ]]'
+check "member (on): no steady wall"            '[[ "$out" != *"Leave it alone and tell the orcha"* && "$out" != *"Stay inside what your member file says"* ]]'
 out="$(emit off crew dill 100)"
-check "member (off): rule 2 unchanged"         '[[ "$out" == *"is theirs. Leave it alone and tell the lead if you need it."* ]]'
+check "member (off): rule 2 unchanged"         '[[ "$out" == *"is theirs. Leave it alone and tell the orcha if you need it."* ]]'
 check "member (off): rule 3 unchanged"         '[[ "$out" == *"3. Stay inside what your member file says you may touch."* ]]'
-check "member (off): no takeover text"         '[[ "$out" != *"Takeover"* && "$out" != *"routing preference"* ]]'
+check "member (off): no takeover text"         '[[ "$out" != *"Takeover"* && "$out" != *"routing preference"* && "$out" != *"orcha confirms"* ]]'
 out="$(emit on crew orcha plan:1)"
-check "lead (on): builds too"                  '[[ "$out" == *"you build too"* ]]'
-check "lead (on): carries the fast rules"      '[[ "$out" == *"$FR"* && "$out" == *"ask the human only goal questions"* ]]'
-check "lead (on): no one-at-a-time decisions"  '[[ "$out" != *"Raise decisions for the human one at a time"* && "$out" != *"Leave product code"* ]]'
-check "lead (on): promote stays the human's"   '[[ "$out" == *"That approval is the human'"'"'s"* ]]'
+check "orcha (on): builds too"                  '[[ "$out" == *"you build too"* ]]'
+check "orcha (on): takes over returned subagents only" '[[ "$out" == *"take over a held task only once its subagent has returned or stopped"* && "$out" != *"or a member stalls"* ]]'
+check "orcha (on): carries the fast rules"     '[[ "$out" == *"$FR"* && "$out" == *"Ask the human only goal questions."* ]]'
+check "orcha (on): decides and records"        '[[ "$out" == *"Decide and record like every agent, by the finishing rule above"* ]]'
+check "orcha (on): no one-at-a-time decisions"  '[[ "$out" != *"Raise decisions for the human one at a time"* && "$out" != *"Leave product code"* ]]'
+check "orcha (on): promote stays the human's"   '[[ "$out" == *"That approval is the human'"'"'s"* ]]'
+# Breaker: a fast orcha gets the builder rules, but never the member's
+# takeover step (waiting on its own confirmation, or on agents showing it gone).
+check "orcha (on): no member takeover step"     '[[ "$out" != *"message the holder or the orcha first"* && "$out" != *"Take it only when the orcha confirms"* ]]'
+check "orcha (on): claim rule points at its takeover line" '[[ "$out" == *"You take one over only as your takeover line below says; then set **Crew** to orcha"* ]]'
+check "orcha (on): one takeover line on the board" '[[ "$out" == *"Takeover: #id from <holder> to orcha, because <why>"* ]]'
+check "orcha (on): keeps its lane preference"   '[[ "$out" == *"routing preference"* ]]'
+check "orcha (on): no steady wall"              '[[ "$out" != *"Leave it alone and tell the orcha"* ]]'
+# Breaker: every value the fast switch accepts gives the fast text; anything else is steady.
+for v in ON 1 true yes; do
+    out="$(emit "$v" crew dill 100)"
+    check "member ($v): takeover text"          '[[ "$out" == *"Take it only when the orcha confirms"* ]]'
+done
+for v in off "" 0 nope; do
+    out="$(emit "$v" crew dill 100)"
+    check "member (${v:-empty}): steady rule 2" '[[ "$out" == *"is theirs. Leave it alone and tell the orcha if you need it."* && "$out" != *"Takeover"* ]]'
+done
 out="$(emit off crew orcha plan:1)"
-check "lead (off): lead bullet, finishing rule" '[[ "$out" == *"- Leave product code to the members. You plan, route, unblock and check landed work. Decide by the finishing rule above; ask the human only goal questions."* ]]'
-check "lead (off): no one-at-a-time decisions" '[[ "$out" != *"Raise decisions for the human one at a time"* ]]'
-check "lead (off): no takeover or build text"  '[[ "$out" != *"Takeover"* && "$out" != *"you build too"* ]]'
+check "orcha (off): orcha bullet"              '[[ "$out" == *"- Leave product code to the members. You plan, route, unblock and check landed work."* ]]'
+check "orcha (off): decides and records"       '[[ "$out" == *"Decide and record like every agent, by the finishing rule above"* && "$out" == *"Ask the human only goal questions."* ]]'
+check "orcha (off): no one-at-a-time decisions" '[[ "$out" != *"Raise decisions for the human one at a time"* ]]'
+check "orcha (off): no takeover or build text"  '[[ "$out" != *"Takeover"* && "$out" != *"you build too"* && "$out" != *"subagent has returned or stopped"* ]]'
 
 # ── Plan chat reach (task 418) ───────────────────────────────────────
 # Every mode: newtask, task edits, reciprocal cross-plan deps, backlog/ ↔ next/,
@@ -292,7 +314,7 @@ for m in off on; do
     check "chat plan ($m): edits member + other plans' tasks" '[[ "$out" == *"Edit task files — members and tasks of other plans"* ]]'
     check "chat plan ($m): cross-plan deps, both sides" '[[ "$out" == *"**Depends on** / **Dependents** across plans, always on both sides"* ]]'
     check "chat plan ($m): backlog/ ↔ next/ moves"  '[[ "$out" == *"Move tasks between backlog/ and next/"* ]]'
-    check "chat plan ($m): human-owned line"        '[[ "$out" == *"Commit, push, ./ship.sh and moving tasks to done/ stay the human'"'"'s."* ]]'
+    check "chat plan ($m): human-owned line"        '[[ "$out" == *"Commit, push, release, promote --accept and promote plan:N stay the human'"'"'s."* ]]'
 done
 out="$(emit on chat plan 1)"
 check "chat plan (on): plan start + work allowed" '[[ "$out" == *"FAST MODE — build and start"* && "$out" == *"./sprint.sh plan start 1"* && "$out" == *"./sprint.sh work"* ]]'

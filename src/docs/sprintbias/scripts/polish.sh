@@ -52,10 +52,15 @@ _JOBS=""
 _STEADY=0
 MAX_PASSES="${SPRINTBIAS_AUDIT_MAX_PASSES:-3}"
 POSITIONAL=()
-# One plan-target reader (lib.sh): plan N / plan:N. A bare number becomes a
-# plan only for --break, the one polish mode that takes a plan.
-_bare=""; for _a in "$@"; do [ "$_a" = "--break" ] && _bare="--bare"; done
-sprintbias_plan_args $_bare "$@"
+# One plan-target reader (lib.sh): plan N / plan:N is a plan; a bare number is
+# a task. --break is the one polish mode that takes a plan, so only there does
+# a bare N with no task but a plan N stop with "Did you mean".
+_bare=0; for _a in "$@"; do [ "$_a" = "--break" ] && _bare=1; done
+if [ "$_bare" -eq 1 ]; then
+  sprintbias_plan_args --bare --cmd "polish --break" "$@"
+else
+  sprintbias_plan_args "$@"
+fi
 set -- ${SPRINTBIAS_ARGS[@]+"${SPRINTBIAS_ARGS[@]}"}
 unset _bare _a
 
@@ -374,6 +379,20 @@ if [ "$MODE" = "code" ]; then
     TASK_CONTENT=$(<"$TASK_FILE")
   fi
 
+  # Later decisions win: the fixer sees which later tasks changed these files
+  # and keeps what they decided, so an audit of old work never reverts new work.
+  CURRENCY_RULE=""
+  if [ -n "$TASK_FILE" ]; then
+    CURRENCY_RULE="$(sprintbias_currency_block "$TASK_FILE" "$CHANGED_FILES")
+
+LATER DECISIONS WIN. A line a later task above changed carries that task's
+decision: keep it. Fix only real defects in today's code (a crash, a wrong
+result, a broken contract). Where this task's text and a later decision
+disagree, the later decision is current: never edit code back toward this
+task's text. When later work replaced this task's work outright, change
+nothing, say 'Overwritten by #N' in your Summary, and end VERDICT: PASS."
+  fi
+
   echo "▸ Auditing $FILE_COUNT changed file(s)${TASK_NAME:+ for: $TASK_NAME}"
   echo "  Context source: $CONTEXT_SOURCE"
   echo "  Max fixer passes: $MAX_PASSES"
@@ -390,7 +409,9 @@ ${TASK_FILE:+ORIGINAL TASK FILE: $TASK_FILE
 }CHANGED FILES (context source: $CONTEXT_SOURCE):
 $CHANGED_FILES
 
-Do a fresh-eyes code audit with a bias toward action: when the touched lines
+${CURRENCY_RULE:+$CURRENCY_RULE
+
+}Do a fresh-eyes code audit with a bias toward action: when the touched lines
 have a clear best-practice fix, apply it and move on; save deeper investigation
 for the genuinely open calls.
 1. Audit the touched lines for correctness, project conventions, style,
@@ -510,11 +531,15 @@ $TASK_CONTENT
   # Salvage state for an aborted step: whether any fixer edit ever landed, the
   # abort's honest outcome token (saved before a salvage verify overwrites it),
   # and what the salvage pass banked/verified. Recorded in ## Audit and the
-  # recovery copy so a partial fix is kept, not thrown away.
+  # recovery copy so a partial fix is kept, not thrown away. BANKED_PATCHES
+  # lists every non-empty step patch in step order (each holds only its own
+  # step's delta); ABORT_LOG and SALVAGE_LOG are the debug trail of an abort.
   ANY_EDITS_LANDED=0
   ABORT_OUTCOME=""
-  SALVAGE_PATCH=""
+  ABORT_LOG=""
+  SALVAGE_LOG=""
   SALVAGE_VERIFY=""
+  BANKED_PATCHES=()
   TIMESTAMP_BASE=$(date +%Y%m%d-%H%M%S)
   _model_args=()
   [ -n "$MODEL" ] && _model_args=(--model "$MODEL")
@@ -548,8 +573,9 @@ $TASK_CONTENT
     rm -f "$pre" "$post"
     _cleanup_files=()
     if [ -n "$STEP_DELTA" ]; then
-      STEP_PATCH="$LOG_DIR/diff-polish-code-step${step}-$TIMESTAMP_BASE.patch"
+      STEP_PATCH="$LOG_DIR/diff-polish-code-${_log_name%.md}-step${step}-$TIMESTAMP_BASE.patch"
       echo "$STEP_DELTA" > "$STEP_PATCH"
+      BANKED_PATCHES+=("$STEP_PATCH")
     fi
   }
 
@@ -662,7 +688,9 @@ $PASS_CONTEXT
 CHANGED FILES:
 $CHANGED_FILES
 
-1. Audit the touched lines: correctness, conventions, style, build, safety.
+${CURRENCY_RULE:+$CURRENCY_RULE
+
+}1. Audit the touched lines: correctness, conventions, style, build, safety.
    Apply the clear best-practice fix as you find it — don't defer.
 2. Before a fix that could ripple, grep for imports/references to that changed
    file to confirm no caller breaks. Scope this check to the fix in hand, not
@@ -701,6 +729,7 @@ FAIL: couldn't fix all · BLOCKED: needs a human."
     # pass, never a new retry loop.
     if [ "$SPRINTBIAS_RUN_OUTCOME" != "finished" ]; then
       ABORT_OUTCOME="$SPRINTBIAS_RUN_OUTCOME"
+      ABORT_LOG="$LOG_FILE"
       echo "  ⚠ Step did not finish — $(sprintbias_run_hint "$ABORT_OUTCOME")"
 
       # Bank whatever the fixer landed before it aborted. The pre-diff exists
@@ -710,7 +739,6 @@ FAIL: couldn't fix all · BLOCKED: needs a human."
         _capture_step_delta "$PRE_DIFF_FILE" "$STEP"
         if [ -n "$STEP_DELTA" ]; then
           ANY_EDITS_LANDED=1
-          SALVAGE_PATCH="$STEP_PATCH"
           echo "  ▸ Landed edits banked in $(basename "$STEP_PATCH")"
         else
           echo "  ▸ No new edits had landed when the step aborted"
@@ -854,6 +882,12 @@ VERDICT: PASS    (landed edits hold up)   or   VERDICT: FAIL   (issues remain)"
 
   echo ""
 
+  # Banked patches as one comma-joined list, step order (empty when none).
+  _banked=""
+  for _p in ${BANKED_PATCHES[@]+"${BANKED_PATCHES[@]}"}; do
+    _banked="${_banked:+$_banked, }$_p"
+  done
+
   if [ -n "$TASK_FILE" ]; then
     if [ "$VERDICT" = "ABORTED" ]; then
       # Honest partial-work record: never a clean PASS, never a silent ERROR that
@@ -871,8 +905,10 @@ VERDICT: PASS    (landed edits hold up)   or   VERDICT: FAIL   (issues remain)"
         echo "- **Steps run**: $STEP ($FIXER_COUNT fixer + $VERIFY_COUNT verifier)"
         echo "- **Final mode**: ${LAST_MODE:-$MODE_STEP}"
         echo "- **Edits landed**: $([ "$ANY_EDITS_LANDED" -eq 1 ] && echo yes || echo no)"
-        [ -n "$SALVAGE_PATCH" ] && echo "- **Delta banked**: $SALVAGE_PATCH"
+        [ -n "$_banked" ] && echo "- **Delta banked**: $_banked"
         echo "- **Verifier**: ${SALVAGE_VERIFY:-unverified — verifier could not run}"
+        [ -n "$ABORT_LOG" ] && echo "- **Log**: $ABORT_LOG"
+        [ -n "$SALVAGE_LOG" ] && echo "- **Log**: $SALVAGE_LOG"
         echo "- **Date**: $(date +%Y-%m-%d)"
         echo "- **Files audited**: $FILE_COUNT"
         echo "- **Context source**: $CONTEXT_SOURCE"
@@ -913,11 +949,13 @@ VERDICT: PASS    (landed edits hold up)   or   VERDICT: FAIL   (issues remain)"
       echo "⚠ Code audit aborted — $(sprintbias_run_hint "$ABORT_OUTCOME") (after $STEP step(s))"
       if [ "$ANY_EDITS_LANDED" -eq 1 ]; then
         echo "  Fixes already landed — they were kept, not thrown away."
-        [ -n "$SALVAGE_PATCH" ] && echo "    Banked delta: $SALVAGE_PATCH"
+        [ -n "$_banked" ] && echo "    Banked delta: $_banked"
         echo "    Verifier: ${SALVAGE_VERIFY:-unverified — verifier could not run}"
       else
         echo "  No edits had landed when it aborted."
       fi
+      [ -n "$ABORT_LOG" ] && echo "  Log: $ABORT_LOG"
+      [ -n "$SALVAGE_LOG" ] && echo "  Log: $SALVAGE_LOG"
       case "$ABORT_OUTCOME" in
         no_start)
           echo "  Confirm the '$SPRINTBIAS_CLI' CLI is installed and authenticated, then re-run:"
@@ -977,6 +1015,7 @@ PROTOCOL="docs/sprintbias/ai/refine.md"
 
 REVIEW_DIR="docs/tasks/review"
 NEXT_DIR="docs/tasks/next"
+BLOCKED_DIR="docs/tasks/blocked"
 LOG_DIR="docs/tmp"
 
 if [ ! -f "$PROTOCOL" ]; then
@@ -989,7 +1028,7 @@ for dir in "$REVIEW_DIR" "$NEXT_DIR"; do
     exit 1
   fi
 done
-mkdir -p "$LOG_DIR"
+mkdir -p "$LOG_DIR" "$BLOCKED_DIR"
 
 AI_MODE="$(sprintbias_ai_mode)"
 
@@ -1080,6 +1119,24 @@ COUNT=${#TASK_FILES[@]}
 echo "▸ $COUNT task(s) queued from $REVIEW_DIR (round cap: $MAX_ROUNDS)"
 echo ""
 
+# Stamp one header-style line (**Field**: value) at the end of the task file,
+# replacing an earlier stamp of the same field so re-runs never stack them.
+_stamp_line() {
+  local f="$1" field="$2" value="$3"
+  grep -v "^\*\*$field\*\*:" "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+  printf '\n**%s**: %s\n' "$field" "$value" >> "$f"
+}
+
+# A BLOCKER is a task that cannot be worked as written: write the judge's
+# reason as its open question, stamp BLOCKED, and move it to blocked/ where
+# chat redefines it.
+_block_task() {
+  local f="$1" question="$2" today="${SPRINTBIAS_TODAY:-$(date +%Y-%m-%d)}"
+  printf '\n## Questions\n\n**Status: BLOCKED**\n\n### Questions for the developer\n- %s (polish, %s)\n' \
+    "$question" "$today" >> "$f"
+  move_file "$f" "$BLOCKED_DIR/${f##*/}"
+}
+
 _refine_prompt() {
   local task_file="$1" next_round="$2"
   sprintbias_change_manifest "$task_file"
@@ -1089,14 +1146,16 @@ _refine_prompt() {
 
   # Audit-gated correctness posture, mirroring polish-judge.sh / refine.md:
   # presume correct ONLY when a passing '## Audit' is on file. Otherwise a defect
-  # stumbled on cannot PASS — it falls to BLOCKER pointing at polish --code.
+  # stumbled on cannot PASS — it becomes a Rework item and the task reopens.
   local correctness; correctness="$(sprintbias_correctness_state "$task_file")"
   local correctness_rule
   if [ "$correctness" = "audited" ]; then
     correctness_rule="- Correctness IS established — a code audit (polish --code) passed on this work; judge altitude, not syntax."
   else
-    correctness_rule="- Correctness is NOT established (state: $correctness — no passing ## Audit marker). Do NOT presume the work correct: a genuine defect you stumble on cannot PASS — record it and let the verdict fall to BLOCKER pointing the developer at './sprint.sh polish --code'. Never fix it."
+    correctness_rule="- Correctness is NOT established (state: $correctness — no passing ## Audit marker). Do NOT presume the work correct: a genuine defect you stumble on cannot PASS — write it as a Rework item (file:line and how to reproduce it) and REOPEN, so work fixes it. Never fix it yourself."
   fi
+
+  local currency; currency="$(sprintbias_currency_block "$task_file" "$changed")"
 
   local changed_block
   if [ -n "$changed" ]; then
@@ -1131,19 +1190,28 @@ $(<"$task_file")
 
 $changed_block
 
+$currency
+
 Steps:
-1. Read the task (header included), the changed files, and their blast radius.
-2. Trace the end-to-end path; judge the excellence dimensions.
-3. Decide: PASS, REOPEN, or BLOCKER per the protocol's reopen test.
-4. If REOPEN: use Edit to APPEND a '## Rework (round $next_round)' section to
+1. Check the task is current (protocol Method step 1) from the plan, the
+   later tasks and the later commits above. If later work replaced it, end with
+   VERDICT: OVERWRITTEN — <what replaced it>, and judge nothing else.
+2. Read the task (header included), the changed files, and their blast radius.
+   Run tests in the foreground and wait for their result.
+3. Trace the end-to-end path; judge the excellence dimensions.
+4. Decide: PASS, REOPEN, or BLOCKER per the protocol's reopen test. A defect
+   is a REOPEN. BLOCKER is only for a task that cannot be worked as written:
+   it misses its goal and no bounded Rework closes the gap. Its reason is the
+   one question whose answer redefines the task.
+5. If REOPEN: use Edit to APPEND a '## Rework (round $next_round)' section to
    $task_file per the protocol — a short Why plus an '**Improve:**' list where
    each unchecked '- [ ]' item is a bold short title + one-line done-look (the
    only remaining-work list; scannable outcomes, not line-specific edit recipes).
    Do not alter the task's existing Done when (automated), ## Completed section, or
    its '**Status: READY**' stamp.
-5. Output the report per the protocol. Your VERY LAST line must be the verdict
+6. Output the report per the protocol. Your VERY LAST line must be the verdict
    and nothing after it:
-   VERDICT: PASS | VERDICT: REOPEN — <n> improvement(s) | VERDICT: BLOCKER — <reason>
+   VERDICT: PASS | VERDICT: REOPEN — <n> improvement(s) | VERDICT: BLOCKER — <question> | VERDICT: OVERWRITTEN — <what replaced it>
 PROMPT
 }
 
@@ -1159,16 +1227,22 @@ if [ "$AI_MODE" = "emit" ]; then
   done
 
   _RULES="Follow docs/sprintbias/ai/refine.md exactly. You never edit product
-code — your only write is the task file. Presume correctness ONLY when a passing
-'## Audit' is on file; otherwise a genuine defect you stumble on cannot PASS —
-it falls to BLOCKER pointing at './sprint.sh polish --code'. Reopen only when a
+code — your only write is the task file. First check the task is current (its
+plan still lists it; no later commit rewrote its code or reversed its Decided
+calls); if later work replaced it, end VERDICT: OVERWRITTEN — <what replaced
+it> and judge nothing else. Run tests in the foreground and wait for them.
+Presume correctness ONLY when a passing '## Audit' is on file; otherwise a
+genuine defect you stumble on is a Rework item (file:line and repro), so the
+task reopens. BLOCKER is only for a task that cannot be worked as written (it
+misses its goal and no bounded Rework closes the gap); its reason is the one
+question whose answer redefines it. Reopen only when a
 second execution pass would close a real, bounded gap; otherwise PASS. If you
 reopen, APPEND a '## Rework (round N)' section (use the next-round number shown
 for that task) with a short Why plus an '**Improve:**' list — each unchecked
 '- [ ]' item a bold short title + one-line done-look (scannable outcomes, not
 edit recipes; the only remaining-work list). Leave the task's existing Done when
 (automated), ## Completed, and '**Status: READY**' stamp untouched. End with:
-VERDICT: PASS | REOPEN — <n> | BLOCKER — <reason>."
+VERDICT: PASS | REOPEN — <n> | BLOCKER — <question> | OVERWRITTEN — <what replaced it>."
 
   if sprintbias_orchestration_capable; then
     # --parallel/--fast only flips the dispatch wording from sequential
@@ -1206,14 +1280,20 @@ $_dispatch
      NEVER raw git mv into $NEXT_DIR/. Gate routes READY → next/, BLOCKED →
      blocked/, COMPLETE → review/.
    - PASS    → leave it in $REVIEW_DIR/
-   - BLOCKER → leave it in $REVIEW_DIR/ (note it for the human)
+   - OVERWRITTEN → append '**Overwritten**: <today> · <what replaced it>' to
+     the task and leave it in $REVIEW_DIR/ (promote closes it to done/)
+   - BLOCKER → append '## Questions', then '**Status: BLOCKED**', then
+     '### Questions for the developer' with the question as one '- ' line;
+     move it to $BLOCKED_DIR/ (git mv SRC DEST || mv SRC DEST)
+   - no verdict → append '**Repolish**: <today> · <why> · ./sprint.sh polish'
+     and leave it in $REVIEW_DIR/
 
 Tasks (in order):$_task_list
 
 When every task is routed, report a one-line summary: how many reopened to
-next/ (gate READY) vs left in review/ (and any blockers, each with its command:
-./sprint.sh polish --code <file> or ./sprint.sh chat <id>). End with the next
-command: ./sprint.sh work when any reopened, else ./sprint.sh promote."
+next/, passed, overwritten, blocked (each with ./sprint.sh chat <id>), and left
+to repolish. End with the next command: ./sprint.sh work when any reopened,
+else ./sprint.sh promote."
   else
     sprintbias_run -p "You are running the SprintBias polish queue: $COUNT finished
 task(s) in review/ to judge.
@@ -1234,14 +1314,20 @@ $_RULES
      NEVER raw git mv into $NEXT_DIR/. Gate routes READY → next/, BLOCKED →
      blocked/, COMPLETE → review/.
    - PASS    → leave it in $REVIEW_DIR/
-   - BLOCKER → leave it in $REVIEW_DIR/ (note it for the human)
+   - OVERWRITTEN → append '**Overwritten**: <today> · <what replaced it>' to
+     the task and leave it in $REVIEW_DIR/ (promote closes it to done/)
+   - BLOCKER → append '## Questions', then '**Status: BLOCKED**', then
+     '### Questions for the developer' with the question as one '- ' line;
+     move it to $BLOCKED_DIR/ (git mv SRC DEST || mv SRC DEST)
+   - no verdict → append '**Repolish**: <today> · <why> · ./sprint.sh polish'
+     and leave it in $REVIEW_DIR/
 
 Tasks (in order):$_task_list
 
 When every task is routed, report a one-line summary: how many reopened to
-next/ (gate READY) vs left in review/ (and any blockers, each with its command:
-./sprint.sh polish --code <file> or ./sprint.sh chat <id>). End with the next
-command: ./sprint.sh work when any reopened, else ./sprint.sh promote."
+next/, passed, overwritten, blocked (each with ./sprint.sh chat <id>), and left
+to repolish. End with the next command: ./sprint.sh work when any reopened,
+else ./sprint.sh promote."
   fi
   exit 0
 fi
@@ -1251,6 +1337,8 @@ declare -a BLOCKER_IDS=()
 PASSED=0
 BLOCKED=0
 UNCLEAR=0
+OVERWRITTEN=0
+declare -a REPOLISH_LINES=()
 TOTAL_START=$SECONDS
 
 _model_args=();  [ -n "$MODEL" ] && _model_args=(--model "$MODEL")
@@ -1298,8 +1386,13 @@ _route_refine() {
   local VERDICT AFTER_SECTIONS
   # One read of the judge's result: outcome + the text to grep a verdict from.
   sprintbias_interpret_run "$LOG_FILE"
-  VERDICT=$(printf '%s' "$SPRINTBIAS_RUN_VERDICT_TEXT" | sprintbias_parse_verdict 'PASS|REOPEN|BLOCKER')
+  VERDICT=$(printf '%s' "$SPRINTBIAS_RUN_VERDICT_TEXT" | sprintbias_parse_verdict 'PASS|REOPEN|BLOCKER|OVERWRITTEN')
   [ -z "$VERDICT" ] && VERDICT="UNCLEAR"
+  # The text after the token: what replaced the work, or the blocking question.
+  local REASON
+  REASON=$(printf '%s' "$SPRINTBIAS_RUN_VERDICT_TEXT" | { grep -E 'VERDICT:[[:space:]]*(BLOCKER|OVERWRITTEN)' || true; } | tail -1 \
+    | sed -E 's/.*VERDICT:[[:space:]]*(BLOCKER|OVERWRITTEN)[[:space:]]*(—|-|:)?[[:space:]]*//')
+  local TODAY="${SPRINTBIAS_TODAY:-$(date +%Y-%m-%d)}"
   AFTER_SECTIONS="$(_rework_sections "$TASK_FILE")"
 
   case "$VERDICT" in
@@ -1313,7 +1406,7 @@ _route_refine() {
             REOPENED=$((REOPENED + 1))
             echo "  ↩ Reopened — $(sprintbias_promote_summary "$TASK_NAME") (round $NEXT_ROUND)"
             ;;
-          BLOCKED|COMPLETE)
+          BLOCKED|COMPLETE|PERSON)
             echo "  ↩ Rework written — $(sprintbias_promote_summary "$TASK_NAME") (not queued in next/)"
             ;;
           *)
@@ -1332,29 +1425,34 @@ _route_refine() {
       PASSED=$((PASSED + 1))
       echo "  ✓ Meets the bar — left in review/"
       ;;
+    OVERWRITTEN)
+      OVERWRITTEN=$((OVERWRITTEN + 1))
+      _stamp_line "$TASK_FILE" Overwritten "$TODAY · ${REASON:-later work replaced it}"
+      echo "  ⤳ Overwritten — ${REASON:-later work replaced it}. Left in review/ for promote"
+      ;;
     BLOCKER)
       BLOCKED=$((BLOCKED + 1))
       BLOCKER_IDS+=("${TASK_NAME%%-*}")
-      echo "  ✗ BLOCKER — left in review/ (reason in $LOG_FILE)"
-      echo "    A defect found while correctness is unproven:  ./sprint.sh polish --code $TASK_FILE"
-      echo "    The work misses its goal:                      ./sprint.sh chat ${TASK_NAME%%-*}"
+      _block_task "$TASK_FILE" "${REASON:-The work misses its goal and no bounded rework closes it: what should this task be? (see $LOG_FILE)}"
+      echo "  ✗ Cannot be worked as written — moved to blocked/: ${REASON:-see $LOG_FILE}"
+      echo "    Redefine it:  ./sprint.sh chat ${TASK_NAME%%-*}"
       ;;
     *)
       UNCLEAR=$((UNCLEAR + 1))
+      local why cmd="./sprint.sh polish"
       if [ "$SPRINTBIAS_RUN_OUTCOME" != "finished" ]; then
-        echo "  ⚠ Judge did not finish — $(sprintbias_run_hint "$SPRINTBIAS_RUN_OUTCOME"). Left in review/"
+        why="judge $(sprintbias_run_hint "$SPRINTBIAS_RUN_OUTCOME")"
         case "$SPRINTBIAS_RUN_OUTCOME" in
-          max_turns)
-            echo "    Re-run with more room:  SPRINTBIAS_AUDIT_MAX_TURNS=60 ./sprint.sh polish --force" ;;
-          no_start)
-            echo "    Confirm the '$SPRINTBIAS_CLI' CLI is installed and authenticated, then:  ./sprint.sh polish" ;;
-          *)
-            echo "    See $LOG_FILE, then re-run the sweep:  ./sprint.sh polish" ;;
+          max_turns) cmd="SPRINTBIAS_AUDIT_MAX_TURNS=$((MAX_TURNS * 2)) ./sprint.sh polish" ;;
+          no_start)  why="judge never started: check the '$SPRINTBIAS_CLI' CLI is installed and signed in" ;;
         esac
       else
-        echo "  ? Judge finished but its final line held no VERDICT token — left in review/. See $LOG_FILE"
-        echo "    Re-run the sweep:  ./sprint.sh polish"
+        why="judge finished without a VERDICT line"
       fi
+      _stamp_line "$TASK_FILE" Repolish "$TODAY · $why · $cmd"
+      REPOLISH_LINES+=("#${TASK_NAME%%-*} → $cmd   ($why; log $LOG_FILE)")
+      echo "  ? Not polished — $why. Left in review/ with a **Repolish** note"
+      echo "    Re-run:  $cmd"
       ;;
   esac
 }
@@ -1431,9 +1529,12 @@ fi
 
 TOTAL_ELAPSED=$((SECONDS - TOTAL_START))
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-echo "▸ Done: $REOPENED reopened → next/, $PASSED passed, $BLOCKED blocker(s), $UNCLEAR unclear — total $((TOTAL_ELAPSED / 60))m $((TOTAL_ELAPSED % 60))s"
+echo "▸ Done: $REOPENED reopened → next/, $PASSED passed, $OVERWRITTEN overwritten, $BLOCKED → blocked/, $UNCLEAR to repolish — total $((TOTAL_ELAPSED / 60))m $((TOTAL_ELAPSED % 60))s"
 for _bid in ${BLOCKER_IDS[@]+"${BLOCKER_IDS[@]}"}; do
-  echo "  ✗ #$_bid blocker → ./sprint.sh chat $_bid   (a defect: ./sprint.sh polish --code $_bid)"
+  echo "  ✗ #$_bid blocked, redefine it → ./sprint.sh chat $_bid"
+done
+for _rl in ${REPOLISH_LINES[@]+"${REPOLISH_LINES[@]}"}; do
+  echo "  ? $_rl"
 done
 if [ "$REOPENED" -gt 0 ]; then
   echo "  ↩ Run ./sprint.sh work to re-execute the $REOPENED reopened task(s)."

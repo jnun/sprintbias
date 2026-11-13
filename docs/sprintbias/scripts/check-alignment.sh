@@ -24,11 +24,9 @@ is_valid_status() {
 echo -e "${CYAN}${BOLD}Analyzing Features:${NC}\n"
 
 for feature_file in docs/features/*.md; do
-    # Skip if glob didn't match, is template, or is INDEX
+    # Skip if glob didn't match or the file describes the folder (README, INDEX, template)
     [ -f "$feature_file" ] || continue
-    case "$(basename "$feature_file")" in
-        TEMPLATE*|INDEX.md) continue ;;
-    esac
+    sprintbias_is_folder_doc "$(basename "$feature_file")" && continue
 
     feature_name=$(basename "$feature_file" .md)
     echo -e "${BLUE}${BOLD}Feature: ${NC}$feature_name"
@@ -90,7 +88,7 @@ for feature_file in docs/features/*.md; do
         task_dir="docs/tasks/$stage"
         if [ -d "$task_dir" ]; then
             for task_file in "$task_dir"/*.md; do
-                if [ -f "$task_file" ] && [[ ! "$task_file" == *"TEMPLATE"* ]]; then
+                if [ -f "$task_file" ] && sprintbias_is_task_name "${task_file##*/}"; then
                     # Check if task references this feature
                     if grep -q "/docs/features/$feature_name.md" "$task_file" 2>/dev/null; then
                         task_found=1
@@ -121,7 +119,7 @@ for stage in "${SPRINTBIAS_STAGES[@]}"; do
     task_dir="docs/tasks/$stage"
     if [ -d "$task_dir" ]; then
         for task_file in "$task_dir"/*.md; do
-            if [ -f "$task_file" ] && [[ ! "$task_file" == *"TEMPLATE"* ]]; then
+            if [ -f "$task_file" ] && sprintbias_is_task_name "${task_file##*/}"; then
                 task_id=$(task_id "$task_file")
                 # Extract only the first **Feature**: line, ignoring template comments
                 feature_ref=$(task_feature "$task_file")

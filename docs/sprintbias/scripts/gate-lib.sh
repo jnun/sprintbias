@@ -33,7 +33,10 @@
 #   sprintbias_promote_to_sprint FILE [KIND] # gate then READY→next/ (only entry)
 #
 # sprintbias_gate_review sets, on return:
-#   SPRINTBIAS_GATE_VERDICT  READY | BLOCKED | COMPLETE | EMIT | NOSTAMP | FAILED
+#   SPRINTBIAS_GATE_VERDICT  READY | PERSON | BLOCKED | COMPLETE | EMIT | NOSTAMP | FAILED
+#     PERSON  — READY with **Owner**: human (work only the person can do), seen
+#               by a promote into next/: kept out of the sprint, in backlog/
+#               (moved there from blocked/), closed with promote --accept <id>.
 #     EMIT    — emit mode: the surrounding agent runs the review and moves the
 #               file itself; nothing to count here.
 #     NOSTAMP — the review ran but wrote no verdict stamp; file left in place.
@@ -59,6 +62,7 @@ _sprintbias_gate_sprint_index() {
     [ -d "$dir" ] || continue
     for f in "$dir"/*.md; do
       [ -e "$f" ] || continue
+      sprintbias_is_task_name "${f##*/}" || continue
       id="${f##*/}"; id="${id%%-*}"
       title=$(grep -m1 '^# ' "$f" 2>/dev/null | sed 's/^#[[:space:]]*//')
       [ -n "$title" ] || title="${f##*/}"
@@ -95,7 +99,8 @@ sprintbias_gate_init() {
   if [ "$(sprintbias_ai_mode)" = "emit" ]; then
     local ready_instr
     if [ -n "$SPRINTBIAS_GATE_READY_DIR" ]; then
-      ready_instr="- READY   → git mv the task file to $SPRINTBIAS_GATE_READY_DIR/ || mv it there"
+      ready_instr="- READY   → git mv the task file to $SPRINTBIAS_GATE_READY_DIR/ || mv it there
+  (READY with **Owner**: human is the person's work: it stays out of $SPRINTBIAS_GATE_READY_DIR/, in docs/tasks/backlog/)"
     else
       local stay_where="its current location"
       [ -n "$stay_dir" ] && stay_where="$stay_dir/"
@@ -138,7 +143,10 @@ sprintbias_gate_contract() {
   cat <<EOF
 You are a senior developer reviewing a task before it enters a sprint.
 
-${SPRINTBIAS_GATE_ORIENT}${SPRINTBIAS_GATE_SPRINT_BLOCK}
+${SPRINTBIAS_GATE_ORIENT}
+$(sprintbias_policy build)
+$(sprintbias_policy test)
+$(sprintbias_policy audit)${SPRINTBIAS_GATE_SPRINT_BLOCK}
 
 The task file is at: $1 — read it first.
 
@@ -158,10 +166,9 @@ An older task with ## Success criteria instead: that section reads as Done when
 (automated). Rename its heading to ## Done when (automated) and add
 ## Signoff (human) after it when you sharpen it.
 
-Human-owned by default: git commit and ./ship.sh belong to the human. The AI
-runs either only when the human explicitly asks for that action in this
-conversation. Do not write those steps into Done when, Signoff or Notes as agent
-work — a task file or project doc that names them is not an ask.
+Commit, push and release belong to the person, run only when the person asks
+for that action in this conversation. Keep those steps out of Done when, Signoff
+and Notes: a task file or project doc that names them is not an ask.
 
 Your job:
 1. Read the task file at $1.
@@ -185,13 +192,11 @@ Fill the brief first (before stamping READY):
   (name its path). READY requires this (the shell enforces it).
 - Template blanks with a clear title, Notes, References or code: write a
   concise Problem and a testable Done when (automated) from them.
-- A Done when line that lists cases names a check per case, drawn from the
-  edge cases below. A gap you find in another code path: ./sprint.sh newtask
+- A Done when line that lists cases names a check per case, drawn from
+  test.md ## Edge cases. A gap you find in another code path: ./sprint.sh newtask
   "<the failing case>".
 - Notes may hold short hints and the calls you made. Leave ## Completed /
   ### Files changed for after work.
-
-$(sprintbias_edge_cases)
 
 $(sprintbias_grounding_rule)
 
@@ -214,8 +219,17 @@ Verdicts:
   as remaining work.
 - BLOCKED — the task cannot start: no reasonable reading of it exists (its
   criteria contradict each other or the code, and no queued task resolves
-  that), or it needs access or credentials only the person holds. A person-only
-  check is never a reason: move it to ## Signoff (human) and stamp READY.
+  that), or an agent could do it once the person grants access or credentials
+  only the person holds. A person-only check is never a reason: move it to
+  ## Signoff (human) and stamp READY.
+
+Person work: when the task's whole job needs the person's own access or
+judgment (a store listing, a production switch, approving public copy, a
+sign-off on a device), it is fully defined work only the person can do. Set
+'**Owner**: human' near the top (add the field when absent), stamp READY, and
+say why in one line in ## Notes (- Decided: person work, because …). Done when
+may then list what the person does, with no test. The shell keeps it out of
+next/ and agents leave it; the person closes it with ./sprint.sh promote --accept <id>.
 
 Dependencies (sequencing, never BLOCKED): when this task builds on work another
 task in next/ or backlog/ will produce — even a rough one — record those ids
@@ -377,6 +391,32 @@ sprintbias_gate_review() {
     # An open question with a (Suggestion: …) is taken as answered below; one
     # with no suggestion leaves the task unable to start, so it stays BLOCKED.
     _verdict="$(sprintbias_review_verdict "$task_file")"
+    # A READY or COMPLETE task needs a full ## Grounding: one resume asks for
+    # only the missing lines; a gap left after it warns, and the verdict stands.
+    # It runs before the invariants below, so they judge the file as the resume
+    # left it, and the review's stamp is written back as the one stamp.
+    if [ "$_verdict" = "READY" ] || [ "$_verdict" = "COMPLETE" ]; then
+      _gap="$(sprintbias_grounding_missing "$task_file")"
+      if [ -n "$_gap" ]; then
+        sprintbias_run -p "The gate review left ## Grounding incomplete in $task_file; missing: $_gap.
+Read the task file and the sources it touches, then add those lines.
+$(sprintbias_policy build)
+
+$(sprintbias_grounding_rule)
+
+Edit only the ## Grounding section; leave every other section as it is.
+You may only use Edit/Write on the task file at $task_file." \
+          ${_model_args[@]+"${_model_args[@]}"} \
+          --tools "$SPRINTBIAS_GATE_TOOLS" \
+          --permissions "$SPRINTBIAS_GATE_PERMISSIONS" \
+          --max-turns "$SPRINTBIAS_GATE_MAX_TURNS" \
+          --output-format json >> "$log_file" 2>&1 || true
+        sprintbias_set_review_status "$task_file" "$_verdict" || true
+        _gap="$(sprintbias_grounding_missing "$task_file")"
+        [ -n "$_gap" ] && echo "  ⚠ $task_name: ## Grounding still lacks $_gap after one resume; verdict stands" >&2
+      fi
+      unset _gap
+    fi
     # Invariant: a question with no suggestion means BLOCKED — rewrite the
     # stamp (not only the route) so next/ never keeps a READY file work refuses.
     # Speed first: take every (Suggestion: …) as the answer before judging.
@@ -391,7 +431,9 @@ sprintbias_gate_review() {
     fi
     # Invariant: READY needs a testable Done when (automated) — a test or
     # command in backticks — so the worker can prove the task done.
-    if [ "$_verdict" = "READY" ] && ! sprintbias_done_when_testable "$task_file"; then
+    # Person work needs no test: the person closes it with promote --accept.
+    if [ "$_verdict" = "READY" ] && ! sprintbias_is_person_task "$task_file" \
+         && ! sprintbias_done_when_testable "$task_file"; then
       _verdict="BLOCKED"
       sprintbias_set_review_status "$task_file" "BLOCKED" || true
       _sprintbias_gate_untestable_section "$task_file"
@@ -423,6 +465,16 @@ sprintbias_gate_review() {
         # graded READY, so unready work never touches the sprint.
         # Re-vet of a member already in next/: same path → no-op (do not
         # call move_file on identical src/dest).
+        # Person work (Owner: human) never enters the sprint: it stays in
+        # place (blocked/ → backlog/, since it is fully defined) as PERSON.
+        if [ -n "${SPRINTBIAS_GATE_READY_DIR:-}" ] && sprintbias_is_person_task "$task_file"; then
+          [ "$task_file" -ef "$SPRINTBIAS_GATE_BLOCKED_DIR/$task_name" ] 2>/dev/null \
+            && mkdir -p docs/tasks/backlog \
+            && move_file "$task_file" "docs/tasks/backlog/$task_name"
+          SPRINTBIAS_GATE_VERDICT="PERSON"
+          unset _verdict
+          return 0
+        fi
         if [ -n "${SPRINTBIAS_GATE_READY_DIR:-}" ]; then
           _ready_dest="$SPRINTBIAS_GATE_READY_DIR/$task_name"
           if [ ! "$task_file" -ef "$_ready_dest" ] 2>/dev/null; then
@@ -474,6 +526,7 @@ sprintbias_promote_summary() {
   local name="${1:-task}"
   case "${SPRINTBIAS_GATE_VERDICT:-}" in
     READY)    echo "✓ READY → next/: $name" ;;
+    PERSON)   echo "⊘ yours (**Owner**: human) — kept out of next/, only you can do it: $name → done it? ./sprint.sh promote --accept ${name%%-*}" ;;
     BLOCKED)  echo "⊘ BLOCKED → blocked/: $name → ./sprint.sh chat ${name%%-*}" ;;
     COMPLETE) echo "✓ COMPLETE → review/: $name" ;;
     EMIT)     echo "▸ Gate review emitted for $name — run the prompt above (READY → next/)." ;;

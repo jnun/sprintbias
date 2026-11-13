@@ -3,8 +3,7 @@
 # and the flags its help/*.md documents. Run via: ./sprint.sh validate --docs
 #
 # Why this exists: help files drift out of sync with scripts every time a flag
-# is added or renamed (this repo has churned tasks' flags through several
-# variants). This gives a repeatable, zero-config check so drift is caught the
+# is added or renamed. This gives a repeatable, zero-config check so drift is caught the
 # next time it happens instead of shipping stale docs to users.
 #
 # How it works, and its limits:

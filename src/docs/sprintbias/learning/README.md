@@ -59,8 +59,8 @@ layers that stack:
 | S7    | The whole board at a glance — every stage, plan, and hold, alive | `status.py` |
 | S8    | One command drains the READY queue; work lands with proof, then one sign-off closes the plan | `work.py` |
 | S9    | Two agents, two codebases, one shared contract — claim, announce, build around the lower id (part 1 of 3) | `teamwork.py` |
-| S9.2  | Land with proof, the lead routes on landing, a rejection becomes a fix task (part 2 of 3) | `team-landing.py` |
-| S9.3  | Every member landed: the lead runs the full suite once, your sign-off reuses it (part 3 of 3) | `team-signoff.py` |
+| S9.2  | Land with proof, the orcha routes on landing, a rejection becomes a fix task (part 2 of 3) | `team-landing.py` |
+| S9.3  | Every member landed: the orcha runs the full suite once, your sign-off reuses it (part 3 of 3) | `team-signoff.py` |
 
 ### Per-command scenarios (play via `learn <name>` or `<cmd> --demo`)
 
@@ -74,7 +74,7 @@ layers that stack:
 | `chat` | Talk an existing plan into shape: goal, order, READY | `chat.py` |
 | `loop` | Unattended autopilot — refill, drain, gate still holds | `loop.py` |
 | `split` | Break an oversized task; the graph stays whole | `split.py` |
-| `crew` | A lead routes a plan to named sessions; the move into doing/ is the claim | `crew.py` |
+| `crew` | An orcha routes a plan to named sessions; the move into doing/ is the claim | `crew.py` |
 | `polish` | A second look at review/ catches work that isn't done | `polish.py` |
 | `promote` | Close only what's proven: Tests green + deps closed → done/ | `promote.py` |
 | `search` | Find any task by keyword across the whole board | `search.py` |

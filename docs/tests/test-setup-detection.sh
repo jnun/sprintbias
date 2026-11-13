@@ -148,7 +148,7 @@ assert_false "bare 'DOCUMENTATION.md' mention is not treated as ours" \
     already_ours "$SPRINT_AI_MARKER" "$DOC_MENTION"
 
 echo "Test 4: already_ours recognizes an AI pointer we wrote"
-AI_OURS='Read `DOCUMENTATION.md` before making any changes. It is the single source of truth for how this project is organized, how tasks are managed, and how to use the SprintBias system.'
+AI_OURS='This project manages its work with SprintBias. Read `DOCUMENTATION.md` before making any changes; it explains how tasks are planned, tracked, and worked with `./sprint.sh`.'
 assert_true "our AI pointer is recognized" \
     already_ours "$SPRINT_AI_MARKER" "$AI_OURS"
 
@@ -695,6 +695,73 @@ mkdir -p docs/history && printf 'kept\n' > docs/history/2026-01-01-plan-1-a.md
 safe_mkdir "docs/history" >/dev/null
 assert_eq "safe_mkdir leaves an existing record alone" "kept" "$(cat docs/history/2026-01-01-plan-1-a.md)"
 rm -rf docs/history
+
+echo "Test 34: setup moves the project map out of the framework folder (task 535)"
+MIGRATE="$(mktemp)"
+awk '/# >>> SprintBias project-map migration/{f=1;next} /# <<< SprintBias project-map migration/{f=0} f' \
+    "$SETUP_SH" > "$MIGRATE"
+assert_true "migration block extracts" test -s "$MIGRATE"
+# shellcheck disable=SC1090
+source "$MIGRATE"; rm -f "$MIGRATE"
+_said=""
+msg_step()    { _said="$_said|step:$*"; }
+msg_warning() { _said="$_said|warn:$*"; }
+_map=$'# Project map\n\n**Language:** bash  \n\t\xc3\xa9 no trailing newline'
+# untracked (no git): plain move, byte for byte
+( mkdir -p mig1/docs/sprintbias && cd mig1 && printf '%s' "$_map" > docs/sprintbias/project.md \
+  && migrate_project_map && printf '%s' "$_said" > ../said1 )
+assert_eq "untracked: content kept byte for byte" "${_map}x" "$(cat mig1/docs/project.md; printf x)"
+assert_true "untracked: old path gone" test ! -e mig1/docs/sprintbias/project.md
+# tracked: git mv, so git sees a rename
+( mkdir -p mig2/docs/sprintbias && cd mig2 && git init -q . && printf '%s' "$_map" > docs/sprintbias/project.md \
+  && git add docs/sprintbias/project.md && _said="" && migrate_project_map && printf '%s' "$_said" > ../said2 )
+assert_eq "tracked: content kept byte for byte" "${_map}x" "$(cat mig2/docs/project.md; printf x)"
+assert_true "tracked: moved with git mv" grep -q "step:git mv" said2
+assert_eq "tracked: index holds the new path" "docs/project.md" "$(git -C mig2 ls-files docs)"
+# both exist: keep docs/project.md, leave the old copy, say so
+( mkdir -p mig3/docs/sprintbias && cd mig3 && printf 'old\n' > docs/sprintbias/project.md \
+  && printf 'new\n' > docs/project.md && _said="" && migrate_project_map && printf '%s' "$_said" > ../said3 )
+assert_eq "both: docs/project.md kept" "new" "$(cat mig3/docs/project.md)"
+assert_eq "both: old copy left for the person" "old" "$(cat mig3/docs/sprintbias/project.md)"
+assert_true "both: says it kept docs/project.md" grep -q "warn:Kept docs/project.md" said3
+# again: a second run (and a project with no map) changes nothing
+( cd mig1 && _said="" && migrate_project_map && printf '%s' "$_said" > ../said4 )
+assert_eq "re-run: silent no-op" "" "$(cat said4)"
+assert_eq "re-run: map untouched" "${_map}x" "$(cat mig1/docs/project.md; printf x)"
+# breaker: committed map with unsaved edits moves with history and the edits
+( mkdir -p mig5/docs/sprintbias && cd mig5 && git init -q . && printf 'v1\n' > docs/sprintbias/project.md \
+  && git add . && git -c user.email=t@t -c user.name=t commit -qm m && printf '%s' "$_map" > docs/sprintbias/project.md \
+  && _said="" && migrate_project_map >/dev/null )
+assert_eq "committed+edited: worktree edits kept" "${_map}x" "$(cat mig5/docs/project.md; printf x)"
+assert_true "committed+edited: git sees a rename" sh -c 'git -C mig5 status --porcelain | grep -q "^R"'
+# breaker: docs/project.md is a symlink (even dangling) the person set up — never clobbered
+( mkdir -p mig6/docs/sprintbias && cd mig6 && printf 'old\n' > docs/sprintbias/project.md \
+  && ln -s ../elsewhere/map.md docs/project.md && _said="" && migrate_project_map && printf '%s' "$_said" > ../said6 )
+assert_true "dangling symlink: link kept" test -L mig6/docs/project.md
+assert_eq "dangling symlink: old copy left" "old" "$(cat mig6/docs/sprintbias/project.md)"
+assert_true "dangling symlink: says so" grep -q "warn:Kept docs/project.md" said6
+# breaker: docs/project.md is a directory — old map stays, nothing moves inside it
+( mkdir -p mig7/docs/sprintbias mig7/docs/project.md && cd mig7 && printf 'old\n' > docs/sprintbias/project.md \
+  && _said="" && migrate_project_map >/dev/null )
+assert_eq "dir in the way: old map kept" "old" "$(cat mig7/docs/sprintbias/project.md)"
+assert_true "dir in the way: nothing moved inside it" test ! -e mig7/docs/project.md/project.md
+# breaker: the old map is a relative symlink — the moved link still reaches its file
+( mkdir -p mig8/docs/sprintbias && cd mig8 && printf 'real\n' > MAP.md \
+  && ln -s ../../MAP.md docs/sprintbias/project.md && _said="" && migrate_project_map >/dev/null )
+assert_true "relative symlink: still a link" test -L mig8/docs/project.md
+assert_eq "relative symlink: link resolves to the map" "real" "$(cat mig8/docs/project.md 2>/dev/null)"
+assert_true "relative symlink: old link gone" test ! -L mig8/docs/sprintbias/project.md
+# breaker: a tracked relative symlink — the index follows the move
+( mkdir -p mig9/docs/sprintbias && cd mig9 && git init -q . && printf 'real\n' > MAP.md \
+  && ln -s ../../MAP.md docs/sprintbias/project.md && git add . && _said="" && migrate_project_map >/dev/null )
+assert_eq "tracked symlink: link resolves to the map" "real" "$(cat mig9/docs/project.md 2>/dev/null)"
+assert_eq "tracked symlink: index holds the new path" "docs/project.md" "$(git -C mig9 ls-files docs)"
+# breaker: an absolute symlink keeps its target
+( mkdir -p mig10/docs/sprintbias && cd mig10 && printf 'real\n' > MAP.md \
+  && ln -s "$PWD/MAP.md" docs/sprintbias/project.md && _said="" && migrate_project_map >/dev/null )
+assert_eq "absolute symlink: link resolves to the map" "real" "$(cat mig10/docs/project.md 2>/dev/null)"
+
+rm -rf mig1 mig2 mig3 mig5 mig6 mig7 mig8 mig9 mig10 said1 said2 said3 said4 said6
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

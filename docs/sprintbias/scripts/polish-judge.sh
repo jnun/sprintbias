@@ -196,6 +196,7 @@ fi
 
 PROMPT="Excellence audit.
 $(sprintbias_orient)
+$(sprintbias_policy audit)
 
 Follow this protocol exactly. The hard rules:
 - You NEVER edit code — enhancements become backlog tasks, not edits.
@@ -227,7 +228,7 @@ $CHANGED_FILES
    about this, would act now\" bar — you may WARM-ROUTE to next/ by promoting it
    through the shared gate (never a raw git mv):
      bash docs/sprintbias/scripts/promote-to-sprint.sh docs/tasks/backlog/<id>-<slug>.md
-   Warm-route AT MOST 1–2 findings per audit, and only when \"act now\" is
+   Warm-route AT MOST $SPRINTBIAS_WARM_ROUTE_CAP findings per audit, and only when \"act now\" is
    genuinely true — not \"seems nice\" and not large/speculative. When in doubt,
    leave it in backlog/. See the protocol's \"Severity and Routing\" for the bar.
 5. Output the report per the protocol. Your VERY LAST line must be the verdict
@@ -277,6 +278,11 @@ NEXT_FILED=$(( $(_dir_count "$NEXT_DIR") - _next_before ))
 [ "$BACKLOG_FILED" -lt 0 ] && BACKLOG_FILED=0
 [ "$NEXT_FILED" -lt 0 ] && NEXT_FILED=0
 FILED_COUNT=$(( BACKLOG_FILED + NEXT_FILED ))
+# The warm-route cap lives only in the prompt, so say so when a run breaks it.
+# Warn only: the tasks stay where the judge filed them and the exit is unchanged.
+if [ "$NEXT_FILED" -gt "$SPRINTBIAS_WARM_ROUTE_CAP" ]; then
+  echo "⚠ Excellence audit warm-routed $NEXT_FILED task(s) into next/, over the cap of $SPRINTBIAS_WARM_ROUTE_CAP. Review them: ./sprint.sh chat next" >&2
+fi
 # The routing split for the ## Excellence 'Routing' field and the verdict line.
 if [ "$FILED_COUNT" -gt 0 ]; then
   ROUTING="$NEXT_FILED → next/, $BACKLOG_FILED → backlog/"

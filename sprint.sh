@@ -34,6 +34,9 @@ if [ -d "$SCRIPT_DIR/docs/sprintbias/scripts" ]; then
 else
     PROJECT_ROOT="$(dirname "$(dirname "$(dirname "$SCRIPT_DIR")")")"
 fi
+# Every command reads docs/ from the project root, so run from there whatever
+# folder the launcher was called from (../../sprint.sh in docs/plans works).
+cd "$PROJECT_ROOT" || { echo "Cannot enter the project root: $PROJECT_ROOT" >&2; exit 1; }
 
 # Count files matching $2 (default *.md) directly under directory $1.
 # Robust to empty/missing dirs (returns 0 via nullglob), spaces in the
@@ -318,9 +321,40 @@ cmd_newplan() {
     run_script "create-plan.sh" "$@"
 }
 
+# review_fields FILE... -> one line per file, "path<US>tests<US>owner"
+# (US = \037): the first **Tests**: value, else the first **Proven by**:,
+# trimmed; the first **Owner**: value, spaces removed and lowercased. Labels
+# match in any case. One awk for every file.
+review_fields() {
+    [ -f "${1:-}" ] || [ "$#" -gt 1 ] || return 0
+    # LC_ALL=C: labels are ASCII; a non-UTF-8 byte would abort a UTF-8 awk
+    # and drop every later review/ file from the list.
+    LC_ALL=C awk -v US=$'\037' '
+        function val(s) { sub(/^[^:]*:/, "", s); sub(/^[[:space:]]+/, "", s); sub(/[[:space:]]+$/, "", s); return s }
+        BEGIN {
+            for (i = 1; i < ARGC; i++) {
+                f = ARGV[i]; t = pb = o = ""; gt = gp = go = 0
+                while ((getline line < f) > 0) {
+                    low = tolower(line)
+                    if (!gt && low ~ /^\*\*tests\*\*:/)     { gt = 1; t = val(line) }
+                    if (!gp && low ~ /^\*\*proven by\*\*:/) { gp = 1; pb = val(line) }
+                    if (!go && low ~ /^\*\*owner\*\*:/)     { go = 1; o = val(line); gsub(/[[:space:]]/, "", o); o = tolower(o) }
+                }
+                close(f)
+                print f US (t != "" ? t : pb) US o
+            }
+            exit
+        }' "$@" 2>/dev/null
+}
+
+# status: what each folder holds, what each listed item means and the command
+# that moves it, then the closing pair every command ends with: one plain
+# result line, then `Next: ./sprint.sh …` (the single best next step).
 cmd_status() {
-    # --edges: the edge-case scorecard (edges.sh); bare: the project status.
+    # --edges: the edge-case scorecard (edges.sh); <id>: one task
+    # (status-task.sh); bare: the project status.
     if [ "${1:-}" = "--edges" ]; then run_script "edges.sh" "$@"; return; fi
+    if [ "$#" -gt 0 ]; then run_script "status-task.sh" "$@"; return; fi
     local root="$PROJECT_ROOT"
     local tasks="$root/docs/tasks"
 
@@ -329,69 +363,111 @@ cmd_status() {
 
     local fast_state
     fast_state=$( cd "$root" && source docs/sprintbias/lib.sh && sprintbias_fast_state ) || fast_state="off"
-    echo -e "${BLUE}Mode:${NC}   fast: ${fast_state}  (./sprint.sh fast on|off)"
+    # The helpers below re-source lib.sh; a budget typo already warned above.
+    local -x _SPRINTBIAS_BUDGET_WARNED="BUDGET_WORK BUDGET_AUDIT BUDGET_BREAK"
+    echo -e "${BLUE}Mode:${NC}   fast: ${fast_state}  (switch with ./sprint.sh fast on|off)"
     echo ""
 
-    echo -e "${BLUE}Tasks:${NC}"
-    local review_count
-    review_count=$(count_files "$tasks/review")
-    echo "  Backlog:  $(count_files "$tasks/backlog")"
-    echo "  Next:     $(count_files "$tasks/next")"
-    echo "  Doing:    $(count_files "$tasks/doing")"
-    echo "  Blocked:  $(count_files "$tasks/blocked")"
-    if [ "$review_count" -gt 0 ]; then
-        echo "  Review:   $review_count  ← requires human review"
-    else
-        echo "  Review:   0"
+    # Only <id>-<slug>.md files are tasks: a README.md or notes in a task
+    # folder never counts as work (lib.sh sprintbias_count_tasks).
+    local n_backlog=0 n_next=0 n_doing=0 n_blocked=0 n_review=0 n_done=0
+    read -r n_backlog n_next n_doing n_blocked n_review n_done <<< "$( cd "$root" \
+        && source docs/sprintbias/lib.sh \
+        && for _st in backlog next doing blocked review done; do sprintbias_count_tasks "docs/tasks/$_st"; done \
+        | tr '\n' ' ' )" || true
+    # Person-only tasks (**Owner**: human, not a plan's human test): open work
+    # only the person can do. Listed on their own, never in the Next count.
+    local person_files n_person=0 n_person_next=0
+    person_files=$( cd "$root" && source docs/sprintbias/lib.sh && sprintbias_task_index_build \
+        && for _st in backlog next doing blocked review; do sprintbias_person_tasks "docs/tasks/$_st"; done ) || person_files=""
+    if [ -n "$person_files" ]; then
+        n_person=$(printf '%s\n' "$person_files" | grep -c .)
+        n_person_next=$(printf '%s\n' "$person_files" | grep -c '^docs/tasks/next/' || true)
+        n_next=$((n_next - n_person_next))
     fi
-    echo "  Done:     $(count_files "$tasks/done")"
+    echo -e "${BLUE}Tasks:${NC}  (a task's folder is its state)"
+    printf '  Backlog:  %-5s waiting to be planned\n' "$n_backlog"
+    printf '  Next:     %-5s ready to work (the sprint)\n' "$n_next"
+    printf '  Doing:    %-5s being worked now\n' "$n_doing"
+    printf '  Blocked:  %-5s needs an answer before it can start\n' "$n_blocked"
+    printf '  Review:   %-5s built, waiting for sign-off\n' "$n_review"
+    printf '  Done:     %-5s signed off\n' "$n_done"
+    [ "$n_person" -gt 0 ] && printf '  Yours:    %-5s only you can do these (Owner: human); agents leave them\n' "$n_person"
 
-    local blocked_count doing_count
-    blocked_count=$(count_files "$tasks/blocked")
-    if [ "$blocked_count" -gt 0 ]; then
+    local first_person=""
+    if [ "$n_person" -gt 0 ]; then
         echo ""
-        echo -e "${RED}Blocked (cannot start):${NC}"
-        for task in "$tasks"/blocked/*.md; do
+        echo -e "${YELLOW}Yours (only you can do these):${NC}  done it? close it"
+        local _pf _pid
+        while IFS= read -r _pf; do
+            [ -n "$_pf" ] || continue
+            _pid=$(basename "$_pf" | grep -oE '^[0-9]+' || true)
+            [ -n "$first_person" ] || first_person="$_pid"
+            echo "  $(basename "$_pf" .md)  ($(basename "$(dirname "$_pf")")/)"
+            echo "    ./sprint.sh promote --accept $_pid"
+        done <<< "$person_files"
+    fi
+
+    local task first_blocked="" _bhead=0
+    if [ "$n_blocked" -gt 0 ]; then
+        for task in "$tasks"/blocked/[0-9]*-?*.md; do
             [ -f "$task" ] || continue
+            [[ "${task##*/}" =~ ^[0-9]+-.+\.md$ ]] || continue  # lib.sh sprintbias_is_task_name
+            # A person-only task is listed under Yours above; it needs no chat.
+            case "$person_files" in *"/blocked/${task##*/}"*) continue ;; esac
+            if [ "$_bhead" -eq 0 ]; then
+                _bhead=1
+                echo ""
+                echo -e "${RED}Blocked (cannot start):${NC}  answer its questions in a chat"
+            fi
+            local _bid
+            _bid=$(basename "$task" | grep -oE '^[0-9]+' || true)
+            [ -n "$first_blocked" ] || first_blocked="$_bid"
             echo "  $(basename "$task" .md)"
-            echo "    ./sprint.sh chat $(basename "$task" | grep -oE '^[0-9]+')"
+            echo "    ./sprint.sh chat $_bid"
         done
     fi
 
-    doing_count=$(count_files "$tasks/doing")
-    if [ "$doing_count" -gt 0 ]; then
+    if [ "$n_doing" -gt 0 ]; then
         echo ""
-        echo -e "${YELLOW}In progress:${NC}"
-        for task in "$tasks"/doing/*.md; do
-            [ -f "$task" ] && echo "  $(basename "$task" .md)"
+        echo -e "${YELLOW}In progress:${NC}  a run is working these"
+        for task in "$tasks"/doing/[0-9]*-?*.md; do
+            [ -f "$task" ] || continue
+            [[ "${task##*/}" =~ ^[0-9]+-.+\.md$ ]] || continue  # lib.sh sprintbias_is_task_name
+            # A person-only task is listed under Yours above; no run resumes it.
+            case "$person_files" in *"/doing/${task##*/}"*) continue ;; esac
+            echo "  $(basename "$task" .md)"
         done
+        echo "  If a run stopped, resume its task: ./sprint.sh work <id> --force"
     fi
 
-    if [ "$review_count" -gt 0 ]; then
+    local n_tested=0
+    if [ "$n_review" -gt 0 ]; then
         echo ""
-        echo -e "${YELLOW}Requires human review (in review/ — not blocked/):${NC}"
-        echo "  Close with eyes → done/, or ./sprint.sh promote when **Tests** is set."
-        local _tf _tests _id _shown=0
-        for _tf in "$tasks"/review/*.md; do
-            [ -f "$_tf" ] || continue
-            _shown=$((_shown + 1))
-            if [ "$_shown" -gt 8 ]; then
-                echo "  … and $((review_count - 8)) more in docs/tasks/review/"
-                break
-            fi
-            _id=$(basename "$_tf" | grep -oE '^[0-9]+' || true)
-            _tests=$( { grep -m1 -iE '^\*\*Tests\*\*:' "$_tf" 2>/dev/null || true; } \
-                | sed 's/^[^:]*://; s/^[[:space:]]*//; s/[[:space:]]*$//' )
-            if [ -z "$_tests" ]; then
-                _tests=$( { grep -m1 -iE '^\*\*Proven by\*\*:' "$_tf" 2>/dev/null || true; } \
-                    | sed 's/^[^:]*://; s/^[[:space:]]*//; s/[[:space:]]*$//' )
-            fi
-            if [ -z "$_tests" ] || [ "$(printf '%s' "$_tests" | tr '[:upper:]' '[:lower:]')" = "none" ]; then
-                echo "  $(basename "$_tf" .md)  (Tests: none — sign off to done/)"
+        echo -e "${YELLOW}Waiting for sign-off (review/):${NC}  built, not blocked"
+        local _tf _tests _id _shown=0 _owner _line _us=$'\037'
+        # One awk reads every review/ file's **Tests** (else **Proven by**)
+        # and **Owner**, so the list costs the same at 10 tasks or 1,000.
+        while IFS="$_us" read -r _tf _tests _owner; do
+            [ -n "$_tf" ] || continue
+            # Same shape the Review count uses (lib.sh sprintbias_is_task_name).
+            [[ "${_tf##*/}" =~ ^[0-9]+-.+\.md$ ]] || continue
+            _id="${_tf##*/}"; _id="${_id%%-*}"
+            # A person-only task is listed under Yours above.
+            case "$person_files" in *"/review/${_tf##*/}"*) continue ;; esac
+            if [ "$_owner" = "human" ]; then
+                _line="human test: run its checks, write results under ## Results"
+            elif [ -z "$_tests" ] || [ "$(printf '%s' "$_tests" | tr '[:upper:]' '[:lower:]')" = "none" ]; then
+                _line="no Tests: your sign-off → ./sprint.sh promote --accept ${_id}"
             else
-                echo "  $(basename "$_tf" .md)  (Tests set — ./sprint.sh promote ${_id})"
+                n_tested=$((n_tested + 1))
+                _line="Tests set → ./sprint.sh promote ${_id}"
             fi
-        done
+            _shown=$((_shown + 1))
+            [ "$_shown" -le 8 ] && echo "  $(basename "$_tf" .md)  ($_line)"
+        done < <(review_fields "$tasks"/review/[0-9]*-?*.md)
+        [ "$_shown" -gt 8 ] && echo "  … and $((_shown - 8)) more in docs/tasks/review/"
+        echo "  ./sprint.sh promote closes every one whose Tests pass."
     fi
 
     local ideas_count bugs_count features_count
@@ -416,15 +492,64 @@ cmd_status() {
         echo "  Done:     $(grep -l "Status:.*DONE" "$root"/docs/features/*.md 2>/dev/null | wc -l | tr -d ' ')"
     fi
 
-    status_plans "$root"
+    # Plan lines print as they come; "@<state> <id>" lines are hints for the
+    # closing pair below and never print.
+    local plans_out p_landed p_signed p_open p_blocked
+    plans_out="$(status_plans "$root")"
+    [ -n "$plans_out" ] && printf '%s\n' "$plans_out" | grep -v '^@' || true
+    p_landed=$(printf '%s\n' "$plans_out" | sed -n 's/^@landed //p' | head -1)
+    p_signed=$(printf '%s\n' "$plans_out" | sed -n 's/^@signed //p' | head -1)
+    p_open=$(printf '%s\n' "$plans_out" | sed -n 's/^@open //p' | head -1)
+    p_blocked=$(printf '%s\n' "$plans_out" | sed -n 's/^@blocked //p' | head -1)
+
+    local result next
+    if [ "$n_next" -gt 0 ]; then
+        result="$n_next task(s) ready in next/."
+        next="work"
+    elif [ "$n_tested" -gt 0 ]; then
+        result="$n_tested task(s) in review/ name Tests; promote runs them and signs off the green ones."
+        next="promote"
+    elif [ -n "$p_landed" ]; then
+        result="Plan $p_landed landed: every member is in review/ with proof."
+        next="promote plan:$p_landed"
+    elif [ -n "$p_signed" ]; then
+        result="Plan $p_signed is signed off: every member is in done/."
+        next="plan done $p_signed"
+    elif [ -n "$first_blocked" ]; then
+        result="Task $first_blocked needs an answer before it can start."
+        next="chat $first_blocked"
+    elif [ -n "$p_blocked" ]; then
+        local _bp _bnote _bcmd
+        IFS='|' read -r _bp _bnote _bcmd <<<"$p_blocked"
+        result="Plan $_bp reads blocked ($_bnote); plan check $_bp lists every cause."
+        next="$_bcmd"
+    elif [ -n "$p_open" ]; then
+        result="Plan $p_open has open work."
+        next="work plan $p_open"
+    elif [ -n "$first_person" ]; then
+        result="$n_person task(s) only you can do; agents leave them."
+        next="promote --accept $first_person   # once you have done it"
+    elif [ "$n_backlog" -gt 0 ]; then
+        result="$n_backlog task(s) wait in backlog/; group them into a plan to start them."
+        next="chat plan"
+    elif [ "$n_doing" -gt 0 ]; then
+        result="$n_doing task(s) in progress; nothing else is waiting."
+        next="status"
+    else
+        result="No open work."
+        next="newtask \"<what you want built>\""
+    fi
+    echo ""
+    echo "$result"
+    echo "Next: ./sprint.sh $next"
 }
 
-# Roll up docs/plans/*.md as GROUPINGS, never as tasks: for each plan file,
-# list its "- #ID" members with their folder and standing, then the computed
-# plan state and the three counts — open, landed (review/ with proof), signed
-# off (done/) — through lib.sh's shared plan rollup (the same one plan check
-# uses). The plan file is a relational index: it is listed here, never added to
-# the task tallies above, and nothing is stamped into it.
+# Roll up docs/plans/*.md as GROUPINGS, never as tasks: one line per plan in
+# the folder words, from lib.sh's sprintbias_plan_summary (the same line bare
+# plan check prints); ./sprint.sh plan check <id> is the drill-down. The plan
+# file is a relational index: it is listed here, never added to the task
+# tallies above, and nothing is stamped into it. "@<state> <id>" lines are
+# hints for the closing Next, derived from the plan word and open count.
 status_plans() {
     local root="$1"
     [ -d "$root/docs/plans" ] && [ -f "$root/docs/sprintbias/lib.sh" ] || return 0
@@ -432,54 +557,42 @@ status_plans() {
         cd "$root" || exit 0
         # shellcheck source=/dev/null
         source docs/sprintbias/lib.sh
-        local printed=0 sf title id stage standing state unproven held
-        local open landed signed nproven missing total fixes moved nheld
-        for sf in docs/plans/*.md; do
-            [ -f "$sf" ] || continue
-            case "$(basename "$sf")" in .TEMPLATE-*|TEMPLATE-*) continue ;; esac
-
+        # Read the task folders once for every plan line (lib.sh).
+        sprintbias_task_index_build
+        local printed=0 sf
+        # The one plan listing (lib.sh): numeric order, non-plan files
+        # skipped, a duplicated id listed twice with one warning.
+        while IFS= read -r sf; do
+            [ -n "$sf" ] || continue
             if [ "$printed" -eq 0 ]; then
                 echo ""
-                echo -e "${BLUE}Plans:${NC}  (relational groupings — not a lifecycle stage)"
+                echo -e "${BLUE}Plans:${NC}  (one line each; why: ./sprint.sh plan check <id>)"
                 printed=1
             fi
-
-            title="$(grep -m1 '^# ' "$sf" | sed 's/^# *//; s/^Plan [0-9]*: *//')"
-            echo -e "  ${CYAN}$(basename "$sf" .md)${NC}  ${title}"
-
-            unproven=""
-            held=""
-            for id in $(sprintbias_plan_member_ids "$sf"); do
-                standing=$(sprintbias_member_standing "$id")
-                if [ "$standing" = "missing" ]; then
-                    echo "      #$id  (no task file)"
-                    continue
-                fi
-                stage=$(sprintbias_task_stage "$id")
-                [ "$standing" = "unproven" ] && unproven="$unproven #$id"
-                if [ "$standing" = "held" ]; then
-                    standing=$(sprintbias_held_label "$id")
-                    held="$held #$id ($standing)"
-                fi
-                printf '      #%-5s %-8s %s\n' "$id" "$stage/" "${standing/-/ }"
-            done
-            read -r open landed signed nproven missing total fixes moved nheld <<EOF
-$(sprintbias_plan_counts "$sf")
+            # Called directly, never in $(...): its globals feed the hints.
+            sprintbias_plan_summary "$sf"
+            case "$SPRINTBIAS_PLAN_WORD" in
+                blocked)
+                    # The first cause and the command that clears it, as
+                    # plan check <id> ends: "@blocked ID|note|command".
+                    IFS='|' read -r _ _bid _bcause _ <<EOB
+${SPRINTBIAS_PLAN_CAUSES%%$'\n'*}
+EOB
+                    echo "@blocked $SPRINTBIAS_PLAN_ID|$SPRINTBIAS_PLAN_NOTE|$(sprintbias_cause_cmd "$_bcause" "$_bid" "$SPRINTBIAS_PLAN_ID")" ;;
+                review) echo "@landed $SPRINTBIAS_PLAN_ID" ;;
+                done)   echo "@signed $SPRINTBIAS_PLAN_ID" ;;
+                doing|next|backlog)
+                    # work plan N starts members still in backlog/; a draft
+                    # or memberless plan needs a chat first.
+                    # Open work a live run or session already holds needs
+                    # nothing from you: work plan N would start it twice.
+                    [ $((SPRINTBIAS_PLAN_OPEN - SPRINTBIAS_PLAN_LIVE)) -gt 0 ] || continue
+                    [ "$SPRINTBIAS_PLAN_WORD" = "backlog" ] && [ "$SPRINTBIAS_PLAN_LATCH" != "READY" ] && continue
+                    echo "@open $SPRINTBIAS_PLAN_ID" ;;
+            esac
+        done <<EOF
+$(sprintbias_plan_files)
 EOF
-            if [ "$total" -eq 0 ]; then
-                echo "      (no members yet)"
-                continue
-            fi
-            state=$(sprintbias_plan_state "$sf")
-            echo "      → $state · open $open · landed $landed · signed off $signed (of $total)"
-            [ -n "$held" ] && echo "      ⚠ held, waiting on its fix:$held"
-            [ -n "$unproven" ] && echo "      ⚠ $SPRINTBIAS_UNPROVEN_LABEL:$unproven"
-            if [ "$fixes" -gt 0 ]; then
-                sprintbias_plan_open_fixes "$sf" | while read -r _fid _tid; do
-                    echo "      ⚠ open fix #$_fid for #$_tid"
-                done
-            fi
-        done
     )
 }
 

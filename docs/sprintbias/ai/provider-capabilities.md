@@ -1,18 +1,10 @@
 # AI provider capability matrix
 
-SprintBias speaks one provider-neutral interface (`sprintbias_run` / the `cli/*.sh`
-profiles) but providers are not equal. This table is the single source of
-truth for what each tier can do, so scripts can exploit Claude Code and Grok
-Build strengths and degrade honestly everywhere else instead of coding to a
-lowest common denominator.
-
-Priority order — the tiers we invest in, most-used first: **Claude Code**,
-**Grok Build**, **Cursor**, **OpenAI**, then a **generic** catch-all for
-everything else. Claude and Grok are first-class interactive + orchestration
-peers; Cursor/OpenAI use the generic profile until verified.
-
-Design maps: Claude as-built → `docs/guides/claude-provider-tier.md`;
-Grok as-built → `docs/guides/grok-provider-tier.md`.
+SprintBias runs every AI call through one interface (`sprintbias_run` and the
+`cli/*.sh` profiles). This table says what each provider tier can do, so scripts
+use Claude Code and Grok Build fully and fall back cleanly everywhere else.
+Claude Code and Grok Build are full peers; Cursor, OpenAI and any other CLI use
+the generic profile.
 
 The active tier is chosen at `setup.sh` time and stored as `PROVIDER=` in
 `docs/sprintbias/config`. Query it from any script with `sprintbias_ai_tier`
@@ -41,7 +33,7 @@ config, pass a leading flag on the launcher: `./sprint.sh -g …` (Grok Build) o
 profile maps them yet, so the generic `default.sh` passthrough is used and
 the flags are dropped (with a one-line warning naming what was dropped).
 Add a `cli/<binary>.sh` profile once the flags are verified against a real
-install — see the history note below.
+install.
 
 ² Grok `--tools` takes **internal** tool IDs (`read_file`, `search_replace`,
 …). The profile maps known Claude-style names; unmapped names fail open
@@ -60,11 +52,8 @@ Claude Code, Grok Build, and Cursor set these; OpenAI/generic CLIs are
 detected only via the generic `AI_AGENT` / `SPRINTBIAS_IN_AGENT` fallbacks or
 an explicit `MODE=emit`.
 
-⁵ No dedicated profile ships today for Cursor/OpenAI/Gemini/Mistral.
-`openai.sh`, `gemini.sh`, and `mistral.sh` stubs were created by task 178
-and deliberately removed in commit db90170 because they were best-effort and
-unverified — don't resurrect them without verifying flags against a real
-install.
+⁵ Cursor, OpenAI, Gemini and Mistral have no dedicated profile. Write one only
+after verifying its flags against a real install.
 
 ## What "tier" means for a script
 

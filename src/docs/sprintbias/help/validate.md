@@ -23,34 +23,19 @@ template-stamped presence:
 
 **Dependents** is the reverse of **Depends on**: if A depends on B, then B
 lists A under **Dependents**. It is graph metadata, not the `blocked/` folder.
-Legacy files may spell it **Blocks**; validate still reads that alias.
 
-**Tests** (suite paths for `promote`) is a close-path field, not a dependency
-edge — see `help promote` and `docs/guides/running-tests.md`. This is the
-close-side mirror of the two-gate path: `Depends on` gates `work`, `Tests` gates
-`promote`. validate report-only-checks the **Tests** paths so a broken one is
-loud here (named with its task id) instead of a silent never-promote — it never
-flips validate's exit code.
-
-Template fields (**Feature**, ## Problem, ## Done when (automated)) are not
-re-checked — create-task.sh stamps them from .TEMPLATE-task.md. Dependency
-cycle detection is out of scope for v1.
+`Depends on` gates `work`; **Tests** gates `promote` (`help promote`). A broken
+**Tests** path is reported here with its task id but never changes the exit
+code. Template sections and dependency cycles are not checked.
 
 --fix rewrites two safe classes only: a mismatched or missing `# Task N:`
 title line (to match the filename ID), and a drifted **Plan** field (to the
 primary plan that lists the task, or `none`). It does not invent Depends on /
 Dependents values or sections.
 
---docs compares the flags each command's script parses against the flags
-its help/*.md documents, and reports either direction of drift. Run it after
-touching any command's flags so the docs never fall out of sync. Exit 1 if
-drift is found, 0 if clean.
+--docs compares the flags each command's script parses with the flags its
+help/*.md documents and reports drift either way. Exit 1 on drift.
 
---commands checks that every user-facing command is present across all four
-catalog surfaces: the registry (docs/sprintbias/help/_registry, the source of
-truth), the sprint.sh dispatch table, its help/<cmd>.md page, and the
-DOCUMENTATION.md command list. It fails if a command is registered but not
-dispatched (or vice versa), missing a help page, or absent from the manual —
-so a new command can never be silently undiscoverable. The ./sprint.sh help
-index is generated from the registry, so it never needs hand-syncing. Exit 1
-on drift, 0 if clean.
+--commands checks that every command appears in the registry
+(docs/sprintbias/help/_registry), the sprint.sh dispatch table, its
+help/<cmd>.md page, and the DOCUMENTATION.md command list. Exit 1 on drift.

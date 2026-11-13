@@ -411,6 +411,9 @@ for i in $(seq 0 $((COUNT - 1))); do
       READY=$((READY + 1))
       echo ""
       echo "✓ Ready — reviewed in $NEXT_DIR/$TASK_NAME"
+      if sprintbias_is_person_task "$NEXT_DIR/$TASK_NAME"; then
+        echo "  Yours (**Owner**: human): agents leave it. Done it? → ./sprint.sh promote --accept ${TASK_NAME%%-*}"
+      fi
       ;;
     NOSTAMP)
       ERROR_TASKS+=("$TASK_NAME → no verdict stamp, log: $SPRINTBIAS_GATE_LOG")

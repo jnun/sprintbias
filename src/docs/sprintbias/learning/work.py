@@ -8,7 +8,7 @@ A held dependent starts the moment its prerequisite lands. The run ends with
 your checklist: every call the agents made, one line to change it, and one line
 to close each task. Two dials narrow it —
 `work N` for a single task, `count N` to cap the drain. Then the finish:
-`plan check` reads LANDED, `promote plan:N` runs the full suite once and asks
+`plan check` reads review, `promote plan:N` runs the full suite once and asks
 for one sign-off. Pure theater: it touches nothing in your project — no files
 written, no tasks moved, no network.
 
@@ -249,19 +249,19 @@ def act3():
 
     beat("Back to plan 12. Every task is in review/ with proof. plan check says so.")
     prompt_and_type("./sprint.sh plan check 12")
-    line(f"  {GREY}Plan state:{RESET}  {GREEN}LANDED{RESET}  {DIM}[**Status:** STARTED]{RESET}")
+    line(f"  {GREY}Plan state:{RESET}  {GREEN}review{RESET}   {DIM}(computed from the members' folders){RESET}")
     line(f"  {GREY}Counts:{RESET}      open 0 · landed 4 · signed off 0  {DIM}(of 4){RESET}")
-    line(f"  {GREY}Every member landed. Sign the plan off (full suite once, one approval):{RESET} "
-         f"{CYAN}./sprint.sh promote plan:12{RESET}")
+    line(f"  {GREY}Every member landed. Sign-off runs the full suite once, then asks for one approval.{RESET}")
+    line(f"  {GREY}Next:{RESET} {CYAN}./sprint.sh promote plan:12{RESET}")
     print()
     beat("Now the full suite (TEST_SUITE in your config), once for the whole plan. "
          "Then one checklist and one answer.")
     prompt_and_type("./sprint.sh promote plan:12")
-    line(f"  {GREY}Plan 12 is LANDED. 5 task(s) to sign off, in dependency order:{RESET}")
+    line(f"  {GREY}Plan 12 reads review. 5 task(s) to sign off, in dependency order:{RESET}")
     for tid, title, _, _ in QUEUE + [HELD]:
         line(f"    {BLUE}#{tid}{RESET}  {GREY}{slug(title)}{RESET}", delay=0.04)
     line(f"    {BLUE}#84{RESET}  {GREY}Human test for plan 12{RESET}", delay=0.04)
-    line(f"  {GREY}Running the full suite once:{RESET}  {WHITE}bash docs/tests/run-all.sh{RESET}")
+    line(f"  {GREY}Running the full suite once:{RESET}  {WHITE}npm test{RESET}")
     nap(1.0)
     ok(f"Full suite passed. Output: {GREY}docs/tmp/promote-plan-12-suite.log{RESET}")
     print()
@@ -279,7 +279,7 @@ def act3():
     for tid, *_ in QUEUE + [HELD]:
         ok(f"#{tid} → done/")
     ok("#84 → done/")
-    ok(f"Plan 12 is {GREEN}SIGNED OFF{RESET}. Retire it into docs/history/:  {CYAN}./sprint.sh plan done 12{RESET}")
+    ok(f"Plan 12 reads {GREEN}done{RESET}. Retire it:  {CYAN}./sprint.sh plan done 12{RESET}")
     nap(0.4)
     beat("Agents land work. You sign it off — once per plan, not once per task. "
          "Then you commit and ship.")

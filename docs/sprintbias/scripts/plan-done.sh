@@ -32,7 +32,7 @@ unset _arg
 # ── Plan helpers (shared shape with plan-start.sh) ───────────────────
 
 list_plans() { sprintbias_list_plans; }
-find_plan() { sprintbias_find_plan "$1"; }
+find_plan() { sprintbias_pick_plan "$1"; }
 
 # Where does a member live? Prints the stage name (backlog/next/.../done) or
 # empty if no task file exists anywhere.
@@ -85,6 +85,7 @@ write_record() {
   for stage in backlog next doing blocked review done; do
     for f in "docs/tasks/$stage"/*.md; do
       [ -f "$f" ] || continue
+      sprintbias_is_task_name "${f##*/}" || continue
       [ "$(sprintbias_meta_value "$f" "From plan" | tr -d '[:space:]#')" = "$PLAN_ID" ] || continue
       id=$(basename "$f" | grep -oE '^[0-9]+' || true)
       [ -n "$id" ] || continue
@@ -123,7 +124,7 @@ write_record() {
 if [ -z "$PLAN_ID" ]; then
   echo "▸ plan done — retire a plan whose every member is in done/"
   echo ""
-  if ! ls "$PLANS_DIR"/*.md >/dev/null 2>&1; then
+  if [ -z "$(sprintbias_plan_files 2>/dev/null)" ]; then
     echo "No plans to retire."
     exit 1
   fi
@@ -158,7 +159,7 @@ echo ""
 
 # ── Collect members ──────────────────────────────────────────────────
 
-MEMBER_IDS=$(grep -oE '^- (\[[ xX]\] )?#[0-9]+' "$PLAN_FILE" 2>/dev/null | grep -oE '[0-9]+' | awk '!seen[$0]++' || true)
+MEMBER_IDS=$(sprintbias_plan_member_ids "$PLAN_FILE")
 if [ -z "$MEMBER_IDS" ]; then
   echo "Plan $PLAN_ID has no member tasks — nothing to sign off."
   echo "Add members with: ./sprint.sh chat plan $PLAN_ID"

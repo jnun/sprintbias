@@ -8,22 +8,22 @@ Usage:
 
 What it does:
   on / off — Writes FAST=on or FAST=off to docs/sprintbias/config.local,
-             creating it when absent. The tracked config is left untouched:
-             trust is a property of the machine, and config.local is
-             gitignored and never ships.
+             creating it when absent (gitignored: trust is per machine).
+             The tracked config is left untouched.
   (bare)   — Prints fast: on or fast: off and where the value comes from.
 
 In fast mode:
-  - Agents skip the AI CLI's permission prompts (Claude Code's dangerous
-    mode, Grok Build's always-approve; see docs/guides/provider-reality.md).
+  - Agents skip the AI CLI's permission prompts (Claude Code's skip-permissions
+    mode, Grok Build's always-approve).
   - work and polish run independent tasks in parallel, 4 at a time, with no
     flag. --jobs N sets the count; --steady runs one at a time.
   - chat, chat plan, crew and work agents gain reach: a subagent may build
     a missing piece the goal needs, and a goal may touch another plan's task
     (read its Goal, serve both, note "Touched by plan N"). Deciding and
     recording ("Decided: X, because Y") holds in every mode.
-  - Commit, push, ship.sh, sign-off to done/ and production credentials stay
-    yours by rule. Fast is safest on a dev server or a clean git tree.
+  - Commit, push, release, sign-off approval (promote --accept, promote
+    plan:N) and production credentials stay yours. Fast is safest on a dev
+    server or a clean git tree.
 
 One run only (no file is rewritten):
   ./sprint.sh --fast chat 12      # fast for this run
@@ -40,6 +40,3 @@ Precedence (highest first):
 Where you see it:
   Every AI session's banner ends with  · fast: on  or  · fast: off,
   and ./sprint.sh status shows the mode at the top.
-
-Notes:
-  - Scripts read the mode through sprintbias_fast_on in docs/sprintbias/lib.sh.

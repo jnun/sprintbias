@@ -11,12 +11,12 @@
 # **Depends on** / **Dependents** across plans, and move tasks between backlog/
 # and next/. Fast mode adds building: the Agent tool, plan start, work, and a
 # missing piece built here (or by a subagent) to review/ with a proof line.
-# Commit, push, ship.sh and done/ stay the human's. After the session the
+# Commit, push, release and sign-off approvals stay the human's. After the session the
 # shell refreshes each member's **Plan** reverse index (plan file remains
 # membership authority).
 # Authoring writes only the first two of the plan's three statuses: DRAFT while
 # authoring → READY when the user confirms (the signal plan start / loop
-# --refill gate on). STARTED is latched later by plan start, never here.
+# --refill gate on). Plan start latches STARTED later, never here.
 #
 # Decision checklist: when docs/tmp/plan-<id>_discuss.md has unchecked lines
 # (plan think listed your calls there, or an earlier session ended early), the
@@ -33,12 +33,12 @@ PLAN_ID="${1:-}"
 # ── Resolve / pick a plan ────────────────────────────────────────────
 
 list_plans() { sprintbias_list_plans; }
-find_plan() { sprintbias_find_plan "$1"; }
+find_plan() { sprintbias_pick_plan "$1"; }
 
 if [ -z "$PLAN_ID" ]; then
   echo "▸ chat plan — pick a plan to author"
   echo ""
-  if ! ls "$PLANS_DIR"/*.md >/dev/null 2>&1; then
+  if [ -z "$(sprintbias_plan_files 2>/dev/null)" ]; then
     echo "No plans yet. Create one first:"
     echo "  ./sprint.sh newplan \"<name>\" [task-id ...]"
     exit 1
@@ -118,6 +118,7 @@ _BACKLOG_LIST=""
 _backlog_n=0
 for _bf in docs/tasks/backlog/*.md; do
   [ -f "$_bf" ] || continue
+  sprintbias_is_task_name "${_bf##*/}" || continue
   _backlog_n=$((_backlog_n + 1))
   if [ "$_backlog_n" -le 40 ]; then
     _BACKLOG_LIST="${_BACKLOG_LIST}
@@ -170,7 +171,7 @@ REACH — what this session may do
   - Set **Depends on** / **Dependents** across plans, always on both sides: A depends on B means A lists B under **Depends on** and B lists A under **Dependents**.
   - Move tasks between backlog/ and next/ with 'git mv SRC DEST || mv SRC DEST'. A task enters next/ only when its ## Questions reads **Status: READY** and its Done when names a test — the bar the gate holds next/ to; anything short of that stays in backlog/.
 - A task keeps its own plan membership: wiring a dependency or editing a task of another plan leaves its **Plan** as it is. Before touching another plan's task, read that plan's Goal, serve both goals, and add to that plan: Touched by plan $PLAN_ID: #id — what and why
-- Commit, push, ./ship.sh and moving tasks to done/ stay the human's.
+- Commit, push, release, promote --accept and promote plan:N stay the human's.
 
 YOUR GOAL
 Through focused Q&A, fill or refine this plan until it is an ordered, non-conflicting group of work with a clear goal. This is the time to dig into questions and decisions with the person; work later makes best-practice calls on its own. When the user confirms it is done, flip **Status:** to READY. Partial sessions leave **Status:** DRAFT so nothing is lost.
@@ -193,7 +194,7 @@ if sprintbias_fast_on; then
   APPEND_PROMPT="$APPEND_PROMPT
 
 FAST MODE — build and start from here
-You act as the plan's lead.
+You build and start this plan too.
 - You may run './sprint.sh plan start $PLAN_ID' and './sprint.sh work' when the plan is READY.
 - When a missing piece turns up, build it: file it with newtask, then do the work yourself or hand it to a subagent (Agent tool). Land it in review/ with a proof line under ## Completed — **Proof**: YYYY-MM-DD · <test commands> · pass."
 else

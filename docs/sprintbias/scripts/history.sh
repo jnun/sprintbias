@@ -160,7 +160,8 @@ if [ "$RECORD_MODE" -eq 1 ]; then
     grep -qx "$id" <<<"$RECORDED" && continue
     plan="$(sprintbias_meta_value "$f" "Plan" | tr -d '#' | sed -E 's/^[[:space:]]+//' | grep -oE '^[0-9]+' || true)"
     if [ -n "$plan" ]; then
-      plan=$((10#$plan))   # **Plan**: 07 is plan 7
+      # **Plan**: 07 is plan 7; strip as a string, $((10#...)) wraps past 64 bits.
+      plan="${plan#"${plan%%[!0]*}"}"; plan="${plan:-0}"
       sprintbias_find_plan "$plan" >/dev/null && continue   # open plan: plan done records it
       key="$plan"
     else

@@ -13,9 +13,7 @@
 # demo-name (OPTIONAL 5th field) maps this command to a shipped demo under
 #   learning/<demo-name>.py. When set, `./sprint.sh <cmd> --demo` plays it and
 #   `<cmd> --help` gains a "Demo:  ./sprint.sh <cmd> --demo" pointer. Leave it
-#   empty (or omit the 5th field entirely) for no demo — the default. Story
-#   tasks populate this for their own host command; do not invent a second
-#   command→demo mapping scheme elsewhere.
+#   empty (or omit the 5th field entirely) for no demo — the default.
 # Lines starting with # and blank lines are ignored. Order within a group is
 # display order. A command may have a second row for a notable sub-form
 # (e.g. validate --docs); existence checks dedupe on the command field.
@@ -27,19 +25,20 @@ newplan       | create   | <name> [ids / parent:N / from:N / backlog] | Create a
 newbug        | create   | <description>       | Report a new bug | bug
 newtest       | create   | <name>              | Create a test loop to validate a deployed thing | newtest
 
-chat          | chat     | [target] [--model]  | id: define/refine/split one task · folder (blocked/next/backlog): sweep · plan [id]: author a plan · bugs: sweep inbox · nothing: walk sprint health (spine: chat → plan start → work) | chat
+chat          | chat     | [target] [id…] [--model] | id: define/refine/split one task · several ids: one after another · folder (blocked/next/backlog): sweep · plan [id]: author a plan · bugs: sweep inbox · nothing: walk sprint health (spine: chat → plan start → work) | chat
 
-plan          | plan     | think/start/check/polish/done [id] [--model] | think: improve the plan + align its member tasks (best-practice / elegant-design / antifragile lenses) · start: gate + commit workable members to next/ (deps in sprint or co-promoted), latches STARTED · check: read-only health report (plan state / lifecycle / definition; no AI, no moves) · polish: excellence-judge the plan's finished work (review/ + done/) · done: retire the plan into a history record (docs/history/) once every member is in done/ (sign off first: promote plan:N) — heads the spine → work | feature-plan
+plan          | plan     | think/start/check/polish/done [id] [--model] | think: improve the plan + align its member tasks (by the five steps in guides/build.md; ends with a Deleted list) · start: gate + commit workable members to next/ (deps in sprint or co-promoted), latches STARTED · check: passive, no AI, changes no file — bare = one line per plan in the folder words (backlog / next / doing / blocked / review / done); id = health report (plan state / lifecycle / definition, and why each member is not landed); exits 3 when a plan reads blocked · polish: excellence-judge the plan's finished work (review/ + done/) · done: retire the plan into a history record (docs/history/) once every member is in done/ (sign off first: promote plan:N) — heads the spine → work | feature-plan
 
-work          | work     | [N] [count N] [plan N] [--fast] [--model] | Execute — happy path: run READY tasks in next/, each landing in review/ with a proof line (after plan start). `work N` works one task by id; `count N` caps how many run; `plan N` works one plan | work
+work          | work     | [N] [count N] [plan N] [--fast] [--dry-run] [--model] | Execute — happy path: run READY tasks in next/, each landing in review/ with a proof line (after plan start). `work N` works one task by id; `count N` caps how many run; `plan N` works one plan | work
 loop          | work     | [--refill] [--retry]| Autopilot spine — plan start refill (gates as it commits) then work drain | loop
 gate          | work     | [folder] [limit] [--model] | Off-spine quality gate — re-gate next/ (--force) or report on backlog/doing/blocked (not the happy path) | gate
-crew          | work     | [name] [ID / plan:N] | Run a crew of named AI sessions — bare: list who holds what · setup: AI builds the crew from the project · add <name> "<role>" [--lead]: add a member · <name>: start a session as one (a lead coordinates the rest) | crew
+crew          | work     | [name] [ID / plan:N] | Run a crew of named AI sessions — bare: list who holds what · setup: AI builds the crew from the project · add <name> "<role>" [--orcha]: add a member · <name>: start a session as one (the orcha coordinates the rest) · up plan:N: open the orcha and its Active members in tmux | crew
 split         | work     | <path>              | Off-spine — one-shot split of a large task into subtasks (no conversation) | split
 polish        | work     | [limit/id/file] [--code] [--break] [--model] | After work — quality sweep review/, deep-judge a task (by id or file), --code audit, or --break (the breaker on landed work, id or plan:N) | polish
-promote       | work     | [id] [--dry-run] [--audit [--move]] [--accept <id>] [--reject <id> "what is wrong"] [plan N [--fresh]] [--no-break] | Close review/ → done/: the breaker first checks each task not yet checked (--no-break skips), then default runs each task's **Tests** (green → done/); --accept <id> is your sign-off for a task with no Tests; --audit is an AI acceptance judge (add --move to close); --reject files a linked fix task and holds the original; plan:N signs off a LANDED plan — full suite once (a green run on an unchanged tree is reused; --fresh re-runs), one approval | promote
+promote       | work     | [id] [--dry-run] [--audit [--move]] [--accept <id>] [--reject <id> "what is wrong"] [plan N [--fresh] [--test-later]] [--no-break] | Close review/ → done/: the breaker first checks each task not yet checked (--no-break skips), then default runs each task's **Tests** (green → done/); --accept <id> is your sign-off for a task with no Tests; --audit is an AI acceptance judge (add --move to close); --reject files a linked fix task and holds the original; plan:N signs off a plan that reads review — full suite once (a green run on an unchanged tree is reused; --fresh re-runs), one approval; --test-later closes the plan now and parks its human test for --accept later | promote
 
 status        | look     |                     | Show project status | status
+status        | look     | <id>                | One task: its folder and meaning, plan, what it depends on and what waits on it, proof or Tests, the cause plan check prints, then Next (no AI)
 status        | look     | --edges [plan:N]    | Edge-case scorecard — defects the agents caught vs defects you found, with and without the breaker (no AI)
 agents        | look     | [label] [--local] [--host H] [--json] | Every AI session running here and on your servers — name, state, terminal, project@branch, uptime, last activity, model, context, CPU/memory, topic; label titles each terminal with its name (no AI)
 search        | look     | <keyword>           | Search tasks by keyword | search
@@ -59,4 +58,4 @@ deps          | keep     |                     | File a backlog task auditing ou
 model         | keep     | show/list/set [k v] | See the effective AI model per role, list provider models, or set a default (no AI)
 config        | keep     |                     | Interactively set the AI provider and default model in docs/sprintbias/config (no AI)
 fast          | keep     | [on / off]          | Fast mode for this machine — on: agents run autonomously at high throughput; off: steady. Bare shows the mode; --fast / --steady before any command sets it for one run (no AI)
-shell         | keep     | [install / remove]  | Cozy terminal prompt — guided setup for zsh, bash, and tmux: machine name (red over SSH), path, git branch, clock, slow-command timer (no AI)
+shell         | keep     | [install / remove]  | Cozy terminal prompt — guided setup for zsh, bash, and tmux: machine name (red over SSH), path, git branch, clock, slow-command timer; --statusline adds a Claude Code / Grok Build status line (no AI)

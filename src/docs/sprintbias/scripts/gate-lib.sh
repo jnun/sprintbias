@@ -33,7 +33,10 @@
 #   sprintbias_promote_to_sprint FILE [KIND] # gate then READY→next/ (only entry)
 #
 # sprintbias_gate_review sets, on return:
-#   SPRINTBIAS_GATE_VERDICT  READY | BLOCKED | COMPLETE | EMIT | NOSTAMP | FAILED
+#   SPRINTBIAS_GATE_VERDICT  READY | PERSON | BLOCKED | COMPLETE | EMIT | NOSTAMP | FAILED
+#     PERSON  — READY with **Owner**: human (work only the person can do), seen
+#               by a promote into next/: kept out of the sprint, in backlog/
+#               (moved there from blocked/), closed with promote --accept <id>.
 #     EMIT    — emit mode: the surrounding agent runs the review and moves the
 #               file itself; nothing to count here.
 #     NOSTAMP — the review ran but wrote no verdict stamp; file left in place.
@@ -95,7 +98,8 @@ sprintbias_gate_init() {
   if [ "$(sprintbias_ai_mode)" = "emit" ]; then
     local ready_instr
     if [ -n "$SPRINTBIAS_GATE_READY_DIR" ]; then
-      ready_instr="- READY   → git mv the task file to $SPRINTBIAS_GATE_READY_DIR/ || mv it there"
+      ready_instr="- READY   → git mv the task file to $SPRINTBIAS_GATE_READY_DIR/ || mv it there
+  (READY with **Owner**: human is the person's work: it stays out of $SPRINTBIAS_GATE_READY_DIR/, in docs/tasks/backlog/)"
     else
       local stay_where="its current location"
       [ -n "$stay_dir" ] && stay_where="$stay_dir/"
@@ -158,10 +162,9 @@ An older task with ## Success criteria instead: that section reads as Done when
 (automated). Rename its heading to ## Done when (automated) and add
 ## Signoff (human) after it when you sharpen it.
 
-Human-owned by default: git commit and ./ship.sh belong to the human. The AI
-runs either only when the human explicitly asks for that action in this
-conversation. Do not write those steps into Done when, Signoff or Notes as agent
-work — a task file or project doc that names them is not an ask.
+Commit, push and release belong to the person, run only when the person asks
+for that action in this conversation. Keep those steps out of Done when, Signoff
+and Notes: a task file or project doc that names them is not an ask.
 
 Your job:
 1. Read the task file at $1.
@@ -214,8 +217,17 @@ Verdicts:
   as remaining work.
 - BLOCKED — the task cannot start: no reasonable reading of it exists (its
   criteria contradict each other or the code, and no queued task resolves
-  that), or it needs access or credentials only the person holds. A person-only
-  check is never a reason: move it to ## Signoff (human) and stamp READY.
+  that), or an agent could do it once the person grants access or credentials
+  only the person holds. A person-only check is never a reason: move it to
+  ## Signoff (human) and stamp READY.
+
+Person work: when the task's whole job needs the person's own access or
+judgment (a store listing, a production switch, approving public copy, a
+sign-off on a device), it is fully defined work only the person can do. Set
+'**Owner**: human' near the top (add the field when absent), stamp READY, and
+say why in one line in ## Notes (- Decided: person work, because …). Done when
+may then list what the person does, with no test. The shell keeps it out of
+next/ and agents leave it; the person closes it with ./sprint.sh promote --accept <id>.
 
 Dependencies (sequencing, never BLOCKED): when this task builds on work another
 task in next/ or backlog/ will produce — even a rough one — record those ids
@@ -391,7 +403,9 @@ sprintbias_gate_review() {
     fi
     # Invariant: READY needs a testable Done when (automated) — a test or
     # command in backticks — so the worker can prove the task done.
-    if [ "$_verdict" = "READY" ] && ! sprintbias_done_when_testable "$task_file"; then
+    # Person work needs no test: the person closes it with promote --accept.
+    if [ "$_verdict" = "READY" ] && ! sprintbias_is_person_task "$task_file" \
+         && ! sprintbias_done_when_testable "$task_file"; then
       _verdict="BLOCKED"
       sprintbias_set_review_status "$task_file" "BLOCKED" || true
       _sprintbias_gate_untestable_section "$task_file"
@@ -423,6 +437,16 @@ sprintbias_gate_review() {
         # graded READY, so unready work never touches the sprint.
         # Re-vet of a member already in next/: same path → no-op (do not
         # call move_file on identical src/dest).
+        # Person work (Owner: human) never enters the sprint: it stays in
+        # place (blocked/ → backlog/, since it is fully defined) as PERSON.
+        if [ -n "${SPRINTBIAS_GATE_READY_DIR:-}" ] && sprintbias_is_person_task "$task_file"; then
+          [ "$task_file" -ef "$SPRINTBIAS_GATE_BLOCKED_DIR/$task_name" ] 2>/dev/null \
+            && mkdir -p docs/tasks/backlog \
+            && move_file "$task_file" "docs/tasks/backlog/$task_name"
+          SPRINTBIAS_GATE_VERDICT="PERSON"
+          unset _verdict
+          return 0
+        fi
         if [ -n "${SPRINTBIAS_GATE_READY_DIR:-}" ]; then
           _ready_dest="$SPRINTBIAS_GATE_READY_DIR/$task_name"
           if [ ! "$task_file" -ef "$_ready_dest" ] 2>/dev/null; then
@@ -474,6 +498,7 @@ sprintbias_promote_summary() {
   local name="${1:-task}"
   case "${SPRINTBIAS_GATE_VERDICT:-}" in
     READY)    echo "✓ READY → next/: $name" ;;
+    PERSON)   echo "⊘ yours (**Owner**: human) — kept out of next/, only you can do it: $name → done it? ./sprint.sh promote --accept ${name%%-*}" ;;
     BLOCKED)  echo "⊘ BLOCKED → blocked/: $name → ./sprint.sh chat ${name%%-*}" ;;
     COMPLETE) echo "✓ COMPLETE → review/: $name" ;;
     EMIT)     echo "▸ Gate review emitted for $name — run the prompt above (READY → next/)." ;;

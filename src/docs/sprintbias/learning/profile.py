@@ -4,7 +4,7 @@ SprintBias — capture project conventions so every AI command inherits them.
 
 A pretend, cinematic run: a fresh project (or one with drift) needs conventions
 written down. `profile` auto-detects stack from manifests, confirms a few
-fields with you, and writes docs/sprintbias/project.md — then chat, gate, and
+fields with you, and writes docs/project.md — then chat, gate, and
 work inherit those conventions automatically. Pure theater: it touches nothing
 in your project — no files written, no tasks moved, no network.
 
@@ -142,7 +142,7 @@ def act1():
     beat("Without a profile, every chat and work run guesses your stack. "
          "Profile scans manifests once and writes the answer down.")
     prompt_and_type("./sprint.sh profile")
-    note("Creating project profile: docs/sprintbias/project.md")
+    note("Creating project profile: docs/project.md")
     spinner("scanning manifests & tree", ticks=10, done="draft ready")
     print()
     claude("From pyproject.toml + pytest.ini + FastAPI imports I draft:")
@@ -158,7 +158,7 @@ def act1():
     print()
     claude("Looks right? Anything to correct before I write project.md?")
     you("yes — tests live under tests/api and tests/unit. otherwise good.")
-    claude("Updated Tests field. Writing docs/sprintbias/project.md.")
+    claude("Updated Tests field. Writing docs/project.md.")
     print()
     ok(f"Profile written. {GREY}chat · gate · work will inherit these conventions.{RESET}")
     nap(0.5)

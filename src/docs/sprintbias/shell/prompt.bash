@@ -1,7 +1,7 @@
 # SprintBias prompt for bash (Ubuntu and other Linux, macOS bash 3.2+).
 #
 # What it shows:
-#   line 1   machine  path (branch*)  Sat Oct 04 14:05:09 PDT (UTC-0700)  12s
+#   line 1   machine  path (branch*)  Sat Oct 4 14:05:09 PDT (UTC-0700)  12s
 #   line 2   $
 #
 #   machine  short host name — blue at home, bold red over SSH, so you always
@@ -39,6 +39,10 @@ else
   fi
 fi
 
+# How many seconds count as slow. Anything but a whole number falls back to 3.
+__sb_slow_after=${SPRINTBIAS_SLOW:-3}
+case "$__sb_slow_after" in ''|*[!0-9]*) __sb_slow_after=3 ;; esac
+
 # ── Git branch: " (main)" or " (main*)" when there are changes ─────
 # One `git status` call gives both the branch and whether anything changed.
 # --no-optional-locks keeps the prompt from ever waiting on a busy repo.
@@ -62,8 +66,10 @@ __sb_git_branch() {
 # ── Title: tab and window = user@host: path ──────────────────────────
 __sb_title() {
   case "${TERM:-dumb}" in dumb|linux) return ;; esac
-  local home="$HOME" tilde='~'
-  printf '\033]0;%s@%s: %s\007' "${USER:-}" "${HOSTNAME%%.*}" "${PWD/#"$home"/$tilde}"
+  local where="$PWD" home="${HOME%/}"
+  # ~ only for home itself or a folder inside it (like bash's own \w)
+  [ -n "$home" ] && case "$PWD/" in "$home/"*) where="~${PWD#"$home"}" ;; esac
+  printf '\033]0;%s@%s: %s\007' "${USER:-}" "${HOSTNAME%%.*}" "$where"
 }
 
 # ── Runs before each prompt ──────────────────────────────────────────
@@ -74,7 +80,7 @@ __sb_precmd() {
   __sb_slow=''
   if [ -n "${__sb_start:-}" ]; then
     local took=$(( SECONDS - __sb_start ))
-    [ "$took" -ge "${SPRINTBIAS_SLOW:-3}" ] && __sb_slow=" ${took}s"
+    [ "$took" -ge "$__sb_slow_after" ] && __sb_slow=" ${took}s"
   fi
   __sb_start=''
   __sb_git_branch
@@ -103,5 +109,5 @@ fi
 # Line 1: machine, path, branch, clock, timer. Line 2: where you type.
 PS1="${__sb_host_c}\h${__sb_off} ${__sb_path_c}\w${__sb_off}"
 PS1+="${__sb_branch_c}"'${__sb_branch}'"${__sb_off}"
-PS1+=" ${__sb_clock_c}\D{%a %b %d %H:%M:%S %Z (UTC%z)}${__sb_off}"
+PS1+=" ${__sb_clock_c}\D{%a %b %-d %H:%M:%S %Z (UTC%z)}${__sb_off}"
 PS1+="${__sb_slow_c}"'${__sb_slow}'"${__sb_off}"'\n\$ '

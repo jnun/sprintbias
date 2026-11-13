@@ -4,8 +4,8 @@ SprintBias — teamwork, part 3: the plan closes with one sign-off.
 
 A pretend, cinematic run that picks up where `learn team-landing` left off:
 every task in plan 14 (the API and iOS logout race) has landed in review/ with
-a proof line, including the fix for the task you rejected. The lead checks the
-plan, sees LANDED, and runs the full suite once with `promote plan:14
+a proof line, including the fix for the task you rejected. The orcha checks the
+plan, sees it read review, and runs the full suite once with `promote plan:14
 </dev/null`, which moves nothing. Your `promote plan:14` reuses that green run
 (nothing changed since; `--fresh` re-runs it), shows every human check in one
 list, and asks for one approval. Then you read the diffs, commit, and ship.
@@ -116,7 +116,7 @@ def nextstep(t): line(f"  {DIM}next:{RESET} {CYAN}{t}{RESET}")
 def out(text):   line(f"  {GREY}{text}{RESET}")
 
 # ── crew atoms: who is talking ────────────────────────────────────────────────
-MEMBERS = {"lead": ORANGE, "api": BLUE, "ios": PURPLE}
+MEMBERS = {"orcha": ORANGE, "api": BLUE, "ios": PURPLE}
 DATE = "2026-10-08"
 API_TEST = "go test ./server/auth -run TestRefreshGrace"
 IOS_TEST = "xcodebuild test -only-testing:AuthTests/RetryOnceTests"
@@ -169,29 +169,30 @@ def real(text, color=GREY):
 def batch_head():
     """The top of every `promote plan:14` run: the batch, in dependency order."""
     real("▸ promote plan:14  sign-off batch — iOS logout race")
-    real("  Plan 14 is LANDED. 5 task(s) to sign off, in dependency order:", WHITE)
+    real("  Plan 14 reads review. 5 task(s) to sign off, in dependency order:", WHITE)
     for tid, title, _ in TASKS:
         real(f"    #{tid}  {title}")
     real("    #92  Human test for plan 14")
     print()
 
 def act1():
-    act("ACT 1  ·  the lead runs the full suite once",
-        "plan state is read from the folders: every member landed means LANDED.")
-    tool("lead", "Bash ./sprint.sh plan check 14")
+    act("ACT 1  ·  the orcha runs the full suite once",
+        "plan state is read from the folders: every member landed reads review.")
+    tool("orcha", "Bash ./sprint.sh plan check 14")
     real("▸ Plan 14 health — Plan 14: iOS logout race")
-    real("  Plan state:  LANDED  [**Status:** STARTED]", WHITE)
+    real("  Plan state:  review   (computed from the members' folders)", WHITE)
     real("  Counts:      open 0 · landed 4 · signed off 0  (of 4)")
-    real("  Every member landed. Sign the plan off (full suite once, one approval): ./sprint.sh promote plan:14")
+    real("Every member landed. Sign-off runs the full suite once, then asks for one approval.")
+    real(f"Next: {CYAN}./sprint.sh promote plan:14")
     beat("With no answer, promote runs the suite and moves nothing. The approval stays yours.")
-    tool("lead", "Bash ./sprint.sh promote plan:14 </dev/null")
+    tool("orcha", "Bash ./sprint.sh promote plan:14 </dev/null")
     batch_head()
     real("  Running the full suite once:  make test")
     nap(1.0)
     real(f"  {GREEN}✓{RESET}{GREY} Full suite passed. Output: docs/tmp/promote-plan-14-suite.log")
     real("  …the human checklist and the [y/N] prompt, left unanswered…", DIM)
     real("  Not approved — nothing moved. Re-run and answer y to sign off:")
-    says("lead", "Plan 14 is LANDED and the suite is green. One sign-off for you: ./sprint.sh promote plan:14")
+    says("orcha", "Plan 14 reads review and the suite is green. One sign-off for you: ./sprint.sh promote plan:14")
     beat("A red suite would file a fix task for the member whose files it names, and nothing would move.")
 
 def act2():
@@ -200,7 +201,7 @@ def act2():
     prompt_and_type("./sprint.sh promote plan:14", where="you")
     batch_head()
     real(f"  {GREEN}✓{RESET}{GREY} Full suite reused: it passed at {DATE} 14:04 and nothing changed since (--fresh re-runs it).")
-    beat("Nothing changed since the lead's run, so yours is free. #91 comes before #89: a fix closes first.")
+    beat("Nothing changed since the orcha's run, so yours is free. #91 comes before #89: a fix closes first.")
     real("  Human test #92 — run these, then approve once:", WHITE)
     print()
     real("    - [ ] Use the app on a train for ten minutes: never logged out", WHITE)
@@ -217,7 +218,7 @@ def act2():
         real(f"  {GREEN}✓{RESET}{GREY} #{tid} → done/")
     real(f"  {GREEN}✓{RESET}{GREY} #92 → done/")
     print()
-    real(f"  Plan 14 is {GREEN}SIGNED OFF{RESET}{GREY}. Retire it into docs/history/:  {CYAN}./sprint.sh plan done 14")
+    real(f"  Plan 14 reads {GREEN}done{RESET}{GREY}. Retire it:  {CYAN}./sprint.sh plan done 14")
     print()
     nextstep("you read the diffs, commit, and ship — the agents edit files and stop")
 
@@ -230,7 +231,7 @@ def outro():
     for head, why in (
         ("teamwork", "claim in doing/, announce Touching:, lower id owns shared code"),
         ("team-landing", "land with proof; landed releases; a rejection is a fix task"),
-        ("team-signoff", "the lead runs the suite once; you reuse it and approve once"),
+        ("team-signoff", "the orcha runs the suite once; you reuse it and approve once"),
     ):
         line(f"    {PURPLE}•{RESET} {WHITE}{head:<14}{RESET}{GREY}{why}{RESET}")
     print()

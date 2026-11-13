@@ -297,6 +297,68 @@ assert_exit_code "Mixed fix exits 1" "1" "$rc"
 assert_not_contains "Does not claim all valid" "$output" "All task files are valid"
 assert_contains "Still reports malformed dep" "$output" "Malformed **Depends on** token"
 
+# Test 16: Folder docs (README.md, INDEX.md) are skipped; a misnamed task fails
+echo "Test 16: README/INDEX skipped, foo.md and 12.md still flagged"
+setup
+printf '# Backlog\n\nWhat this folder holds.\n' > "$TMPDIR/docs/tasks/backlog/README.md"
+printf '# Index\n\n- 123\n' > "$TMPDIR/docs/tasks/backlog/INDEX.md"
+printf '# Doing\n' > "$TMPDIR/docs/tasks/doing/readme.md"
+good_task 123 "Valid task" > "$TMPDIR/docs/tasks/backlog/123-x.md"
+printf '# Task foo: Misnamed\n' > "$TMPDIR/docs/tasks/backlog/foo.md"
+printf '# Task 12: No slug\n' > "$TMPDIR/docs/tasks/next/12.md"
+rc=0
+output=$(bash "$TMPDIR/docs/sprintbias/scripts/validate-tasks.sh" 2>&1) || rc=$?
+assert_exit_code "Misnamed task still fails validate" "1" "$rc"
+assert_contains "Flags foo.md" "$output" "must be numeric): foo.md"
+assert_contains "Flags 12.md" "$output" "must be numeric): 12.md"
+assert_not_contains "Skips README.md" "$output" "README.md"
+assert_not_contains "Skips readme.md (any case)" "$output" "readme.md"
+assert_not_contains "Skips INDEX.md" "$output" "INDEX.md"
+assert_contains "Counts only the three task files" "$output" "Total files:    3"
+
+# Test 17: A prose Tests field is reported once, not word by word
+echo "Test 17: Prose Tests field reported once"
+setup
+good_task 124 "Prose tests" | sed 's/^\*\*Feature\*\*: none$/**Feature**: none\
+**Tests**: Fixed the one failing test/' > "$TMPDIR/docs/tasks/review/124-prose.md"
+rc=0
+output=$(bash "$TMPDIR/docs/sprintbias/scripts/validate-tasks.sh" 2>&1) || rc=$?
+assert_exit_code "Prose Tests is report-only" "0" "$rc"
+assert_contains "Reports the prose once" "$output" '"Fixed the one failing test" → prose, not a runnable check'
+assert_contains "One Tests issue" "$output" "Tests issues:   1"
+assert_not_contains "No per-word warning" "$output" "Fixed → not under"
+
+# Test 17b: whole entries — a bash prefix, a (note), TEST_ROOTS, no chmod nag
+echo "Test 17b: Tests entries read like promote runs them"
+setup
+mkdir -p "$TMPDIR/docs/tests" "$TMPDIR/scripts"
+printf 'exit 0\n' > "$TMPDIR/docs/tests/a.sh"          # not executable: bash runs it
+printf 'exit 0\n' > "$TMPDIR/scripts/pytest.sh"
+{ good_task 125 "Entries"; printf '%s\n' '**Tests**: `bash docs/tests/a.sh`; docs/tests/a.sh (new), scripts/pytest.sh tests/x.py -k y'; } \
+    > "$TMPDIR/docs/tasks/review/125-entries.md"
+output=$(bash "$TMPDIR/docs/sprintbias/scripts/validate-tasks.sh" 2>&1) || true
+assert_not_contains "A bash prefix is not reported" "$output" '"bash"'
+assert_not_contains "A (note) is not reported" "$output" "(new)"
+assert_not_contains "A .sh file run by bash needs no chmod +x" "$output" "chmod"
+assert_contains "A script outside the roots is named" "$output" "scripts/pytest.sh → not under a test root (docs/tests/;"
+printf 'TEST_ROOTS=scripts/\n' > "$TMPDIR/docs/sprintbias/config.local"
+output=$(bash "$TMPDIR/docs/sprintbias/scripts/validate-tasks.sh" 2>&1) || true
+assert_not_contains "TEST_ROOTS admits scripts/" "$output" "pytest.sh →"
+assert_not_contains "Its arguments are not checked as scripts" "$output" "tests/x.py"
+rm -f "$TMPDIR/docs/sprintbias/config.local"
+
+# Test 18: the two name rules every task-folder walk shares (lib.sh)
+echo "Test 18: folder-doc and task-name helpers"
+_names=$(bash -c 'source "$1/lib.sh" >/dev/null 2>&1
+  for n in README.md readme.md INDEX.md .TEMPLATE-task.md TEMPLATE-x.md 123-x.md foo.md 12.md NOTES.md; do
+    d=-; t=-
+    sprintbias_is_folder_doc "$n" && d=doc
+    sprintbias_is_task_name "$n" && t=task
+    printf "%s:%s:%s " "$n" "$d" "$t"
+  done' _ "$SPRINTBIAS_SRC")
+assert_contains "README/INDEX/templates are folder docs, not tasks" "$_names" "README.md:doc:- readme.md:doc:- INDEX.md:doc:- .TEMPLATE-task.md:doc:- TEMPLATE-x.md:doc:-"
+assert_contains "Only <id>-<slug>.md is a task; misnamed files are neither" "$_names" "123-x.md:-:task foo.md:-:- 12.md:-:- NOTES.md:-:-"
+
 # --- Summary ---
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

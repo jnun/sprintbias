@@ -2,8 +2,7 @@
 # chat-menu.sh — the front door for bare `chat`. See: ./sprint.sh help chat
 #
 # `chat` with no argument, on a real terminal, opens this picker. Its entries are
-# the ones the command matrix names for the menu (docs/guides/command-matrix.md,
-# the `chat` row): the two conversational creators plus the three sweeps. It only
+# the two conversational creators plus the three sweeps. It only
 # ROUTES — each choice exec's into the grammar word that already owns that work,
 # so the menu stays a thin front door and every path keeps a single owner:
 #

@@ -18,7 +18,7 @@ assignees: ''
 ## Alternatives Considered
 <!-- What other solutions have you considered? -->
 
-## Testing Criteria
+## Done when
 <!-- How will we know this feature is working correctly? -->
 - [ ]
 - [ ]

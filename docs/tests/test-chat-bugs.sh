@@ -77,6 +77,7 @@ has "task: glean pass ran"   "$body" "- Decided: GLEANED"
 [ ! -f "$B/$BUG" ] && ok "task: report deleted" || bad "task: report deleted"
 has "task: tally" "$out" "Tasks (backlog/):   1"
 has "task: copyable chat line" "$out" "./sprint.sh chat $(basename "$t" | cut -d- -f1)    # Fix: buttons on dashboard are odd"
+lacks "task: one task, no all-ids line" "$out" "# all of them, in order"
 
 echo "Test 2: a failed glean keeps the copy"
 B="$(board two)"
@@ -107,6 +108,14 @@ q="$(cd "$ROOT" && bash -c 'source docs/sprintbias/lib.sh; sprintbias_open_quest
 has "decide: question is open on the task" "$q" "Which card layout is right?"
 has "decide: summary lists it" "$out" "./sprint.sh chat $(basename "$t" | cut -d- -f1)    # waiting on you: Which card layout is right?"
 has "decide: tally" "$out" "Waiting on you:     1"
+
+echo "Test 5: several tasks get one all-ids chat line"
+B="$(board five)"
+sed 's/Bug 3: buttons on dashboard are odd/Bug 4: header wraps/' "$B/$BUG" > "$B/docs/bugs/4-header-wraps.md"
+out="$(sweep "$B" s)"
+ids="$(ls "$B"/docs/tasks/backlog/*-fix-*.md 2>/dev/null | xargs -n1 basename | cut -d- -f1 | sort -n | tr '\n' ' ' | sed 's/ $//')"
+[ "$(wc -w <<<"$ids")" -eq 2 ] && ok "several: two fix tasks" || bad "several: two fix tasks (got: $ids)"
+has "several: all-ids line" "$out" "./sprint.sh chat $ids    # all of them, in order"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

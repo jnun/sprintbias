@@ -359,6 +359,16 @@ expect_ai   "deps"             deps
 expect_noai "model show"       model show
 expect_noai "model list"       model list
 
+# The launcher runs from the project root whatever folder calls it.
+echo "Launcher from a subfolder:"
+seed_fixtures
+out="$( (cd "$TMPDIR/docs/tasks/backlog" && ../../../sprint.sh newtask "From a subfolder" 2>&1) )"
+if ls "$TMPDIR"/docs/tasks/backlog/*-from-a-subfolder.md >/dev/null 2>&1 && [ ! -d "$TMPDIR/docs/tasks/backlog/docs" ]; then
+    pass "newtask from docs/tasks/backlog lands in the project's backlog/"
+else
+    fail "newtask from docs/tasks/backlog lands in the project's backlog/"; echo "$out" | tail -3
+fi
+
 # ── Summary ───────────────────────────────────────────────────────────
 echo ""
 echo "Results: $PASS passed, $FAIL failed  (of $((PASS + FAIL)) assertions)"

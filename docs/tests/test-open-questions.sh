@@ -67,7 +67,7 @@ sprintbias_accept_suggestions docs/tasks/next/1-sample.md >/tmp/settle-out.$$
 got=$(cat /tmp/settle-out.$$); rm -f /tmp/settle-out.$$
 assert_eq "accept prints settled=1 remaining=0" "settled=1 remaining=0" "$got"
 assert_false "no open questions after accept" sprintbias_has_open_questions docs/tasks/next/1-sample.md
-assert_true "Notes has Settled" grep -q 'Settled (accept suggestions)' docs/tasks/next/1-sample.md
+assert_true "Notes has a Decided line" grep -q -- '- Decided: .*because it was the suggested answer' docs/tasks/next/1-sample.md
 assert_true "None line written" grep -q 'None — task is fully defined' docs/tasks/next/1-sample.md
 
 echo "Test 3: demote READY + open Q out of next/"
@@ -144,9 +144,9 @@ demote_out="$(sprintbias_demote_open_questions docs/tasks/next/6-sug.md docs/tas
 # Q1 had a suggestion → taken; Q2 had none → task demoted to blocked
 assert_true "6 demoted to blocked (remaining human Q)" test -f docs/tasks/blocked/6-sug.md
 assert_true "human Q still open on demoted file" sprintbias_has_open_questions docs/tasks/blocked/6-sug.md
-assert_true "Notes got Settled header" grep -q 'Settled (accept suggestions)' docs/tasks/blocked/6-sug.md
+assert_true "Notes got a Decided line" grep -q -- '- Decided: ' docs/tasks/blocked/6-sug.md
 assert_true "Q1 suggestion folded (not only still in a question)" \
-  grep -q 'Settled (accept suggestions)' docs/tasks/blocked/6-sug.md \
+  grep -q -- '- Decided: .*draw it' docs/tasks/blocked/6-sug.md \
   && grep -q 'draw it' docs/tasks/blocked/6-sug.md
 assert_true "Demote message names chat <id>" grep -q './sprint.sh chat 6' <<<"$demote_out"
 assert_true "Demote message names work <id>" grep -q './sprint.sh work 6' <<<"$demote_out"

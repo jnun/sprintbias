@@ -8,6 +8,8 @@ PASS=0
 FAIL=0
 SCRIPT_UNDER_TEST="$(cd "$(dirname "$0")/../sprintbias/scripts" && pwd)/profile.sh"
 SPRINTBIAS_SRC="$(cd "$(dirname "$0")/../sprintbias" && pwd)"
+# The map method (scan, format, rules) lives in lib.sh, shared with crew setup.
+MAP_SRC="$SPRINTBIAS_SRC/lib.sh"
 
 setup() {
     TMPDIR=$(mktemp -d)
@@ -28,6 +30,17 @@ assert_contains() {
     else
         echo "  FAIL: $desc (expected to contain '$needle')"
         FAIL=$((FAIL + 1))
+    fi
+}
+
+assert_not_contains() {
+    local desc="$1" haystack="$2" needle="$3"
+    if grep -qF "$needle" <<<"$haystack"; then
+        echo "  FAIL: $desc (expected not to contain '$needle')"
+        FAIL=$((FAIL + 1))
+    else
+        echo "  PASS: $desc"
+        PASS=$((PASS + 1))
     fi
 }
 
@@ -52,11 +65,12 @@ output=$(bash "$TMPDIR/docs/sprintbias/scripts/profile.sh" show 2>&1) || rc=$?
 assert_exit_code "show no-profile exits 0" "0" "$rc"
 assert_contains "Says no profile yet" "$output" "No project profile yet"
 assert_contains "Hints at create command" "$output" "./sprint.sh profile"
+assert_contains "Map lives at docs/project.md, outside the framework" "$output" "to create one at docs/project.md"
 
 # Test 2: show with profile — prints file contents
 echo "Test 2: show with profile"
 setup
-cat > "$TMPDIR/docs/sprintbias/project.md" << 'EOF'
+cat > "$TMPDIR/docs/project.md" << 'EOF'
 # Project Profile
 **Language:** Bash
 **Framework:** SprintBias
@@ -71,6 +85,11 @@ output=$(bash "$TMPDIR/docs/sprintbias/scripts/profile.sh" show 2>&1) || rc=$?
 assert_exit_code "show with profile exits 0" "0" "$rc"
 assert_contains "Prints Language" "$output" "**Language:** Bash"
 assert_contains "Prints Patterns" "$output" "**Patterns:** dual tree"
+_ck=$(cd "$TMPDIR" && source docs/sprintbias/lib.sh && printf '%s' "$SPRINTBIAS_PROJECT_MAP")
+assert_contains "Readers resolve the map at docs/project.md" "$_ck" "docs/project.md"
+_old_hits=$(grep -rln "sprintbias/project\.md" "$SPRINTBIAS_SRC" "$SPRINTBIAS_SRC/../../sprint.sh" "$SPRINTBIAS_SRC/../../DOCUMENTATION.md" "$SPRINTBIAS_SRC/../../GETSTARTED.md" 2>/dev/null || true)
+if [ -z "$_old_hits" ]; then echo "  PASS: No framework file names the old map path"; PASS=$((PASS + 1))
+else echo "  FAIL: old map path still named in: $_old_hits"; FAIL=$((FAIL + 1)); fi
 
 # Test 3: --help exits 0
 echo "Test 3: --help"
@@ -90,7 +109,7 @@ assert_contains "Reports unknown" "$output" "Unknown argument"
 
 # Test 5: one orientation line — no script hand-writes its own preamble
 echo "Test 5: every prompt orients through sprintbias_orient"
-_hand=$(grep -ln 'is auto-loaded\|sprintbias_profile_line\|Also read docs/sprintbias/project.md' \
+_hand=$(grep -ln 'is auto-loaded\|sprintbias_profile_line\|Also read docs/project.md' \
     "$SPRINTBIAS_SRC"/scripts/*.sh 2>/dev/null || true)
 if [ -z "$_hand" ]; then
     echo "  PASS: no hand-written orientation preambles"
@@ -122,15 +141,15 @@ fi
 
 # Test 6b: the map's **Test:** line points at TEST_SUITE, which config defines
 echo "Test 6b: map Test line ties to TEST_SUITE"
-_test_line=$(grep -F '**Test:**' "$SCRIPT_UNDER_TEST" || true)
+_test_line=$(grep -F '**Test:**' "$MAP_SRC" || true)
 assert_contains "Test line names TEST_SUITE" "$_test_line" "TEST_SUITE"
 assert_contains "Test line names the config file" "$_test_line" 'docs/sprintbias/config'
-assert_contains "Scan looks at TEST_SUITE" "$(grep -F 'TEST_SUITE' "$SCRIPT_UNDER_TEST" | grep -v '\*\*Test:\*\*' || true)" "TEST_SUITE"
+assert_contains "Scan looks at TEST_SUITE" "$(grep -F 'TEST_SUITE' "$MAP_SRC" | grep -v '\*\*Test:\*\*' || true)" "TEST_SUITE"
 assert_contains "config defines TEST_SUITE" "$(grep -E '^TEST_SUITE=' "$SPRINTBIAS_SRC/config" || true)" "TEST_SUITE="
 
 # Breaker: the template lines are inside a double-quoted prompt, so every
 # backtick on them must be escaped or bash runs it as a command.
-_raw=$(grep -nE '^\*\*Test:\*\*|TEST_SUITE in$|docs/sprintbias/config \(run once' "$SCRIPT_UNDER_TEST" || true)
+_raw=$(grep -nE '^\*\*Test:\*\*|TEST_SUITE in$|docs/sprintbias/config \(run once' "$MAP_SRC" || true)
 if [ -n "$_raw" ] && ! sed 's/\\`//g' <<<"$_raw" | grep -q '`'; then
     echo "  PASS: Breaker: TEST_SUITE template lines escape every backtick"
     PASS=$((PASS + 1))
@@ -139,7 +158,7 @@ else
     FAIL=$((FAIL + 1))
 fi
 # Breaker: the rendered prompt (the string bash builds) reads the plain form.
-_rendered=$(bash -c 'eval "printf %s \"$(sed -n "/^\*\*Test:\*\*/p" "$1")\""' _ "$SCRIPT_UNDER_TEST" 2>&1)
+_rendered=$(bash -c 'eval "printf %s \"$(sed -n "/^\*\*Test:\*\*/p" "$1")\""' _ "$MAP_SRC" 2>&1)
 assert_contains "Breaker: rendered Test line reads plain backticks" "$_rendered" '**Test:** `...` — the full suite; set the same command as TEST_SUITE in `docs/sprintbias/config`'
 # Breaker: the config the hint names really reads TEST_SUITE (set, then read back).
 _cfgdir=$(mktemp -d); mkdir -p "$_cfgdir/docs/sprintbias"
@@ -159,7 +178,7 @@ assert_contains "Says no map yet" "$output" "No project map yet"
 
 mkdir -p "$TMPDIR/src"
 touch "$TMPDIR/GLOSSARY.md"
-cat > "$TMPDIR/docs/sprintbias/project.md" << 'EOF'
+cat > "$TMPDIR/docs/project.md" << 'EOF'
 # Project Profile
 **Language:** Bash
 
@@ -190,9 +209,9 @@ fi
 # Breaker: a map written from the template's **Test:** line (a config path after
 # the command) still checks clean; the Commands path is never path-checked,
 # even when docs/sprintbias/config is absent.
-_map_ok=$(sed 's|^\*\*Test:\*\* `make`$|**Test:** `make test` — the full suite; set the same command as TEST_SUITE in `docs/sprintbias/config`|' "$TMPDIR/docs/sprintbias/project.md")
+_map_ok=$(sed 's|^\*\*Test:\*\* `make`$|**Test:** `make test` — the full suite; set the same command as TEST_SUITE in `docs/sprintbias/config`|' "$TMPDIR/docs/project.md")
 assert_contains "Breaker: fixture carries the template Test line" "$_map_ok" 'TEST_SUITE in `docs/sprintbias/config`'
-printf '%s\n' "$_map_ok" > "$TMPDIR/docs/sprintbias/project.md"
+printf '%s\n' "$_map_ok" > "$TMPDIR/docs/project.md"
 rc=0
 output=$(bash "$TMPDIR/docs/sprintbias/scripts/profile.sh" check 2>&1) || rc=$?
 if grep -q 'sprintbias/config' <<<"$output"; then
@@ -208,7 +227,7 @@ output=$(bash "$TMPDIR/docs/sprintbias/scripts/profile.sh" check 2>&1) || rc=$?
 assert_exit_code "check with every path present exits 0" "0" "$rc"
 assert_contains "Reports current" "$output" "Project map is current"
 
-sed -i.bak '/Checked/d' "$TMPDIR/docs/sprintbias/project.md"
+sed -i.bak '/Checked/d' "$TMPDIR/docs/project.md"
 rc=0
 output=$(bash "$TMPDIR/docs/sprintbias/scripts/profile.sh" check 2>&1) || rc=$?
 assert_exit_code "check without a stamp exits 1" "1" "$rc"
@@ -248,6 +267,10 @@ else
     echo "  FAIL: 'None found.' reported as a conflict"
     FAIL=$((FAIL + 1))
 fi
+# Breaker (#544): a fenced example of the format is not a recorded conflict.
+printf '# T\n\n## Notes\n\n```\n## Grounding\n**Conflicts:**\n- example → example\n```\n' > "$TMPDIR/task.md"
+output=$(bash -c "source '$TMPDIR/docs/sprintbias/lib.sh'; sprintbias_grounding_conflicts '$TMPDIR/task.md'")
+assert_contains "Fenced example yields no conflict" "[$output]" "[]"
 
 # Test 9: doc follow-ups become one backlog task, each line filed once
 echo "Test 9: doc follow-ups"
@@ -310,65 +333,334 @@ rm -f "$TMPDIR/docs/tasks/review/77-add-plans.md"
 _files=$(( $(awk '/^### Files changed/{f=1;next} /^#/{f=0} f && NF' "$TMPDIR/docs/tasks/review/7-add-plans.md" | wc -l) ))
 assert_exit_code "Files changed list stays separate" "1" "$_files"
 
-# Test 10: the map points at invariants; Known edges stays the breakage record
-echo "Test 10: invariants pointer"
-_src=$(cat "$SCRIPT_UNDER_TEST")
-assert_contains "Map format has an Invariants pointer" "$_src" '**Invariants:** \`...\` — rules every change keeps'
-assert_contains "Scan looks for the invariants document" "$_src" "holds the project's invariants"
+# Test 10: the map points at policy docs; Known edges stays the breakage record
+echo "Test 10: policy pointers"
+_src=$(cat "$SCRIPT_UNDER_TEST" "$MAP_SRC")
+assert_contains "Map format has a Policy section" "$_src" '## Policy'
+assert_contains "Map format has a Build pointer" "$_src" '**Build:** \`docs/guides/build.md\` — how we build: rules every change keeps'
+assert_contains "Map format has a Test pointer" "$_src" '**Test:** \`docs/guides/test.md\`'
+assert_contains "Map format has an Audit pointer" "$_src" '**Audit:** \`docs/guides/audit.md\`'
+assert_not_contains "Map format drops the Invariants line" "$_src" '**Invariants:** \`...\`'
+assert_contains "Scan looks for the rules documents" "$_src" "hold the project's rules: how it builds"
 assert_contains "Rules stay out of Known edges" "$_src" "Rules never go under ## Known edges."
 
-# Breaker: a map written in the new format round-trips through its neighbors —
-# profile check path-checks the pointer, Known edges writers and counters
-# leave the Invariants line alone.
-echo "Test 10b: Breaker: Invariants line in a real map"
+# Breaker: a Policy map round-trips through its neighbors — profile check
+# path-checks the pointers, Known edges writers and counters leave them alone.
+echo "Test 10b: Breaker: Policy lines in a real map"
 setup
-mkdir -p "$TMPDIR/docs"
-touch "$TMPDIR/docs/INVARIANTS.md"
-cat > "$TMPDIR/docs/sprintbias/project.md" << 'EOF'
+mkdir -p "$TMPDIR/docs/guides"
+touch "$TMPDIR/docs/guides/build.md" "$TMPDIR/docs/guides/test.md"
+cat > "$TMPDIR/docs/project.md" << 'EOF'
 # Project Profile
 **Language:** Bash
 
+## Commands
+**Build:** `make` — not a policy line
+
 ## Sources of truth
-**Invariants:** `docs/INVARIANTS.md` — rules every change keeps
 - not an edge: a stray list line under Sources of truth
+
+## Policy
+**Build:** `docs/guides/build.md` — how we build: rules every change keeps
+**Test:** `docs/guides/test.md` — how we prove work
 
 **Checked:** 2026-10-11
 EOF
 rc=0
 output=$(bash "$TMPDIR/docs/sprintbias/scripts/profile.sh" check 2>&1) || rc=$?
-assert_exit_code "Breaker: map with an existing Invariants pointer checks clean" "0" "$rc"
-rm "$TMPDIR/docs/INVARIANTS.md"
+assert_exit_code "Breaker: map with existing Policy docs checks clean" "0" "$rc"
+rm "$TMPDIR/docs/guides/build.md"
 rc=0
 output=$(bash "$TMPDIR/docs/sprintbias/scripts/profile.sh" check 2>&1) || rc=$?
-assert_exit_code "Breaker: a missing Invariants document fails check" "1" "$rc"
-assert_contains "Breaker: names the missing Invariants document" "$output" "docs/INVARIANTS.md"
-touch "$TMPDIR/docs/INVARIANTS.md"
+assert_exit_code "Breaker: a missing Build document fails check" "1" "$rc"
+assert_contains "Breaker: names the missing Build document" "$output" "docs/guides/build.md"
+assert_not_contains "Breaker: a Policy map gets no refresh nudge" "$output" "uses **Invariants:**"
+touch "$TMPDIR/docs/guides/build.md"
 
 # Two edges, added before and after a Known edges section exists.
-( cd "$TMPDIR" && source docs/sprintbias/lib.sh && SPRINTBIAS_PROJECT_MAP=docs/sprintbias/project.md \
+( cd "$TMPDIR" && source docs/sprintbias/lib.sh && SPRINTBIAS_PROJECT_MAP=docs/project.md \
     && sprintbias_add_known_edge 5 "empty ledger posts a zero entry" \
     && sprintbias_add_known_edge 6 "tenant id dropped on export" )
-_map=$(cat "$TMPDIR/docs/sprintbias/project.md")
-assert_contains "Breaker: Invariants line survives add_known_edge" "$_map" '**Invariants:** `docs/INVARIANTS.md` — rules every change keeps'
-_inv_count=$(grep -c '^\*\*Invariants:\*\*' <<<"$_map")
-assert_exit_code "Breaker: Invariants line stays single after two edges" "1" "$_inv_count"
-_edges=$(awk '/^## / { in_k = ($0 ~ /^## Known edges/); next } in_k && /^- / { n++ } END { print n + 0 }' "$TMPDIR/docs/sprintbias/project.md")
+_map=$(cat "$TMPDIR/docs/project.md")
+assert_contains "Breaker: Build line survives add_known_edge" "$_map" '**Build:** `docs/guides/build.md` — how we build: rules every change keeps'
+_b_count=$(grep -c '^\*\*Build:\*\* `docs/guides' <<<"$_map")
+assert_exit_code "Breaker: Build line stays single after two edges" "1" "$_b_count"
+_edges=$(awk '/^## / { in_k = ($0 ~ /^## Known edges/); next } in_k && /^- / { n++ } END { print n + 0 }' "$TMPDIR/docs/project.md")
 assert_exit_code "Breaker: Known edges counts only the two edges" "2" "$_edges"
-_inv_sec=$(awk '/^## / { sec = $0 } /^\*\*Invariants:/ { print sec }' "$TMPDIR/docs/sprintbias/project.md")
-assert_contains "Breaker: Invariants stays under Sources of truth" "$_inv_sec" "## Sources of truth"
+_b_sec=$(awk '/^## / { sec = $0 } /^\*\*Build:\*\* `docs/ { print sec }' "$TMPDIR/docs/project.md")
+assert_contains "Breaker: Build stays under ## Policy" "$_b_sec" "## Policy"
 rc=0
 output=$(bash "$TMPDIR/docs/sprintbias/scripts/profile.sh" check 2>&1) || rc=$?
-assert_exit_code "Breaker: map with Invariants and edges still checks clean" "0" "$rc"
+assert_exit_code "Breaker: map with Policy and edges still checks clean" "0" "$rc"
 
 # Breaker: rules kept in one section of a larger file. The format names the
 # section after the backticked path, so profile check sees a real file.
-_src=$(cat "$SCRIPT_UNDER_TEST")
-assert_contains "Breaker: format shows the section form for Invariants" "$_src" '\`CLAUDE.md\` (## Invariants), never \`CLAUDE.md#invariants\`'
+_src=$(cat "$SCRIPT_UNDER_TEST" "$MAP_SRC")
+assert_contains "Breaker: format shows the section form" "$_src" '\`CLAUDE.md\` (## Rules), never \`CLAUDE.md#rules\`'
 touch "$TMPDIR/CLAUDE.md"
-sed -i.bak 's|^\*\*Invariants:\*\*.*|**Invariants:** `CLAUDE.md` (## Invariants) — rules every change keeps|' "$TMPDIR/docs/sprintbias/project.md"
+sed -i.bak 's|^\*\*Build:\*\* `docs.*|**Build:** `CLAUDE.md` (## Rules) — rules every change keeps|' "$TMPDIR/docs/project.md"
+rm -f "$TMPDIR/docs/project.md.bak"
 rc=0
 output=$(bash "$TMPDIR/docs/sprintbias/scripts/profile.sh" check 2>&1) || rc=$?
-assert_exit_code "Breaker: section-form Invariants pointer checks clean" "0" "$rc"
+assert_exit_code "Breaker: section-form Build pointer checks clean" "0" "$rc"
+
+# Task 540: an old map with **Invariants:** and no Policy **Build:** still
+# path-checks and gets one refresh nudge; a map with neither gets none; CRLF
+# reads the same; two runs print the same thing.
+echo "Test 10c: old Invariants map, neither, CRLF, twice"
+cat > "$TMPDIR/docs/project.md" << 'EOF'
+# Project Profile
+
+## Commands
+**Build:** `make`
+
+## Sources of truth
+**Invariants:** `CLAUDE.md` (## Rules) — rules every change keeps
+
+**Checked:** 2026-10-11
+EOF
+rc=0
+output=$(bash "$TMPDIR/docs/sprintbias/scripts/profile.sh" check 2>&1) || rc=$?
+assert_exit_code "Old Invariants map: check asks for a refresh" "1" "$rc"
+assert_contains "Old Invariants map: refresh nudge" "$output" "Project map uses **Invariants:** — it now reads as ## Policy **Build:**"
+assert_not_contains "Old Invariants map: the Commands Build line is not Policy" "$output" "no longer exist"
+output2=$(bash "$TMPDIR/docs/sprintbias/scripts/profile.sh" check 2>&1) || true
+assert_contains "Old Invariants map: check twice gives the same output" "same=$([ "$output" = "$output2" ] && echo yes)" "same=yes"
+sed 's/$/\r/' "$TMPDIR/docs/project.md" > "$TMPDIR/crlf" && mv "$TMPDIR/crlf" "$TMPDIR/docs/project.md"
+output=$(bash "$TMPDIR/docs/sprintbias/scripts/profile.sh" check 2>&1) || true
+assert_contains "CRLF old map: same refresh nudge" "$output" "Project map uses **Invariants:**"
+printf '# Project Profile\r\n\r\n## Policy\r\n**Build:** `CLAUDE.md` (## Rules)\r\n\r\n**Checked:** 2026-10-11\r\n' > "$TMPDIR/docs/project.md"
+rc=0
+output=$(bash "$TMPDIR/docs/sprintbias/scripts/profile.sh" check 2>&1) || rc=$?
+assert_exit_code "CRLF Policy map checks clean" "0" "$rc"
+printf '# Project Profile\n**Language:** Bash\n\n**Checked:** 2026-10-11\n' > "$TMPDIR/docs/project.md"
+rc=0
+output=$(bash "$TMPDIR/docs/sprintbias/scripts/profile.sh" check 2>&1) || rc=$?
+assert_exit_code "Map with neither Policy nor Invariants checks clean" "0" "$rc"
+assert_not_contains "Map with neither: no refresh nudge" "$output" "Invariants"
+
+# Task 542: profile check flags dead pointers in crew files and Policy docs.
+echo "Test 10d: dead pointers in crew files and Policy docs"
+DP=$(mktemp -d)
+mkdir -p "$DP/docs/crew" "$DP/docs/tests" "$DP/docs/plans" "$DP/docs/sprintbias"
+cp "$SPRINTBIAS_SRC/lib.sh" "$DP/docs/sprintbias/lib.sh"
+_dp() { (cd "$DP" && bash -c 'source docs/sprintbias/lib.sh >/dev/null 2>&1; sprintbias_profile_check' 2>&1) || true; }
+printf '# M\n\n**Checked:** 2026-01-01\n' > "$DP/docs/project.md"
+output=$(_dp)
+assert_not_contains "No crew folder adds nothing" "$output" "lead nowhere"
+mkdir -p "$DP/docs/crew"
+output=$(_dp)
+assert_not_contains "Empty crew folder adds nothing" "$output" "lead nowhere"
+printf '# M\n\n## Policy\n**Build:** `docs/build.md`\n**Test:** `docs/gone-policy.md`\n\n**Checked:** 2026-01-01\n' > "$DP/docs/project.md"
+printf 'Check: `bash docs/tests/test-gone.sh`\nRun `docs/tests/test-ok.sh`.\n' > "$DP/docs/build.md"
+touch "$DP/docs/tests/test-ok.sh" "$DP/docs/plans/38-x.md" "$DP/CLAUDE.md" "$DP/docs/untracked-new.md"
+cat > "$DP/docs/crew/a.md" <<'EOF'
+## Reads first
+docs/sprintbias/project.md
+docs/plans/38-x.md (## Decided)
+CLAUDE.md#rules docs/build.md:1374, `docs/build.md`. (docs/tests/) docs/plans/38-x.md: docs/build.md#top
+docs/untracked-new.md docs/tests/
+help/promote.md test-crew.sh lib.sh:1374
+<path> [name] docs/{id}.md docs/... path/to/x docs/*.md https://x.io/docs/a.md
+```
+docs/fenced/gone.md
+```
+- docs/newone.md (new)
+See [build](../build.md) and [gone](../rel-gone.md).
+EOF
+printf 'docs/template/gone.md\n' > "$DP/docs/crew/.TEMPLATE-crew.md"
+rc=0; output=$(cd "$DP" && bash -c 'source docs/sprintbias/lib.sh >/dev/null 2>&1; sprintbias_profile_check' 2>&1) || rc=$?
+assert_exit_code "Dead pointer: check returns 1" "1" "$rc"
+assert_contains "Dead pointer: crew file path flagged with its file" "$output" "docs/sprintbias/project.md (docs/crew/a.md)"
+assert_contains "Dead pointer: Policy doc Check: script flagged" "$output" "docs/tests/test-gone.sh (docs/build.md)"
+assert_contains "Dead pointer: line shape and fix command" "$output" "▸ 3 pointer(s) lead nowhere: "
+assert_contains "Dead pointer: ends with the fix" "$output" "— fix the file or refresh: ./sprint.sh profile"
+assert_contains "Missing Policy doc: the listed-path line reports it" "$output" "docs/gone-policy.md"
+_n=$(grep -o 'docs/gone-policy.md' <<<"$output" | wc -l | tr -d ' ')
+assert_contains "A ../ link resolves from its file: dead one flagged" "$output" "../rel-gone.md (docs/crew/a.md)"
+assert_not_contains "A ../ link resolves from its file: live one silent" "$output" "../build.md ("
+assert_exit_code "Missing Policy doc: reported once" "1" "$_n"
+for _x in docs/plans/38-x.md docs/build.md docs/tests docs/untracked-new.md CLAUDE.md help/promote.md test-crew.sh lib.sh "<path>" "[name]" "{id}" "docs/..." path/to/x "docs/*.md" x.io docs/fenced/gone.md docs/newone.md docs/template/gone.md; do
+    assert_not_contains "Silent: $_x" "$output" "$_x ("
+done
+output2=$(_dp)
+assert_exit_code "Run twice: same output" "$output" "$output2"
+# CRLF crew file
+printf 'docs/crlf/gone.md\r\ndocs/build.md\r\n' > "$DP/docs/crew/b.md"
+output=$(_dp)
+assert_contains "CRLF crew file: dead path flagged without \\r" "$output" "docs/crlf/gone.md (docs/crew/b.md)"
+assert_not_contains "CRLF crew file: live path silent" "$output" "docs/build.md (docs/crew/b.md)"
+# more than four: first 4 then …
+printf 'docs/g1.md docs/g2.md docs/g3.md docs/g4.md docs/g5.md\n' > "$DP/docs/crew/c.md"
+output=$(_dp)
+assert_contains "Many: first 4 then …" "$output" ", …"
+# a map with no Policy section adds nothing from Policy docs
+rm -f "$DP/docs/crew/"*.md
+printf '# M\n\n**Checked:** 2026-01-01\n' > "$DP/docs/project.md"
+output=$(_dp)
+assert_not_contains "No Policy section: nothing added" "$output" "lead nowhere"
+# Breaker (#542): forms people type and the files a Policy line can name.
+printf '# M\n\n## Policy\n**Build:** `CLAUDE.md` (## Rules)\n**Test:** `docs/build.md`\n\n**Checked:** 2026-01-01\n' > "$DP/docs/project.md"
+_sib="$DP/../sib-$$"; mkdir -p "$_sib"; touch "$_sib/ok.md"
+printf 'See [sib](../sib-%s/ok.md) and [gone](../sib-%s/gone.md).\n' $$ $$ > "$DP/CLAUDE.md"
+cat > "$DP/docs/crew/d.md" <<'EOF'
+docs/build.md:12:5 and docs/plans/38-x.md:1374,1380
+docs/build.md,docs/plans/38-x.md
+@docs/at-gone.md
+<!-- sb:hint  Add the docs, e.g. docs/hint-gone.md -->
+<!-- sb:hint  spans lines:
+     docs/hint-multi-gone.md
+-->
+After a comment: docs/after-cmt-gone.md
+  ~~~
+  docs/tilde-gone.md
+  ~~~
+EOF
+output=$(_dp)
+assert_contains "Breaker: a ../ link in a root Policy doc resolves from the root" "$output" "../sib-$$/gone.md (CLAUDE.md)"
+assert_not_contains "Breaker: a live ../ link in a root Policy doc stays silent" "$output" "../sib-$$/ok.md ("
+assert_not_contains "Breaker: path:line:col stays silent" "$output" "docs/build.md:"
+assert_not_contains "Breaker: path:line,line stays silent" "$output" "38-x.md:"
+assert_not_contains "Breaker: comma-joined live paths stay silent" "$output" "docs/build.md,"
+assert_contains "Breaker: an @path (Claude import) is checked" "$output" "docs/at-gone.md (docs/crew/d.md)"
+assert_not_contains "Breaker: an sb:hint example is skipped" "$output" "docs/hint-gone.md"
+assert_not_contains "Breaker: a multi-line comment is skipped" "$output" "docs/hint-multi-gone.md"
+assert_contains "Breaker: text after a closed comment is checked" "$output" "docs/after-cmt-gone.md (docs/crew/d.md)"
+assert_not_contains "Breaker: an indented ~~~ fence is skipped" "$output" "docs/tilde-gone.md"
+rm -rf "$_sib"
+# Breaker (#542): callers run under set -euo pipefail on /bin/bash.
+rc=0; (cd "$DP" && /bin/bash -c 'source docs/sprintbias/lib.sh >/dev/null 2>&1; set -euo pipefail; x="$(sprintbias_dead_pointers)"; [ -n "$x" ]') || rc=$?
+assert_exit_code "Breaker: scan survives set -euo pipefail" "0" "$rc"
+rm -rf "$DP"
+# Task 450 (fixed by the #542 breaker): a map path with a #anchor names the file.
+DP=$(mktemp -d); mkdir -p "$DP/docs/sprintbias"; cp "$SPRINTBIAS_SRC/lib.sh" "$DP/docs/sprintbias/lib.sh"
+_g4() { git -C "$DP" -c user.email=t@t -c user.name=t "$@"; }
+echo "# Rules" > "$DP/CLAUDE.md"
+printf '# M\n\n## Sources of truth\n**Instructions:** `CLAUDE.md#invariants`\n\n**Checked:** 2026-01-01\n' > "$DP/docs/project.md"
+rc=0; (cd "$DP" && bash -c 'source docs/sprintbias/lib.sh >/dev/null 2>&1; sprintbias_profile_check' >/dev/null 2>&1) || rc=$?
+assert_exit_code "#450: CLAUDE.md#invariants with CLAUDE.md present checks clean" "0" "$rc"
+rm "$DP/CLAUDE.md"; output=$(_dp)
+assert_contains "#450: CLAUDE.md absent names the missing file" "$output" "no longer exist: CLAUDE.md "
+echo "# Rules" > "$DP/CLAUDE.md"
+_g4 init -q . && _g4 add -A . && _g4 commit -qm base
+sed -i.bak "s|^\*\*Checked:\*\*.*|**Checked:** 2026-01-01 @ $(_g4 rev-parse --short HEAD)|" "$DP/docs/project.md"; rm -f "$DP"/docs/*.bak
+echo "- new rule" >> "$DP/CLAUDE.md"
+output=$(_dp)
+assert_contains "#450: a change to CLAUDE.md flags a map listing CLAUDE.md#invariants" "$output" "(CLAUDE.md)"
+rm -rf "$DP"
+# This repo's own crew files and Policy docs: silent, and fast (under 1s).
+_REPO="$(cd "$(dirname "$0")/../.." && pwd)"
+TIMEFORMAT=%R
+_t=$( { time (cd "$_REPO" && bash -c 'source docs/sprintbias/lib.sh >/dev/null 2>&1; sprintbias_dead_pointers' > "$TMPDIR/dp.out" 2>&1); } 2>&1 )
+assert_exit_code "This repo: no dead pointers" "" "$(cat "$TMPDIR/dp.out")"
+if awk -v t="$_t" 'BEGIN { exit !(t < 1) }'; then echo "  PASS: pointer scan under 1s (${_t}s)"; PASS=$((PASS + 1)); else echo "  FAIL: pointer scan took ${_t}s"; FAIL=$((FAIL + 1)); fi
+rm -f "$TMPDIR/dp.out"
+
+# Breaker (task 535): the map now sits at docs/project.md, a top-level docs .md,
+# which the staleness check treats as "new docs the map should know". The map
+# itself must never count — not when untracked right after profile writes it,
+# and not after setup's git mv lands it in a commit after the stamp.
+echo "Test 11: Breaker: the map never flags itself as a new top-level doc"
+_g() { git -C "$TMPDIR" -c user.email=t@t -c user.name=t "$@"; }
+_g init -q .
+_g add -A . && _g rm -q --cached docs/project.md && rm -f "$TMPDIR"/docs/*.bak
+_g commit -qm base
+_sha=$(_g rev-parse --short HEAD)
+sed -i.bak "s|^\*\*Checked:\*\*.*|**Checked:** 2026-11-11 @ $_sha|" "$TMPDIR/docs/project.md"
+rm -f "$TMPDIR"/docs/*.bak
+rc=0
+output=$(bash "$TMPDIR/docs/sprintbias/scripts/profile.sh" check 2>&1) || rc=$?
+assert_exit_code "Breaker: untracked fresh map checks clean" "0" "$rc"
+_g add docs/project.md
+_g commit -qm "map moved in"
+rc=0
+output=$(bash "$TMPDIR/docs/sprintbias/scripts/profile.sh" check 2>&1) || rc=$?
+assert_exit_code "Breaker: map committed after its stamp checks clean" "0" "$rc"
+# the neighbor still works: a real new top-level doc is flagged
+echo "# Ops" > "$TMPDIR/docs/OPS.md"
+rc=0
+output=$(bash "$TMPDIR/docs/sprintbias/scripts/profile.sh" check 2>&1) || rc=$?
+assert_contains "Breaker: a new top-level doc is still flagged" "$output" "docs/OPS.md"
+rm -f "$TMPDIR/docs/OPS.md"
+
+# Task 546: profile check prints one rule coverage line from the project's
+# policy docs. Information only: the exit code and the work/plan nudge stay as
+# they were.
+echo "Test 12: rule coverage line"
+rm -rf "$TMPDIR"; setup
+mkdir -p "$TMPDIR/docs/guides"
+_pc() { rc=0; output=$(bash "$TMPDIR/docs/sprintbias/scripts/profile.sh" check 2>&1) || rc=$?; }
+_map() {
+    printf '# Project Profile\n**Language:** Bash\n\n' > "$TMPDIR/docs/project.md"
+    [ "$#" -eq 0 ] || { printf '## Policy\n'; printf '%s\n' "$@"; printf '\n'; } >> "$TMPDIR/docs/project.md"
+    printf '**Checked:** 2026-10-11\n' >> "$TMPDIR/docs/project.md"
+}
+cat > "$TMPDIR/docs/guides/build.md" << 'EOF'
+# Build
+
+- Every query names its tenant.
+  Check: `grep -rn tenant src`
+  Break: drop the tenant from one query
+- Money is integer cents.
+  Break: post 0.1 + 0.2
+- Errors name the field that failed.
+- Check: `true` — its own bullet, belongs to the rule above
+- Logs never hold secrets.
+
+```
+- a fenced example bullet, not a rule
+Check: `false`
+```
+EOF
+printf '# Rules\n\n## Data\n- Rows are soft-deleted.\n  Check: `true`\n- Ids are UUIDs.\n\n## Style\n- Names are plain words.\n' > "$TMPDIR/docs/guides/rules.md"
+printf '# Empty\n\nNo bullets here, only prose.\n' > "$TMPDIR/docs/guides/empty.md"
+
+_map
+_pc
+assert_exit_code "Coverage: no Policy checks clean" "0" "$rc"
+assert_not_contains "Coverage: no Policy, no line" "$output" "Rules:"
+
+_map '**Build:** `docs/guides/empty.md`'
+_pc
+assert_exit_code "Coverage: zero-rule doc checks clean" "0" "$rc"
+assert_not_contains "Coverage: zero rules, no line" "$output" "Rules:"
+
+_map '**Build:** `docs/guides/build.md`'
+_pc
+assert_exit_code "Coverage: current map exits 0" "0" "$rc"
+assert_contains "Coverage: current map keeps the green line" "$output" "Project map is current"
+# 4 rules: tenant (Check+Break → checked), cents (attacked), field (own-bullet
+# Check → checked, not a rule itself), secrets (judged); fenced bullet skipped.
+assert_contains "Coverage: mixed counts, Check+Break once, own-bullet Check, fence skipped" "$output" "▸ Rules: 4 · 2 checked · 1 attacked · 1 judged"
+_first="$output"
+_pc
+assert_contains "Coverage: run twice, same output" "same=$([ "$output" = "$_first" ] && echo yes)" "same=yes"
+
+_map '**Build:** `docs/guides/rules.md` (## Data)'
+_pc
+assert_contains "Coverage: section pointer counts only that section" "$output" "▸ Rules: 2 · 1 checked · 0 attacked · 1 judged"
+
+_map '**Build:** `docs/guides/build.md`' '**Test:** `docs/guides/build.md`'
+_pc
+assert_contains "Coverage: same doc on two lines counted once" "$output" "▸ Rules: 4 · 2 checked · 1 attacked · 1 judged"
+
+_map '**Build:** `docs/guides/build.md`' '**Test:** `docs/guides/gone.md`'
+_pc
+assert_exit_code "Coverage: missing doc fails check as today" "1" "$rc"
+assert_contains "Coverage: missing doc still reported" "$output" "docs/guides/gone.md"
+assert_contains "Coverage: missing doc skipped, others counted" "$output" "▸ Rules: 4 · 2 checked · 1 attacked · 1 judged"
+_first="$output"
+_pc
+assert_contains "Coverage: stale map twice, same output" "same=$([ "$output" = "$_first" ] && echo yes)" "same=yes"
+
+sed 's/$/\r/' "$TMPDIR/docs/guides/build.md" > "$TMPDIR/crlf" && mv "$TMPDIR/crlf" "$TMPDIR/docs/guides/build.md"
+_map '**Build:** `docs/guides/build.md`'
+_pc
+assert_exit_code "Coverage: CRLF doc checks clean" "0" "$rc"
+assert_contains "Coverage: CRLF doc, same counts" "$output" "▸ Rules: 4 · 2 checked · 1 attacked · 1 judged"
+
+_nudge=$( (cd "$TMPDIR" && bash -c 'source docs/sprintbias/lib.sh >/dev/null 2>&1; sprintbias_profile_check' 2>&1) || true)
+assert_not_contains "Coverage: work/plan nudge stays silent about rules" "$_nudge" "Rules:"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

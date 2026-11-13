@@ -75,12 +75,12 @@ fi
 # ── Plan resolve / picker ────────────────────────────────────────────
 
 list_plans() { sprintbias_list_plans; }
-find_plan() { sprintbias_find_plan "$1"; }
+find_plan() { sprintbias_pick_plan "$1"; }
 
 if [ -z "$PLAN_ID" ]; then
   echo "▸ plan think — pick a plan to think through"
   echo ""
-  if ! ls "$PLANS_DIR"/*.md >/dev/null 2>&1; then
+  if [ -z "$(sprintbias_plan_files 2>/dev/null)" ]; then
     echo "No plans yet. Author one first:"
     echo "  ./sprint.sh newplan \"<name>\""
     echo "  ./sprint.sh chat plan <id>"
@@ -121,7 +121,7 @@ CHANGES_FILE="docs/tmp/plan-think-${PLAN_ID}-changes.md"
 DISCUSS_FILE="$(sprintbias_plan_discuss_file "$PLAN_ID")"
 
 # Member IDs from the plan file (- #N or - [ ] #N lines)
-MEMBER_IDS=$(grep -oE '^- (\[[ xX]\] )?#[0-9]+' "$PLAN_FILE" 2>/dev/null | grep -oE '[0-9]+' | sort -un || true)
+MEMBER_IDS=$(sprintbias_plan_member_ids "$PLAN_FILE" | sort -n)
 MEMBER_COUNT=$(printf '%s\n' "$MEMBER_IDS" | grep -cE '^[0-9]+$' || true)
 
 if [ "${MEMBER_COUNT:-0}" -eq 0 ]; then
@@ -338,7 +338,7 @@ print_change_report() {
       done <<< "$changes"
     fi
     echo ""
-    members=$(grep -oE '^- (\[[ xX]\] )?#[0-9]+' "$PLAN_FILE" 2>/dev/null | grep -oE '[0-9]+' | sort -un || true)
+    members=$(sprintbias_plan_member_ids "$PLAN_FILE" | sort -n)
     for id in $members; do
       hit=$(sprintbias_find_task "$id" \
               docs/tasks/backlog docs/tasks/next docs/tasks/doing \

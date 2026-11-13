@@ -12,7 +12,7 @@
 **Crew**: none
 **Tests**: none
 **Refined**: 0
-**Reworked**: 0
+**Reworked**: 1
 
 ## Problem
 
@@ -61,6 +61,7 @@ docs/tasks/next/417-fast-mode-lets-agents-decide-and-ask-only-goal-que.md
 - `sprintbias_fast_on` and `sprintbias_fast_rules` do not exist yet in lib.sh → produced by #415 and #417; recorded under **Depends on**, not a blocker.
 - The lead rule "Leave product code to the members ... Raise decisions for the human one at a time" (crew.sh ~line 237) and guides/crew.md (orcha: "no product code"; "A task in doing/ held by someone else is theirs — Ask the lead") contradict fast behavior → keep them as the steady text and add the fast variant beside them in the prompt and docs.
 - CONTRIBUTING step 3 keeps DOCUMENTATION.md in step with user-facing behavior; the brief named only help and guide → add one line to DOCUMENTATION.md's Crew section as well.
+- Rework round 1 vs the landed code: the fast takeover test ("`./sprint.sh agents` shows no live session for the holder") reads every subagent holder as stalled, while the orcha prompt (crew.sh, "Run the members yourself as subagents") runs members as subagents by default → the orcha confirms a subagent holder's stall; `agents` alone decides only when neither holder nor orcha has a live session. The orcha's existing "Taking over" requeue (no live session and no **Crew** field) is a separate path and stays as is.
 
 **Touching:** docs/sprintbias/scripts/crew.sh, docs/tests/test-fast.sh, docs/sprintbias/help/crew.md, docs/sprintbias/guides/crew.md, DOCUMENTATION.md, CHANGELOG.md
 
@@ -69,29 +70,35 @@ docs/tasks/next/417-fast-mode-lets-agents-decide-and-ask-only-goal-que.md
 **Status: READY**
 
 ### Already complete
-None — no matching implementation found. Checked:
-- `docs/sprintbias/scripts/crew.sh:220-237` — member rules 2 (held task is off-limits) and 3 (stay in May touch), lead bullet "Leave product code to the members ... Raise decisions for the human one at a time"; no fast branch anywhere in crew.sh.
-- `docs/sprintbias/lib.sh:630-655` — `sprintbias_parallel_rule` already carries the **Touching:** announcement and never-revert rule that must stay; no `sprintbias_fast_on` / `sprintbias_fast_rules` yet (#415, #417).
-- `docs/sprintbias/help/crew.md`, `docs/sprintbias/guides/crew.md` — describe lanes and holds only; no fast text.
-- `docs/tests/test-crew.sh` already tests the member and lead prompts in emit mode; `docs/tests/test-fast.sh` does not exist yet (#415 creates it).
+The original Done when list landed and is verified in the code:
+- `docs/sprintbias/scripts/crew.sh:289-299` — `hold_rules` fast/steady branch (takeover of a held task; May touch as a routing preference); steady rules 2 and 3 unchanged.
+- `docs/sprintbias/scripts/crew.sh:342-343` — `orcha_build` fast line ("you build too"); steady "Leave product code to the members" kept.
+- `docs/tests/test-fast.sh:245-276` — "Crew holds and lanes (task 419)" block covers member and orcha prompts, fast on and off.
+- `docs/sprintbias/guides/crew.md:184-186`, `docs/sprintbias/help/crew.md:79-82,100`, `DOCUMENTATION.md:386-389` — fast takeover and lane wording.
+
+Rework round 1 is not yet done: the fast `hold_rules` text still takes over on "`./sprint.sh agents` shows no live session for the holder" alone, with no orcha check for subagent holders; the `orcha_build` fast line takes over when "a member stalls" with no "subagent has returned or stopped" condition; test-fast.sh asserts the old wording; the three doc rows name only the `agents` check.
 
 ### Remaining work
-- Fast branch in crew.sh member rules: takeover of a stalled hold (message holder, check `./sprint.sh agents`, set **Crew**, one ## Crew board line: who took what from whom, and why) and May touch as a routing preference.
-- Fast branch in the lead rules: the lead may build; decisions follow `sprintbias_fast_rules`, goal questions only.
-- Steady prompts byte-for-byte as today.
-- Tests in `docs/tests/test-fast.sh` for fast on/off crew prompts; `docs/tests/test-crew.sh` stays green.
-- help/crew.md, guides/crew.md, one DOCUMENTATION.md Crew line, CHANGELOG bullet.
+- Fast `hold_rules` (crew.sh): message the holder or the orcha; take the task only when the orcha confirms the holder stalled, or when neither holder nor orcha has a live session in `./sprint.sh agents`.
+- Fast `orcha_build` (crew.sh): the orcha takes over only tasks whose subagent has returned or stopped.
+- `docs/tests/test-fast.sh`: assert the new wording with fast on and its absence with fast off; `bash docs/tests/test-crew.sh` stays green (steady text byte-for-byte).
+- guides/crew.md "A stalled hold can be taken over" row, help/crew.md "take over a stalled task" line, DOCUMENTATION.md Crew line: name the orcha check for subagent holders. `./sprint.sh validate --docs`, `bash docs/tests/run-all.sh` pass.
+- Refresh the **Proof** line and tick the Rework boxes.
 
 ### Questions for the developer
 None — task is fully defined.
 
 ## Completed
 
+**Summary**: In fast mode a crew member takes over a held task only when the orcha confirms the holder stalled or neither has a live session, and the orcha takes over only tasks whose subagent has returned or stopped, so a busy subagent's task is never taken.
+
 Fast branches in `crew.sh cmd_start`: member rules 2 and 3 (takeover of a stalled hold; May touch as a routing preference) and the lead's last bullet (lead builds; goal questions only). The #417 `sprintbias_fast_rules` block was already spliced into the shared `rules` string, so the lead carries it too. Steady prompts are byte-for-byte as before.
 
 ### Assumptions
 - Decided: the takeover line format is `Takeover: #id from <holder> to <name>, because <why>`, because the notes ask for who/what/whom/why in one line.
 - Decided: the lead's fast bullet keeps "You plan, route, unblock and check landed work" and adds building, because the lead still holds the plan.
+- Decided (rework 1): the member prompt names why the orcha decides ("the orcha tracks its subagents, which ./sprint.sh agents never lists"), because the reason keeps an agent from falling back on `agents` alone.
+- Decided (rework 1): a member in its own terminal stays subject to the `agents` check in the orcha's fast line, because the orcha has no subagent signal for it.
 - Decided: guides/crew.md keeps its steady rows (orcha "no product code", "Ask the lead") and gains a fast-rule table beside them, per Grounding.
 
 ### Files changed
@@ -102,6 +109,23 @@ Fast branches in `crew.sh cmd_start`: member rules 2 and 3 (takeover of a stalle
 - DOCUMENTATION.md
 - CHANGELOG.md
 
-Tests run: `bash docs/tests/test-fast.sh` (122 pass), `bash docs/tests/test-crew.sh` (76 pass), `./sprint.sh validate --docs` and `--commands` (clean), `bash docs/tests/run-all.sh` (29/29 scripts green).
+Tests run (breaker): `bash docs/tests/test-fast.sh` (139 pass), `bash docs/tests/test-crew.sh` (335 pass), `./sprint.sh validate --docs` and `--commands` (clean), `bash docs/tests/run-all.sh` (53/53 scripts green).
 
-**Proof**: 2026-10-10 · bash docs/tests/test-fast.sh; bash docs/tests/test-crew.sh; ./sprint.sh validate --docs; bash docs/tests/run-all.sh · pass
+### Edges found
+- Hold detection: a subagent holder never appears in `./sprint.sh agents`, so the holder-only check read every subagent hold as stalled; fixed by making the orcha the authority for subagent holders.
+- Prompt coherence: a fast orcha got the member's rule 2, which told it to message "the orcha" (itself), wait for the orcha's confirmation, and take over only when `agents` showed no live orcha, which never holds for a running orcha, contradicting its own takeover line; fixed: a fast orcha's rule 2 points at its takeover line (`crew.sh` `take_held`).
+- Doc layout: the help/crew.md "take over a stalled task" row and the DOCUMENTATION.md Crew paragraph ran past the wrap width; rewrapped.
+
+**Breaker**: 15 cases tried · 2 fixed · 0 filed · $0.65
+
+**Proof**: 2026-10-28 · bash docs/tests/test-fast.sh; bash docs/tests/test-crew.sh; ./sprint.sh validate --docs --commands; bash docs/tests/run-all.sh · pass
+
+## Rework (round 1)
+
+**Why:** The takeover test, "no live session for the holder in `./sprint.sh agents`", is wrong for the crew's default setup. A member the orcha runs as a subagent (guides/crew.md: "otherwise the orcha runs it as a subagent") never appears in `agents` under its crew name and cannot receive a message. So in fast mode, a member in its own terminal, or the orcha's next subagent, reads every subagent-held task in doing/ as stalled and takes it while the subagent is still building it. Two agents then work one task, which is the collision that holds exist to prevent. The fix is a few sentences in the fast prompt plus matching tests and doc rows, so it fits in one more pass.
+
+**Improve:**
+- [x] **Subagent-held tasks are not taken over** — with fast on, the member prompt's takeover step treats the orcha as the authority on subagent holders. The member messages the holder or the orcha, and takes the task only when the orcha confirms the holder has stalled, or when neither has a live session in `./sprint.sh agents`. The orcha prompt takes over only tasks whose subagent has returned or stopped. Steady text stays unchanged (`bash docs/tests/test-fast.sh` asserts the new wording on and its absence off; `bash docs/tests/test-crew.sh` stays green).
+      Hint: `hold_rules` in `crew.sh cmd_start` (fast branch); the `orcha_build` fast line; the "Crew holds and lanes (task 419)" block in docs/tests/test-fast.sh.
+      - Decided: the orcha confirms the stall, because it starts and tracks every subagent, and `agents` cannot see them.
+- [x] **Docs match the takeover rule** — the "A stalled hold can be taken over" row in guides/crew.md, the help/crew.md "take over a stalled task" line, and the DOCUMENTATION.md Crew line all name the orcha check for subagent holders (`./sprint.sh validate --docs`; `bash docs/tests/run-all.sh`).

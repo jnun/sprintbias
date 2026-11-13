@@ -168,7 +168,7 @@ def act2():
     # #83 green Tests but open Depends on → held
     spinner("Tests  #83  " + f"{DIM}docs/tests/bill-downgrade.sh{RESET}",
             ticks=8, done="green")
-    held(f"#83 held in review/ — a prerequisite or fix is not yet closed:")
+    held(f"#83 held in review/ — waits for:")
     line(f"        {CYAN}#80{RESET}  cache the pricing lookup  "
          f"{DIM}(needs review/ with proof, or done/){RESET}")
     line(f"      {DIM}green suite is not enough; deps gate the close the same way they gate the run{RESET}")

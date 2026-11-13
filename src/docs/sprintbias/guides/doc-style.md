@@ -1,8 +1,12 @@
 # Doc Style
 
-How to write a doc in this project so a reader — person or agent — spends the
-fewest characters to learn the most. Put a doc in `docs/guides/`. This guide
-obeys its own rules; read it as the example.
+How to write a guide so a reader, person or agent, spends the fewest
+characters to learn the most. Put guides in `docs/guides/`. This guide follows
+its own rules; read it as the example.
+
+It covers the guides in `docs/guides/`. Task and plan files follow their
+templates. Manuals and READMEs that render as Markdown keep their own lists and
+pipe tables.
 
 ## Shape
 
@@ -58,8 +62,20 @@ Color/badges	No HTML color, `<span>`, `style=`, or badge markup. Text only.
 Drawn art		No ASCII boxes or divider bars. A blank line or a `##` heading separates.
 Real output		A tool's own line (`✓ CLAUDE.md ensured`) is data. Keep it in backticks.
 
-Quoting a tool's real output is data — keep it in backticks. Everything else is
-words on the page.
+## Terminal Cards
+
+A sweep that shows one item at a time prints each as a card, so the person
+decides without opening the file.
+
+Part	Rule
+Header	First line: position, name, then the facts the shell reads.
+Fields	One labeled line each, label first (`Solves:`). One sentence.
+Missing	Print `?` in the value's place. Never an empty line.
+Status	Status words in capitals: READY, OUTDATED, NEEDS UPDATE.
+Actions	The key row comes last. Mark one key `(suggested)`, or none when unsure.
+Choices	A pick list is one line per option, `N  title  STATUS`, then `n  new …`. Enter cancels.
+Lists	A status list is one line per item, `plan N  word  title  (note)`. A state that names a folder uses the folder word, lowercase.
+Summary	End with the next command for each thing touched, in full (`./sprint.sh plan think 37`).
 
 ## For Agents
 

@@ -166,6 +166,17 @@ assert_contains "9082 drift: field says 90, plan omits it" "$drift" \
 # 9083: task points Plan: 99 at a plan that does not exist
 assert_contains "9083 drift: field points at a stale plan id" "$drift" "9083"
 
+# ── CRLF task files: the readers strip CR (task 506) ─────────────────
+echo "CRLF Depends on reads every id, no CR left"
+printf '# Task 9097: crlf\r\n\r\n**Depends on**: 5, 6\r\n**Plan**: none\r\n' > docs/tasks/backlog/9097-crlf.md
+assert_eq "meta_value carries no CR" "5, 6" "$(sprintbias_meta_value docs/tasks/backlog/9097-crlf.md "Depends on")"
+assert_eq "CRLF Depends on: 5, 6 yields both ids" "id 5|id 6" \
+    "$(sprintbias_iter_id_list "$(sprintbias_meta_value docs/tasks/backlog/9097-crlf.md "Depends on")" | paste -sd'|' -)"
+assert_eq "a raw CR value still parses (no bad token)" "id 5|id 6" \
+    "$(sprintbias_iter_id_list $'5, 6\r' | paste -sd'|' -)"
+assert_eq "CRLF task title has no CR" "crlf" "$(task_title docs/tasks/backlog/9097-crlf.md)"
+rm -f docs/tasks/backlog/9097-crlf.md
+
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] && exit 0 || exit 1

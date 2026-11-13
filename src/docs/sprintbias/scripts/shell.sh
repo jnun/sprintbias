@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # shell.sh — set up, refresh, or remove the SprintBias terminal prompt for zsh
-# and bash, plus an optional tmux status bar. No AI is invoked.
+# and bash, plus an optional tmux status bar and an optional status line for
+# Claude Code and Grok Build windows. No AI is invoked.
 # See: ./sprint.sh help shell
 #
 # The prompt files live in docs/sprintbias/shell/. Install copies them to a
@@ -12,7 +13,8 @@
 #     # <<< sprintbias shell <<<
 #
 # The user's files are theirs: we ask first, back up before the first change,
-# touch only our block, and `remove` restores each file byte for byte.
+# touch only our block, and `remove` restores each file byte for byte. The AI
+# tools' settings (JSON, TOML) follow the same rules through shell_ai.py.
 
 set -euo pipefail
 
@@ -20,7 +22,8 @@ SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$(cd "$SCRIPTS_DIR/.." && pwd)/lib.sh"
 
 SHELL_SRC="$(cd "$SCRIPTS_DIR/../shell" && pwd)"
-FILES="prompt.zsh prompt.bash tmux.conf"
+FILES="prompt.zsh prompt.bash tmux.conf statusline.sh reply-done.sh"
+PY="$SCRIPTS_DIR/shell_ai.py"
 DEST="${XDG_CONFIG_HOME:-$HOME/.config}/sprintbias/shell"
 STATE="$DEST/.state"    # files we created or newline-fixed, so remove is exact
 BEGIN_MARK="# >>> sprintbias shell >>>"
@@ -31,13 +34,15 @@ usage() {
 Usage:
   ./sprint.sh shell                     # status: what is set up on this machine
   ./sprint.sh shell install             # guided: asks about zsh, bash, and tmux
-  ./sprint.sh shell install --zsh --tmux   # pick directly (any of --zsh --bash --tmux)
+  ./sprint.sh shell install --zsh --tmux   # pick directly (any of --zsh --bash --tmux --statusline)
   ./sprint.sh shell remove              # take it all back out
 
 Options:
-  --zsh      zsh prompt (the macOS default shell)
-  --bash     bash prompt (the Linux / Ubuntu default shell)
-  --tmux     tmux status bar with the machine name (for remote server sessions)
+  --zsh         zsh prompt (the macOS default shell)
+  --bash        bash prompt (the Linux / Ubuntu default shell)
+  --tmux        tmux status bar with the machine name (for remote server sessions)
+  --statusline  status line in Claude Code and Grok Build windows: session,
+                machine, context used, cost, when the last reply finished
   --yes      no questions; with no picks, sets up your login shell + tmux if installed
 
 Each machine needs its own install: run it again on every new server you build.
@@ -197,6 +202,107 @@ is_current() {
   for f in $FILES; do cmp -s "$SHELL_SRC/$f" "$DEST/$f" || return 1; done
 }
 
+# ── AI status line: Claude Code and Grok Build ───────────────────────
+# Found by their settings folder, which each tool makes on first run.
+
+claude_dir()     { echo "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; }
+claude_file()    { echo "$(claude_dir)/settings.json"; }
+grok_dir()       { echo "${GROK_HOME:-$HOME/.grok}"; }
+grok_file()      { echo "$(grok_dir)/config.toml"; }
+grok_hook_file() { echo "$(grok_dir)/hooks/sprintbias-reply-done.json"; }
+have_claude()    { [ -d "$(claude_dir)" ]; }
+have_grok()      { [ -d "$(grok_dir)" ]; }
+claude_on()      { python3 "$PY" claude-has "$(claude_file)" 2>/dev/null; }
+grok_on()        { python3 "$PY" grok-has "$(grok_file)" 2>/dev/null || [ -e "$(grok_hook_file)" ]; }
+ai_installed()   { claude_on || grok_on; }
+
+# Replace the person's own status line only on a typed yes; --yes keeps it.
+confirm() {
+  if [ "$ASSUME_YES" = 1 ]; then return 1; fi
+  ask "$1" n
+}
+
+# Decide per tool before anything changes: sets DO_CLAUDE DO_GROK and
+# REPLACE_CLAUDE REPLACE_GROK. A tool with its own status line keeps it
+# unless the person says otherwise.
+ai_plan() {
+  local other
+  DO_CLAUDE=0 DO_GROK=0 REPLACE_CLAUDE="" REPLACE_GROK=""
+  if have_claude; then
+    if other="$(python3 "$PY" claude-other "$(claude_file)")"; then
+      DO_CLAUDE=1
+      if [ -n "$other" ]; then
+        echo "Claude Code already has its own status line: $other"
+        if confirm "  Replace it with the SprintBias line? (remove puts yours back)"; then
+          REPLACE_CLAUDE=--replace
+        else
+          echo "  Keeping yours; Claude Code is left as it is."; DO_CLAUDE=0
+        fi
+      fi
+    else
+      DO_CLAUDE=0
+    fi
+  fi
+  if have_grok; then
+    other="$(python3 "$PY" grok-other "$(grok_file)")"
+    DO_GROK=1
+    if [ -n "$other" ]; then
+      echo "Grok Build already has its own status line in $(pretty "$(grok_file)"):"
+      printf '%s\n' "$other" | sed 's/^/    /'
+      if confirm "  Replace it with the SprintBias line? (remove puts yours back)"; then
+        REPLACE_GROK=--replace
+      else
+        echo "  Keeping yours; Grok Build is left as it is."; DO_GROK=0
+      fi
+    fi
+  fi
+  if ! have_claude && ! have_grok; then
+    echo -e "  ${DIM}status line — no Claude Code (~/.claude) or Grok Build (~/.grok) here yet; run them once, then install again.${NC}"
+  fi
+}
+
+# Grok also runs the hooks in ~/.claude/settings.json, so it gets its own
+# hook file only when that one will not carry ours.
+grok_needs_hook() {
+  [ "$DO_GROK" = 1 ] || return 1
+  if [ "$(claude_file)" = "$HOME/.claude/settings.json" ] && { [ "$DO_CLAUDE" = 1 ] || claude_on; } &&
+     ! python3 "$PY" grok-compat-off "$(grok_file)"; then
+    return 1
+  fi
+  return 0
+}
+
+ai_install() {
+  if [ "$DO_CLAUDE" = 1 ] && ! python3 "$PY" claude-install "$(claude_file)" "$DEST" "$DEST" --hook $REPLACE_CLAUDE; then
+    DO_CLAUDE=0                       # it said why; Claude Code is left as it is
+  fi
+  if [ "$DO_CLAUDE" = 1 ]; then
+    echo -e "  ${GREEN}✓${NC} Claude Code  $(pretty "$(claude_file)") (status line + Stop hook)"
+  fi
+  if [ "$DO_GROK" = 1 ] && ! python3 "$PY" grok-install "$(grok_file)" "$DEST" "$DEST" $REPLACE_GROK; then
+    DO_GROK=0                         # it said why; Grok Build is left as it is
+  fi
+  if [ "$DO_GROK" = 1 ]; then
+    if grok_needs_hook; then
+      python3 "$PY" grok-hook "$(grok_hook_file)" "$DEST"
+      echo -e "  ${GREEN}✓${NC} Grok Build   $(pretty "$(grok_file)") + $(pretty "$(grok_hook_file)")"
+    else
+      rm -f "$(grok_hook_file)"
+      echo -e "  ${GREEN}✓${NC} Grok Build   $(pretty "$(grok_file)") (reply hook shared from Claude Code settings)"
+    fi
+  fi
+}
+
+ai_remove() {
+  if [ -e "$(claude_file)" ]; then python3 "$PY" claude-remove "$(claude_file)" "$DEST" || true; fi
+  if [ -e "$(grok_file)" ];   then python3 "$PY" grok-remove "$(grok_file)" "$DEST" || true; fi
+  if [ -e "$(grok_hook_file)" ]; then
+    rm -f "$(grok_hook_file)"
+    rmdir "$(dirname "$(grok_hook_file)")" 2>/dev/null || true
+    echo "  removed $(pretty "$(grok_hook_file)")"
+  fi
+}
+
 # ── Commands ─────────────────────────────────────────────────────────
 
 cmd_status() {
@@ -214,6 +320,12 @@ cmd_status() {
       printf "  %-6s ${DIM}not on this machine${NC}\n" "$part"
     fi
   done
+  if ai_installed; then
+    printf "  %-6s ${GREEN}installed${NC}  %s\n" "AI" "$(claude_on && echo "Claude Code ")$(grok_on && echo "Grok Build")"
+    found=1
+  elif have_claude || have_grok; then
+    printf "  %-6s ${DIM}status line not set up${NC} (--statusline)\n" "AI"
+  fi
   if [ "$found" = 0 ]; then
     echo    "  Next:     ./sprint.sh shell install"
   elif is_current; then
@@ -255,6 +367,12 @@ choose_parts() {
     echo -e "  ${DIM}tmux  — not installed here. For remote sessions: install it"
     echo -e "          (sudo apt install tmux / brew install tmux), then run this again.${NC}"
   fi
+  if have_claude || have_grok || ai_installed; then
+    label="AI    — status line in Claude Code / Grok Build windows: session, machine, context, cost, last reply"
+    def=n
+    if ai_installed; then label="$label, installed"; def=y; fi
+    if ask "  $label?" "$def"; then WANT_AI=1; fi
+  fi
   echo ""
 }
 
@@ -271,7 +389,7 @@ cmd_install() {
       choose_parts
     fi
   fi
-  if [ "$WANT_ZSH$WANT_BASH$WANT_TMUX" = 000 ]; then
+  if [ "$WANT_ZSH$WANT_BASH$WANT_TMUX$WANT_AI" = 0000 ]; then
     echo "Nothing picked. Nothing changed."
     return 0
   fi
@@ -279,10 +397,19 @@ cmd_install() {
   tconf="$(tmux_conf)"
   if [ "$WANT_BASH" = 1 ]; then login="$(bash_login_file)"; fi
 
-  echo "This will copy the prompt files to $(pretty "$DEST") and add one marked block to:"
+  echo "This will copy the SprintBias files to $(pretty "$DEST") and add its own marked entries to:"
   if [ "$WANT_ZSH" = 1 ];  then echo "  $(pretty "$(zshrc)")"; fi
   if [ "$WANT_BASH" = 1 ]; then echo "  $(pretty "$(bashrc)")${login:+  and $(pretty "$login") (read at login)}"; fi
   if [ "$WANT_TMUX" = 1 ]; then echo "  $(pretty "$tconf")"; fi
+  if [ "$WANT_AI" = 1 ]; then
+    ai_plan
+    if [ "$DO_CLAUDE" = 1 ]; then echo "  $(pretty "$(claude_file)")  (Claude Code status line + Stop hook)"; fi
+    if [ "$DO_GROK" = 1 ];   then echo "  $(pretty "$(grok_file)")  (Grok Build status line)"; fi
+    if [ "$WANT_ZSH$WANT_BASH$WANT_TMUX$DO_CLAUDE$DO_GROK" = 00000 ]; then
+      echo "Nothing to set up. Nothing changed."
+      return 0
+    fi
+  fi
   ask "Go ahead?" y || { echo "Nothing changed."; return 0; }
   echo ""
 
@@ -300,6 +427,7 @@ cmd_install() {
     put_block "$tconf" "$(tmux_block)"
     echo -e "  ${GREEN}✓${NC} tmux  $(pretty "$tconf")"
   fi
+  if [ "$WANT_AI" = 1 ]; then ai_install; fi
 
   echo ""
   echo -e "${BOLD}See it:${NC}"
@@ -311,6 +439,9 @@ cmd_install() {
   if [ "$WANT_TMUX" = 1 ]; then
     echo "  Running tmux already? tmux source-file $(pretty "$tconf")"
   fi
+  if [ "$DO_CLAUDE$DO_GROK" != 00 ]; then
+    echo "  AI windows: start a new Claude Code or Grok Build session; the line shows after its first reply."
+  fi
   echo ""
   echo -e "${DIM}Run this again any time to update. Each machine needs its own install —"
   echo -e "building a new server? SSH in and run ./sprint.sh shell install there too.${NC}"
@@ -321,13 +452,15 @@ cmd_remove() {
   while IFS= read -r f; do
     if has_block "$f"; then found=1; fi
   done < <(all_targets)
+  if ai_installed; then found=1; fi
   if [ -z "$found" ] && [ ! -d "$DEST" ]; then
     echo "SprintBias shell is not installed. Nothing to remove."
     return 0
   fi
   need_terminal remove
-  ask "Remove the SprintBias prompt and its files?" || { echo "Nothing changed."; return 0; }
+  ask "Remove the SprintBias prompt, status line, and their files?" || { echo "Nothing changed."; return 0; }
   while IFS= read -r f; do take_block "$f"; done < <(all_targets)
+  ai_remove
   rm -rf "$DEST"
   rmdir "$(dirname "$DEST")" 2>/dev/null || true
   echo "Done. Open a new terminal tab to get your old prompt back."
@@ -335,7 +468,8 @@ cmd_remove() {
 
 # ── Arguments ────────────────────────────────────────────────────────
 
-ACTION=status ASSUME_YES=0 PICKED=0 WANT_ZSH=0 WANT_BASH=0 WANT_TMUX=0
+ACTION=status ASSUME_YES=0 PICKED=0 WANT_ZSH=0 WANT_BASH=0 WANT_TMUX=0 WANT_AI=0
+DO_CLAUDE=0 DO_GROK=0 REPLACE_CLAUDE="" REPLACE_GROK=""
 for arg in "$@"; do
   case "$arg" in
     install|update)   ACTION=install ;;
@@ -344,6 +478,7 @@ for arg in "$@"; do
     --zsh)     WANT_ZSH=1;  PICKED=1 ;;
     --bash)    WANT_BASH=1; PICKED=1 ;;
     --tmux)    WANT_TMUX=1; PICKED=1 ;;
+    --statusline) WANT_AI=1; PICKED=1 ;;
     --yes)     ASSUME_YES=1 ;;
     --help|-h) usage; exit 0 ;;
     *) echo -e "${RED}Unknown argument: $arg${NC}" >&2; usage >&2; exit 1 ;;

@@ -9,6 +9,181 @@ renames that section to the new version and date on each bump.
 
 ## Unreleased
 
+### Added
+
+- Audits report rule by rule: the breaker and `polish --code` write a `### Rules checked` section with a verdict and a `file:line` per policy rule the change touches, a `fail → #N` line keeps the task out of `done/` until #N lands, and a decision that goes against a rule comes back as a `- Consequence:` that names the rule.
+- Three short policy guides ship with the framework, how we build, test and audit (`docs/sprintbias/guides/build.md`, `test.md`, `audit.md`). The project map gains a `## Policy` section naming the project's own docs, and each prompt points at its phase's guides instead of carrying the rules; an old `**Invariants:**` line is read as Build until the next `profile`.
+- A call that changes a word people read, a stored or public name, or what a person can do is now recorded as a `- Consequence: X, was Y, because Z` line, and `plan think`, `work` and the crew's plan close list those lines first in their end report.
+- A rule in a policy doc can carry a `Check:` line naming a fast command. `work` runs the checks as each task lands, gives the worker up to two repair rounds, then files one `Fix check: <rule>` task and marks the task `**Checks:** failing — #N`; `promote` runs them once before any Tests and holds everything while one fails.
+- `profile check` (run before `work` and `plan start`) now flags paths in crew files and the map's Policy docs that lead nowhere, naming each dead path and the file that cites it.
+- The audit guide gains a Hard stops section: list the hooks and git hooks that block risky actions and test each change against them, and on Grok Build trust the project folder so its hooks run. A new test fails any harness flag or setting that would make an agent skip a project's hooks.
+- `profile check` prints one rule coverage line, `▸ Rules: 12 · 7 checked · 3 attacked · 2 judged`, for the rules in the project's policy docs. When a map first gains `## Policy`, `profile` and `chat` offer one `newtask` to audit the existing code against the new rules, and a judged rule that fails in a second task gets one task to write its check.
+
+- `promote plan:N --test-later` closes a plan now and keeps its human test for later, for checks that need the product live with real users. The test leaves the plan, gains the plan's new checks on later refreshes without a second test being made, and closes on its own with `promote --accept <id>`, which files each `- fail:` line as a fix task first.
+- A `TEST_ROOTS` config setting names more folders a **Tests** script may live in besides `docs/tests/`, such as `scripts/` or `ios/scripts/`.
+
+### Changed
+
+- Work, gate, crew and breaker prompts are about 30% shorter: each says what to produce, and the judgment behind it (grounding, keeping docs in step, the test loop, edge cases) lives once in `guides/build.md` and `guides/test.md`, which the prompts point at. The breaker attacks the `Break:` lines of the rules a change touches first; a breaker that ends without its `**Breaker**:` line gets a "not run" line, and a gate that leaves `## Grounding` short is resumed once, then warns.
+- **Tests** is read as whole entries split on commas or semicolons: a leading `bash`, backticks and `(notes)` are ignored, words after a script are its arguments, and a field that names no script waits for your `promote --accept` instead of failing. `validate` no longer asks for `chmod +x` on a `.sh` file, since `promote` runs it with bash.
+- A check reworded in a member task now replaces its old line in the human test on the next refresh, instead of adding a second copy. A line you edited in the human test yourself is kept.
+- `plan think` now shapes a plan by the five steps in `docs/sprintbias/guides/build.md` (question, delete, simplify, speed up, automate) instead of three lenses, and ends with a Deleted list of what it removed and why. In a chat, a correction you say holds for good becomes one rule line in the project's build, test or audit doc.
+
+### Fixed
+
+- `newtask "Write the check for rule: <rule>"` files once per rule: when an open task already covers the rule, it names that task instead of making another, so breakers running in parallel no longer file duplicates.
+- A fenced example of `## Grounding` in a task's notes no longer counts as the task's grounding or its conflicts, and `./sprint.sh edges` counts a breaker that wrote no line among its "not run" tasks by that name.
+- `profile check` reads a map path that points at a section, such as `CLAUDE.md#rules`, as the file itself: it no longer reports the file missing, and a change to that file now marks the map out of date.
+- A case under a task's `### Edges found` that wraps onto indented lines now reaches the project map's `## Known edges` whole, not cut off after its first line.
+- `plan think` starts each run with a fresh analysis file, so an earlier run's file can no longer mark a stopped run complete or print its old Deleted list.
+- When the gate fills a missing `## Grounding` on its one follow-up run, it now asks only for those lines and keeps the review's verdict: the task keeps one `**Status:**` stamp that matches where it is filed, and a question that run adds without an answer still keeps the task out of `next/`.
+- A task whose last `## Questions` quotes the `**Status:**` stamp in a sentence keeps its real stamp when the gate rewrites it: only a stamp alone on its line counts, and the quoting sentence stays as written.
+- A plan's members are read only from its `## Member tasks` section, so a note, decision or crew line that starts with `- #N` no longer makes N a member.
+- `validate` no longer reports a README.md or INDEX.md in a task folder as an invalid task, and every command now skips those files. A misnamed task such as `foo.md` still fails. A prose **Tests** field gets one warning instead of one per word.
+- A line that opens with a backtick run and quotes a fence inside backticks now reads as text, as in CommonMark, so it no longer hides a task's proof line or a policy doc's rules from every command. A fence now closes only on a run of its own character at least as long, so a ``` block inside a sent-back report (even one cut off unclosed) stays inside the report.
+- `crew up plan:N` starts each member on that plan, and a member with no task routed yet takes only an unclaimed task whose prerequisites have landed, so no member starts early work or work from another plan.
+
+## 0.0.152 — 2026-11-12
+
+### Added
+- `./sprint.sh shell install --statusline` adds a status line to Claude Code and Grok Build windows: session name, machine, `ctx:N%` (yellow from 40%, red from 50%, the handoff mark), session cost, and `done <time>` when the AI last finished a reply, so a swarm of windows reads at a glance. It asks first, backs up each settings file, keeps your other settings and hooks, keeps a status line you already have unless you say to replace it, and `shell remove` puts everything back. Works on macOS and Linux with no network and without `jq`.
+- A fresh `setup.sh` asks `Include useful status details with AI? [Y/n]` when it finds Claude Code or Grok Build on the machine and the status line is not set up yet; Enter adds it. It keeps a status line you already have, skips the question when no one is at the terminal, and `./sprint.sh shell install --statusline` adds or replaces it later.
+- A fresh `setup.sh` ends by offering to start `./sprint.sh profile`: `Map this project now?` when there is code, or `Set up your project's environment now?` in a new project. In a new project, `profile` asks what you are building, proposes a common stack, tools, and commands, and records what you settle in `docs/project.md`.
+- Updating with `setup.sh` lists new features this machine does not have yet (now: the AI status line) with `[Enter] add new features   [d] done`.
+- `./sprint.sh status <id>` explains one task: its folder and what that means, its plan (`Plan: 12 (also in 15)` or none), what it depends on and what waits on it, with each one's folder, its proof or its Tests, the same blocked cause `plan check` prints or why it is not landed yet, and the one next command. `007` and `#7` both name task 7. An unknown id says `No task N.` and points at `plan check N` when a plan has that id. Before, `status 413` and `status foo` printed the whole project status.
+- `plan check N` now says why each member is not landed, read from its files, with the command that clears it: the open question, a placeholder Done when, the prerequisite it waits on (and that one's folder), the Rework reason it was sent back with, the Outcome stamp its last run left, a run that has it now, or the fix a held member waits on. Above them, a Blocked section prints each cause that makes the plan read blocked, one line each with its command: a run that ended `failed`, a `doing/` claim no run or session holds with no stamp and no change for an hour, a member sent back twice or more, a member in `blocked/` (other than a budget stop), a member with no task file, a `review/` member with no proof. It changes no file and calls no AI.
+
+### Changed
+- `setup.sh` ends with two pointers instead of a command list: read `GETSTARTED.md`, and type `./sprint.sh` and press Enter to see every command.
+- The project map moved to `docs/project.md`, beside the project's own work: `docs/sprintbias/` now holds only the framework. Re-running `setup.sh` moves an existing `docs/sprintbias/project.md` there (with `git mv` when it is tracked) and keeps its content; when both exist it keeps `docs/project.md` and says so.
+- Person-only checks (`## Signoff (human)`) now name the exact command to type, screen to open or button to press, so the plan's human test reads as steps a person can follow without opening the code.
+
+### Fixed
+- `promote plan:N` no longer blames a full-suite failure that matches no member's files on the plan's last member. It files one fix task on the plan instead (`Fix plan N: full suite failed at sign-off`, `Fixes: none`, nothing held, `Tests` naming the failing scripts), says the failure matches no member's work, and a re-run lists that fix as open without filing a second one. If that fix lands and the suite is still red with nothing else matched, the next fix goes back to it rather than opening a second unattributed one, and a `./docs/tests/…` suite path names its script in `Tests`.
+- `./sprint.sh crew` no longer prints `holds nothing` under an orcha's `orchestrates plan N` line; an orcha on a plan holds that plan. The `learn` crew demos show the same.
+- `cleanup` exits 1 and says how many files were left when a stale file cannot be deleted, instead of reporting success. File names with spaces, newlines or glob characters are listed and deleted exactly.
+- `cleanup --demo` now shows the real flow (list, y/N, `--force` for scripts) instead of the retired `--delete` and `--all` flags and a "dry run" that cleanup no longer has.
+- `plan check` names an oversized plan id as you typed it, and an id too large for the shell can no longer open another plan's or task's work: plan listings, `status`, the chat plan picker, `history` and `crew` read such ids as written.
+- `./sprint.sh` works from any folder of the project (`../../sprint.sh status` in `docs/plans/`); it used to read the folder you were in and find no tasks or plans.
+- A crew orcha handing off inside tmux no longer leaves the plan with no orcha: a new orcha that does not come online within 5 minutes (`CREW_HANDOFF_ONLINE`) is closed and the orcha restarts in place; a window that fails to open no longer renames the old one; a bad `CREW_HANDOFF_POLL` or `CREW_HANDOFF_GRACE` value no longer fires a handoff at once; the new orcha keeps every `SPRINTBIAS_*` and `CREW_*` setting (fast mode included); and `CREW_HANDOFF_OVERLAP` in the config file now takes effect.
+- `work plan N` leaves a `doing/` task that a live crew session is working, as it already did for a live work run, and `status` and `plan check <id>` no longer tell you to `work plan N` when all of a plan's open work is held that way; `plan check <id>` points at `./sprint.sh agents` instead. A session file a crashed session left behind no longer counts as live once its process id belongs to a newer process, so its stalled task reads `blocked`, as `./sprint.sh agents` already judged it.
+- `plan check` no longer tells you to run a plan's human test once that test is already signed off in `done/`.
+- `plan check` and `status` read odd files the same way. Plans list in id order (2 before 10). A `notes.md` in `docs/plans/` is no longer shown as a plan. Two plan files with one id both show, with one warning naming them. Plan and task files saved with Windows (CRLF) line endings read cleanly, and `**Depends on**: 5, 6` keeps both ids. `#007` names task 7. A plan that lists a missing task never reads as ready to start, and "(1 missing)" now shows in every state. A `README.md` or `3.md` in a task folder no longer counts as work, shows in status, or joins a plan through `newplan "<name>" backlog`. `plan start`, `plan done` and the other one-plan commands warn on a duplicated id and name the file they use. With no plans, `plan check` says "No plans yet." and exits 0.
+- `plan check` and `status` no longer slow down as a project grows: they read the task folders once per run, so a 30-plan, 600-task project answers in about a second instead of minutes. A task moved to another folder while they run no longer reads as "no task file".
+- A task file holding a character that is not UTF-8 (a Latin-1 `é` pasted into a title) no longer makes a proven task read unproven, hides later `review/` tasks from `status`, or drops a plan's open fix from its count.
+
+### Changed
+- `cleanup` stops with an error before touching any file when given a flag other than `--force` (such as the retired `--all` or `--delete`), instead of ignoring it.
+- The breaker (after `work`, in `polish --break`, and at `promote` sign-off) now gets 50 turns and 40 minutes by default (`BREAK_MAX_TURNS=50`, `BREAK_TIMEOUT=2400`), up from 25 turns and 15 minutes, so it finishes on a normal task instead of stopping partway. Both stay settable in config, `config.local` or the environment (`BREAK_TIMEOUT=0` is no limit); a malformed value falls back to the default. At sign-off `BREAK_TIMEOUT=0` no longer stops each breaker the moment it starts.
+- The manual (`DOCUMENTATION.md`) is a quarter shorter (about 3,900 words, from 5,233): each rule is stated once as the path to take, and detail moved to the help page that owns it (`help loop`, `help crew`, `help fast`, `help promote`, `help profile`). It now names `gh` as needed for `sync --all`, `python3` as needed for `agents`, the demos (`learn <demo>`, `<cmd> --demo`) and `status --edges`, and `tmux` as a suggestion.
+- `plan check` no longer prints the `Plan file: **Status:**` line or the "stays DRAFT because" note; `Plan state` says where the plan stands. It now exits 3 when a plan reads blocked (a failed run, a stalled claim, a task sent back twice or more, a task in `blocked/` other than a budget stop, a missing task file, or a `review/` task with no proof), so a script running it under `set -e` should read 3 as a finding.
+- `crew up plan:N` no longer stops without tmux. It warns, suggests tmux, and runs the orcha in this terminal, which runs every member as a subagent; inside an AI session the agent takes the orcha's rules. An orcha with no terminal (a background run) now hands off to a fresh orcha too.
+- Every agent session now hands off at half its context window, not only crew sessions: `work`, `chat`, `plan think`, `polish` and the rest stop at a safe point, write what is done, the next step, the open calls and the files to read where the next session looks first, start that session or give its exact command, and help it take over before ending.
+- `status` and bare `plan check` print the same one line per plan, `plan N  <word>  <title>  (note)`, in the folder words: `backlog` (`(draft)` while the plan is still being written), `next`, `doing` (`(2 of 5 open, running)` while a run or session holds a member, else `paused`), `blocked` (the note names the first cause), `review` and `done`. `status` no longer lists every member of every plan or a `next:` line per plan; its closing Next is the one step, and `plan check <id>` is the drill-down. Bare `plan check` ends with the next command for the plan most in need: blocked first, then a paused plan, one in review, one ready to work, one to start. `plan check <id>`'s `Plan state`, `promote plan:N` ("Plan 5 reads review"), the manual, help and demos use the same words, and a plan's `**Status:**` line is described only as plan start's record. A task stopped by its budget cap sits in `blocked/`, and its plan reads `doing (… paused)`, not blocked.
+- A crew orcha started with no plan now takes the plan that reads blocked or doing, else next.
+- Workers no longer stall a plan over a test that leans on the local machine. The test loop now calls a test that depends on the local `.env`, keys, network, clock or machine state a wrong test: the worker makes it set up what it needs, or skip when that is missing, and lands with a clean proof line. An explained failure is fixed in the same task, even when that task's change did not cause it. A proof line ends in `pass` with nothing after it, so `pass (except …)` no longer quietly holds back every dependent.
+
+## 0.0.151 — 2026-11-09
+
+### Changed
+- Crew sessions now hand off at half their context window (half still free) instead of a quarter, well before auto-compaction can drop nuance; `CREW_HANDOFF_TOKENS` keeps its 100000 default, now framed as half of the ~200k where Claude Code auto-compacts at the earliest. The predecessor ends only once its successor is working. On Claude Code inside tmux (the `crew up` path), the outgoing orcha sets `**Handoff:** ready` and keeps its subagents running, crew opens the fresh orcha in a new window, the fresh orcha sets `online` and messages its read-back, and the outgoing orcha answers, fixes its notes, and sets `**Handoff:** done` to end (`CREW_HANDOFF_OVERLAP`, 1800 seconds, caps the wait). In a plain terminal the in-place restart stays. Before the orcha restarts a subagent that returned `Handoff: #id`, it checks the task's `## Notes` and asks the returned subagent to fill any gap.
+
+## 0.0.150 — 2026-10-29
+
+### Added
+- `polish --code` keeps later decisions: its fixer sees each later task that changed the same files, with that task's `- Decided:` lines, and never edits code back toward an older task's text. The `polish` sweep reads the same later-task record, so uncommitted work counts too.
+- `polish` checks first that a task is still current: its plan still lists it, and no later work rewrote its code or reversed its decisions. Work that later work replaced ends `OVERWRITTEN`: the task gets an `**Overwritten**:` line and stays in `review/`, and `promote` closes it to `done/` without running its Tests.
+- `chat backlog` (and `chat next`, `chat blocked`) has an `[p] Add to plan` key: it lists the open plans one per line and files the task into the one you pick, or into a new plan you name. The task stays in its folder, a task already in a plan is refused, and nothing is started. After `[d]` the sweep offers `[p]` again. The end summary lists each plan you touched with its task count and the next command to run (`plan think N`, then `crew up plan:N` when your crew has an orcha, else `plan start N`; `plan start N` for a plan already started).
+
+### Changed
+- `promote` sends a task whose Tests fail back to `next/` with a `## Rework` item naming each failing test and the lines that show the failure, so `work` fixes it; the result line reads "sent back to work" and the next command is `./sprint.sh work`. A breaker failure goes back the same way.
+- Every `polish` verdict now leaves the task where someone acts on it. A defect becomes a Rework item and the task goes back to `next/`. A task that cannot be worked as written gets the question that redefines it under `## Questions`, stamped BLOCKED, and moves to `blocked/`. A judge that never reached a verdict leaves a `**Repolish**:` line naming why and the command to re-run, raising the turn cap when it ran out of turns. The end summary lists each one. Judges now run tests in the foreground.
+- `./sprint.sh work N` now works N's unfinished prerequisites first: it follows the **Depends on** chain, gates backlog/ prerequisites into next/, and runs the chain in order with N last. It holds only when a prerequisite needs you (review/ without proof, blocked/, person-only, or a dependency cycle). `work N --dry-run` shows the chain.
+- `chat backlog` (and `chat next`, `chat blocked`) now shows each task as a card: when it was created and how many days ago, a code alignment score out of 10, RELEVANT or OUTDATED, what it solves, what landing it would change, and WORKABLE or NEEDS UPDATE with the one thing to change. One key is marked `(suggested)`. The next card loads in the background while you read, so after the first card you no longer wait on each one.
+- `work` and `loop` now decide where a finished task goes from how its run actually ended, not just the exit code. `blocked/` holds only tasks that cannot go on without you: a worker that wrote **Result**: blocked, or a run that spent its `BUDGET_WORK` cap (stamped `budget`, never re-run). A crash, a CLI that never started or a turn cap stays in `doing/` stamped `failed`; a run that ended without `## Completed` is resumed once with a nudge to finish, then stays in `doing/` stamped `incomplete`. Every `work` run first resumes the tasks left in `doing/` when the run that left them is over, and leaves alone a task another `work` run still has; `work <id>` resumes such a task without `--force`. `loop` no longer moves `doing/` tasks to `next/` or `blocked/`: a task that stops short twice in one loop run stays in `doing/` with its resume command and log, and a second crash stops the loop. A spent budget is no longer retried.
+- When an excellence audit (`polish`, `plan polish`) files more than 2 tasks straight into `next/`, it now says so: `polish` prints a warning naming the count and the cap, and `plan polish` adds one line under its `▸ Done:` summary naming how many members went over and their task ids. The tasks still land and the exit code is unchanged.
+- The manual's **Test loop** and `./sprint.sh help work` now state the loop every worker follows as six steps in order (build, test, adjust, resolve, fix, submit), the same wording the worker and crew prompts carry.
+- `./sprint.sh crew` with no members now says `crew setup` builds the crew from the project, matching what the session does (it no longer says setup proposes a crew). Its usage line and the crew template's hint say the same, and `crew setup` writes its `- Decided:` calls into the orcha's file under `## Decided` after `crew add` creates it, so the orcha's filled-in sections are kept.
+
+### Fixed
+- `plan check` no longer says a plan waits on a held member's fix when the real hold is a member with no task file, or a plan with only its human test; it names that hold and the next command.
+- A hand-written `**Fixes:** #N` (colon inside the bold), and other `**Field:**` spellings, now read the same as `**Fixes**: #N`, so the fix task holds its plan out of LANDED.
+- `work` prompts, the retry nudge, `help work`, `help loop` and the manual no longer tell a worker to stop on a task that "needs a person's decision". A worker decides, records the call and finishes; it writes a blocked Outcome only when the task cannot start (no reasonable reading, or access only you hold).
+- `work --drift`: a task the drift check sends to `blocked/` as outdated now shows in the closing "Needs your attention" recap, and the run's `Next:` line points at `chat <id>`.
+- The manual (DOCUMENTATION.md) again says agents run with no spending cap by default, how to set one with `BUDGET_WORK=5.00` (and `BUDGET_AUDIT`, `BUDGET_BREAK`) in `config` or `config.local` (Claude Code only), and that `work --max` clears it for one run.
+- `cleanup` with no one to answer its `[y/N]` prompt (closed stdin) now prints "Aborted." and exits 0 instead of failing with exit 1. It still deletes nothing.
+- `cleanup` accepts a piped answer with no trailing newline (`printf y | ./sprint.sh cleanup`) instead of aborting.
+- `plan polish` no longer stops partway through a plan when a member's audit says FILED but files nothing; it judges the rest of the members and prints its `▸ Done:` summary.
+- When `polish --code` aborts, its `## Audit (aborted …)` note and the ABORTED report now name the aborted step's log and the salvage verifier's log on `Log:` lines, and list every patch banked during the run, so a verifier abort after a fixer no longer drops the fixer's patch.
+- The docs tracker (*Bring project docs in step with landed work*) gets only a task's `### Doc follow-ups` list. The list now ends at the first unindented line that is not a bullet, so `**Breaker**:` bullets such as `- Fixed:` and `- Held up:` are no longer filed as doc gaps, and a task file with Windows (CRLF) line endings no longer puts a carriage return into the tracker line. Follow-ups written as `* ` or `+ ` bullets are filed too, and one that starts with "None" (such as "Nonexistent …") is no longer dropped.
+
+## 0.0.149 — 2026-10-25
+
+### Added
+- Person-only tasks: a task with `**Owner**: human` that is not a plan's human test is work only you can do (a store listing, a production switch, an approval). `work` in every mode, `loop` and crew leave it in place and list it at the end as yours; `status` shows it on its own line; `./sprint.sh promote --accept <id>` closes it from backlog/, next/ or review/. The gate marks such a task `**Owner**: human` and keeps it out of next/. `work --dry-run` lists what a run would work and what it leaves for you.
+- `./sprint.sh crew up plan:N` starts a plan's crew in one command: the orcha first, then each member its `Active:` line names, one tmux window each. Run it again to start members added later or restart ones whose session ended; a second project running the same plan number gets its own session; without tmux it prints the commands.
+- The orcha can run a stretch of plan tasks that need no particular member through `./sprint.sh work --parallel plan:N` instead of starting subagents one by one, trading each member's specialist context for speed.
+- The manual has a short list of the words it uses, and says what to do when `project.md` or `docs/history/` doesn't exist yet.
+- `crew setup` on a project with no project map builds the map first, with the same scan, format and `**Checked:**` stamp `profile` uses, then points every member's Reads first at the document its **Invariants:** line names. An existing map is read as it is; an empty file counts as none.
+- On Claude Code, crew watches each subagent's context too: a subagent past `CREW_HANDOFF_TOKENS` saves its state in the task file and returns `Handoff: #id`, and the orcha starts a fresh one on the same task.
+
+### Changed
+- A plan's human test reads as one walkthrough: a Before you start paragraph, then numbered steps, one per task in dependency order, with the plan's own checks last. Refreshing it never moves or rewords a line; a new check lands beside its task's checks, or under a final New since the last pass step. At plan close the orcha arranges it in the order a person meets each step.
+- The manual, help pages and AI guides are shorter and hold for any project, with no references to SprintBias's own maintainer docs, history or task numbers.
+- The GitHub pull-request and issue templates match the current workflow: Done when, current folder meanings, and no hand-editing of `DOC_STATE.md`.
+- The maintainer-only `docs/sprintbias/tests/learn-sandbox.sh` no longer installs; re-running setup removes it.
+- A bare number is always a task: `work 5` works task 5; plans are `work plan 5` or `promote plan:5`. With no task 5 but a plan 5, the command stops and suggests the plan form. Same for promote, polish and crew.
+- `work --parallel` starts the next task the moment one finishes (about 4× faster on short tasks) and says once when a task waits on a shared file.
+- `work`, `loop`, `promote`, `crew`, `status` and `plan check` end with one result line and then `Next: ./sprint.sh …`.
+- `status` says what each folder means, gives the command for each blocked, in-progress and review item, and adds a `next:` line per plan.
+- `plan check` shows the plan file's stored **Status:** and explains why it can read DRAFT while the plan has landed.
+- The manual defines plan states, the sprint walk and lane, states the two routes into next/ in one sentence, and describes `loop` refill correctly.
+- `loop --parallel`, `--fast` and `--jobs N` now run each pass as a parallel batch instead of one task at a time. With `--hours`, a batch is capped at twice the job count so the time limit is checked often.
+- `loop` no longer pauses 10 seconds between tasks; `--cooldown N` adds a pause back.
+- The pointer `setup.sh` writes into your `CLAUDE.md` / `AGENTS.md` now says SprintBias manages the project's work and that the manual covers tasks and `./sprint.sh`, instead of calling the manual the source of truth for the whole project. Re-running setup updates an existing pointer in place.
+- The crew's coordinating member is now the orchestrator, "orcha" for short (`crew add <name> "<role>" --orcha`, `**Orcha**: yes`); `--lead` and `**Lead**: yes` still work.
+- The orcha decides and records `- Decided:` lines like every agent, in every mode, and asks you only goal questions.
+- Work that fits no lane goes to the member whose lane is closest; the orcha widens that member's May touch. A new member is added only for a new kind of work or a new power.
+- Crew sessions on Claude Code now hand off when their context really passes `CREW_HANDOFF_TOKENS` (100000 by default): crew counts each session's own tokens and tells it once, with the session's quarter-of-the-window estimate as a backstop. `CREW_HANDOFF_TOKENS=0` turns the count off. The counters stop when `crew` exits, is killed or gets Ctrl-C.
+- A crew member out of context mid-task writes what the next worker needs in the task's `## Notes` and keeps its claim.
+- The orcha keeps its progress and handoff notes in the plan file's `## Crew` section, so they are saved with the plan and survive cleanup, and marks a handoff with `**Handoff:** ready` there. An orcha that finds an old `docs/tmp/plan-N-progress.md` folds it into the plan and deletes it.
+- The orcha's startup prompt is about a quarter shorter, and no session is sent off to read the manual's Crew section. Subagents fetch their member rules with `SPRINTBIAS_MODE=emit ./sprint.sh crew <member> <id>`, so none starts a nested AI session.
+- The orcha's member file may add or edit crew members, and builds product code only in fast mode.
+- In fast mode, `chat plan` builds and starts the plan (no separate "lead" role).
+- Calls an agent makes are recorded as `- Decided:` bullets: a question the AI answers with its own suggestion goes in the task's Notes, and calls made while working go under `### Decided` in `## Completed`. `### Assumptions` holds only what a person must confirm, so it no longer floods the human test. All of them show in the end-of-run list of calls.
+- The task template shows the `**Touching:**` line, the `**Proof**` line and `### Decided`.
+- The manual says plainly who does what: agents may run `promote <id>`; `promote --accept`, the `promote plan:N` approval, commit, push and release stay yours.
+- Bug triage's DECIDE tasks carry a suggested answer, so they never stall work.
+
+### Fixed
+- `./sprint.sh model set break <model>` now works, and the unused `sprint` model role (`MODEL_SPRINT`) is gone.
+- The `shell` prompt keeps working when your `.zshrc` sets options such as `nounset`,
+  `ksh_arrays` or `warn_create_global`. A `SPRINTBIAS_SLOW` that is not a whole number
+  falls back to 3 seconds instead of printing an error (bash) or a timer after every
+  command (zsh). The bash window title shows `~` only inside your home folder, and the
+  date reads `Oct 4`, not `Oct 04`.
+- A parallel `work` run keeps launching and landing tasks while one task's breaker or audits run. That task's dependents wait until both its worker and its breaker finish, even when the worker moved its own task to review/ early.
+- A breaker that runs past BREAK_TIMEOUT is stopped. The task lands as the worker left it, with a note to re-run the breaker, and no longer holds a slot or its dependents.
+- A parallel `work` run no longer starts two tasks whose `**Touching:**` lines name the same file (a bare `work.sh` matches any path ending in it, `help/chat.md` matches `docs/sprintbias/help/chat.md`, and an absolute path matches its repo-relative form); the later one starts when the first lands. References are reads and hold nothing apart, and prose like "N/A" or "and/or" holds nothing apart either. Files every task appends to (`CHANGELOG.md` by default, `PARALLEL_SHARED_FILES` in config) stay shared.
+- Parallel `work` reads Touching lists saved with Windows line endings, spaced or unclosed braces, bulleted or plain labels, and lists under the label; it reads names like Makefile, Dockerfile, .env and non-ASCII paths, and ignores examples in code blocks.
+- `loop` no longer files a crashed task in blocked/: it retries it once, and on a second crash leaves it in doing/ with a resume command and stops. The status line counts crashes separately from failed tasks.
+- `loop` no longer stops with "No progress" when a worker deletes its task or moves it to done/ or backlog/; it counts that task and goes on.
+- The help pages no longer point at guides and tools (`ship.sh`, `running-tests.md`, `provider-reality.md`) that installed projects don't have.
+- The Cursor, Windsurf and Copilot pointer files use the same wording as the `CLAUDE.md` pointer.
+- `promote` states one hold rule: a task closes once every prerequisite has landed (review/ with proof, or done/); the help page and output say the same.
+- A task whose **Held**: line names itself, or two tasks held on each other, no longer freezes `work`, `status` or `promote`; a date written on a **Held**: line is no longer read as a fix id; and a proof line written as `**Proof:**`, as a bullet, or ending in `PASS` or `pass.` now counts, while one inside a code block does not.
+- `crew add` keeps backslashes in a role literally, keeps every word of an unquoted role, takes `--orcha` before or after the name, and fails on a mistyped flag instead of adding a plain member.
+- `crew <orcha> plan:N` on a plan with no `**Status:**` line adds its `**Crew**` field and starts, instead of exiting silently after releasing the orcha's other plan. `crew <name> #42` and `042` mean task 42; a second target or an uppercase name now gets a clear error.
+
+## 0.0.148 — 2026-10-24
+
+## 0.0.147 — 2026-10-15
+
+### Added
+- `chat` takes several task ids and talks them through one after another, each in a fresh session: `./sprint.sh chat 11 12 13`. Between tasks it shows `[2/3]` and the next id; Enter goes on, `q` stops. The run ends with the ids done and the ids left, any that failed offered again with them as a copyable `./sprint.sh chat …` line. A missing id is reported and skipped, a repeated id runs once, and `--model` applies to every task. `chat bugs` now ends with one line that defines all its new tasks this way.
+
+## 0.0.146 — 2026-10-13
+
 ## 0.0.145 — 2026-10-13
 
 ### Changed
@@ -172,8 +347,9 @@ renames that section to the new version and date on each bump.
   "Your turn" checklist with each call the agents made and one line to change
   it, and `promote --accept` closing a task that has no Tests.
 - With fast on, a crew keeps moving: a member can take over a stalled task
-  after messaging its holder and finding no live session in `./sprint.sh
-  agents` (it sets **Crew** and leaves one takeover line on the plan's
+  once the orcha confirms its holder stalled, or when `./sprint.sh agents`
+  shows neither holder nor orcha live, so a busy subagent's task is never
+  taken (it sets **Crew** and leaves one takeover line on the plan's
   `## Crew` board), May touch becomes a routing preference, and the lead
   builds too and asks you only goal questions. Steady crews work as before.
 - `chat plan` now does the planning work in the session: it creates tasks

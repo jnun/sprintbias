@@ -1,6 +1,7 @@
 A ready-made terminal prompt that tells you where you are — which machine,
 which folder, which git branch — on macOS (zsh or bash) and Linux/Ubuntu
-(bash). No AI is invoked.
+(bash), plus an optional status line for Claude Code and Grok Build windows.
+No AI is invoked.
 
 Quick start:
   1. ./sprint.sh shell install
@@ -8,6 +9,7 @@ Quick start:
        zsh    the macOS default shell
        bash   the Linux / Ubuntu default shell
        tmux   status bar with the machine name, for remote server sessions
+       AI     status line in Claude Code / Grok Build windows (when found)
   2. Open a new terminal tab (over SSH: log out and back in).
   That's it. Run install again any time to update; shell remove undoes it.
 
@@ -18,10 +20,11 @@ Usage:
   ./sprint.sh shell                     # status: what is set up on this machine
   ./sprint.sh shell install             # guided: asks about zsh, bash, tmux
   ./sprint.sh shell install --bash --tmux   # pick parts directly, skip the questions
+  ./sprint.sh shell install --statusline    # only the AI status line
   ./sprint.sh shell remove              # take everything back out
 
 What you get:
-  my-laptop ~/Projects/app (main*)  Sat Oct 04 14:05:09 PDT (UTC-0700) 12s
+  my-laptop ~/Projects/app (main*)  Sat Oct 4 14:05:09 PDT (UTC-0700) 12s
   %
 
   machine   short host name — blue on your own computer, bold red over SSH
@@ -36,16 +39,40 @@ What you get:
   get mouse support, bigger scrollback, and splits that keep your folder
   (Ctrl-b | and Ctrl-b -).
 
+AI status line (--statusline):
+  orcha  my-laptop  ctx:42%  $1.37 session  done 14:05
+
+  orcha         session name: Grok's session name, or the Claude Code name
+                ./sprint.sh agents shows, or the short session id
+  my-laptop     machine — bold red over SSH
+  ctx:42%       context used; yellow from 40%, red from 50% (hand off)
+  $1.37 session what this session has cost so far
+  done 14:05    when the AI last finished a reply (a day name once it is
+                not today) — a window whose time stops moving has gone quiet
+
+  Claude Code: sets statusLine and adds a Stop hook in
+  ~/.claude/settings.json (or $CLAUDE_CONFIG_DIR). Grok Build: sets
+  [ui.status_line] in ~/.grok/config.toml (or $GROK_HOME); Grok runs the
+  Claude Stop hook too, so it gets its own hook file in ~/.grok/hooks/ only
+  when Claude Code is not set up. Each tool is found by its settings folder:
+  run it once first. A tool with its own status line keeps it unless you say
+  to replace it (--yes keeps it); remove puts yours back. Needs no network
+  and no jq. Restart the AI session to see it; the line fills in after the
+  first reply.
+
 Options (any mix; naming parts skips those questions):
-  --zsh     zsh prompt
-  --bash    bash prompt
-  --tmux    tmux status bar
-  --yes     no questions (for scripts); with no parts named, sets up your
-            login shell plus tmux when it is installed
+  --zsh         zsh prompt
+  --bash        bash prompt
+  --tmux        tmux status bar
+  --statusline  AI status line for Claude Code and Grok Build
+  --yes         no questions (for scripts); with no parts named, sets up your
+                login shell plus tmux when it is installed
 
 How it installs:
-  - Copies prompt.zsh, prompt.bash, and tmux.conf to
-    ~/.config/sprintbias/shell/, so it keeps working if the project moves.
+  - Copies prompt.zsh, prompt.bash, tmux.conf, statusline.sh, and
+    reply-done.sh to ~/.config/sprintbias/shell/, so it keeps working if the
+    project moves. Reply times are kept there too, one small file per
+    session, pruned after a week.
   - Adds one marked block to each file you said yes to — ~/.zshrc,
     ~/.bashrc, ~/.tmux.conf. For bash it also covers login shells (macOS
     Terminal, SSH): your login file gets the block too, unless it already
@@ -58,6 +85,8 @@ How it installs:
     deletes the backup again once your file matches it.
   - Running install again refreshes the files and keeps exactly one block —
     that is how you update after a new SprintBias version.
+  - The AI settings files (JSON, TOML) get the same care: a backup first,
+    only our entries changed, and remove takes back only what install added.
   - remove deletes the blocks and the copied files; your files go back to
     exactly what they were.
 

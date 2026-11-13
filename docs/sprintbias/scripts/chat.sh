@@ -10,10 +10,12 @@ set -euo pipefail
 # without editing config. The remaining args keep their shape ($1 = task id /
 # folder / plan / bugs) for the dispatch below. See ./sprint.sh model.
 _args=()
+_cli_model=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --model)
       [ $# -ge 2 ] && [ -n "$2" ] || { echo "✗ --model needs a model id" >&2; exit 1; }
+      _cli_model="$2"
       export SPRINTBIAS_MODEL_DEFAULT="$2"; shift 2 ;;
     *) _args+=("$1"); shift ;;
   esac
@@ -27,6 +29,85 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib.sh"
 # ── Args ─────────────────────────────────────────────────────────────
 
 TASK_ID="${1:-}"
+
+# ── Several ids (`chat 11 12 13`) → talk each through in turn ────────
+# An id-first list is ids only; each id runs in its own fresh chat.sh child (the
+# chat-folder [d] pattern), so every conversation starts with a small context.
+# Repeats run once, first-seen order. A single id falls through unchanged; a
+# range (`chat 11-13`) gets the same ids-only usage line.
+if [[ "$TASK_ID" =~ ^[0-9] ]] && { [ $# -gt 1 ] || ! [[ "$TASK_ID" =~ ^[0-9]+$ ]]; }; then
+  _ids=()
+  for _a in "$@"; do
+    if ! [[ "$_a" =~ ^[0-9]+$ ]]; then
+      echo "Usage: ./sprint.sh chat <id> [<id> …]   (ids only — '$_a' is not a task id)" >&2
+      exit 1
+    fi
+    case " ${_ids[*]-} " in *" $_a "*) ;; *) _ids+=("$_a") ;; esac
+  done
+  if [ "${#_ids[@]}" -gt 1 ]; then
+    _n="${#_ids[@]}"
+    # Missing ids are checked at their turn: an earlier chat can split or retire one.
+    if [ "$(sprintbias_ai_mode)" = "emit" ]; then
+      _found=()
+      for _id in "${_ids[@]}"; do
+        if sprintbias_find_task "$_id" >/dev/null; then _found+=("$_id")
+        else echo "✗ No task $_id in blocked/, backlog/, next/, or doing/ — skipped."; fi
+      done
+      [ "${#_found[@]}" -gt 0 ] || exit 1
+      sprintbias_run_interactive -p "Define these tasks with the person, one at a time, in this order: ${_found[*]}.
+For each id: run ./sprint.sh chat <id> and carry that conversation through to its end before you start the next — a fresh, small context per task is the point, so leave each one's detail behind once it is done. Between tasks, say in one line which task is next ([k/${#_found[@]}] <id>) and stop when the person says stop. At the end, give a one-line tally: the ids done and the ids left, the ids left as a copyable ./sprint.sh chat <id> … line."
+      exit 0
+    fi
+    _done=(); _skipped=(); _failed=(); _left=("${_ids[@]}")
+    # A failed chat is not done: it is named and offered again with the ids left.
+    _tally() {
+      local line="▸ Done: ${_done[*]:-none}" again=()
+      [ "${#_skipped[@]}" -gt 0 ] && line="$line · Skipped: ${_skipped[*]}"
+      [ "${#_failed[@]}" -gt 0 ] && line="$line · Failed: ${_failed[*]}"
+      if [ "${#_left[@]}" -gt 0 ]; then line="$line · Left: ${_left[*]}"; else line="$line · Left: none"; fi
+      again=(${_failed[@]+"${_failed[@]}"} ${_left[@]+"${_left[@]}"})
+      [ "${#again[@]}" -gt 0 ] && line="$line → ./sprint.sh chat ${again[*]}${_cli_model:+ --model $_cli_model}"
+      echo ""; echo "$line"
+    }
+    trap 'echo ""; _tally; exit 130' INT
+    _prompting=0
+    [ "$(sprintbias_ai_mode)" = "exec" ] && [ -t 0 ] && [ -t 1 ] && _prompting=1
+    _k=0
+    # Exit status, as for a single id: non-zero when a chat failed or no listed task was found.
+    _end() { _tally; [ "${#_failed[@]}" -eq 0 ] && [ "${#_done[@]}" -gt 0 ] || exit 1; exit 0; }
+    _k=0; _asked=0
+    for _id in "${_ids[@]}"; do
+      _k=$((_k + 1))
+      if ! sprintbias_find_task "$_id" >/dev/null; then
+        echo ""
+        echo "✗ No task $_id in blocked/, backlog/, next/, or doing/ — skipped."
+        _left=("${_left[@]:1}"); _skipped+=("$_id"); continue
+      fi
+      # Ask before every real task but the first one run; q, quit or Ctrl-D stops.
+      if [ "$_asked" -eq 1 ] && [ "$_prompting" -eq 1 ]; then
+        printf "\nNext: [%d/%d] %s — Enter to continue, q to stop: " "$_k" "$_n" "$_id"
+        _ans=""; read -r _ans </dev/tty 2>/dev/null || _ans="q"
+        case "$_ans" in [qQ]*|/[qQ]*) _end ;; esac
+      fi
+      _asked=1
+      echo ""
+      echo -e "${CYAN}[$_k/$_n] chat $_id${NC}"
+      _rc=0
+      if sprintbias_interactive_ok; then
+        echo -e "${DIM}When finished, type /quit (or quit) to go on to the next task.${NC}"
+        bash "${BASH_SOURCE[0]}" "$_id" <>"$(sprintbias_tty)" || _rc=$?
+      else
+        bash "${BASH_SOURCE[0]}" "$_id" || _rc=$?
+      fi
+      # The id leaves _left only once its chat ends, so Ctrl-C mid-chat offers it again.
+      _left=("${_left[@]:1}")
+      if [ "$_rc" -eq 0 ]; then _done+=("$_id"); else _failed+=("$_id"); fi
+    done
+    trap - INT
+    _end
+  fi
+  set -- "${_ids[0]}"
+fi
 
 # `chat [target]` cases, decided by the argument's SHAPE:
 #   (empty)                     → entry menu on a terminal, else the sprint walk
@@ -139,6 +220,7 @@ if ! [[ "$TASK_ID" =~ ^[0-9]+$ ]]; then
   echo "  ./sprint.sh chat newtask [name]  create a task and define it right away"
   echo "  ./sprint.sh chat newplan [name]  create a plan and author it right away"
   echo "  ./sprint.sh chat <id>         chat one task through (e.g. chat 42)"
+  echo "  ./sprint.sh chat <id> <id> …  several tasks, one after another"
   echo "  ./sprint.sh chat <folder>     sweep a folder: blocked, next, or backlog"
   echo "  ./sprint.sh chat bugs         sweep the bug inbox → fix tasks"
   echo "  ./sprint.sh chat plan [id]    author a plan (plan id; bare = pick one)"
@@ -247,13 +329,13 @@ fi
 
 # ── Leave the interactive TUI: conversation-complete ≠ process-exit ──
 # In a live exec session the host TUI keeps the terminal until the user quits.
-# Folder sweeps (chat backlog/next/blocked) only resume after that exit. Tell
+# Folder sweeps (chat backlog/next/blocked) and multi-id runs only resume after that exit. Tell
 # the model to say so explicitly; emit mode already is the surrounding agent
 # (no nested TUI), so skip the cue there.
 if [ "$(sprintbias_ai_mode)" = "exec" ] && sprintbias_interactive_ok; then
   _EXIT_INSTR="
 
-5. LEAVE THE SESSION: after the finish/close/chain steps above (or after demoting), tell the user in one clear line that this conversation is complete and they should type \`/quit\` (or \`quit\` / \`/exit\`) to leave the interactive session. Edits are already on disk — there is nothing to save. If they came from a folder sweep (\`chat backlog\`, \`chat next\`, or \`chat blocked\`), that returns them to the sweep for the next task. Let this cue be your last line."
+5. LEAVE THE SESSION: after the finish/close/chain steps above (or after demoting), tell the user in one clear line that this conversation is complete and they should type \`/quit\` (or \`quit\` / \`/exit\`) to leave the interactive session. Edits are already on disk — there is nothing to save. If they came from a folder sweep (\`chat backlog\`, \`chat next\`, or \`chat blocked\`) or a multi-id run (\`chat <id> <id> …\`), that returns them to it for the next task. Let this cue be your last line."
 else
   _EXIT_INSTR=""
 fi
@@ -282,9 +364,10 @@ _next_count=0
 _next_ids=""
 for _nf in docs/tasks/next/*.md; do
   [ -f "$_nf" ] || continue
+  sprintbias_is_task_name "${_nf##*/}" || continue
   _next_count=$((_next_count + 1))
   _nid="${_nf##*/}"; _nid="${_nid%%-*}"
-  _ntitle=$(grep -m1 '^# ' "$_nf" 2>/dev/null | sed 's/^#[[:space:]]*//')
+  _ntitle=$({ grep -m1 '^# ' "$_nf" 2>/dev/null || true; } | tr -d '\r' | sed 's/^#[[:space:]]*//')
   [ -n "$_ntitle" ] || _ntitle="${_nf##*/}"
   _next_list="${_next_list}
   - ${_nid}: ${_ntitle}"
@@ -323,6 +406,7 @@ _sibling_collected=0
 for sibling in "$TASK_DIR"/*.md; do
   [ -f "$sibling" ] || continue
   _sib_name="$(basename "$sibling")"
+  sprintbias_is_task_name "$_sib_name" || continue
   [ "$_sib_name" = "$TASK_NAME" ] && continue
   _sibling_count=$((_sibling_count + 1))
   if [ "$_sibling_collected" -lt 20 ]; then
@@ -441,6 +525,7 @@ RULES:
 - Keep moving — short turns.
 - Write the durable brief in Problem, Done when (automated) and Signoff (human). ## Questions holds the stamp and findings.
 - An open question left at session end keeps its (Suggestion: …); work takes the suggestion as the answer. blocked/ is only for a task that cannot start.
+$(sprintbias_consequence_rule)
 - WRITES: $TASK_FILE, sub-tasks from ./sprint.sh newtask, and the one next-dependency handoff file below. READ anything to check assumptions; keep writes to those files.
 
 ═══ RECORD THE REFINEMENT — BUMP THE PRE-WORK COUNTER ═══

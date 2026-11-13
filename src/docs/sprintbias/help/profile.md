@@ -1,6 +1,6 @@
 The project map — how every agent knows what it needs to know.
 
-docs/sprintbias/project.md is the one place that says where this project's
+docs/project.md is the one place that says where this project's
 knowledge lives: stack, code layout (and where new code goes), commands (run /
 test / lint / build), sources of truth (glossary / lexicon / taxonomy,
 architecture, decisions, API, security, the instruction files you own), and
@@ -18,7 +18,10 @@ Usage:
   ./sprint.sh -g profile        # Grok Build for this run (leading -c = Claude)
 
 profile scans the project, drafts the map, and asks you to confirm only what it
-could not detect (which of two READMEs is the authority, who may deploy). On a
+could not detect (which of two READMEs is the authority, who may deploy).
+In a new project with no code yet, it helps you choose instead: it asks what
+you are building, proposes a common stack, tools, and commands, and records
+what you settle. On a
 refresh it diffs against the existing map and leads with what changed. It ends
 the file with a **Checked:** date @ commit stamp.
 

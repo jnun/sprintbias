@@ -5,7 +5,7 @@
 # This entry is the namespace for:
 #   plan think  [id]  — dual-persona critique (plan-think.sh)
 #   plan start  [id]  — commit members into next/ (plan-start.sh)
-#   plan check  [id]  — read-only health report; changes nothing (plan-check.sh)
+#   plan check  [id]  — passive health report and why; changes nothing, no AI (plan-check.sh)
 #   plan polish [id]  — excellence-judge the plan's finished work (plan-polish.sh)
 #   plan done   [id]  — retire a plan whose every member is in done/ (plan-done.sh)
 #
@@ -33,7 +33,7 @@ plan — decisive plan verbs (authoring is chat plan)
 Usage:
   ./sprint.sh plan think  [id] [--model <id>]   dual-persona critique of a plan
   ./sprint.sh plan start  [id] [--commit-only] [--model <id>]   commit plan members into next/ (the sprint)
-  ./sprint.sh plan check  [id]   read-only health report (plan state, lifecycle, definition); changes nothing
+  ./sprint.sh plan check  [id]   bare: one line per plan · id: passive health report and why each member is not landed
   ./sprint.sh plan polish [id] [--force] [--model <id>]   excellence-judge finished work (review/ + done/)
   ./sprint.sh plan done   [id]   retire a plan once every member is in done/
 

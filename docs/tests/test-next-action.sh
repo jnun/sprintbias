@@ -111,7 +111,7 @@ printf '#!/usr/bin/env bash\nexit 0\n' > "$B/docs/tests/green.sh"
 printf '# Task 10: g\n\n**Tests**: docs/tests/green.sh\n**Depends on**: none\n' > "$B/docs/tasks/review/10-g.md"
 out="$(pr --dry-run)"
 last_line_is_cmd "promote --dry-run: ends in a command" "$out"
-has   "promote --dry-run: run it for real" "$out" "Run it for real:  ./sprint.sh promote"
+has   "promote --dry-run: next is the real run" "$out" "Next: ./sprint.sh promote   # run it for real"
 out="$(pr)"
 last_line_is_cmd "promote all green: ends in a command" "$out"
 has   "promote all green: next is status"  "$out" "Next: ./sprint.sh status"
@@ -136,13 +136,12 @@ lacks "work: no conditional close prose" "$WK" "promote when **Tests** is set"
 echo "polish"
 PO="$(cat "$SB/scripts/polish.sh")"
 has   "polish: summary always names a next command" "$PO" "Next: ./sprint.sh promote   # close what passed"
-has   "polish: BLOCKER names polish --code"   "$PO" 'correctness is unproven:  ./sprint.sh polish --code $TASK_FILE'
-has   "polish: BLOCKER names chat <id>"       "$PO" 'misses its goal:                      ./sprint.sh chat ${TASK_NAME%%-*}'
+has   "polish: BLOCKER names chat <id>"       "$PO" 'Redefine it:  ./sprint.sh chat ${TASK_NAME%%-*}'
 has   "polish --code PASS names promote"      "$PO" 'Next: ./sprint.sh promote${_pid:+ $_pid}'
 has   "polish --code warnings name a command" "$PO" 'push the work forward:  $_code_cmd'
 has   "polish --code re-run is a real command" "$PO" '_code_cmd="./sprint.sh polish --code"'
 lacks "polish --code: no <files> placeholder"  "$PO" '<files>}'
-has   "polish sweep summary: blocker names chat" "$PO" 'blocker → ./sprint.sh chat $_bid'
+has   "polish sweep summary: blocker names chat" "$PO" 'blocked, redefine it → ./sprint.sh chat $_bid'
 lacks "polish sweep: no path re-judge (that is deep-judge)" "$PO" 're-judge:  ./sprint.sh polish $TASK_FILE'
 has   "polish: empty review/ names work"      "$PO" "nothing to polish. Build some:  ./sprint.sh work"
 lacks "polish: no needs-a-human dead end"     "$PO" "needs a human, not a re-run"

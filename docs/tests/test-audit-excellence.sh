@@ -152,6 +152,92 @@ assert_contains "Sweep prompt teaches the Improve list" "$captured" "**Improve:*
 assert_contains "Sweep prompt teaches one-line done-look" "$captured" "one-line done-look"
 assert_contains "Sweep prompt rejects edit recipes" "$captured" "not line-specific edit recipes"
 
+# Test 7: the warm-route cap. A stub run that files N tasks straight into
+# docs/tasks/next/ makes polish-judge.sh's before/after count read N. Over the
+# cap it warns on stderr; at the cap it stays silent. Either way the tasks land
+# and the exit code is the verdict's.
+echo "Test 7: polish-judge warns on stderr when a run warm-routes over the cap"
+JUDGE="$(dirname "$SCRIPT_UNDER_TEST")/polish-judge.sh"
+CAP_VALUE="$(bash -c 'source "$1" >/dev/null 2>&1; printf %s "$SPRINTBIAS_WARM_ROUTE_CAP"' _ \
+    "$(dirname "$SCRIPT_UNDER_TEST")/../lib.sh")"
+assert_exit_code "lib.sh names the cap as 2" "2" "$CAP_VALUE"
+_next_stub() {
+    cat > "$TMPDIR/next-cli" <<'STUBEOF'
+#!/usr/bin/env bash
+mkdir -p docs/tasks/next
+i=0; while [ "$i" -lt "$N_NEXT" ]; do i=$((i + 1)); printf '# Task %s\n' "$((800 + i))" > "docs/tasks/next/$((800 + i))-warm.md"; done
+cat <<JSON
+{"result": "## Summary\nFiled.\n\nVERDICT: FILED — $N_NEXT ($N_NEXT → next/, 0 → backlog/)"}
+JSON
+STUBEOF
+    chmod +x "$TMPDIR/next-cli"
+}
+for n in 3 2; do
+    setup; _next_stub
+    rc=0
+    (cd "$TMPDIR" && SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$TMPDIR/next-cli" N_NEXT="$n" \
+        bash "$JUDGE" sample.py >"$TMPDIR/out" 2>"$TMPDIR/err") || rc=$?
+    err="$(cat "$TMPDIR/err")"; out="$(cat "$TMPDIR/out")"
+    landed=$(find "$TMPDIR/docs/tasks/next" -name '*.md' | wc -l | tr -d ' ')
+    assert_exit_code "$n into next/: exits 0 (FILED)" "0" "$rc"
+    assert_exit_code "$n into next/: all $n tasks land" "$n" "$landed"
+    assert_contains "$n into next/: FILED line keeps the split" "$out" "FILED — $n enhancement task(s) ($n → next/"
+    if [ "$n" -gt 2 ]; then
+        assert_contains "$n into next/: stderr names count and cap" "$err" \
+            "⚠ Excellence audit warm-routed $n task(s) into next/, over the cap of $CAP_VALUE"
+    else
+        assert_contains "$n into next/: no warning" "$(grep -c 'over the cap' <<<"$err" || true)" "0"
+    fi
+done
+
+# Test 7b: the count is this run's, not next/'s size. Five tasks already in
+# next/ plus one filed now stays silent; a run that files nothing is silent; a
+# run that files 3 and then errors still warns, and the exit stays the outcome's.
+echo "Test 7b: the cap counts only what this run filed"
+setup; _next_stub
+mkdir -p "$TMPDIR/docs/tasks/next"; for i in 1 2 3 4 5; do printf '# Task\n' > "$TMPDIR/docs/tasks/next/70$i-old.md"; done
+(cd "$TMPDIR" && SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$TMPDIR/next-cli" N_NEXT=1 \
+    bash "$JUDGE" sample.py >/dev/null 2>"$TMPDIR/err") || true
+assert_exit_code "5 already in next/ + 1 filed: no warning" "0" "$(grep -c 'over the cap' "$TMPDIR/err" || true)"
+setup; _next_stub
+(cd "$TMPDIR" && SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$TMPDIR/next-cli" N_NEXT=0 \
+    bash "$JUDGE" sample.py >/dev/null 2>"$TMPDIR/err") || true
+assert_exit_code "0 filed: no warning" "0" "$(grep -c 'over the cap' "$TMPDIR/err" || true)"
+assert_exit_code "0 filed: nothing lands" "0" "$(find "$TMPDIR/docs/tasks/next" -name '*.md' | wc -l | tr -d ' ')"
+setup; _next_stub
+printf 'exit 1\n' >> "$TMPDIR/next-cli"
+sed -i.bak '/^cat <<JSON/,/^JSON/d' "$TMPDIR/next-cli"
+rc=0
+(cd "$TMPDIR" && SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$TMPDIR/next-cli" N_NEXT=3 \
+    bash "$JUDGE" sample.py >/dev/null 2>"$TMPDIR/err") || rc=$?
+assert_contains "3 filed then CLI error: still warns" "$(cat "$TMPDIR/err")" "warm-routed 3 task(s) into next/"
+rc_nowarn=0
+setup; _next_stub
+printf 'exit 1\n' >> "$TMPDIR/next-cli"
+sed -i.bak '/^cat <<JSON/,/^JSON/d' "$TMPDIR/next-cli"
+(cd "$TMPDIR" && SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$TMPDIR/next-cli" N_NEXT=1 \
+    bash "$JUDGE" sample.py >/dev/null 2>&1) || rc_nowarn=$?
+assert_exit_code "3 filed then CLI error: exit matches the no-warning run" "$rc_nowarn" "$rc"
+
+# Test 8: every prose site that states the cap states the lib.sh value, and no
+# site keeps the old hard-coded "1–2". Prompts are read rendered (the shell
+# expands the variable), the static docs as written.
+echo "Test 8: every prose site states the same cap as lib.sh"
+SB="$(cd "$(dirname "$SCRIPT_UNDER_TEST")/.." && pwd)"
+rules="$(bash -c 'source "$1" >/dev/null 2>&1; sprintbias_excellence_rules' _ "$SB/lib.sh")"
+assert_contains "lib.sh excellence rules" "$rules" "move at most $CAP_VALUE that"
+assert_contains "ai/audit-excellence.md" "$(cat "$SB/ai/audit-excellence.md")" "Warm-route at most $CAP_VALUE per audit"
+assert_contains "help/polish.md" "$(cat "$SB/help/polish.md")" "at most $CAP_VALUE act-now findings"
+setup
+output=$(cd "$TMPDIR" && SPRINTBIAS_MODE=emit SPRINTBIAS_CLI="$STUB" \
+    bash "$JUDGE" sample.py 2>&1) || true
+assert_contains "polish-judge.sh prompt" "$output" "Warm-route AT MOST $CAP_VALUE findings per audit"
+assert_contains "plan-polish.sh: both prompts read the cap" \
+    "$(grep -c 'up to \$SPRINTBIAS_WARM_ROUTE_CAP per member' "$SB/scripts/plan-polish.sh")" "2"
+assert_contains "No site keeps a hard-coded 1–2" \
+    "$(cat "$SB/lib.sh" "$SB/scripts/polish-judge.sh" "$SB/scripts/plan-polish.sh" \
+        "$SB/ai/audit-excellence.md" "$SB/help/polish.md" | grep -c '1–2' || true)" "0"
+
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] && exit 0 || exit 1

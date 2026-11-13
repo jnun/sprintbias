@@ -9,11 +9,24 @@ Reads what Claude Code already writes: one registry file per live session in
 transcript ~/.claude/projects/<cwd-slug>/<sessionId>.jsonl (topic, last
 prompt, model, context size). Adds process facts from `ps` (uptime, CPU and
 memory summed over the session's child processes) and where it runs (terminal
-app, tty, or tmux window). Nothing is written except by --label.
+app, tty, or tmux window). Nothing is written except by --label and
+--hook-note.
 
   agents.py [--json] [--local] [--host H]...   collect and print
   agents.py --collect                          print this machine's sessions as JSON
   agents.py --label [--local] [--host H]...    title each session's terminal with its name
+  agents.py --context NAME [--parent PID]      context tokens of the live session NAME
+                                               started in this folder (only the one
+                                               under PID, with --parent), or nothing
+  agents.py --contexts NAME [--parent PID]     the same session as "main N", then one
+                                               "<agent id> N" line per live subagent
+  agents.py --hook-note FILE                   Claude Code hook: hand a note to the session
+                                               (FILE) or a subagent (FILE.sub/<agent id>)
+                                               once (crew's context handoff)
+
+Claude Code keeps a subagent's transcript beside the session's:
+projects/<cwd-slug>/<sessionId>/subagents/agent-<agentId>.jsonl, and a
+subagent's hook events carry agent_id (Claude Code 2.1.310).
 """
 
 import json
@@ -32,13 +45,14 @@ TERMINALS = {
     "ghostty": "Ghostty", "terminal": "Terminal", "iterm2": "iTerm", "wezterm-gui": "WezTerm",
     "alacritty": "Alacritty", "kitty": "kitty", "warp": "Warp", "code": "VS Code",
     "cursor": "Cursor", "gnome-terminal-server": "GNOME Terminal", "konsole": "Konsole",
-    "sshd": "ssh", "tmux": "tmux", "screen": "screen",
+    "sshd": "ssh", "sshd-session": "ssh", "tmux": "tmux", "screen": "screen",
 }
 
 
 def run(cmd, timeout=5):
     try:
-        out = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        out = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             universal_newlines=True, timeout=timeout)
         return out.stdout if out.returncode == 0 else ""
     except (OSError, subprocess.SubprocessError):
         return ""
@@ -54,15 +68,25 @@ def alive(pid):
         return False
 
 
+def etime_secs(etime):
+    """Seconds in a ps etime ([[dd-]hh:]mm:ss), or None."""
+    m = re.match(r"^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$", etime.strip())
+    if not m:
+        return None
+    d, h, mi, sec = (int(x or 0) for x in m.groups())
+    return ((d * 24 + h) * 60 + mi) * 60 + sec
+
+
 def process_table():
-    """pid -> (ppid, cpu%, rss KB, tty, comm) for every process."""
+    """pid -> (ppid, cpu%, rss KB, tty, comm, elapsed secs or None) for every process."""
     table = {}
-    for line in run(["ps", "-axo", "pid=,ppid=,%cpu=,rss=,tty=,comm="]).splitlines():
-        parts = line.split(None, 5)
-        if len(parts) < 6:
+    for line in run(["ps", "-axo", "pid=,ppid=,%cpu=,rss=,tty=,etime=,comm="]).splitlines():
+        parts = line.split(None, 6)
+        if len(parts) < 7:
             continue
         try:
-            table[int(parts[0])] = (int(parts[1]), float(parts[2]), int(parts[3]), parts[4], parts[5])
+            table[int(parts[0])] = (int(parts[1]), float(parts[2]), int(parts[3]), parts[4], parts[6],
+                                    etime_secs(parts[5]))
         except ValueError:
             continue
     return table
@@ -104,16 +128,49 @@ def tmux_panes():
     return panes
 
 
+def project_dir(cwd):
+    return os.path.join(CLAUDE_DIR, "projects", re.sub(r"[^A-Za-z0-9]", "-", cwd))
+
+
+def usage_tokens(usage):
+    return sum(usage.get(k) or 0 for k in
+               ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"))
+
+
+def tail_lines(fh, size):
+    """The last TAIL_BYTES of FH as lines, without the first if the read cut it."""
+    start = max(0, size - TAIL_BYTES)
+    fh.seek(start)
+    lines = fh.read().decode("utf-8", "replace").splitlines()
+    return lines[1:] if start else lines
+
+
+def last_context(path):
+    """Context tokens of the last reply in a transcript (sidechain or not), or 0."""
+    try:
+        with open(path, "rb") as fh:
+            lines = tail_lines(fh, os.path.getsize(path))
+    except OSError:
+        return 0
+    for line in reversed(lines):
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        msg = entry.get("message") if entry.get("type") == "assistant" else None
+        if isinstance(msg, dict) and msg.get("usage"):
+            return usage_tokens(msg["usage"])
+    return 0
+
+
 def transcript_facts(cwd, session_id):
     """Topic, last prompt, model, context tokens and last-write time from the transcript."""
-    slug = re.sub(r"[^A-Za-z0-9]", "-", cwd)
-    path = os.path.join(CLAUDE_DIR, "projects", slug, session_id + ".jsonl")
+    path = os.path.join(project_dir(cwd), session_id + ".jsonl")
     facts = {"topic": "", "last_prompt": "", "model": "", "context_tokens": 0, "last_write": 0}
     try:
         facts["last_write"] = int(os.path.getmtime(path))
         with open(path, "rb") as fh:
-            fh.seek(max(0, os.path.getsize(path) - TAIL_BYTES))
-            lines = fh.read().decode("utf-8", "replace").splitlines()[1:]
+            lines = tail_lines(fh, os.path.getsize(path))
     except OSError:
         return facts
     for line in reversed(lines):
@@ -135,9 +192,7 @@ def transcript_facts(cwd, session_id):
             usage = msg.get("usage") or {}
             if msg.get("model") and usage:
                 facts["model"] = msg["model"]
-                facts["context_tokens"] = sum(
-                    usage.get(k) or 0 for k in
-                    ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"))
+                facts["context_tokens"] = usage_tokens(usage)
     return facts
 
 
@@ -155,6 +210,14 @@ def crew_role(cwd, name):
 
 def git_branch(cwd):
     return run(["git", "-C", cwd, "branch", "--show-current"], timeout=3).strip()
+
+
+def text(value):
+    return value if isinstance(value, str) else ""
+
+
+def secs(ms):
+    return int(ms / 1000) if isinstance(ms, (int, float)) and not isinstance(ms, bool) else 0
 
 
 def collect():
@@ -175,29 +238,155 @@ def collect():
             pid = int(reg["pid"])
         except (OSError, ValueError, KeyError, TypeError):
             continue
-        if not alive(pid) or pid not in table:
+        path = os.path.join(sdir, fname)
+        if not alive(pid) or pid not in table or started_after(pid, path, table):
             continue  # registry file left behind by a session that ended
         family = [pid] + descendants(pid, table)
         tty = table[pid][3]
-        cwd = reg.get("cwd", "")
-        name = reg.get("name") or reg.get("sessionId", "")[:8]
+        cwd, sid = text(reg.get("cwd")), text(reg.get("sessionId"))
+        name = text(reg.get("name")) or sid[:8] or "claude-%d" % pid
         where = ("tmux " + panes[tty]) if tty in panes else " ".join(
             x for x in (terminal_app(pid, table), tty if tty not in ("??", "?") else "") if x)
         sessions.append(dict(
             name=name, host=host, pid=pid, tty=tty, where=where,
-            tmux=panes.get(tty, ""), status=reg.get("status", ""), kind=reg.get("kind", ""),
-            status_since=int((reg.get("statusUpdatedAt") or 0) / 1000),
-            started=int((reg.get("startedAt") or 0) / 1000),
+            tmux=panes.get(tty, ""), status=text(reg.get("status")), kind=text(reg.get("kind")),
+            status_since=secs(reg.get("statusUpdatedAt")), started=secs(reg.get("startedAt")),
             cwd=cwd, project=os.path.basename(cwd), branch=git_branch(cwd) if cwd else "",
             cpu=round(sum(table[p][1] for p in family if p in table), 1),
             mem_mb=round(sum(table[p][2] for p in family if p in table) / 1024),
-            children=len(family) - 1, version=reg.get("version", ""),
-            role=crew_role(cwd, name), session_id=reg.get("sessionId", ""),
-            **transcript_facts(cwd, reg.get("sessionId", "")),
+            children=len(family) - 1, version=text(reg.get("version")),
+            role=crew_role(cwd, name), session_id=sid,
+            **transcript_facts(cwd, sid),
         ))
     if not os.path.isdir(sdir):
         sessions += unregistered(table, panes, host)
     return sessions
+
+
+def started_after(pid, path, table):
+    """True when PID's process began after PATH was last written: the pid was
+    reused by an unrelated process after the session that wrote PATH ended."""
+    secs = table.get(pid, (0, 0, 0, "", "", None))[5]
+    if secs is None:
+        return False
+    try:
+        return time.time() - secs > os.path.getmtime(path) + 2
+    except OSError:
+        return False
+
+
+def session_of(name, cwd, parent=0):
+    """Registry record of this machine's live session NAME started in CWD, or None.
+    With PARENT (the crew.sh that launched it), only the session running under
+    PARENT counts, so a session never reads another terminal's; else the newest."""
+    sdir = os.path.join(CLAUDE_DIR, "sessions")
+    want = os.path.realpath(cwd)
+    found = []
+    try:
+        files = [f for f in os.listdir(sdir) if f.endswith(".json")]
+    except OSError:
+        return None
+    table = process_table()
+    for fname in files:
+        path = os.path.join(sdir, fname)
+        try:
+            with open(path) as fh:
+                reg = json.load(fh)
+            pid = int(reg["pid"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if reg.get("name") != name or not alive(pid) or pid not in table:
+            continue
+        if os.path.realpath(reg.get("cwd") or "") != want or started_after(pid, path, table):
+            continue
+        found.append((pid, reg))
+    if parent:
+        mine = set(descendants(parent, table))
+        found = [f for f in found if f[0] in mine]
+    if not found:
+        return None
+    return max(found, key=lambda f: f[1].get("startedAt") or 0)[1]
+
+
+def context_of(name, cwd, parent=0):
+    """Context tokens of the live session NAME (see session_of), or 0."""
+    reg = session_of(name, cwd, parent)
+    if not reg:
+        return 0
+    return transcript_facts(reg.get("cwd", ""), reg.get("sessionId", ""))["context_tokens"]
+
+
+SUBAGENT_FRESH = 15 * 60  # a subagent transcript untouched this long has ended
+
+
+def contexts_of(name, cwd, parent=0):
+    """[("main", N), (agent_id, N), ...] for the live session NAME and each
+    subagent whose transcript was written in the last SUBAGENT_FRESH seconds."""
+    reg = session_of(name, cwd, parent)
+    if not reg:
+        return []
+    sid = reg.get("sessionId", "")
+    base = project_dir(reg.get("cwd", ""))
+    out = [("main", last_context(os.path.join(base, sid + ".jsonl")))]
+    sub = os.path.join(base, sid, "subagents")
+    try:
+        names = os.listdir(sub)
+    except OSError:
+        names = []
+    now = time.time()
+    for fname in sorted(names):
+        m = re.match(r"^agent-([A-Za-z0-9_-]+)\.jsonl$", fname)
+        path = os.path.join(sub, fname)
+        try:
+            if not m or now - os.path.getmtime(path) > SUBAGENT_FRESH:
+                continue
+        except OSError:
+            continue
+        out.append((m.group(1), last_context(path)))
+    return out
+
+
+def hook_note(path):
+    """PostToolUse / UserPromptSubmit hook: hand a note once, as added context,
+    to whoever fired the event. The session reads FILE; a subagent (its event
+    carries agent_id) reads FILE.sub/<agent id>, so each gets only its own.
+    Parallel tool calls fire hooks at once, so the first to create the .sent
+    marker (O_EXCL) delivers; a failed print removes it for the next hook."""
+    try:
+        event = json.load(sys.stdin)
+    except ValueError:
+        return 0
+    if not isinstance(event, dict):
+        return 0
+    agent = event.get("agent_id")
+    if agent:
+        if not re.match(r"^[A-Za-z0-9_-]+$", str(agent)):
+            return 0
+        path = os.path.join(path + ".sub", str(agent))
+    if os.path.exists(path + ".sent"):
+        return 0
+    try:
+        with open(path) as fh:
+            note = fh.read().strip()
+    except OSError:
+        return 0
+    if not note:
+        return 0
+    try:
+        os.close(os.open(path + ".sent", os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
+    except OSError:
+        return 0  # another hook claimed it
+    try:
+        print(json.dumps({"hookSpecificOutput": {
+            "hookEventName": event.get("hook_event_name") or "PostToolUse",
+            "additionalContext": note}}))
+        sys.stdout.flush()
+    except Exception:  # noqa: BLE001
+        try:
+            os.remove(path + ".sent")
+        except OSError:
+            pass
+    return 0
 
 
 def process_cwd(pid):
@@ -216,10 +405,10 @@ def process_cwd(pid):
 def unregistered(table, panes, host):
     """`claude` processes on a host whose build keeps no registry: name them by pid."""
     found = []
-    for pid, (ppid, _, _, tty, comm) in table.items():
+    for pid, (ppid, _, _, tty, comm, _) in table.items():
         if os.path.basename(comm) != "claude" or not alive(pid):
             continue
-        if os.path.basename(table.get(ppid, (0, 0, 0, "", ""))[4]) == "claude":
+        if os.path.basename(table.get(ppid, (0, 0, 0, "", "", None))[4]) == "claude":
             continue  # a helper the session spawned, not a session
         family = [pid] + descendants(pid, table)
         cwd = process_cwd(pid)
@@ -227,7 +416,8 @@ def unregistered(table, panes, host):
             name="claude-%d" % pid, host=host, pid=pid, tty=tty, tmux=panes.get(tty, ""),
             where=("tmux " + panes[tty]) if tty in panes else " ".join(
                 x for x in (terminal_app(pid, table), tty if tty not in ("??", "?") else "") if x),
-            status="", kind="", status_since=0, started=0, cwd=cwd,
+            status="", kind="", status_since=0, cwd=cwd,
+            started=int(time.time() - table[pid][5]) if table[pid][5] is not None else 0,
             project=os.path.basename(cwd), branch=git_branch(cwd) if cwd else "",
             cpu=round(sum(table[p][1] for p in family if p in table), 1),
             mem_mb=round(sum(table[p][2] for p in family if p in table) / 1024),
@@ -258,9 +448,9 @@ def remote(host, mode="--collect"):
     with open(os.path.abspath(__file__), "rb") as src:
         code = src.read()
     cmd = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
-           "-o", "ClearAllForwardings=yes", host, "python3", "-", mode]
+           "-o", "ClearAllForwardings=yes", "--", host, "python3", "-", mode]
     try:
-        out = subprocess.run(cmd, input=code, capture_output=True, timeout=60)
+        out = subprocess.run(cmd, input=code, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
     except subprocess.TimeoutExpired:
         return [], "timed out"
     except OSError as err:
@@ -273,7 +463,11 @@ def remote(host, mode="--collect"):
     if mode == "--label":
         return [], ""
     try:
-        sessions = json.loads(out.stdout.decode("utf-8", "replace") or "[]")
+        # A host's shell rc files may print first; --collect's JSON is the last line.
+        reply = out.stdout.decode("utf-8", "replace").strip().splitlines()
+        sessions = json.loads(reply[-1] if reply else "[]")
+        if not isinstance(sessions, list) or not all(isinstance(s, dict) for s in sessions):
+            raise ValueError
     except ValueError:
         return [], "unreadable reply"
     for s in sessions:
@@ -351,7 +545,8 @@ def render(groups, now):
             print("  " + "  ".join(cells).rstrip())
             about = " — ".join(x for x in (
                 s["role"] and "[%s]" % s["role"], s["topic"],
-                s["last_prompt"] and '"%s"' % s["last_prompt"].replace("\n", " ")) if x)
+                s["last_prompt"] and '"%s"' % s["last_prompt"]) if x)
+            about = re.sub(r"[\x00-\x1f\x7f-\x9f]+", " ", about)
             if about:
                 width = max(40, _columns() - 6)
                 print(paint("2", "    ↳ " + (about if len(about) <= width else about[:width - 1] + "…")))
@@ -375,6 +570,25 @@ def main(argv):
         if arg == "--collect":
             print(json.dumps(collect()))
             return 0
+        if arg in ("--context", "--contexts", "--hook-note") and i + 1 < len(argv):
+            # Helpers beside a live session: any surprise means "no answer", never a crash.
+            try:
+                if arg == "--hook-note":
+                    return hook_note(argv[i + 1])
+                parent = 0
+                if argv[i + 2:i + 3] == ["--parent"] and i + 3 < len(argv):
+                    parent = int(argv[i + 3])
+                if arg == "--contexts":
+                    for who, n in contexts_of(argv[i + 1], os.getcwd(), parent):
+                        if n:
+                            print("%s %d" % (who, n))
+                    return 0
+                n = context_of(argv[i + 1], os.getcwd(), parent)
+                if n:
+                    print(n)
+            except Exception:  # noqa: BLE001
+                pass
+            return 0
         if arg == "--label":
             labelling = True
         elif arg == "--json":
@@ -389,8 +603,7 @@ def main(argv):
             return 2
         i += 1
 
-    if local_only:
-        hosts = []
+    hosts = [] if local_only else list(dict.fromkeys(hosts))
     if labelling:
         label(collect())
         for host in hosts:

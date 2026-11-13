@@ -10,8 +10,8 @@ set -euo pipefail
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib.sh"
 
 # ── Argument parsing ────────────────────────────────────────────────
-# One plan-target reader (lib.sh): plan N / plan:N, and a bare number that
-# names no task but a plan.
+# One plan-target reader (lib.sh): plan N / plan:N is a plan; a bare number is
+# a task. A bare N with no task but a plan N stops with "Did you mean".
 sprintbias_plan_args --bare "$@"
 set -- ${SPRINTBIAS_ARGS[@]+"${SPRINTBIAS_ARGS[@]}"}
 MAX_TASKS=999
@@ -23,6 +23,9 @@ RUN_EXCELLENCE=0
 # The breaker runs by default; --no-break (or BREAK=off in config) skips it.
 NO_BREAK=0
 FORCE=0
+# --dry-run prints the queue this run would work (and the person-only tasks it
+# leaves alone), then stops: no gate, no moves, no AI.
+DRY_RUN=0
 _NO_LIMITS=0
 _next_is_jobs=0
 _next_is_model=0
@@ -88,6 +91,7 @@ for arg in "$@"; do
     --steady)   export SPRINTBIAS_FAST=off; _STEADY=1 ;;
     --max)      _NO_LIMITS=1 ;;
     --force)    FORCE=1 ;;
+    --dry-run)  DRY_RUN=1 ;;
     --assist)   _ASSIST=1 ;;
     --jobs)     _next_is_jobs=1 ;;
     --model)    _next_is_model=1 ;;
@@ -194,7 +198,7 @@ _note_review() {
 }
 
 # Record a task that did not complete this run, for the closing recap.
-#   _note_fail NAME RESULT DIR REASON   RESULT ∈ failed|incomplete|blocked
+#   _note_fail NAME RESULT DIR REASON   RESULT ∈ failed|incomplete|budget|blocked
 _note_fail() {
   TO_FAIL+=("$1${FAIL_DELIM}$2${FAIL_DELIM}$3${FAIL_DELIM}$4")
 }
@@ -213,10 +217,10 @@ PERMISSIONS="auto"
 # decapitates normal runs mid-work and mislabels them "too complex" — a healthy
 # task run is ~25-30 turns.
 # --max removes the budget cap where one is armed; on a capless tier there was
-# never a cap to remove, so it is silently a no-op.
+# never a cap to remove, so it is silently a no-op. Exported empty, so the
+# --audit / --excellence passes (polish.sh, which re-reads config) run uncapped too.
 if [ "$_NO_LIMITS" -eq 1 ]; then
-  SPRINTBIAS_BUDGET_WORK=""
-  SPRINTBIAS_BUDGET_BREAK=""
+  export SPRINTBIAS_BUDGET_WORK="" SPRINTBIAS_BUDGET_AUDIT="" SPRINTBIAS_BUDGET_BREAK=""
 fi
 unset _NO_LIMITS
 
@@ -276,11 +280,11 @@ _strip_outcome() {
   ' "$file" > "$tmp" && mv "$tmp" "$file"
 }
 
-# Stamp a durable '## Outcome' block on a task file (plan 15 §5). A route to
+# Stamp a durable '## Outcome' block on a task file. A route to
 # blocked/, an incomplete stop, or a hard fail records why here so the next run
 # and every dependent's hold line can name the reason instead of reading as a
 # mystery hold. Idempotent: replaces any prior Outcome block.
-#   _stamp_outcome FILE RESULT REASON     RESULT ∈ incomplete|failed|blocked
+#   _stamp_outcome FILE RESULT REASON     RESULT ∈ incomplete|failed|budget|blocked
 _stamp_outcome() {
   local file="$1" result="$2" reason="$3" today
   [ -f "$file" ] || return 0
@@ -326,49 +330,170 @@ if [ -n "$TASK_ID" ]; then
   fi
   _name="${_path##*/}"
 
-  # doing/ means one of two things the file alone can't tell apart: a run has
-  # it in flight right now, OR a previous run left it here (crash, Ctrl-C, or a
-  # bail). We don't fake an ownership check we can't make — we state what we
-  # know and hand the user the reclaim paths. --force resumes it in place.
+  # Owner: human is the person's work. Naming the id does not make it agent
+  # work: refuse with the command that closes it (a plan's human test closes
+  # with its plan).
+  if sprintbias_is_person_task "$_path"; then
+    echo "⊘ #$TASK_ID is yours: **Owner**: human marks work only a person can do, so agents leave it."
+    echo "  Done it? Close it:  ./sprint.sh promote --accept $TASK_ID"
+    echo "Next: ./sprint.sh promote --accept $TASK_ID"
+    exit 0
+  fi
+  if sprintbias_is_human_task "$_path"; then
+    _hp=$(sprintbias_meta_value "$_path" "Plan" | tr -dc '0-9')
+    echo "⊘ #$TASK_ID is the human test for plan ${_hp:-?}: its checks are yours, agents leave it."
+    echo "Next: ./sprint.sh promote plan:${_hp:-N}"
+    exit 0
+  fi
+  # The prerequisite chain: every open **Depends on** id, walked through each
+  # one's own prerequisites. backlog/ and next/ ids are agent work this run
+  # brings in ahead of N (_CHAIN); doing/ ids resume through the prereq pass
+  # below. A prerequisite only the person can move (review/ without proof,
+  # blocked/, **Owner**: human) goes to _CHAIN_HOLD and holds N.
+  _CHAIN=""
+  _CHAIN_HOLD=()
+  _CHAIN_UNPROVEN=""
+  _CHAIN_RESUME=""
+  _todo="$(sprintbias_unmet_deps "$_path")"
+  _seen=" $TASK_ID "
+  while set -- $_todo && [ "$#" -gt 0 ]; do
+    _id="$1"; shift; _todo="$*"
+    case "$_seen" in *" $_id "*) continue ;; esac
+    _seen="$_seen$_id "
+    _ppath="$(sprintbias_task_path "$_id" 2>/dev/null || true)"
+    if [ -n "$_ppath" ] && sprintbias_is_person_task "$_ppath"; then
+      _CHAIN_HOLD+=("$_id (yours, **Owner**: human; done it? ./sprint.sh promote --accept $_id)")
+      continue
+    fi
+    case "$(sprintbias_task_stage "$_id" 2>/dev/null || true)" in
+      review)  _CHAIN_HOLD+=("$_id ($SPRINTBIAS_UNPROVEN_LABEL)"); _CHAIN_UNPROVEN="$_CHAIN_UNPROVEN $_id"; continue ;;
+      blocked) _CHAIN_HOLD+=("$_id (blocked/, cannot start; ./sprint.sh chat $_id)"); continue ;;
+      backlog|next) _CHAIN="$_CHAIN $_id" ;;
+      doing) _CHAIN_RESUME="$_CHAIN_RESUME $_id" ;;
+    esac
+    _todo="$_todo $(sprintbias_unmet_deps "$_ppath")"
+  done
+  _CHAIN="$(printf '%s\n' $_CHAIN | sort -n | tr '\n' ' ' | sed 's/ *$//')"
+  # A cycle (A needs B, B needs A) never drains: peel off every task whose
+  # chain prerequisites are already peeled; whatever is left is the cycle.
+  _left="$_CHAIN $TASK_ID"
+  while :; do
+    _keep=""
+    for _id in $_left; do
+      for _d in $(sprintbias_unmet_deps "$(sprintbias_task_path "$_id")"); do
+        case " $_left " in *" $_d "*) _keep="$_keep $_id"; continue 2 ;; esac
+      done
+    done
+    [ "$(echo $_keep)" = "$(echo $_left)" ] && break
+    _left="$_keep"
+  done
+  # Then drop tasks that merely wait on the cycle (nothing left needs them).
+  while :; do
+    _keep=""
+    for _id in $_left; do
+      for _d in $_left; do
+        case " $(sprintbias_unmet_deps "$(sprintbias_task_path "$_d")") " in
+          *" $_id "*) _keep="$_keep $_id"; continue 2 ;;
+        esac
+      done
+    done
+    [ "$(echo $_keep)" = "$(echo $_left)" ] && break
+    _left="$_keep"
+  done
+  [ -n "$(echo $_left)" ] && _CHAIN_HOLD+=("a cycle: $(echo $_left | sed 's/ / ↔ /g'); fix **Depends on** in one of them")
+  unset _todo _seen _id _ppath _left _keep _d
+
+  if [ "$DRY_RUN" -eq 1 ]; then
+    if [ ${#_CHAIN_HOLD[@]} -gt 0 ]; then
+      echo "▸ Dry run: #$TASK_ID would be held, waiting on: ${_CHAIN_HOLD[*]} (nothing moved)."
+    elif [ -n "$_CHAIN$_CHAIN_RESUME" ]; then
+      _pre="$(echo $_CHAIN_RESUME $_CHAIN | tr ' ' '\n' | sort -n | tr '\n' ' ' | sed 's/ *$//; s/ /, /g')"
+      echo "▸ Dry run: would work prerequisites $_pre, then #$TASK_ID (nothing moved)."
+    else
+      echo "▸ Dry run: would work #$TASK_ID from $_stage/ (nothing moved)."
+    fi
+    echo "Next: ./sprint.sh work $TASK_ID"
+    exit 0
+  fi
+
+  # doing/ is either a live run's task or one a finished run left behind
+  # (crash, stop short, Ctrl-C). The run journal tells them apart
+  # (sprintbias_run_live): a task whose run is over resumes in place; a live
+  # one is left to its run unless --force says to take it anyway.
   if [ "$_stage" = "doing" ]; then
-    if [ "$FORCE" -eq 1 ]; then
-      echo "▸ $TASK_ID is in doing/ — resuming it in place (--force)."
+    if ! sprintbias_run_live "$_name"; then
+      echo "▸ $TASK_ID is in doing/ and its last run is over — resuming it in place."
+      echo ""
+      TASK_FILES=("$_path")
+    elif [ "$FORCE" -eq 1 ]; then
+      echo "▸ $TASK_ID is in doing/ with a live run — resuming it in place anyway (--force)."
       echo ""
       TASK_FILES=("$_path")
     else
-      echo "✗ $TASK_ID is in doing/ — it may be mid-work, or left by an interrupted run."
-      echo "  The file can't say which. If a run has it, leave it be. If it was"
-      echo "  abandoned, reclaim it one of these ways:"
-      echo "    ./sprint.sh loop                 — auto-requeues interrupted doing/ tasks"
-      echo "    ./sprint.sh work $TASK_ID --force  — resume just this one now"
+      echo "✗ $TASK_ID is in flight: another work run has it in doing/ right now."
+      echo "  Let that run finish. To take it over anyway:"
+      echo "    ./sprint.sh work $TASK_ID --force"
       exit 1
     fi
   fi
 
-  # Promotion is earned by runnability, not just definition clarity: check
-  # dependencies BEFORE any promote. An unmet prerequisite holds the task and
-  # changes nothing — no promote, no demote, no work — and the prerequisite is
-  # NOT pulled in behind it. A well-defined backlog/ task merely waiting on a
-  # prereq stays in backlog/; a next/ task stays queued in place.
-  _unmet="$(sprintbias_unmet_deps "$_path")"
-  if [ -n "$_unmet" ]; then
-    _held_bits=""
-    _unproven=""
-    for _id in $_unmet; do
-      [ -n "$_held_bits" ] && _held_bits="$_held_bits, "
-      if [ "$(sprintbias_task_stage "$_id" 2>/dev/null || true)" = "review" ]; then
-        _held_bits="$_held_bits$_id ($SPRINTBIAS_UNPROVEN_LABEL)"
-        _unproven="$_unproven $_id"
-      else
-        _held_bits="$_held_bits$_id"
-      fi
-    done
-    echo "⏳ held: waiting on $_held_bits"
-    echo "   $TASK_ID depends on work that has not landed — run that first, or work the"
-    echo "   sprint so the chain drains in order. Left in $_stage/ untouched."
-    _unproven_note $_unproven
+  # Check dependencies BEFORE any promote. A prerequisite only the person can
+  # move holds the task and changes nothing: no promote, no demote, no work.
+  if [ ${#_CHAIN_HOLD[@]} -gt 0 ]; then
+    _held_bits="$(printf '%s, ' "${_CHAIN_HOLD[@]}")"
+    echo "⏳ held: waiting on ${_held_bits%, }"
+    echo "   $TASK_ID depends on work only you can move forward. Left in $_stage/ untouched."
+    _unproven_note $_CHAIN_UNPROVEN
     exit 0
   fi
+
+  # Otherwise the chain comes in with it: each backlog/ prerequisite goes
+  # through the gate (the same one work N uses), and each next/ one not yet
+  # READY is gated in place. The runner then drains the chain in dependency
+  # order, N last. A prerequisite that does not grade READY stops the run.
+  _CHAIN_FILES=()
+  _emitted=0
+  if [ -n "$_CHAIN" ]; then
+    echo "▸ #$TASK_ID depends on ${_CHAIN// /, } — bringing that work in first."
+    echo ""
+  fi
+  for _id in $_CHAIN; do
+    _ppath="$(sprintbias_task_path "$_id")"
+    _pname="${_ppath##*/}"
+    case "$(sprintbias_task_stage "$_id")" in
+      next)
+        if [ "$FORCE" -eq 1 ] || [ "$(sprintbias_review_verdict "$_ppath")" = "READY" ]; then
+          _CHAIN_FILES+=("$_ppath")
+          continue
+        fi
+        sprintbias_gate_init gate "$NEXT_DIR"
+        sprintbias_gate_review "$_ppath"
+        ;;
+      *)
+        sprintbias_promote_to_sprint "$_ppath" work
+        ;;
+    esac
+    case "${SPRINTBIAS_GATE_VERDICT:-}" in
+      READY)    sprintbias_promote_summary "$_pname"; _CHAIN_FILES+=("$NEXT_DIR/$_pname") ;;
+      COMPLETE) sprintbias_promote_summary "$_pname" ;;
+      EMIT)     _emitted=1 ;;
+      *)
+        sprintbias_promote_summary "$_pname"
+        echo ""
+        echo "  #$TASK_ID not worked: its prerequisite #$_id did not grade READY."
+        echo "  Resolve #$_id, then re-run: ./sprint.sh work $TASK_ID"
+        exit 0
+        ;;
+    esac
+  done
+  if [ "$_emitted" -eq 1 ]; then
+    echo ""
+    echo "▸ Gate review emitted for the prerequisites — run the prompt(s) above."
+    echo "  When they land READY in next/, run: ./sprint.sh work $TASK_ID"
+    exit 0
+  fi
+  [ -n "$_CHAIN" ] && echo ""
+  unset _id _ppath _pname _emitted
 
   case "$_stage" in
     next)
@@ -408,6 +533,11 @@ if [ -n "$TASK_ID" ]; then
           echo ""
           TASK_FILES=("$NEXT_DIR/$_name")
           ;;
+        PERSON)
+          sprintbias_promote_summary "$_name"
+          echo "Next: ./sprint.sh promote --accept $TASK_ID"
+          exit 0
+          ;;
         EMIT)
           # Emit mode: the surrounding agent runs the gate + move itself, so
           # the promote can't chain into work in this process. Land it READY
@@ -436,13 +566,16 @@ if [ -n "$TASK_ID" ]; then
       ;;
   esac
 
-  MAX_TASKS=1
+  # The chain runs ahead of N; the prereq pass below adds any doing/ resumes.
+  # The launch count is the queue built here, so no cap is needed.
+  TASK_FILES=(${_CHAIN_FILES[@]+"${_CHAIN_FILES[@]}"} "${TASK_FILES[@]}")
+  MAX_TASKS=999
   _SINGLE=1
 fi
 
 # Doc follow-ups recorded by earlier runs (including emit runs, where the
 # agent routed the files) become backlog work before this run starts.
-sprintbias_file_doc_followups
+[ "$DRY_RUN" -eq 1 ] || sprintbias_file_doc_followups
 
 if [ "$_SINGLE" -eq 0 ]; then
 # The queue: next/ in ID order. `work plan N` keeps only plan N's members
@@ -458,6 +591,12 @@ if [ -n "$PLAN_ID" ]; then
   # dependency check and human test), so `work plan N` needs no start first.
   for _id in $_PLAN_MEMBERS; do
     [ "$(sprintbias_task_stage "$_id" 2>/dev/null || true)" = "backlog" ] || continue
+    sprintbias_is_human_task "$(sprintbias_task_path "$_id")" && continue
+    if [ "$DRY_RUN" -eq 1 ]; then
+      echo "▸ Plan $PLAN_ID has members in backlog/ — a real run starts it first (plan start)."
+      echo ""
+      break
+    fi
     echo "▸ Plan $PLAN_ID has members in backlog/ — starting it first."
     echo ""
     bash "$(dirname "${BASH_SOURCE[0]}")/plan-start.sh" "$PLAN_ID"
@@ -470,16 +609,109 @@ if [ -n "$PLAN_ID" ]; then
   done
   unset _plan_file _id
 fi
+fi
+# The one queue builder: next/ in id order, narrowed to plan N's members when
+# set. An **Owner**: human task (person-only work, or a plan's human test moved
+# here by hand) is never agent work: the queue
+# leaves it in next/ and _queue_files person lists it for the end of the run, so
+# serial, parallel, plan and emit runs all skip the same tasks.
 _queue_files() {
   local f
   ls -1 "$NEXT_DIR"/*.md 2>/dev/null | sed 's|.*/||' | sort -t- -k1,1n \
     | while IFS= read -r f; do
+        sprintbias_is_task_name "$f" || continue
         if [ -n "$PLAN_ID" ]; then
           case "$_PLAN_MEMBERS" in *" ${f%%-*} "*) ;; *) continue ;; esac
         fi
-        printf '%s\n' "$NEXT_DIR/$f"
+        if sprintbias_is_human_task "$NEXT_DIR/$f"; then
+          [ "${1:-}" = "person" ] && printf '%s\n' "$NEXT_DIR/$f"
+          continue
+        fi
+        [ "${1:-}" = "person" ] || printf '%s\n' "$NEXT_DIR/$f"
       done
 }
+
+# The person-only tasks this run leaves in next/ (a queue run only): read at
+# the start, and again after the gate, which may mark one **Owner**: human.
+_load_person() {
+  PERSON_FILES=()
+  [ "$_SINGLE" -eq 0 ] || return 0
+  while IFS= read -r f; do
+    [ -n "$f" ] && PERSON_FILES+=("$f")
+  done < <(_queue_files person)
+}
+_load_person
+
+# Once, at the end of the run: each person-only task left in next/, with the
+# command that closes it.
+_report_person() {
+  local f id
+  [ ${#PERSON_FILES[@]} -gt 0 ] || return 0
+  echo ""
+  echo "▸ Yours — ${#PERSON_FILES[@]} task(s) in $NEXT_DIR/ only a person can do (**Owner**: human), left for you:"
+  for f in "${PERSON_FILES[@]}"; do
+    id=$(task_id "$f")
+    echo "    #$id  $(sed -n '1s/^# Task [0-9]*: *//p' "$f" 2>/dev/null)"
+    echo "      Done it? → $(sprintbias_human_close "$f")"
+  done
+  echo ""
+}
+
+# ── Resume doing/ first ──────────────────────────────────────────────
+# A task in doing/ whose run is over (crashed, stopped short, interrupted) is
+# resumed in place, once, ahead of next/. One whose run is still live (another
+# terminal, a crew lane: sprintbias_run_live) is left to that run. One that
+# already has ## Completed only needs its move to review/. `work plan N`
+# resumes plan N's members only; `work N` works N and its chain only. loop
+# names the tasks it holds (stopped short twice this loop run) in
+# _SPRINTBIAS_LOOP_HOLD, so they wait for the person instead.
+_DOING_RESUME=()
+_PREREQ_ROUTED=0
+_LOOP_HOLD=" ${_SPRINTBIAS_LOOP_HOLD:-} "
+unset _SPRINTBIAS_LOOP_HOLD
+if [ "$_SINGLE" -eq 0 ]; then
+  for f in "$WORKING_DIR"/*.md; do
+    [ -f "$f" ] || continue
+    _n="${f##*/}"
+    sprintbias_is_task_name "$_n" || continue
+    if [ -n "$PLAN_ID" ]; then
+      case "$_PLAN_MEMBERS" in *" ${_n%%-*} "*) ;; *) continue ;; esac
+    fi
+    case "$_LOOP_HOLD" in *" $_n "*) continue ;; esac
+    sprintbias_is_human_task "$f" && continue
+    # A live work run or a live session of its **Crew** member holds it.
+    if sprintbias_task_held_live "$f"; then
+      echo "▸ #$(task_id "$_n") is in flight in another work run or session — left to it in $WORKING_DIR/."
+      continue
+    fi
+    if grep -q '^## Completed' "$f"; then
+      if [ "$DRY_RUN" -eq 1 ]; then
+        echo "▸ Dry run: #$(task_id "$_n") in $WORKING_DIR/ has ## Completed — would move to $REVIEW_DIR/."
+        continue
+      fi
+      # Its run finished the work but never routed it: finish the move, and
+      # drop any stale ## Outcome so review/ never wears a failure stamp.
+      _strip_outcome "$f"
+      move_file "$f" "$REVIEW_DIR/$_n"
+      _PREREQ_ROUTED=$((_PREREQ_ROUTED + 1))
+      _note_review "$_n"
+      echo "  ✓ $_n already has ## Completed → $REVIEW_DIR/"
+      continue
+    fi
+    _DOING_RESUME+=("$f")
+  done
+  if [ ${#_DOING_RESUME[@]} -gt 0 ]; then
+    echo "↻ Resuming ${#_DOING_RESUME[@]} task(s) left in $WORKING_DIR/ by an earlier run, before $NEXT_DIR/:"
+    for f in "${_DOING_RESUME[@]}"; do
+      _oc="$(_outcome_brief "$f")"
+      echo "    #$(task_id "$f")  ${f##*/}${_oc:+  ($_oc)}"
+    done
+    echo ""
+  fi
+  unset _n _oc
+fi
+
+if [ "$_SINGLE" -eq 0 ]; then
 
 TASK_FILES=()
 while IFS= read -r f; do
@@ -488,12 +720,34 @@ done < <(
   _queue_files
 )
 
-if [ ${#TASK_FILES[@]} -eq 0 ]; then
-  if [ -n "$PLAN_ID" ]; then
-    echo "No plan $PLAN_ID tasks to work in $NEXT_DIR — see: ./sprint.sh plan check $PLAN_ID"
+if [ ${#TASK_FILES[@]} -eq 0 ] && [ ${#_DOING_RESUME[@]} -eq 0 ]; then
+  if [ ${#PERSON_FILES[@]} -gt 0 ]; then
+    echo "▸ $NEXT_DIR holds only person-only tasks${PLAN_ID:+ for plan $PLAN_ID} — nothing for an agent to work."
+    _report_person
+    echo "Next: $(sprintbias_human_close "${PERSON_FILES[0]}")   # close what only you can do"
+  elif [ -n "$PLAN_ID" ]; then
+    echo "▸ No plan $PLAN_ID tasks to work in $NEXT_DIR."
+    echo "Next: ./sprint.sh plan check $PLAN_ID"
   else
-    echo "No tasks in $NEXT_DIR"
+    echo "▸ No tasks to work in $NEXT_DIR."
+    echo "Next: ./sprint.sh status   # see what to start or sign off"
   fi
+  exit 0
+fi
+
+if [ "$DRY_RUN" -eq 1 ]; then
+  for f in ${_DOING_RESUME[@]+"${_DOING_RESUME[@]}"}; do
+    echo "▸ Dry run: would resume #$(task_id "$f") in place from $WORKING_DIR/ first."
+  done
+  echo "▸ Dry run: ${#TASK_FILES[@]} task(s) in $NEXT_DIR this run would work (nothing moved):"
+  for f in ${TASK_FILES[@]+"${TASK_FILES[@]}"}; do
+    _how="READY"
+    [ "$(sprintbias_review_verdict "$f")" = "READY" ] || _how="gated first"
+    [ -n "$(sprintbias_unmet_deps "$f")" ] && _how="$_how, waits on $(sprintbias_unmet_deps "$f" | tr '\n' ' ' | sed 's/ *$//')"
+    echo "    #$(task_id "$f")  $(sed -n '1s/^# Task [0-9]*: *//p' "$f")  ($_how)"
+  done
+  _report_person
+  echo "Next: ./sprint.sh work${PLAN_ID:+ plan $PLAN_ID}"
   exit 0
 fi
 fi
@@ -512,7 +766,7 @@ fi
 # prereqs land (review/ with a proof line) or reach done/. --force bypasses the gate entirely (work
 # whatever is queued). Skipped for work N: the single-task path already resolved
 # readiness (and demoted open-Q files).
-if [ "$FORCE" -ne 1 ] && [ "$_SINGLE" -eq 0 ]; then
+if [ "$FORCE" -ne 1 ] && [ "$_SINGLE" -eq 0 ] && [ ${#TASK_FILES[@]} -gt 0 ]; then
   # Hygiene first: demote any next/ file that still has open questions so the
   # queue cannot silently re-accumulate READY+openQ integrity bugs.
   sprintbias_sweep_ready_open_questions "$NEXT_DIR" "$BLOCKED_DIR"
@@ -589,11 +843,18 @@ if [ "$FORCE" -ne 1 ] && [ "$_SINGLE" -eq 0 ]; then
   done < <(
     _queue_files
   )
-  if [ ${#TASK_FILES[@]} -eq 0 ]; then
+  _load_person
+  if [ ${#TASK_FILES[@]} -eq 0 ] && [ ${#_DOING_RESUME[@]} -eq 0 ]; then
     echo "No ready tasks in $NEXT_DIR"
+    _report_person
     exit 0
   fi
   unset _unvetted _f _name
+fi
+
+# doing/ resumes run first, ahead of next/.
+if [ ${#_DOING_RESUME[@]} -gt 0 ]; then
+  TASK_FILES=("${_DOING_RESUME[@]}" ${TASK_FILES[@]+"${TASK_FILES[@]}"})
 fi
 
 # ── Prerequisite resolution (stage-aware) ─────────────────────────────
@@ -655,7 +916,7 @@ _format_dep() {
       printf '%s (done/)' "$id"
       ;;
     *)
-      # No file resolves anywhere — classify via #328 rather than the old
+      # No file resolves anywhere — classify via sprintbias_classify_dep rather than the old
       # "treated complete" silent green. A fold marker means the edge should
       # point at the fold target; otherwise it is a broken reference.
       case "$(sprintbias_classify_dep "$id" missing)" in
@@ -686,12 +947,14 @@ _needs_clause() {
 # Resume/route open prereqs that sit in doing/; collect backlog/blocked advice.
 # Prepends incomplete doing/ prereqs onto TASK_FILES so the scheduler runs them
 # before their dependents. Idempotent for ids already queued.
-_PREREQ_ROUTED=0
 _PREREQ_RESUME=()
 _PREREQ_ADVICE=()
 _PREREQ_BROKEN=()
 _PREREQ_FOLDED=()
 _seen_resume=" "
+for _f in ${_DOING_RESUME[@]+"${_DOING_RESUME[@]}"}; do
+  _seen_resume="$_seen_resume$(task_id "$_f") "
+done
 _seen_advice=" "
 _seen_broken=" "
 
@@ -699,7 +962,7 @@ _seen_broken=" "
 # on) so a missing or folded reference surfaces loudly instead of reading as a
 # silent green. sprintbias_unmet_deps drops missing/folded ids from the gate (a
 # stale ref must never wedge the queue); this pass names them for the human via
-# #328's sprintbias_classify_dep. Landed (review/ + proof) and done/ ids are met
+# sprintbias_classify_dep. Landed (review/ + proof) and done/ ids are met
 # and stay quiet.
 _scan_broken_deps_from() {
   local file="$1" raw kind id target
@@ -729,11 +992,20 @@ _collect_prereqs_from() {
   local file="$1" id stage path name
   for id in $(sprintbias_unmet_deps "$file"); do
     stage="$(sprintbias_task_stage "$id" 2>/dev/null || true)"
+    path="$(sprintbias_task_path "$id" 2>/dev/null || true)"
+    if [ -n "$path" ] && sprintbias_is_person_task "$path"; then
+      case "$_seen_advice" in *" p$id "*) continue ;; esac
+      _seen_advice="$_seen_advice p$id "
+      _PREREQ_ADVICE+=("This task depends on $id, which only you can do (**Owner**: human). Done it? ./sprint.sh promote --accept $id")
+      continue
+    fi
     case "$stage" in
       doing)
         path="$(sprintbias_task_path "$id" 2>/dev/null || true)"
         [ -n "$path" ] || continue
         name="${path##*/}"
+        # A live run owns it; its dependents wait for that run to land it.
+        sprintbias_run_live "$name" && continue
         if grep -q '^## Completed' "$path" 2>/dev/null; then
           # Prior run finished the work but never routed — complete the move.
           # Drop any stale ## Outcome (e.g. re-promoted from blocked/) so
@@ -863,13 +1135,13 @@ if [ "$COUNT" -gt "$MAX_TASKS" ]; then
   COUNT=$MAX_TASKS
 fi
 
-_resume_n=${#_PREREQ_RESUME[@]}
+_resume_n=$(( ${#_PREREQ_RESUME[@]} + ${#_DOING_RESUME[@]} ))
 if [ "$_resume_n" -gt 0 ]; then
   echo "▸ up to $COUNT task(s) queued ($((COUNT > _resume_n ? COUNT - _resume_n : 0)) from $NEXT_DIR, $_resume_n resumed from $WORKING_DIR)"
 else
   echo "▸ up to $COUNT task(s) queued from $NEXT_DIR"
 fi
-[ "$_PREREQ_ROUTED" -gt 0 ] && echo "  ($_PREREQ_ROUTED prerequisite(s) already complete — routed to $REVIEW_DIR/)"
+[ "$_PREREQ_ROUTED" -gt 0 ] && echo "  ($_PREREQ_ROUTED task(s) in $WORKING_DIR/ already complete — routed to $REVIEW_DIR/)"
 # The project map is what every worker orients from — flag drift before the
 # queue runs on stale pointers (no AI; silent when current).
 sprintbias_profile_check >&2 || true
@@ -1059,7 +1331,11 @@ _report_failures() {
     echo "      Where: $dir/$name"
     [ "$result" = "failed" ] && echo "      Log:   $LOG_DIR/log-work-${name%.md}-*.json"
     _print_decisions "$dir/$name" "      "
-    echo "      → ./sprint.sh chat ${id:-$name}   # rework or redefine with AI assistance"
+    case "$result" in
+      failed|incomplete) echo "      → ./sprint.sh work ${id:-$name}   # resume it where it stopped" ;;
+      budget) echo "      → ./sprint.sh chat ${id:-$name}   # split it, or raise BUDGET_WORK and work it again" ;;
+      *) echo "      → ./sprint.sh chat ${id:-$name}   # rework or redefine with AI assistance" ;;
+    esac
   done
   echo ""
 }
@@ -1177,13 +1453,13 @@ $(sprintbias_break_rule "docs/tasks/<stage>/<name>")"
 
   _audit_step=""
   [ "$RUN_AUDIT" -eq 1 ] && _audit_step="
-   c. If it landed in review/, run: ./sprint.sh polish --code docs/tasks/review/<name>"
+   d. If it landed in review/, run: ./sprint.sh polish --code docs/tasks/review/<name>"
 
   # Deep-judge (polish <file>) presumes correctness, so it runs AFTER the
   # code audit. A BLOCKER verdict does not halt the queue — file stays in review/.
   _excellence_step=""
   [ "$RUN_EXCELLENCE" -eq 1 ] && _excellence_step="
-   d. If it landed in review/, run: ./sprint.sh polish docs/tasks/review/<name>
+   e. If it landed in review/, run: ./sprint.sh polish docs/tasks/review/<name>
       (leave it in review/ even if the verdict is BLOCKER)"
 
   _dep_order_note="
@@ -1229,12 +1505,13 @@ For each task now in review/ (built — waiting on the human), one checklist:
     3. Happy with it? Sign it off (the breaker checks it, then its tests):
        → ./sprint.sh promote <id>
 
-For each task that did NOT complete (landed in blocked/, or a hard fail left in doing/):
+For each task that did NOT complete (landed in blocked/, or stopped short in doing/):
 ▸ Needs your attention (<N> did not complete this run):
     <name>  [failed|incomplete|blocked]
       Why:   <the one-line Reason from that task's ## Outcome stamp>
-      Where: <docs/tasks/blocked/<name>, or docs/tasks/doing/<name> for a hard fail>
-      → ./sprint.sh chat <id>   # rework or redefine with AI assistance
+      Where: <docs/tasks/blocked/<name>, or docs/tasks/doing/<name> when it stopped short>
+      → ./sprint.sh work <id>   # resume it (doing/)
+      → ./sprint.sh chat <id>   # rework or redefine with AI assistance (blocked/)
 
 When any task recorded '### Doc follow-ups', end with:
 ▸ Doc follow-ups recorded (<N>) — filed into one backlog task on the next
@@ -1272,15 +1549,16 @@ $_proof\"$_break_step
       contradictory failure stamp into review/), then, unless it is already
       there, git mv it to docs/tasks/review/ || mv it to docs/tasks/review/
       Then tell the user: Requires human review; close it with ./sprint.sh promote <id> (or ./sprint.sh promote --accept <id> when its **Tests** line is none).
-   b. otherwise → before moving, make sure the file ends with a durable
-      ## Outcome stamp so every dependent's hold line can name the reason (keep
-      one the worker wrote with **Result**: blocked; else append):
+   b. the worker wrote ## Outcome with **Result**: blocked (the task cannot
+      start) → keep that Outcome and git mv it to docs/tasks/blocked/ ||
+      mv it to docs/tasks/blocked/
+   c. otherwise (it stopped short) → leave it in docs/tasks/doing/, where the
+      next ./sprint.sh work resumes it, ending with a durable ## Outcome stamp
+      so every dependent's hold line can name the reason:
         ## Outcome
         **Result**: incomplete
-        **Reason**: <one line — why it could not finish: no reasonable reading,
-          access or credentials only the person holds, or the run ran out>
-        **At**: <today, YYYY-MM-DD>
-      then git mv it to docs/tasks/blocked/ || mv it to docs/tasks/blocked/${_audit_step}${_excellence_step}
+        **Reason**: <one line — why it stopped short>
+        **At**: <today, YYYY-MM-DD>${_audit_step}${_excellence_step}
 
 Tasks (in order):$_task_list
 
@@ -1313,33 +1591,37 @@ $_proof$_break_step
       contradictory failure stamp into review/), then, unless it is already
       there, git mv it to docs/tasks/review/ || mv it to docs/tasks/review/
       Then tell the user: Requires human review; close it with ./sprint.sh promote <id> (or ./sprint.sh promote --accept <id> when its **Tests** line is none).
-   b. otherwise → before moving, make sure the file ends with a durable
-      ## Outcome stamp so every dependent's hold line can name the reason (keep
-      one the worker wrote with **Result**: blocked; else append):
+   b. the worker wrote ## Outcome with **Result**: blocked (the task cannot
+      start) → keep that Outcome and git mv it to docs/tasks/blocked/ ||
+      mv it to docs/tasks/blocked/
+   c. otherwise (it stopped short) → leave it in docs/tasks/doing/, where the
+      next ./sprint.sh work resumes it, ending with a durable ## Outcome stamp
+      so every dependent's hold line can name the reason:
         ## Outcome
         **Result**: incomplete
-        **Reason**: <one line — why it could not finish: no reasonable reading,
-          access or credentials only the person holds, or the run ran out>
-        **At**: <today, YYYY-MM-DD>
-      then git mv it to docs/tasks/blocked/ || mv it to docs/tasks/blocked/${_audit_step}${_excellence_step}
+        **Reason**: <one line — why it stopped short>
+        **At**: <today, YYYY-MM-DD>${_audit_step}${_excellence_step}
 
 Tasks (in order):$_task_list
 
 $_EMIT_REPORT"
   fi
+  _report_person
   exit 0
 fi
 
 # ── Run journal (exec only) ──────────────────────────────────────────
 # A per-task JSON log already exists (docs/tmp/log-work-*.json). This is the
 # missing RUN-level record: one JSONL file capturing the plan and every task
-# transition (started / routed <dest> / crashed <log>). The per-task logs prove
-# what one agent did; the journal proves what the QUEUE did — so a run that dies
-# mid-queue leaves a readable post-mortem instead of JSON archaeology, and later
-# gives `work --resume` a plan + position to pick up from. The folder-as-state
-# design already survives a mid-response disconnect; the journal complements it.
-# Best-effort throughout: _journal never fails a run.
-RUN_JOURNAL="$LOG_DIR/run-work-$(date +%Y%m%d-%H%M%S).jsonl"
+# transition (started / routed <dest> / crashed <log>, each with the run's
+# outcome). The per-task logs prove what one agent did; the journal proves what
+# the QUEUE did — so a run that dies mid-queue leaves a readable post-mortem.
+# Its "run" event carries this run's pid and it ends with "run_end", which is
+# how the next run tells an abandoned doing/ task from a live one
+# (sprintbias_run_live). loop names the file (_SPRINTBIAS_LOOP_JOURNAL) so it
+# can read what each pass did. Best-effort throughout: _journal never fails a run.
+RUN_JOURNAL="${_SPRINTBIAS_LOOP_JOURNAL:-$LOG_DIR/run-work-$(date +%Y%m%d-%H%M%S)-$$.jsonl}"
+unset _SPRINTBIAS_LOOP_JOURNAL
 : > "$RUN_JOURNAL" 2>/dev/null || RUN_JOURNAL=""
 _journal() {
   [ -n "$RUN_JOURNAL" ] || return 0
@@ -1365,9 +1647,10 @@ done
 # each step live instead of a quiet background job.
 [ "$PARALLEL" -eq 1 ] && [ "$COUNT" -le 1 ] && PARALLEL=0
 
-_journal run count "$COUNT" parallel "$PARALLEL" jobs "$MAX_JOBS" \
+_journal run pid "$$" count "$COUNT" parallel "$PARALLEL" jobs "$MAX_JOBS" \
   plan "${_journal_plan# }"
 unset _journal_plan _ji
+trap '_journal run_end' EXIT
 
 # ── exec helpers (shared by sequential and parallel) ─────────────────
 
@@ -1383,28 +1666,73 @@ unset _journal_plan _ji
 # display=1 (sequential) to also render live progress on the terminal. The
 # parallel runner passes the LOG path so it can sample each task's latest step.
 # Either way work shows progress itself, so it claims the line
-# (_SPRINTBIAS_HEARTBEAT_ON) and the provider ticks no dots. Returns the CLI's
-# exit code.
+# (_SPRINTBIAS_HEARTBEAT_ON) and the provider ticks no dots. An optional NUDGE
+# is added after the task prompt. The log is appended to, so a nudge run follows
+# the first run in one log and the router reads the last result. Returns the
+# CLI's exit code.
 _run_task() {
-  local name="$1" display="${2:-0}" log="${3:-}"
+  local name="$1" display="${2:-0}" log="${3:-}" nudge="${4:-}" prompt
   [ -n "$log" ] || log="$(sprintbias_log_path work "$name")"
   local _SPRINTBIAS_HEARTBEAT_ON=1
+  prompt="$(_task_prompt "$WORKING_DIR/$name")"
+  [ -n "$nudge" ] && prompt="$prompt
+
+$nudge"
   if [ "$display" -eq 1 ]; then
-    sprintbias_run -p "$(_task_prompt "$WORKING_DIR/$name")" \
+    sprintbias_run -p "$prompt" \
       ${_model_args[@]+"${_model_args[@]}"} \
       ${_budget_args[@]+"${_budget_args[@]}"} \
       --tools "$TOOLS" \
       --permissions "$PERMISSIONS" \
       --output-format stream-json 2>&1 \
-      | tee "$log" | sprintbias_stream_filter
+      | tee -a "$log" | sprintbias_stream_filter
   else
-    sprintbias_run -p "$(_task_prompt "$WORKING_DIR/$name")" \
+    sprintbias_run -p "$prompt" \
       ${_model_args[@]+"${_model_args[@]}"} \
       ${_budget_args[@]+"${_budget_args[@]}"} \
       --tools "$TOOLS" \
       --permissions "$PERMISSIONS" \
-      --output-format stream-json > "$log" 2>&1
+      --output-format stream-json >> "$log" 2>&1
   fi
+}
+
+# The run's outcome, read from the structured result in LOG by the CLI
+# profile (sprintbias_interpret_run): finished | max_turns | budget | no_start
+# | error. A non-zero exit never reads as a clean finish.
+_run_outcome() {
+  local rc="$1" log="$2" oc
+  sprintbias_interpret_run "$log" "$rc" >/dev/null 2>&1 || true
+  oc="${SPRINTBIAS_RUN_OUTCOME:-error}"
+  [ "$rc" -ne 0 ] && [ "$oc" = "finished" ] && oc="error"
+  printf '%s' "$oc"
+}
+
+# True when the worker wrote its own ## Outcome with **Result**: blocked (the
+# task cannot start).
+_worker_blocked() {
+  [ "$(sprintbias_meta_value "$1" Result | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')" = "blocked" ]
+}
+
+_NUDGE="Your last run on this task ended without a '## Completed' section.
+Finish the work now and write ## Completed as the rules above say. Only when
+it cannot go on (no reasonable reading, or access or credentials only the
+person holds), write ## Outcome with **Result**: blocked and a one-line **Reason**:."
+
+# Work NAME (already in doing/) into LOG. A run that finished clean but left no
+# ## Completed (and no blocked Outcome) gets one inline resume with _NUDGE, in
+# the same log. Returns the last run's exit code; the router reads its outcome.
+_work_task() {
+  local name="$1" display="$2" log="$3" rc=0 cur
+  _run_task "$name" "$display" "$log" || rc=$?
+  cur="$(_task_where "$name")"
+  [ "$cur" = "$WORKING_DIR/$name" ] || return "$rc"
+  grep -q '^## Completed' "$cur" && return "$rc"
+  _worker_blocked "$cur" && return "$rc"
+  [ "$(_run_outcome "$rc" "$log")" = "finished" ] || return "$rc"
+  echo "  ↻ #$(task_id "$name") ended without '## Completed' — resuming it once to finish."
+  rc=0
+  _run_task "$name" "$display" "$log" "$_NUDGE" || rc=$?
+  return "$rc"
 }
 
 # Breaker (exec): a fresh agent writes tests designed to fail against the
@@ -1415,9 +1743,13 @@ _run_breaker() {
   [ "$RUN_BREAK" -eq 1 ] || return 0
   log="$(sprintbias_log_path break "$name")"
   echo "  ▸ Breaker: trying to break the change (off: --no-break or BREAK=off)..."
-  if sprintbias_break_run "$file" "$log"; then
+  local rc=0
+  sprintbias_break_run "$file" "$log" || rc=$?
+  if [ "$rc" -eq 0 ]; then
     b="$(sprintbias_break_line "$file")"
     echo "  ✓ Breaker done${b:+ — $b}"
+  elif [ "$rc" -eq 124 ]; then
+    echo "  ⚠ Breaker timed out (BREAK_TIMEOUT ${SPRINTBIAS_BREAK_TIMEOUT:-2400}s) and was stopped — landing as the worker left it (log: $log)"
   else
     echo "  ⚠ Breaker did not finish — landing as the worker left it (log: $log)"
   fi
@@ -1427,7 +1759,9 @@ _run_breaker() {
 # Post-landing steps for a task this run completed, wherever it sits (doing/,
 # or review/ when the worker moved it itself): the breaker (default on), then
 # the opt-in code audit and excellence judge. Each step edits the file in
-# place and never moves it; none can fail the queue.
+# place and never moves it; none can fail the queue. It sets no counters, so
+# the parallel runner can run it in a background job (_count_blocker reads its
+# verdict afterwards, in the parent).
 _post_land() {
   local file="$1" name="$2"
   _run_breaker "$file" "$name"
@@ -1442,9 +1776,8 @@ _post_land() {
   # Deep-judge (polish <file>) presumes correctness, so it runs AFTER the
   # code audit. It appends its own '## Excellence' section to the task file.
   # A BLOCKER verdict does NOT halt the queue — the task still routes to
-  # review/; the blocker is only counted in the end-of-run summary. Detect
-  # it by the appended verdict line, not the exit code: exit 1 also covers
-  # the UNCLEAR/parse-failure case, which is not a blocker.
+  # review/; the blocker is only counted (_count_blocker) in the end-of-run
+  # summary.
   if [ "$RUN_EXCELLENCE" -eq 1 ] && [ -f "$POLISH_SCRIPT" ]; then
     echo "  ▸ Running excellence audit..."
     if bash "$POLISH_SCRIPT" "$file"; then
@@ -1452,16 +1785,99 @@ _post_land() {
     else
       echo "  ⚠ Excellence audit completed with findings (see task file)"
     fi
-    if grep -q '^- \*\*Verdict\*\*: BLOCKER' "$file"; then
-      BLOCKERS=$((BLOCKERS + 1))
-      echo "  ⚠ Excellence: BLOCKER recorded — routing to review/ for human attention"
-    fi
   fi
   return 0
 }
 
-# Route a finished task to review/ or blocked/, or leave a crash in doing/.
-# Args: name  exit_code
+# True when _post_land has any step to run this session.
+_post_land_on() {
+  [ "$RUN_BREAK" -eq 1 ] && return 0
+  [ -f "$POLISH_SCRIPT" ] || return 1
+  [ "$RUN_AUDIT" -eq 1 ] || [ "$RUN_EXCELLENCE" -eq 1 ]
+}
+
+# Count an excellence BLOCKER once _post_land has run on NAME. Detect it by the
+# appended verdict line, not the exit code: exit 1 also covers the
+# UNCLEAR/parse-failure case, which is not a blocker.
+_count_blocker() {
+  local cur
+  [ "$RUN_EXCELLENCE" -eq 1 ] && [ -f "$POLISH_SCRIPT" ] || return 0
+  cur="$(_task_where "$1")"
+  if [ -n "$cur" ] && grep -q '^- \*\*Verdict\*\*: BLOCKER' "$cur"; then
+    BLOCKERS=$((BLOCKERS + 1))
+    echo "  ⚠ Excellence: BLOCKER recorded — routing to review/ for human attention"
+  fi
+  return 0
+}
+
+# Where NAME sits now: its doing/, review/ or blocked/ path, or nothing.
+_task_where() {
+  if   [ -f "$WORKING_DIR/$1" ]; then printf '%s' "$WORKING_DIR/$1"
+  elif [ -f "$REVIEW_DIR/$1" ];  then printf '%s' "$REVIEW_DIR/$1"
+  elif [ -f "$BLOCKED_DIR/$1" ]; then printf '%s' "$BLOCKED_DIR/$1"
+  fi
+}
+
+# True when the run finished NAME (OUTCOME finished, or budget when the cap hit
+# after the write-up): ## Completed, in doing/ or in review/ (the worker moved
+# it). These are the tasks _post_land runs on.
+_run_completed() {
+  local cur
+  case "$2" in finished|budget) ;; *) return 1 ;; esac
+  cur="$(_task_where "$1")"
+  [ -n "$cur" ] && [ "$cur" != "$BLOCKED_DIR/$1" ] \
+    && grep -q '^## Completed' "$cur"
+}
+
+# Land a task whose run is over (post-landing steps already done): from doing/
+# it moves to review/; one already in review/ stays. Counts and prints it.
+# Anything else (gone, or moved to blocked/ meanwhile) goes through
+# _route_result's other branches. OUTCOME (default finished) rides into the
+# journal.
+_land_completed() {
+  local name="$1" outcome="${2:-finished}" cur
+  cur="$(_task_where "$name")"
+  if [ "$cur" = "$REVIEW_DIR/$name" ]; then
+    COMPLETED=$((COMPLETED + 1))
+    _note_review "$name"
+    _journal routed task "$name" dest review outcome "$outcome" note already-promoted
+    echo "  ✓ Complete → $REVIEW_DIR/$name (moved there during the run)"
+    sprintbias_has_proof "$cur" \
+      || echo "    No **Proof**: line — $SPRINTBIAS_UNPROVEN_LABEL; its dependents wait."
+    echo "    Requires human review → $(_close_cmd "$cur")"
+  elif [ "$cur" = "$WORKING_DIR/$name" ]; then
+    # Completed cleanly — drop any stale failure stamp from a prior attempt so
+    # it doesn't ride into review/ contradicting the ## Completed section.
+    _strip_outcome "$cur"
+    move_file "$cur" "$REVIEW_DIR/$name"
+    COMPLETED=$((COMPLETED + 1))
+    _note_review "$name"
+    _journal routed task "$name" dest review outcome "$outcome"
+    echo "  ✓ Complete → $REVIEW_DIR/$name"
+    # Landed means review/ plus a proof line. Without one the task
+    # still lands here, but it releases nothing: say so instead of refusing it.
+    sprintbias_has_proof "$REVIEW_DIR/$name" \
+      || echo "    No **Proof**: line — $SPRINTBIAS_UNPROVEN_LABEL; its dependents wait."
+    echo "    Requires human review → $(_close_cmd "$REVIEW_DIR/$name")"
+  else
+    _route_result "$name" 0 "$outcome"
+  fi
+  return 0
+}
+
+# Route a finished task by its run's OUTCOME (_run_outcome) and its file.
+# Args: name  exit_code  outcome  [log]
+#   finished + ## Completed            → review/ (post-landing steps first)
+#   finished + worker's blocked Outcome → blocked/, its Reason kept
+#   finished, no ## Completed          → stays in doing/ stamped incomplete
+#                                        (_work_task already resumed it once)
+#   budget                             → blocked/ stamped budget: a person
+#                                        raises BUDGET_WORK or splits the task
+#   error | no_start | max_turns       → stays in doing/ stamped failed; the
+#                                        queue stops
+# blocked/ holds tasks that cannot start (sprintbias_proof_rule) and spent
+# budgets. A run that started and stopped short stays in doing/ with its stamp,
+# and the next work run resumes it (once its run is over: sprintbias_run_live).
 #
 # Location-aware and crash-safe. The file is USUALLY in doing/, but a resumed
 # session can finish the move to review/ itself before we route, and a routing
@@ -1470,31 +1886,26 @@ _post_land() {
 # resolve where the file actually is first, trust a terminal folder the run
 # already reached, and never invent a move onto a missing path. Every branch
 # ends by returning 0; the call sites also guard with `|| true` as a backstop.
-# Crash vocabulary is deliberate: a non-zero exit is a TOOL failure, stamped
-# 'failed' and LEFT in doing/ (the resumable state) — never filed in blocked/,
-# which means "the task cannot start", not "the tool died".
 _route_result() {
-  local name="$1" rc="$2" cur=""
-  if   [ -f "$WORKING_DIR/$name" ]; then cur="$WORKING_DIR/$name"
-  elif [ -f "$REVIEW_DIR/$name" ];  then cur="$REVIEW_DIR/$name"
-  elif [ -f "$BLOCKED_DIR/$name" ]; then cur="$BLOCKED_DIR/$name"
+  local name="$1" rc="$2" outcome="${3:-error}" cur="" id why
+  local log="${4:-docs/tmp/log-work-${name%.md}-*.json}"
+  id="$(task_id "$name")"
+  cur="$(_task_where "$name")"
+
+  # Completed this run (doing/, or review/ when the worker moved it itself):
+  # the post-landing steps run on the file where it is, then it lands.
+  if _run_completed "$name" "$outcome"; then
+    _post_land "$cur" "$name"
+    _count_blocker "$name"
+    _land_completed "$name" "$outcome"
+    return 0
   fi
 
   # Landed in review/ by the worker itself (the proof rule says "move to
   # review/"), or by a resumed run: trust that terminal state — count it
-  # complete and never re-move it. This run worked it, so the post-landing
-  # steps still run on the file where it is.
+  # complete and never re-move it.
   if [ "$cur" = "$REVIEW_DIR/$name" ]; then
-    [ "$rc" -eq 0 ] && grep -q '^## Completed' "$cur" && _post_land "$cur" "$name"
-    COMPLETED=$((COMPLETED + 1))
-    _note_review "$name"
-    _journal routed task "$name" dest review note already-promoted
-    echo "  ✓ Complete → $REVIEW_DIR/$name (moved there during the run)"
-    if [ -f "$cur" ]; then
-      sprintbias_has_proof "$cur" \
-        || echo "    No **Proof**: line — $SPRINTBIAS_UNPROVEN_LABEL; its dependents wait."
-      echo "    Requires human review → $(_close_cmd "$cur")"
-    fi
+    _land_completed "$name" "$outcome"
     return 0
   fi
 
@@ -1502,7 +1913,7 @@ _route_result() {
   if [ "$cur" = "$BLOCKED_DIR/$name" ]; then
     INCOMPLETE=$((INCOMPLETE + 1))
     _note_fail "$name" blocked "$BLOCKED_DIR" "already in blocked/ (see ## Outcome)"
-    _journal routed task "$name" dest blocked note already-parked
+    _journal routed task "$name" dest blocked outcome "$outcome" note already-parked
     echo "  ⚠ Already in $BLOCKED_DIR/$name — left in place."
     return 0
   fi
@@ -1513,74 +1924,75 @@ _route_result() {
     FAILED=$((FAILED + 1))
     _note_fail "$name" failed "$WORKING_DIR" \
       "task file not found in doing/, review/, or blocked/ after the run"
-    _journal routed task "$name" dest missing rc "$rc"
+    _journal routed task "$name" dest missing outcome "$outcome" rc "$rc"
     echo "  ✗ $name not found in doing/, review/, or blocked/ after the run — cannot route."
-    echo "    Log: docs/tmp/log-work-${name%.md}-*.json"
+    echo "    Log: $log"
     return 0
   fi
 
-  # Normal case: the file is still in doing/ ($cur == $WORKING_DIR/$name).
-  if [ "$rc" -eq 0 ] && grep -q '^## Completed' "$cur"; then
-    _post_land "$cur" "$name"
-    # Completed cleanly — drop any stale failure stamp from a prior attempt so
-    # it doesn't ride into review/ contradicting the ## Completed section.
-    _strip_outcome "$cur"
-    move_file "$cur" "$REVIEW_DIR/$name"
-    COMPLETED=$((COMPLETED + 1))
-    _note_review "$name"
-    _journal routed task "$name" dest review rc 0
-    echo "  ✓ Complete → $REVIEW_DIR/$name"
-    # Landed means review/ plus a proof line (plan 28). Without one the task
-    # still lands here, but it releases nothing: say so instead of refusing it.
-    sprintbias_has_proof "$REVIEW_DIR/$name" \
-      || echo "    No **Proof**: line — $SPRINTBIAS_UNPROVEN_LABEL; its dependents wait."
-    echo "    Requires human review → $(_close_cmd "$REVIEW_DIR/$name")"
-  elif [ "$rc" -eq 0 ] && [ "$(sprintbias_meta_value "$cur" Result | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')" = "blocked" ]; then
-    # The worker found the task cannot start and wrote its own ## Outcome
-    # (sprintbias_proof_rule). Keep that Reason; it is the one a human needs.
-    local why
-    why="$(sprintbias_meta_value "$cur" Reason | head -1)"
-    move_file "$cur" "$BLOCKED_DIR/$name"
-    INCOMPLETE=$((INCOMPLETE + 1))
-    _note_fail "$name" blocked "$BLOCKED_DIR" "${why:-cannot start (see ## Outcome)}"
-    _journal routed task "$name" dest blocked reason worker-blocked
-    echo "  ⚠ Blocked — ${why:-cannot start (see ## Outcome)}"
-    echo "    → Moved to $BLOCKED_DIR/$name (## Outcome kept, with its ## Test log)"
-  elif [ "$rc" -eq 0 ]; then
-    # Ran to completion but never wrote ## Completed. Stamp only what we
-    # observed — the section is missing — and name no cause, because nothing
-    # here measured one. The wording is identical on every tier.
-    _stamp_outcome "$cur" incomplete \
-      "run ended without a '## Completed' section"
-    move_file "$cur" "$BLOCKED_DIR/$name"
-    INCOMPLETE=$((INCOMPLETE + 1))
-    _note_fail "$name" incomplete "$BLOCKED_DIR" \
-      "run ended without a '## Completed' section"
-    _journal routed task "$name" dest blocked reason incomplete
-    echo "  ⚠ Incomplete — no '## Completed' section."
-    echo "    → Moved to $BLOCKED_DIR/$name (## Outcome stamped: incomplete)"
-  else
-    # Crash: the CLI (or its provider profile) reported non-zero. This is a TOOL
-    # failure, not an underdefined task, so it must NEVER land in blocked/. Leave
-    # it in doing/ — the resumable state — stamp 'failed' naming the log, and let
-    # the queue stop. Resume it with the printed command; loop's orphan sweep
-    # also requeues abandoned doing/ tasks.
-    _stamp_outcome "$cur" failed \
-      "task run exited non-zero (rc=$rc) — see docs/tmp/log-work-${name%.md}-*.json"
-    FAILED=$((FAILED + 1))
-    _note_fail "$name" failed "$WORKING_DIR" "CLI exited non-zero (rc=$rc)"
-    HARD_FAIL=1
-    _journal crashed task "$name" rc "$rc" \
-      log "docs/tmp/log-work-${name%.md}-*.json"
-    echo "  ✗ Crashed (exit $rc) — a tool failure, not a bad task."
-    echo "    Left in $WORKING_DIR/$name (## Outcome stamped: failed)."
-    echo "    Resume: ./sprint.sh work ${name%%-*} --force"
-    echo "    Log: docs/tmp/log-work-${name%.md}-*.json"
-  fi
+  # Normal case: the file is still in doing/ and the run did not complete it.
+  case "$outcome" in
+    finished)
+      if _worker_blocked "$cur"; then
+        # The worker found the task cannot start and wrote its
+        # own ## Outcome (sprintbias_proof_rule). Keep that Reason.
+        why="$(sprintbias_meta_value "$cur" Reason | head -1)"
+        move_file "$cur" "$BLOCKED_DIR/$name"
+        INCOMPLETE=$((INCOMPLETE + 1))
+        _note_fail "$name" blocked "$BLOCKED_DIR" "${why:-cannot start (see ## Outcome)}"
+        _journal routed task "$name" dest blocked outcome "$outcome" reason worker-blocked
+        echo "  ⚠ Blocked — ${why:-cannot start (see ## Outcome)}"
+        echo "    → Moved to $BLOCKED_DIR/$name (## Outcome kept, with its ## Test log)"
+      else
+        # Ran clean twice (the run, then one nudge) and still wrote no
+        # ## Completed. Stamp only what we observed and keep it resumable.
+        why="run ended without a '## Completed' section, after one resume"
+        _stamp_outcome "$cur" incomplete "$why"
+        INCOMPLETE=$((INCOMPLETE + 1))
+        _note_fail "$name" incomplete "$WORKING_DIR" "$why"
+        _journal routed task "$name" dest doing outcome "$outcome" reason incomplete
+        echo "  ⚠ Incomplete — no '## Completed' section, even after one resume."
+        echo "    Left in $WORKING_DIR/$name (## Outcome stamped: incomplete)."
+        echo "    Resume: ./sprint.sh work $id"
+      fi
+      ;;
+    budget)
+      # The run spent its cap. A resume would spend the same cap again, so a
+      # person decides first: a bigger cap, or a smaller task.
+      if [ -n "${SPRINTBIAS_BUDGET_WORK:-}" ]; then
+        why="hit the \$${SPRINTBIAS_BUDGET_WORK} cap: raise BUDGET_WORK or split the task"
+      else
+        why="hit its budget cap: raise BUDGET_WORK or split the task"
+      fi
+      _stamp_outcome "$cur" budget "$why"
+      move_file "$cur" "$BLOCKED_DIR/$name"
+      INCOMPLETE=$((INCOMPLETE + 1))
+      _note_fail "$name" budget "$BLOCKED_DIR" "$why"
+      _journal routed task "$name" dest blocked outcome "$outcome" reason budget
+      echo "  ⚠ Budget spent — $why"
+      echo "    → Moved to $BLOCKED_DIR/$name (## Outcome stamped: budget)"
+      ;;
+    *)
+      # A crash (error), a CLI that never started (no_start) or a turn cap
+      # (max_turns): a TOOL stop, not a task that needs a person. Leave it in
+      # doing/, the resumable state, stamp 'failed' naming the log, and stop
+      # the queue; the next work run resumes it.
+      _stamp_outcome "$cur" failed \
+        "task run ended $outcome (exit $rc) — see $log"
+      FAILED=$((FAILED + 1))
+      _note_fail "$name" failed "$WORKING_DIR" "run ended $outcome (exit $rc)"
+      HARD_FAIL=1
+      _journal crashed task "$name" outcome "$outcome" rc "$rc" log "$log"
+      echo "  ✗ Stopped: run ended $outcome (exit $rc) — a tool failure, not a bad task."
+      echo "    Left in $WORKING_DIR/$name (## Outcome stamped: failed)."
+      echo "    Resume: ./sprint.sh work $id"
+      echo "    Log: $log"
+      ;;
+  esac
   return 0
 }
 
-trap 'echo ""; [ -n "${TASK_NAME:-}" ] && echo "▸ Interrupted — current task left in $WORKING_DIR/$TASK_NAME" || echo "▸ Interrupted"; exit 130' INT TERM
+trap 'echo ""; [ -n "${TASK_NAME:-}" ] && echo "▸ Interrupted — current task left in $WORKING_DIR/$TASK_NAME (the next ./sprint.sh work resumes it)" || echo "▸ Interrupted"; exit 130' INT TERM
 
 # Recursively kill a process and all of its descendants. `_run_task` runs in a
 # wrapper subshell whose PID we track, but the actual CLI child (and whatever it
@@ -1605,6 +2017,156 @@ _kill_tree() {
 # (their Depends on still applies).
 _is_runnable() { [ -z "$(sprintbias_unmet_deps "$1")" ]; }
 
+# Files every task appends to (a changelog) never hold two tasks apart: each
+# agent re-reads before its edit and adds only its own lines.
+# PARALLEL_SHARED_FILES in config lists them; none turns the exemption off.
+_SHARED_FILES="$(sprintbias_cfg PARALLEL_SHARED_FILES)"
+case "$_SHARED_FILES" in "") _SHARED_FILES="CHANGELOG.md" ;; none) _SHARED_FILES="" ;; esac
+
+# _declared_files FILE -> the files a task says it will change, one per line:
+# its **Touching:** line (the ## Grounding announcement, sprintbias_parallel_rule).
+# References are files a task reads, so they hold nothing apart. The label may
+# be bold, a bullet (- **Touching:**) or plain (Touching:); one inside a fenced
+# code example is skipped. A label with nothing after it reads the bullet list
+# directly under it.
+# - Decided: the bullet-list form is read too. Agents write lists that way,
+#   and a missed path is a silent conflict; it costs a few lines of awk.
+# A link keeps its target, other parentheticals are notes; quotes, backticks,
+# commas and :N line numbers drop; {a,b} expands (spaces inside braces drop,
+# an unclosed brace closes at the word's end, at most 64 paths per word).
+# ./ and // collapse and the repo root is stripped from an absolute path.
+# A word counts as a path when it holds a '/' (a URL does not; N/A, I/O, 24/7
+# and and/or are prose), ends in a 1-5 letter extension after a name (e.g, v2.0
+# and Node.js are prose), is a dotfile (.env), or is a known dotless name
+# (Makefile, Dockerfile, LICENSE). Prints nothing when the task has no
+# Touching line — such a task conflicts with none.
+_declared_files() {
+  local f="$1" root="$PWD"
+  [ -f "$f" ] || return 0
+  [ "$root" = "/" ] && root=""
+  awk -v root="$root" -v shared=" ${_SHARED_FILES:-} " '
+    function add(p,    lp) {
+      if (index(p, "://")) return
+      if (p ~ /^([A-Za-z]\.)+[A-Za-z]?\.$/) return            # e.g. i.e. U.S.
+      sub(/#.*/, "", p)
+      while (p ~ /[.:]$/) p = substr(p, 1, length(p) - 1)
+      sub(/:[0-9]+(-[0-9]+)?(:[0-9]+)?$/, "", p)              # :12  :3-40  :12:5
+      if (root != "" && index(p, root "/") == 1) p = substr(p, length(root) + 2)
+      gsub(/\/\/+/, "/", p)
+      while (sub(/\/\.\//, "/", p)) ;
+      while (substr(p, 1, 2) == "./") p = substr(p, 3)
+      if (p == "" || p == "/" || p == ".") return
+      if (p ~ /[$`\\*?|&=!<>^%~]/) return
+      if (index(p, "/")) {
+        if (p !~ /[.]/ && p ~ /^[^\/]+\/[^\/]+$/) {            # one slash, no dot
+          lp = tolower(p)
+          if (lp ~ /^[a-z]\/[a-z]$/ || lp ~ /^[0-9]+\/[0-9]+$/) return
+          if (lp ~ /^(and\/or|or\/and|read\/write|client\/server|input\/output|tcp\/ip|yes\/no|on\/off|either\/or|true\/false)$/) return
+        }
+      } else if (p ~ /^(e\.g|i\.e|Ph\.D|Node\.js|Next\.js|Nuxt\.js|Vue\.js|React\.js|Express\.js)$/) {
+        return
+      } else if (!(p ~ /^[^.][^\/]*\.[A-Za-z][A-Za-z]?[A-Za-z]?[A-Za-z]?[A-Za-z]?$/ ||
+                   p ~ /^\.[A-Za-z0-9_][A-Za-z0-9_.-]*$/ ||
+                   p ~ /^[A-Z][A-Za-z]*file$/ ||
+                   p ~ /^(LICENSE|README|CODEOWNERS|NOTICE|COPYING|AUTHORS|VERSION)$/)) {
+        return
+      }
+      if (index(shared, " " p " ") || (p in seen)) return
+      seen[p] = 1; print p
+    }
+    # brace(W): W with its first {a,b} group expanded, recursively; NOUT caps it.
+    function brace(w,    s, e, i, c, d, n, pre, inner, post, start) {
+      if (NOUT >= 64) return
+      s = index(w, "{")
+      if (s == 0) { NOUT++; add(w); return }
+      d = 0; e = 0; n = length(w)
+      for (i = s; i <= n; i++) {
+        c = substr(w, i, 1)
+        if (c == "{") d++
+        else if (c == "}" && --d == 0) { e = i; break }
+      }
+      if (e == 0) { NOUT++; add(w); return }
+      pre = substr(w, 1, s - 1); inner = substr(w, s + 1, e - s - 1); post = substr(w, e + 1)
+      d = 0; start = 1; n = length(inner)
+      for (i = 1; i <= n + 1; i++) {
+        c = (i <= n) ? substr(inner, i, 1) : ","
+        if (c == "{") d++
+        else if (c == "}") d--
+        else if (c == "," && d == 0) { brace(pre substr(inner, start, i - start) post); start = i + 1 }
+      }
+    }
+    function word(w) { if (w != "") { NOUT = 0; brace(w) } }
+    function line(s,    m, t, i, c, d, w, n) {
+      while (match(s, /\[[^\]]*\]\([^)]*\)/)) {                # [text](target) -> target
+        m = substr(s, RSTART, RLENGTH); sub(/^\[[^\]]*\]\(/, "", m); sub(/\)$/, "", m)
+        s = substr(s, 1, RSTART - 1) " " m " " substr(s, RSTART + RLENGTH)
+      }
+      gsub(/\([^)]*\)/, "", s)
+      w = ""; d = 0; n = length(s)
+      for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1)
+        if (c == "{") d++
+        else if (c == "}" && d > 0) d--
+        if (d > 0) { if (c != " " && c != "\t") w = w c; continue }
+        if (c == " " || c == "\t" || index(",;`*\"\047()[]<>", c)) { word(w); w = ""; continue }
+        w = w c
+      }
+      while (d-- > 0) w = w "}"
+      word(w)
+    }
+    { gsub(/\r/, "") }
+    /^[[:space:]]*(```|~~~)/ { fence = !fence; next }
+    fence { next }
+    list {
+      if ($0 ~ /^[[:space:]]*$/ && !started) next
+      if ($0 ~ /^[[:space:]]*[-*+][[:space:]]/) { started = 1; s = $0; sub(/^[[:space:]]*[-*+][[:space:]]+/, "", s); line(s); next }
+      exit
+    }
+    /^[[:space:]]*([-*+][[:space:]]+)?(\*\*Touching(:\*\*|\*\*[[:space:]]*:)|Touching:)/ {
+      s = $0; sub(/^[^:]*:(\*\*)?/, "", s)
+      if (s ~ /^[[:space:]]*$/) { list = 1; next }
+      line(s); exit
+    }
+  ' "$f" 2>/dev/null || true
+  return 0
+}
+
+# _paths_overlap A B -> 0 when two declared paths name the same file, one is
+# a directory holding the other (migrations/ covers migrations/001.sql), or one
+# is a partial path the other ends in or holds (work.sh names scripts/work.sh,
+# help/chat.md names docs/sprintbias/help/chat.md). ./ and // collapse first.
+_paths_overlap() {
+  local a="$1" b="$2" s=/ d=/./
+  # Variables, not escapes: bash 3.2 keeps a backslash in the replacement.
+  while :; do case "$a" in *//*) a="${a//$s$s/$s}" ;; */./*) a="${a//$d/$s}" ;; ./*) a="${a#./}" ;; *) break ;; esac; done
+  while :; do case "$b" in *//*) b="${b//$s$s/$s}" ;; */./*) b="${b//$d/$s}" ;; ./*) b="${b#./}" ;; *) break ;; esac; done
+  a="${a%/}"; b="${b%/}"
+  [ -n "$a" ] && [ -n "$b" ] || return 1
+  [ "$a" = "$b" ] && return 0
+  case "$b" in "$a"/*|*/"$a"|*/"$a"/*) return 0 ;; esac
+  case "$a" in "$b"/*|*/"$b"|*/"$b"/*) return 0 ;; esac
+  return 1
+}
+
+# _files_overlap LIST_A LIST_B -> 0 when any path in one newline list overlaps
+# any in the other; prints the first shared path.
+_files_overlap() {
+  local a b
+  [ -n "$1" ] && [ -n "$2" ] || return 1
+  while IFS= read -r a; do
+    [ -n "$a" ] || continue
+    while IFS= read -r b; do
+      [ -n "$b" ] || continue
+      if _paths_overlap "$a" "$b"; then printf '%s' "$a"; return 0; fi
+    done <<EOF
+$2
+EOF
+  done <<EOF
+$1
+EOF
+  return 1
+}
+
 # Ensure the task is in doing/ for execution. Resume paths already live there;
 # next/ (or other) paths are moved in. Always prints the working path basename.
 _ensure_in_doing() {
@@ -1617,7 +2179,7 @@ _ensure_in_doing() {
 
 # Print any never-launched tasks passed as arguments (their next/ paths),
 # splitting genuine dependency holds from tasks left only because the launch cap
-# was hit. Positional-arg based — no bash-4 namerefs (this repo targets 3.2).
+# was hit. Positional-arg based — no bash-4 namerefs (the scripts target bash 3.2).
 # Hold lines name each prereq's stage and the action (chat / wait / resume).
 _report_held() {
   local f unmet _held_dep=() _held_cap=() _held_advice=() _held_unproven=() id stage clause
@@ -1641,6 +2203,12 @@ _report_held() {
       _held_dep+=("${f##*/}  (needs: ${clause})")
       for id in $unmet; do
         stage="$(sprintbias_task_stage "$id" 2>/dev/null || true)"
+        if sprintbias_is_person_task "$(sprintbias_task_path "$id" 2>/dev/null || echo /dev/null)"; then
+          case "$_adv_seen" in *" p$id "*) continue ;; esac
+          _adv_seen="$_adv_seen p$id "
+          _held_advice+=("This task depends on $id, which only you can do (**Owner**: human). Done it? ./sprint.sh promote --accept $id")
+          continue
+        fi
         case "$stage" in
           backlog)
             case "$_adv_seen" in *" b$id "*) continue ;; esac
@@ -1687,46 +2255,151 @@ _report_held() {
 # as incomplete), and routes each finished task IMMEDIATELY — so a dependent
 # becomes launchable the moment its prerequisite lands in review/, all within
 # this one run. Sequential order among ready tasks is preserved (lowest ID first).
+#
+# A completed task's post-landing steps (_post_land: breaker, audit, judge) run
+# as a background job, so the pool keeps routing and launching while a breaker
+# works. The parent still owns every move and counter: it lands the task in
+# review/ (_count_blocker, _land_completed) only once that job exits, so a
+# dependent never starts on code the breaker is still changing.
+# - Decided: a post-landing job holds its --jobs slot until it exits. It is an
+#   AI run, and --jobs caps concurrent AI runs.
+# - Decided: every job ends by writing one line to a wake pipe, and the pool
+#   waits on that pipe (3 s at most, for progress lines) instead of sleeping a
+#   fixed 3 s. Bash 3.2 has no `wait -n`; measured on a stub run, the fixed
+#   sleep cost up to 3 s per finish and per post-landing step (6 one-second
+#   tasks at --jobs 2: 19.3 s before, see test-work-parallel.sh).
+# - Decided: a task that waits on a shared file says so once per file, not once
+#   per blocker, so the lines grow with the waiting tasks, not their square.
+#
+# Two tasks whose **Touching:** files overlap (_declared_files) never run at
+# once: the later one waits in next/ until the other lands. With nothing running there is nothing to overlap, so the lowest-ID
+# runnable task always launches and the pool cannot stall on overlap alone.
 if [ "$PARALLEL" -eq 1 ]; then
 
   NTASK=${#TASK_FILES[@]}
-  STATE=(); PIDS=()                       # STATE[i]: 0 pending, 1 running, 2 done
-  LOGS=(); STARTS=()                      # each task's live log and launch time
-  for ((i=0; i<NTASK; i++)); do STATE+=(0); PIDS+=(0); LOGS+=(""); STARTS+=(0); done
+  STATE=(); PIDS=()                       # STATE[i]: 0 pending, 1 running, 3 post-landing, 2 done
+  LOGS=(); STARTS=(); OUTCOMES=()         # each task's live log, launch time, run outcome
+  POST_OUT=(); WAIT_NOTE=()               # post-landing output file; last shared path noted
+  for ((i=0; i<NTASK; i++)); do
+    STATE+=(0); PIDS+=(0); LOGS+=(""); STARTS+=(0); OUTCOMES+=(""); POST_OUT+=(""); WAIT_NOTE+=("")
+  done
   # Every SPRINTBIAS_PROGRESS_SECS (default 30; 0 = off) print one line per
   # running task: its elapsed time and latest step, read from its live log.
   _PROGRESS_SECS="${SPRINTBIAS_PROGRESS_SECS:-30}"
   _next_progress=$((SECONDS + _PROGRESS_SECS))
 
-  # Interrupt handling. Kill the whole process tree of every running task (the
-  # CLI child is a grandchild of the tracked wrapper PID and would otherwise
-  # orphan). Running tasks stay in doing/ for inspection — loop.sh's orphan
-  # sweep rescues them; pending tasks were never moved, so they remain in next/.
+  # Wake pipe: each job writes one line on fd 9 when it exits (an EXIT trap in
+  # a ( ) subshell; bash 3.2 skips it in a { } group), so the poll
+  # below returns the moment a job ends. Opened read-write so neither side
+  # blocks; with no pipe (mkfifo failed) the poll falls back to a 1 s sleep.
+  _WAKE="$LOG_DIR/.work-wake-$$"
+  rm -f "$_WAKE"
+  if mkdir -p "$LOG_DIR" 2>/dev/null && mkfifo "$_WAKE" 2>/dev/null && exec 9<>"$_WAKE"; then
+    _wake_on=1
+  else
+    _wake_on=0; rm -f "$_WAKE"; exec 9>/dev/null
+  fi
+  # _wait_wake SECS -> return once a job has exited after writing to the wake
+  # pipe, or after SECS. The EXIT trap writes just before the job is gone, so
+  # it waits in short steps (2 s at most) for one tracked job to end.
+  _wait_wake() {
+    local n k
+    if [ "$_wake_on" -eq 1 ]; then
+      read -r -t "$1" -u 9 _ 2>/dev/null || return 0
+      for ((n=0; n<40; n++)); do
+        for ((k=0; k<NTASK; k++)); do
+          case "${STATE[$k]}" in 1|3) kill -0 "${PIDS[$k]}" 2>/dev/null || return 0 ;; esac
+        done
+        sleep 0.05
+      done
+    else
+      sleep 1
+    fi
+  }
+
+  # Interrupt handling. Kill the whole process tree of every running task and
+  # post-landing job (the CLI child is a grandchild of the tracked wrapper PID
+  # and would otherwise orphan). Running tasks stay in doing/, where the next
+  # work run resumes them; pending tasks were never moved, so they remain in
+  # next/.
   # shellcheck disable=SC2154
   trap '
     echo ""; echo "▸ Interrupted — killing background tasks..."
-    for p in "${PIDS[@]}"; do [ "$p" -ne 0 ] && _kill_tree "$p"; done
+    for ((i=0; i<NTASK; i++)); do
+      case "${STATE[$i]}" in 1|3) [ "${PIDS[$i]}" -ne 0 ] && _kill_tree "${PIDS[$i]}" ;; esac
+    done
     wait 2>/dev/null
-    echo "▸ In-progress tasks left in $WORKING_DIR/ (loop rescues them); pending tasks remain in $NEXT_DIR/"
+    for ((i=0; i<NTASK; i++)); do [ -n "${POST_OUT[$i]}" ] && rm -f "${POST_OUT[$i]}"; done
+    rm -f "$_WAKE"
+    echo "▸ In-progress tasks left in $WORKING_DIR/ (the next ./sprint.sh work resumes them); pending tasks remain in $NEXT_DIR/"
     exit 130' INT TERM
 
   LAUNCHED=0; RUNNING=0
 
+  # _waits_on_post_land FILE -> 0 when one of FILE's dependencies is still
+  # running or in its post-landing job in this pool. A worker that moved its own
+  # file to review/ with proof reads as landed on disk while it keeps running;
+  # this keeps its dependents waiting for its run and its breaker to end.
+  _waits_on_post_land() {
+    local kind id k busy=" "
+    for ((k=0; k<NTASK; k++)); do
+      case "${STATE[$k]}" in 1|3) busy="$busy$(task_id "${TASK_FILES[$k]}") " ;; esac
+    done
+    [ "$busy" != " " ] || return 1
+    while read -r kind id; do
+      [ "$kind" = "id" ] || continue
+      case "$busy" in *" $id "*) return 0 ;; esac
+    done <<WEOF
+$(sprintbias_iter_id_list "$(sprintbias_meta_value "$1" "Depends on")")
+WEOF
+    return 1
+  }
+
+  # _overlaps_running IDX -> 0 when task IDX's declared files overlap a running
+  # or post-landing task's; prints "<id> <shared path>". Read fresh each call:
+  # a worker adds its **Touching:** line once it starts.
+  _overlaps_running() {
+    local mine k cur hit
+    mine="$(_declared_files "${TASK_FILES[$1]}")"
+    [ -n "$mine" ] || return 1
+    for ((k=0; k<NTASK; k++)); do
+      case "${STATE[$k]}" in 1|3) ;; *) continue ;; esac
+      cur="$(_task_where "${TASK_FILES[$k]##*/}")"
+      [ -n "$cur" ] || continue
+      if hit="$(_files_overlap "$mine" "$(_declared_files "$cur")")"; then
+        printf '%s %s' "$(task_id "$cur")" "$hit"
+        return 0
+      fi
+    done
+    return 1
+  }
+
   # Launch lowest-ID pending+runnable tasks while a slot and the cap remain.
+  # A runnable task that shares files with a running one is passed over (one
+  # line, printed once per blocker) and picked up on a later poll.
   _try_launch() {
-    local idx j name
+    local idx j name hit
     while [ "$RUNNING" -lt "$MAX_JOBS" ] && [ "$LAUNCHED" -lt "$COUNT" ]; do
       idx=-1
       for ((j=0; j<NTASK; j++)); do
         [ "${STATE[$j]}" -eq 0 ] || continue
-        if _is_runnable "${TASK_FILES[$j]}"; then idx=$j; break; fi
+        _is_runnable "${TASK_FILES[$j]}" || continue
+        _waits_on_post_land "${TASK_FILES[$j]}" && continue
+        if hit="$(_overlaps_running "$j")"; then
+          if [ "${WAIT_NOTE[$j]}" != "${hit#* }" ]; then
+            WAIT_NOTE[$j]="${hit#* }"
+            echo "  ⏸ #$(task_id "${TASK_FILES[$j]}") waits: shares ${hit#* } with running #${hit%% *}"
+          fi
+          continue
+        fi
+        idx=$j; break
       done
       [ "$idx" -lt 0 ] && break          # nothing runnable right now
       name="$(_ensure_in_doing "${TASK_FILES[$idx]}")"
       TASK_FILES[$idx]="$WORKING_DIR/$name"
       LOGS[$idx]="$(sprintbias_log_path work "$name")"
       STARTS[$idx]=$SECONDS
-      _run_task "$name" 0 "${LOGS[$idx]}" &
+      ( trap 'echo >&9' EXIT; _work_task "$name" 0 "${LOGS[$idx]}" 9>&- ) &
       PIDS[$idx]=$!
       STATE[$idx]=1
       RUNNING=$((RUNNING + 1)); LAUNCHED=$((LAUNCHED + 1))
@@ -1751,14 +2424,42 @@ if [ "$PARALLEL" -eq 1 ]; then
       if [ "${STATE[$i]}" -eq 1 ] && ! kill -0 "${PIDS[$i]}" 2>/dev/null; then
         _rc=0
         wait "${PIDS[$i]}" 2>/dev/null && _rc=0 || _rc=$?
+        _name="${TASK_FILES[$i]##*/}"
+        OUTCOMES[$i]="$(_run_outcome "$_rc" "${LOGS[$i]}")"
+        _elapsed=$((SECONDS - TOTAL_START))
+        echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+        echo "▸ Finished $_name (${_elapsed}s)"
+        _progressed=1
+        if _post_land_on && _run_completed "$_name" "${OUTCOMES[$i]}"; then
+          # Completed: hand the AI steps to a background job (it keeps the
+          # slot); the parent lands it when that job exits, below.
+          POST_OUT[$i]="$LOG_DIR/.post-land-${_name%.md}-$$.out"
+          ( trap 'echo >&9' EXIT; _post_land "$(_task_where "$_name")" "$_name" 9>&- ) > "${POST_OUT[$i]}" 2>&1 &
+          PIDS[$i]=$!
+          STATE[$i]=3
+          _journal post_land_started task "$_name"
+          echo "  ▸ Post-landing steps running in the background (breaker / audits)"
+          echo ""
+          continue
+        fi
+        STATE[$i]=2
+        RUNNING=$((RUNNING - 1))
+        # `|| true`: _route_result is internally crash-safe, but the guard keeps
+        # any unforeseen non-zero from it out of the poll loop's `set -e`.
+        _route_result "$_name" "$_rc" "${OUTCOMES[$i]}" "${LOGS[$i]}" || true
+        echo ""
+      elif [ "${STATE[$i]}" -eq 3 ] && ! kill -0 "${PIDS[$i]}" 2>/dev/null; then
+        wait "${PIDS[$i]}" 2>/dev/null || true
+        _name="${TASK_FILES[$i]##*/}"
         STATE[$i]=2
         RUNNING=$((RUNNING - 1))
         _elapsed=$((SECONDS - TOTAL_START))
         echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-        echo "▸ Finished ${TASK_FILES[$i]##*/} (${_elapsed}s)"
-        # `|| true`: _route_result is internally crash-safe, but the guard keeps
-        # any unforeseen non-zero from it out of the poll loop's `set -e`.
-        _route_result "${TASK_FILES[$i]##*/}" "$_rc" || true
+        echo "▸ Post-landing done: $_name (${_elapsed}s)"
+        [ -f "${POST_OUT[$i]}" ] && cat "${POST_OUT[$i]}"
+        rm -f "${POST_OUT[$i]}"; POST_OUT[$i]=""
+        _count_blocker "$_name" || true
+        _land_completed "$_name" "${OUTCOMES[$i]}" || true
         echo ""
         _progressed=1
       fi
@@ -1766,16 +2467,21 @@ if [ "$PARALLEL" -eq 1 ]; then
     [ "$_progressed" -eq 1 ] && _try_launch
     if [ "$RUNNING" -gt 0 ] && [ "$_PROGRESS_SECS" -gt 0 ] && [ "$SECONDS" -ge "$_next_progress" ]; then
       for ((i=0; i<NTASK; i++)); do
-        [ "${STATE[$i]}" -eq 1 ] || continue
+        case "${STATE[$i]}" in 1|3) ;; *) continue ;; esac
         _el=$((SECONDS - STARTS[i]))
-        _step="$(sprintbias_stream_last_step "${LOGS[$i]}")"
+        if [ "${STATE[$i]}" -eq 3 ]; then
+          _step="post-landing (breaker / audits)"
+        else
+          _step="$(sprintbias_stream_last_step "${LOGS[$i]}")"
+        fi
         printf '  · #%s  %dm%02ds  %s\n' "$(task_id "${TASK_FILES[$i]}")" \
           $((_el / 60)) $((_el % 60)) "${_step:-starting...}"
       done
       _next_progress=$((SECONDS + _PROGRESS_SECS))
     fi
-    [ "$RUNNING" -gt 0 ] && sleep 3
+    [ "$RUNNING" -gt 0 ] && _wait_wake 3
   done
+  exec 9>&-; rm -f "$_WAKE"
 
   # Report anything never launched (dependency-held, or cap reached).
   _undone=()
@@ -1855,7 +2561,7 @@ Rules:
 - Be conservative: if in doubt, say PROCEED
 - COMPLETE means the specific work is clearly already present in the codebase (not docs/tasks/done/)
 - FIXED means you edited the task file to account for codebase drift
-- OUTDATED means the drift is too severe for you to fix — needs human rewrite
+- OUTDATED means the drift leaves no reasonable reading you can fix, so the task cannot start
 - Before your verdict, list any fixes you made as bullet points (for FIXED)"
 
     DRIFT_VERDICT=$(run_with_timeout "$DRIFT_TIMEOUT" sprintbias_run -p "$DRIFT_PROMPT" \
@@ -1932,6 +2638,8 @@ Rules:
         _stamp_outcome "$WORKING_DIR/$TASK_NAME" blocked \
           "drift check: outdated — ${_drift_reason:-references stale codebase}"
         move_file "$WORKING_DIR/$TASK_NAME" "$BLOCKED_DIR/$TASK_NAME"
+        _note_fail "$TASK_NAME" blocked "$BLOCKED_DIR" \
+          "drift check: outdated — ${_drift_reason:-references stale codebase}"
         _journal routed task "$TASK_NAME" dest blocked reason drift-outdated
         echo ""
         continue
@@ -1948,14 +2656,15 @@ Rules:
   # resumed session may have moved the file out from under it, and an unguarded
   # non-zero there is exactly what once killed the rest of the queue.
   _rc=0
-  _run_task "$TASK_NAME" 1 || _rc=$?
-  _route_result "$TASK_NAME" "$_rc" || true
+  _log="$(sprintbias_log_path work "$TASK_NAME")"
+  _work_task "$TASK_NAME" 1 "$_log" || _rc=$?
+  _route_result "$TASK_NAME" "$_rc" "$(_run_outcome "$_rc" "$_log")" "$_log" || true
 
   TASK_ELAPSED=$((SECONDS - TASK_START))
   echo "⏱ Elapsed: $((TASK_ELAPSED / 60))m $((TASK_ELAPSED % 60))s"
   echo ""
 
-  # Stop the queue on a genuine crash (non-zero exit with no turn cap).
+  # Stop the queue when a run stopped on a tool failure (stamped failed).
   [ "$HARD_FAIL" -eq 1 ] && break
 done
 
@@ -1970,20 +2679,50 @@ fi # end parallel/sequential branch
 
 TOTAL_ELAPSED=$((SECONDS - TOTAL_START))
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-# "skipped" = tasks left in next/ this pass (held on deps, or beyond the launch
-# cap) = defined tasks minus those that executed. Uses the full defined set, not
-# COUNT, so held dependents are counted even when the cap was not the limiter.
-_done_extra=""
-[ "${_PREREQ_ROUTED:-0}" -gt 0 ] && _done_extra=" (${_PREREQ_ROUTED} prereq(s) auto-routed from doing/)"
-echo "▸ Done: $COMPLETED completed, $FAILED failed, $INCOMPLETE incomplete, $(( ${#TASK_FILES[@]} - COMPLETED - FAILED - INCOMPLETE )) skipped — total $((TOTAL_ELAPSED / 60))m $((TOTAL_ELAPSED % 60))s${_done_extra}"
-unset _done_extra
 _report_human_review
 _report_failures
+_report_person
 sprintbias_file_doc_followups
-# `if`, not `&&`: this is the script's last statement, and a false `[ ]` on a
-# blocker-free run would become the script's non-zero exit status.
 if [ "$BLOCKERS" -gt 0 ]; then
   echo "  ⚠ $BLOCKERS excellence blocker(s) recorded — inspect the '## Excellence' section in review/ before merging"
 fi
+# One plain result line, then the one next command. "skipped" = tasks left in
+# next/ this pass (held on deps, or beyond the launch cap) = defined tasks minus
+# those that executed. Uses the full defined set, not COUNT, so held dependents
+# are counted even when the cap was not the limiter.
+_done_extra=""
+[ "${_PREREQ_ROUTED:-0}" -gt 0 ] && _done_extra=" (${_PREREQ_ROUTED} finished task(s) routed from doing/)"
+echo "▸ Done: $COMPLETED completed, $FAILED failed, $INCOMPLETE incomplete, $(( ${#TASK_FILES[@]} - COMPLETED - FAILED - INCOMPLETE )) skipped — total $((TOTAL_ELAPSED / 60))m $((TOTAL_ELAPSED % 60))s${_done_extra}"
+unset _done_extra
+_next_cmd() {
+  local rec name id n=0 first=""
+  if [ ${#TO_FAIL[@]} -gt 0 ]; then
+    IFS="$FAIL_DELIM" read -r name rec _ _ <<< "${TO_FAIL[0]}"
+    id=$(printf '%s' "$name" | grep -oE '^[0-9]+' || true)
+    case "$rec" in
+      failed|incomplete) printf './sprint.sh work %s   # resume what did not finish' "${id:-$name}" ;;
+      *) printf './sprint.sh chat %s   # rework what did not finish' "${id:-$name}" ;;
+    esac
+    return 0
+  fi
+  for name in ${TO_REVIEW[@]+"${TO_REVIEW[@]}"}; do
+    [ -f "$REVIEW_DIR/$name" ] || continue
+    n=$((n + 1)); [ -n "$first" ] || first="$name"
+  done
+  if [ "$n" -eq 1 ]; then
+    printf '%s   # sign off what landed, after the checklist above' "$(_close_cmd "$REVIEW_DIR/$first")"
+  elif [ "$n" -gt 1 ]; then
+    if [ -n "$PLAN_ID" ]; then
+      printf './sprint.sh plan check %s   # then sign off the plan' "$PLAN_ID"
+    else
+      printf './sprint.sh promote   # sign off what landed, after the checklist above'
+    fi
+  elif [ ${#PERSON_FILES[@]} -gt 0 ]; then
+    printf './sprint.sh promote --accept %s   # close what only you can do' "$(task_id "${PERSON_FILES[0]}")"
+  else
+    printf './sprint.sh status   # see what is left'
+  fi
+}
+echo "Next: $(_next_cmd)"
 exit
 }

@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# cleanup-tmp.sh — Clear scratch files. See: ./sprint.sh help cleanup
+# cleanup-tmp.sh — Clear stale scratch files from docs/tmp/.
+# See: ./sprint.sh help cleanup
+#
+# Stale = AI session logs (log-*.json, at any depth) plus anything older than
+# STALE_DAYS. Only stale files are ever removed; recent files always stay.
+# Safe by default: list first, ask y/N, and read no answer (closed stdin) as
+# no. --force skips the question for scripts and CI.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [ -d "$SCRIPT_DIR/docs/sprintbias/scripts" ]; then
@@ -11,123 +17,138 @@ else
 fi
 
 TMP_DIR="$PROJECT_ROOT/docs/tmp"
+STALE_DAYS=7
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib.sh"
 
-MODE="${1:-}"
-STALE_DAYS=7
+# ── Options ──────────────────────────────────────────────────────────
+# One flag. Anything else stops before touching a file, so a mistyped or
+# retired flag (--all, --delete) can never delete more than asked.
+FORCE=no
+for arg in "$@"; do
+    case "$arg" in
+        --force) FORCE=yes ;;
+        *)
+            echo -e "${RED}✗ Unknown option $arg${NC} — cleanup takes only --force." >&2
+            echo "  Recent files are always kept; to wipe everything, rm -rf docs/tmp/." >&2
+            exit 1 ;;
+    esac
+done
 
 if [ ! -d "$TMP_DIR" ]; then
     echo -e "${GREEN}docs/tmp/ not found. Nothing to clean.${NC}"
     exit 0
 fi
 
-# Get file age in days from mtime
-file_age_days() {
-    local file="$1"
-    local mtime_epoch now_epoch
-    if stat -f "%m" "$file" >/dev/null 2>&1; then
-        mtime_epoch=$(stat -f "%m" "$file")
-    elif stat -c "%Y" "$file" >/dev/null 2>&1; then
-        mtime_epoch=$(stat -c "%Y" "$file")
-    else
-        echo 0; return
-    fi
-    now_epoch=$(date "+%s")
-    echo $(( (now_epoch - mtime_epoch) / 86400 ))
+# ── Helpers ──────────────────────────────────────────────────────────
+# mtime FILE -> modification time in epoch seconds. The stat flavor is picked
+# once: GNU (-c) on Linux, BSD (-f) on macOS.
+if stat -c %Y / >/dev/null 2>&1; then
+    mtime() { stat -c %Y -- "$1"; }
+else
+    mtime() { stat -f %m -- "$1"; }
+fi
+
+# age_label DAYS -> "today", "1 day ago", "N days ago"
+age_label() {
+    case "$1" in
+        0) echo "today" ;;
+        1) echo "1 day ago" ;;
+        *) echo "$1 days ago" ;;
+    esac
 }
 
-format_age() {
-    local days="$1"
-    if [ "$days" -eq 0 ]; then echo "today"
-    elif [ "$days" -eq 1 ]; then echo "1 day ago"
-    else echo "${days} days ago"
-    fi
+# count N [WORD] -> "1 file", "N files", or with WORD "N stale files"
+count() {
+    local noun="files"
+    [ "$1" -ne 1 ] || noun="file"
+    echo "$1 ${2:+$2 }$noun"
 }
 
-# Classify files into stale (auto-clean) vs recent (keep unless --all)
-stale=()
-recent=()
+# ── Classify ─────────────────────────────────────────────────────────
+# NUL-separated, so any file name (spaces, newlines, globs) survives. A file
+# whose age cannot be read (it vanished mid-run, or stat failed) counts as
+# recent: when in doubt, keep it.
+stale=();  stale_rel=();  stale_age=()
+recent_rel=(); recent_age=()
+now=$(date +%s)
 
-while IFS= read -r file; do
-    rel="${file#$TMP_DIR/}"
-    age=$(file_age_days "$file")
-
-    # Always stale: AI session logs (log-*.json), including nested ones
-    if [[ "${rel##*/}" == log-*.json ]]; then
-        stale+=("$file")
-        continue
-    fi
-
-    # Stale if older than threshold
-    if [ "$age" -ge "$STALE_DAYS" ]; then
-        stale+=("$file")
+while IFS= read -r -d '' file; do
+    rel="${file#"$TMP_DIR"/}"
+    m=$(mtime "$file" 2>/dev/null) || m=$now
+    days=$(( (now - m) / 86400 ))
+    [ "$days" -ge 0 ] || days=0    # a clock-skewed future mtime reads as today
+    if [[ "${rel##*/}" == log-*.json ]] || [ "$days" -ge "$STALE_DAYS" ]; then
+        stale+=("$file"); stale_rel+=("$rel"); stale_age+=("$days")
     else
-        recent+=("$file")
+        recent_rel+=("$rel"); recent_age+=("$days")
     fi
-done < <(find "$TMP_DIR" -type f -not -name '.gitkeep' -not -name '.DS_Store' | sort)
+done < <(find "$TMP_DIR" -type f ! -name '.gitkeep' ! -name '.DS_Store' -print0 | sort -z)
 
-total_count=$(( ${#stale[@]} + ${#recent[@]} ))
+n_stale=${#stale[@]}
+n_recent=${#recent_rel[@]}
 
-if [ "$total_count" -eq 0 ]; then
+if [ $((n_stale + n_recent)) -eq 0 ]; then
     echo -e "${GREEN}docs/tmp/ is clean. Nothing to remove.${NC}"
     exit 0
 fi
 
-# Report
+# ── Report ───────────────────────────────────────────────────────────
 echo -e "${CYAN}=== docs/tmp/ cleanup ===${NC}"
 echo ""
-
-if [ ${#stale[@]} -gt 0 ]; then
-    echo -e "${RED}Stale (${#stale[@]} files):${NC}"
-    for file in "${stale[@]}"; do
-        rel="${file#$TMP_DIR/}"
-        age=$(file_age_days "$file")
-        echo -e "  ${RED}✗${NC} $rel ${DIM}($(format_age "$age"))${NC}"
+if [ "$n_stale" -gt 0 ]; then
+    echo -e "${RED}Stale ($(count "$n_stale")):${NC}"
+    for i in "${!stale_rel[@]}"; do
+        echo -e "  ${RED}✗${NC} ${stale_rel[$i]} ${DIM}($(age_label "${stale_age[$i]}"))${NC}"
+    done
+    echo ""
+fi
+if [ "$n_recent" -gt 0 ]; then
+    echo -e "${GREEN}Recent ($(count "$n_recent") — keeping):${NC}"
+    for i in "${!recent_rel[@]}"; do
+        echo -e "  ${GREEN}✓${NC} ${recent_rel[$i]} ${DIM}($(age_label "${recent_age[$i]}"))${NC}"
     done
     echo ""
 fi
 
-if [ ${#recent[@]} -gt 0 ]; then
-    echo -e "${GREEN}Recent (${#recent[@]} files — keeping):${NC}"
-    for file in "${recent[@]}"; do
-        rel="${file#$TMP_DIR/}"
-        age=$(file_age_days "$file")
-        echo -e "  ${GREEN}✓${NC} $rel ${DIM}($(format_age "$age"))${NC}"
-    done
-    echo ""
-fi
-
-# Only stale files are ever removed. Recent files are kept; a user who wants
-# everything gone can rm -rf docs/tmp/ themselves.
-if [ ${#stale[@]} -eq 0 ]; then
-    echo -e "${GREEN}Nothing stale to clean. ${#recent[@]} recent files kept.${NC}"
+if [ "$n_stale" -eq 0 ]; then
+    echo -e "${GREEN}Nothing stale to clean. $(count "$n_recent" recent) kept.${NC}"
     exit 0
 fi
 
-targets=("${stale[@]}")
-
-# Confirm unless --force (for scripts and CI where no one answers y/N).
-if [ "$MODE" != "--force" ]; then
-    echo -en "Delete ${#stale[@]} stale files? [y/N] "
-    read -r confirm
+# ── Confirm ──────────────────────────────────────────────────────────
+if [ "$FORCE" = no ]; then
+    echo -en "Delete $(count "$n_stale" stale)? [y/N] "
+    confirm=""
+    # At EOF read still fills confirm with any final line that has no newline.
+    read -r confirm || true
     if [[ ! "$confirm" =~ ^[Yy] ]]; then
         echo "Aborted."
+        [ -t 0 ] || echo "  No answer came in; use --force when no one is at the keyboard."
         exit 0
     fi
 fi
 
-deleted=0
-for file in "${targets[@]}"; do
-    rel="${file#$TMP_DIR/}"
-    if rm -- "$file" 2>/dev/null; then
-        echo -e "  ${RED}Deleted${NC} $rel"
-        deleted=$((deleted + 1))
+# ── Delete ───────────────────────────────────────────────────────────
+# Success means the file is gone, so one that vanished on its own (a second
+# cleanup running) still counts. Any file left behind makes the run exit 1.
+deleted=0; failed=0
+for i in "${!stale[@]}"; do
+    rm -f -- "${stale[$i]}" 2>/dev/null || true
+    if [ -e "${stale[$i]}" ]; then
+        echo -e "  ${YELLOW}Could not delete${NC} ${stale_rel[$i]}"
+        failed=$((failed + 1))
     else
-        echo -e "  ${YELLOW}Could not delete${NC} $rel"
+        echo -e "  ${RED}Deleted${NC} ${stale_rel[$i]}"
+        deleted=$((deleted + 1))
     fi
 done
 
-# Remove empty subdirectories (but not the tmp dir itself)
+# Prune empty subfolders; docs/tmp/ itself stays.
 find "$TMP_DIR" -mindepth 1 -type d -empty -delete 2>/dev/null || true
-echo -e "\n${GREEN}Cleared ${deleted} files from docs/tmp/${NC}"
+
+echo -e "\n${GREEN}Cleared $(count "$deleted") from docs/tmp/${NC}"
+if [ "$failed" -gt 0 ]; then
+    echo -e "${YELLOW}$(count "$failed") could not be deleted (check permissions).${NC}" >&2
+    exit 1
+fi

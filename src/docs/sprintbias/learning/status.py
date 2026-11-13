@@ -3,7 +3,7 @@
 SprintBias — the whole board at a glance: every stage, plan, and hold, alive.
 
 The panorama. Not one task's journey but the entire project caught mid-stride —
-folders lit with work, a plan STARTED and draining, the READY queue, a task held
+folders lit with work, a plan doing and draining, the READY queue, a task held
 on a dependency, a week of velocity. This is what `./sprint.sh status` shows you
 every morning, rendered in full. Pure theater: it touches nothing in your
 project — the numbers are a stand-in for a busy project, not yours.
@@ -175,12 +175,13 @@ def act2():
     beat("Bigger efforts ride in plans. `status` shows each one's pulse.")
     prompt_and_type("./sprint.sh status")
     print()
-    line(f"  {PURPLE}▸ checkout-hardening{RESET}   {GREEN}STARTED{RESET}   "
-         f"{GREEN}{'█'*6}{RESET}{GREY}{'░'*4}{RESET}  {DIM}open 1 · landed 1 · signed off 3 (of 5){RESET}", delay=0.12)
-    line(f"      {DIM}landed = review/ with a proof line · signed off = done/{RESET}", delay=0.12)
-    line(f"  {PURPLE}▸ search-revamp{RESET}        {YELLOW}planning{RESET}  "
-         f"{GREY}{'░'*10}{RESET}  {DIM}think complete — not started yet{RESET}", delay=0.12)
-    line(f"      {DIM}5 tasks fanned out, critiqued by two personas — awaiting plan start{RESET}", delay=0.12)
+    line(f"{WHITE}Plans:{RESET}  {DIM}(one line each; why: ./sprint.sh plan check <id>){RESET}", delay=0.12)
+    line(f"plan 12   {GREEN}doing{RESET}    {PURPLE}Checkout hardening{RESET}  "
+         f"{DIM}(1 of 5 open, running){RESET}", delay=0.12)
+    line(f"plan 13   {YELLOW}backlog{RESET}  {PURPLE}Search revamp{RESET}", delay=0.12)
+    print()
+    beat("One line per plan, in the folder words: plan 12 is doing, a run holds its last "
+         "open task; plan 13 is scoped, waiting on plan start.")
     print()
     nap(0.4)
     beat("`plan start` gates every member and commits the ready ones to next/. "

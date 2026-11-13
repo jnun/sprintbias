@@ -34,13 +34,13 @@ if [ -n "$PLAN" ] && ! [[ "$PLAN" =~ ^[0-9]+$ ]]; then
 fi
 command -v python3 >/dev/null 2>&1 || { echo "✗ status --edges needs python3" >&2; exit 1; }
 
-MAP="${SPRINTBIAS_PROJECT_MAP:-docs/sprintbias/project.md}"
+MAP="${SPRINTBIAS_PROJECT_MAP:-docs/project.md}"
 
 python3 - "docs/tasks" "$PLAN" "$MAP" <<'PY'
 import os, re, sys
 
 tasks_dir, plan, map_path = sys.argv[1], sys.argv[2], sys.argv[3]
-LANDED = ("review", "done")
+LANDED_STAGES = ("review", "done")
 
 def field(text, name):
     m = re.search(r"^\s*\*\*%s\*\*\s*:\s*(.*)$" % re.escape(name), text, re.M | re.I)
@@ -86,7 +86,7 @@ g = {k: {"tasks": 0, "escapes": 0, "reject": 0, "human": 0} for k in ("checked",
 tried = fixed = filed = notrun = 0
 cost = 0.0; costed = 0
 for t in tasks.values():
-    if t["stage"] not in LANDED or t["human"] or not in_scope(t):
+    if t["stage"] not in LANDED_STAGES or t["human"] or not in_scope(t):
         continue
     if t["breaker"] is None:
         g["unchecked"]["tasks"] += 1
@@ -104,7 +104,7 @@ for t in tasks.values():
 
 # A plan counts as checked when any landed member carries breaker counts.
 checked_plans = {t["plan"] for t in tasks.values()
-                 if t["plan"] and t["breaker"] and t["stage"] in LANDED and not t["human"]}
+                 if t["plan"] and t["breaker"] and t["stage"] in LANDED_STAGES and not t["human"]}
 
 escaped = []
 for f in tasks.values():
@@ -117,7 +117,7 @@ for f in tasks.values():
         side = "checked" if o["plan"] in checked_plans else "unchecked"
         how = "human"
     else:
-        if o["human"] or not in_scope(o) or o["stage"] not in LANDED + ("backlog", "next", "doing", "blocked"):
+        if o["human"] or not in_scope(o) or o["stage"] not in LANDED_STAGES + ("backlog", "next", "doing", "blocked"):
             continue
         side = "checked" if o["breaker"] else "unchecked"
         how = "reject"
@@ -158,7 +158,7 @@ if costed:
     per = (" · $%.2f per defect caught" % (cost / caught)) if caught else ""
     print("Breaker cost: $%.2f over %d run(s)%s" % (cost, costed, per))
 if notrun:
-    print("Breaker not run (crash or timeout): %d — re-run: ./sprint.sh polish --break <id>" % notrun)
+    print("Breaker not run (crash, timeout or no line written): %d — re-run: ./sprint.sh polish --break <id>" % notrun)
 
 if escaped:
     print("")

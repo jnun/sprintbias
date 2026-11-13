@@ -12,7 +12,7 @@
 **Crew**: none
 **Tests**: docs/tests/test-proof-loop.sh, docs/tests/test-finish-rule.sh
 **Refined**: 0
-**Reworked**: 0
+**Reworked**: 1
 
 ## Problem
 
@@ -53,6 +53,9 @@ docs/tasks/backlog/433-*.md (routing follow-up)
 - `docs/tests/test-finish-rule.sh` does not exist yet → task 424 creates it (Depends on: 424); this task adds its assertions there.
 - `sprintbias_proof_rule` names only "missing access or credentials" as cannot-start, while the emit Reason here also names "no reasonable reading" → align the proof rule to both causes (recorded as `Decided:` in Notes).
 - `_task_calls` comment credits suggestions "taken by settle", which 427 retires → describe that source as suggestions the gate took; keep reading the `Settled (accept suggestions)` block.
+- Rework 1: #436 (done) wrote help/work.md as "blocked/ holds only work that needs your decision" and asserted it; that wording is the same stop under a third spelling → help/work.md says "cannot start", and the #436 assertion follows it.
+**Standards:** None — no design calls.
+**Touching:** docs/sprintbias/scripts/work.sh, docs/sprintbias/scripts/loop.sh, docs/sprintbias/help/work.md, docs/sprintbias/help/loop.md, DOCUMENTATION.md, docs/tests/test-finish-rule.sh, docs/tests/test-proof-loop.sh, CHANGELOG.md
 
 ## Questions
 
@@ -78,26 +81,59 @@ None — task is fully defined.
 ## Test log
 
 - `bash docs/tests/test-proof-loop.sh` Test 4 — its stub worker blocked on "pick JSON or YAML for the store", a decision the finishing rule now makes → corrected the stub Reason to "needs the production API key", because the test checks routing of a cannot-start Outcome and its example should be one.
+- Rework 1: `bash docs/tests/test-finish-rule.sh` "blocked/ = cannot start (436)" — after widening the regex to `needs? (?:a |a person.s |your )?decision`: "old blocked/ meaning found: scripts/loop.sh: needs a person's decision; help/loop.md: need your decision; DOCUMENTATION.md: needs your decision" → the test was right; fixed all three surfaces.
 - `bash docs/tests/test-proof-loop.sh` Test 6 (new) — "Emit spec: suggestions the gate took" failed: the exec run before it had moved the task to review/, so emit had nothing to print → test setup fixed (fresh sandbox before the emit call); work.sh was right.
 
 ## Completed
 
+**Summary**: Rework 1: the work prompts, retry nudge, `help work`, `help loop`, the manual's folder table and code comments now say a blocked Outcome means the task cannot start, and the banned-phrase guard catches "needs a person's decision" and "needs your decision".
+
+- Rework 1: emit route b in both prompts reads "blocked (the task cannot start)"; `_NUDGE` writes a blocked Outcome only when the work cannot go on (no reasonable reading, or access or credentials only the person holds).
+- Rework 1: test-finish-rule.sh asserts "person's decision" is absent from exec, both emits and `_NUDGE`; the #436 guard regex also matches "a person's decision" and "your decision". test-proof-loop.sh Test 5 asserts both emits lack "needs a person's decision".
 - `_TASK_RULES` lost the fork-stop line, the "pick a sensible default" restatement and its duplicate commit/ship line (the finishing rule carries it); `_WORKER_GOAL` says workers decide, record and finish, and only work that cannot start goes to blocked/.
-- Both emit routing templates ask for a Reason naming why the work could not finish (no reasonable reading, access only the person holds, or the run ran out).
+- Both emit routing steps send to blocked/ only a worker's own **Result**: blocked Outcome (the task cannot start, whose causes the proof rule names); a run that stopped short stays in doing/ stamped incomplete with its own Reason.
 - `sprintbias_proof_rule`'s cannot-start case names both causes.
 - The emit checklist spec lists all three call sources; the exec "Your turn" header counts only tasks still in review/.
 
+### Edges found
+- recap gap: `work --drift` moved an OUTDATED task to blocked/ without recording it, so the closing recap omitted it and `Next:` said `status` instead of `chat <id>`; it now records it like the drift manual-review route.
+- wording drift: the drift-check prompt still said OUTDATED "needs human rewrite"; it now reads as the cannot-start case (no reasonable reading you can fix).
+- wording drift: the same stop was spelled "needs your decision" in help/work.md, help/loop.md, DOCUMENTATION.md and loop.sh; the widened guard now catches all spellings, whitespace-wrapped.
+
 ### Assumptions
-- Decided: the emit Reason keeps "or the run ran out" as a third cause, because route b also catches workers that stopped mid-task, which is not a cannot-start case and is task #433's to re-home.
+- Decided: emit route b carries no Reason of its own and keeps the worker's blocked Outcome, whose causes the proof rule names; a stopped-short run is route c (doing/, incomplete). Replaces the earlier "or the run ran out" third cause, which Rework 1 already removed from the prompts; the breaker found the record stale.
 
 ### Files changed
 docs/sprintbias/scripts/work.sh
+docs/sprintbias/scripts/loop.sh
 docs/sprintbias/lib.sh
+docs/sprintbias/help/work.md
+docs/sprintbias/help/loop.md
+DOCUMENTATION.md
 docs/tests/test-proof-loop.sh
 docs/tests/test-finish-rule.sh
+CHANGELOG.md
 
-**Proof**: 2026-10-10 · bash docs/tests/test-proof-loop.sh, bash docs/tests/test-finish-rule.sh, bash docs/tests/test-fast.sh, bash docs/tests/test-dep-work.sh · pass
+### Doc follow-ups
+- `CHANGELOG.md` — two `### Fixed` bullets (`plan check`, `**Fixes:** #N`) sit above `## Unreleased` in the working tree, outside any section; they belong under Unreleased → Fixed. Left for their author.
+
+**Breaker**: 12 cases tried · 2 fixed · 0 filed · $0.98
+
+**Proof**: 2026-10-28 · bash docs/tests/test-finish-rule.sh, bash docs/tests/test-proof-loop.sh, bash docs/tests/test-loop.sh, bash docs/tests/test-fast.sh, bash docs/tests/test-dep-work.sh, ./sprint.sh validate --commands · pass
 
 ## Plan Think
 
 FINISHED (review/). The fork-stop lines are gone from the work prompts, and the checklist sources match `_task_calls`. Architect: there is now one stop path, the proof rule's cannot-start case. Experience: "Your turn" counts only real review/ tasks. Tension: help/work.md:102 and :120 still describe the fork-stop, and work.sh:1789's drift label says "needs decision". This task's Done when named only the prompts, so delta #436 carries the doc and the label. Left as-is.
+
+## Rework (round 1)
+
+**Why:** Polish (2026-10-27) found the fork-stop back in the work prompts
+under new wording. Both emit routing steps and the exec retry nudge say a
+blocked Outcome means "it needs a person's decision". That contradicts the
+finishing rule (blocked/ is for work that cannot start), and the banned-phrase
+check misses this spelling.
+
+**Improve:**
+- [x] **No person's-decision stop in work prompts** — emit routes and `_NUDGE` name only the cannot-start case; `bash docs/tests/test-finish-rule.sh` guards against "person's decision" rather than asserting it.
+      Hint: `docs/sprintbias/scripts/work.sh:1549`, `:1593`, `:1715`; `docs/tests/test-finish-rule.sh:142`.
+- [x] **Banned-phrase check catches the variant** — the #436 check bans "needs a person's decision" as well as "needs a decision" (`bash docs/tests/test-proof-loop.sh`).

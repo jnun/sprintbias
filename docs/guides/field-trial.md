@@ -44,8 +44,8 @@ TEST_RUN=scripts/pytest.sh {file}
 TEST_SUITE=scripts/pytest.sh
 # Field trial: push the breaker harder (per machine, untracked)
 BUDGET_BREAK=5.00
-BREAK_MAX_TURNS=40
-BREAK_TIMEOUT=1200
+BREAK_MAX_TURNS=80
+BREAK_TIMEOUT=3600
 EOF
 ./sprint.sh fast on             # optional: 4 parallel lanes, fewer prompts
 ```
@@ -59,7 +59,7 @@ prove out.
 
 ## Experiment 1: plan 67, checked after the fact (start here)
 
-Plan 67 (bulk upload for vendors) is LANDED and unchecked: 11 tasks in
+Plan 67 (bulk upload for vendors) reads review and is unchecked: 11 tasks in
 `review/` plus human test #1760. It covers CSV import, vendor identity, RBAC, a
 migration and web UI, the same class as the CSV demo the model was tuned on.
 
@@ -116,8 +116,9 @@ stays signed off. Weekly: `./sprint.sh status --edges`.
   missed, and from runs that ran out of turns or time.
 - Wall time for `polish --break plan:N` and for sign-off.
 
-Each escape class becomes a change here, in `sprintbias_edge_cases`, the
-breaker rule, or the gate contract, tested in `docs/tests/test-edge-cases.sh`
+Each escape class becomes a change here, in
+`docs/sprintbias/guides/test.md` ## Edge cases, the breaker rule, or the gate
+contract, tested in `docs/tests/test-edge-cases.sh`
 and shipped.
 
 ## Brief for the product's agents
@@ -134,7 +135,7 @@ and fix defects before a person sees the work, and we measure how often they do.
   UI and real tools produce (Excel/Numbers/Google CSV exports, BOM, CRLF,
   quoted commas, pasted text), again and after (run twice, older data, hand
   edits), empty / one / many / malformed, and neighbors on the same data.
-  Read ## Known edges in docs/sprintbias/project.md first.
+  Read ## Known edges in docs/project.md first.
 - A failing case in your code path: fix it and prove it. One in another
   path: file it with ./sprint.sh newtask "<the failing case>". Never record a
   known failure as a decision.

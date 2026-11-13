@@ -64,9 +64,9 @@ cat > docs/tmp/plan-think-1.md <<'REVIEW'
 - #100 — KEEP — x.sh:1
 
 2. **What changed**
-- `docs/plans/1-p.md` — Goal reworded; #200 added to members (lens: best practice)
-- docs/tasks/backlog/200-delta.md — delta for #101 (lens: antifragility)
-- docs/tasks/next/101-t101.md — moved to next (lens: elegant design)
+- `docs/plans/1-p.md` — Goal reworded; #200 added to members (step: question)
+- docs/tasks/backlog/200-delta.md — delta for #101 (step: simplify)
+- docs/tasks/next/101-t101.md — moved to next (step: delete)
 - docs/tasks/backlog/104-t104.md: Done when sharpened
 
 3. **Final order**
@@ -100,9 +100,9 @@ ok    "exits 0" [ "$RC" -eq 0 ]
 has   "prints a Changes section"              "$OUT" "▸ Changes"
 has   "banner names the report file"          "$OUT" "Change report: docs/tmp/plan-think-1-changes.md"
 ok    "report file written" [ -f "$P/docs/tmp/plan-think-1-changes.md" ]
-has   "edited plan, stat + agent summary"     "$REPORT" "- edited  docs/plans/1-p.md  +2 −1 — Goal reworded; #200 added to members (lens: best practice)"
-has   "new delta task"                        "$REPORT" "- new     docs/tasks/backlog/200-delta.md  +5 −0 — delta for #101 (lens: antifragility)"
-has   "move reported once, old → new"         "$REPORT" "- moved   docs/tasks/backlog/101-t101.md → docs/tasks/next/101-t101.md  +0 −0 — moved to next (lens: elegant design)"
+has   "edited plan, stat + agent summary"     "$REPORT" "- edited  docs/plans/1-p.md  +2 −1 — Goal reworded; #200 added to members (step: question)"
+has   "new delta task"                        "$REPORT" "- new     docs/tasks/backlog/200-delta.md  +5 −0 — delta for #101 (step: simplify)"
+has   "move reported once, old → new"         "$REPORT" "- moved   docs/tasks/backlog/101-t101.md → docs/tasks/next/101-t101.md  +0 −0 — moved to next (step: delete)"
 lacks "moved file not also new"               "$REPORT" "new     docs/tasks/next/101-t101.md"
 lacks "moved file not also deleted"           "$REPORT" "deleted docs/tasks/backlog/101-t101.md"
 has   "deleted file, no agent summary"        "$REPORT" "- deleted docs/tasks/backlog/102-t102.md  +0 −5 — (no summary)"
@@ -144,7 +144,7 @@ echo "Prompt"
 PROMPT_SRC="$(cat "$SCRIPT")"
 has   "What changed is one line per file, path first" "$PROMPT_SRC" "**What changed** — one line per file you created, edited, moved or deleted, starting with its repo-relative path"
 has   "asks for no separate Changes section"  "$PROMPT_SRC" "Write no separate Changes section"
-has   "emit mode asks for the lines as the final message" "$PROMPT_SRC" "**Final message:** print your **What changed** lines"
+has   "emit mode asks for the lines as the final message" "$PROMPT_SRC" "Then print your **What changed** lines"
 has   "lib.sh header lists the snapshot helper" "$(sed -n '1,200p' "$ROOT/docs/sprintbias/lib.sh")" "sprintbias_change_snapshot"
 
 echo ""

@@ -127,13 +127,12 @@ if sprintbias_run -p "$PROMPT" \
   --output-format json > "$LOG_FILE"; then
 
   # Verify sub-tasks were actually created before deleting the original
-  NEW_TASKS=$(find docs/tasks/backlog -maxdepth 1 -name "*.md" -newer "$SPLIT_MARKER" 2>/dev/null | wc -l | tr -d ' ')
+  NEW_TASKS=$(find docs/tasks/backlog -maxdepth 1 -name "[0-9]*-*.md" -newer "$SPLIT_MARKER" 2>/dev/null | wc -l | tr -d ' ')
 
   if [ "$NEW_TASKS" -gt 0 ]; then
     # ── Heal the graph before retiring the parent ────────────────────
     # Every edge mutation routes through the lib helpers so both ends stay in
-    # sync — no hand-edit, nothing the agent has to "remember" (plan 15,
-    # antifragile rule 2). First make each new child's declared **Depends on**
+    # sync — no hand-edit, nothing the agent has to "remember". First make each new child's declared **Depends on**
     # reciprocal on the other end; then fold the parent into its first (lowest-id)
     # child, so any task that depended on the whole parent now depends on that
     # child — and lists reciprocally — instead of pointing at the id we delete.

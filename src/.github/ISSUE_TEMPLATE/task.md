@@ -12,7 +12,7 @@ assignees: ''
 ## Implementation Details
 <!-- How should this be implemented? -->
 
-## Testing Criteria
+## Done when
 <!-- How do we verify this task is complete? -->
 - [ ]
 - [ ]
@@ -21,11 +21,11 @@ assignees: ''
 ## Task Pipeline
 <!-- Task will move through these stages -->
 - [ ] **backlog** - Planned, not started
-- [ ] **next** - Queued for current sprint
+- [ ] **next** - Ready to build
 - [ ] **doing** - Actively being worked on
-- [ ] **blocked** - Can't proceed given current state
-- [ ] **review** - Complete, awaiting review
-- [ ] **done** - Approved and deployed
+- [ ] **blocked** - Can't start yet
+- [ ] **review** - Built, awaiting sign-off
+- [ ] **done** - Signed off
 
 ---
-*Task ID will be assigned based on `docs/sprintbias/DOC_STATE.md` counter*
+*`./sprint.sh newtask` assigns the task ID.*

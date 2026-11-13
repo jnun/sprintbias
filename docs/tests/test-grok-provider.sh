@@ -91,6 +91,10 @@ cd "$TMPDIR"
 unset CLAUDECODE CLAUDE_CODE_SESSION_ID CURSOR_TRACE_ID CURSOR_SESSION_ID
 unset GROK_AGENT AI_AGENT SPRINTBIAS_IN_AGENT SPRINTBIAS_MODE SPRINTBIAS_PROVIDER SPRINTBIAS_CLI
 export SPRINTBIAS_CLI=grok
+# This machine's config.local (FAST, model pins) must not reach the scripts
+# the tests run from the repo; point it at a file that does not exist.
+unset SPRINTBIAS_FAST
+export SPRINTBIAS_CONFIG_LOCAL_FILE="$TMPDIR/docs/sprintbias/config.local"
 # shellcheck source=/dev/null
 source docs/sprintbias/lib.sh
 
