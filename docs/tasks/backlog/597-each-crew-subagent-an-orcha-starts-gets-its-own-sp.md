@@ -1,7 +1,7 @@
-# Task 516: Every agent session gets the half-context token count crew has, not only crew
+# Task 597: Each crew subagent an orcha starts gets its own SPRINTBIAS_SLOT, not the orcha's
 
 **Feature**: none
-**Created**: 2026-11-10
+**Created**: 2026-11-16
 **Docs**: none
 **Plan**: none
 **From plan**: none
@@ -10,7 +10,7 @@
 **Parent**: none
 **Fixes**: none
 **Crew**: none
-**Tests**: docs/tests/test-crew.sh
+**Tests**: none
 **Refined**: 0
 **Reworked**: 0
 
@@ -20,7 +20,6 @@
      level — who is stuck, what is wrong, why it matters. 2–5 short sentences.
      User-story height — not a build plan. -->
 
-Every session must hand off at half its context window (DOCUMENTATION.md rule 9), but only crew counts tokens and tells a session when it has crossed the mark. A solo `work`, `chat`, `plan think` or `polish` session has to judge its own window, which agents do poorly. Late handoffs then lose nuance to auto-compaction.
 
 
 ## Done when (automated)
@@ -33,9 +32,9 @@ Every session must hand off at half its context window (DOCUMENTATION.md rule 9)
      input). For a library or detailed technical fix, state the new technical
      needs as outcomes — still not a step outline. -->
 
-- [ ] A `work`, `chat`, `plan think` or `polish` session on Claude Code gets the same handoff note crew writes once its context passes `CREW_HANDOFF_TOKENS`, proven with the stub transcript crew's tests use (`bash docs/tests/test-crew.sh`).
-- [ ] The note tells the session where its handoff goes (task `## Notes`, plan `## Crew`, or the `Context from chat` note) and the command that starts the fresh session.
-- [ ] `CREW_HANDOFF_TOKENS=0` turns the count off for every session, and a CLI with no count leaves the session to judge its own window; `docs/guides/provider-reality.md` says which CLIs get the count.
+- [ ]
+- [ ]
+- [ ]
 
 ## Signoff (human)
 
@@ -56,10 +55,6 @@ Every session must hand off at half its context window (DOCUMENTATION.md rule 9)
 
 <!-- sb:hint  Direct paths to docs or files known to be related. One path per
      line. Leave empty if none. -->
-
-docs/sprintbias/scripts/crew.sh (the token watcher, near CREW_HANDOFF_TOKENS)
-DOCUMENTATION.md (Rules for AI agents, rule 9)
-docs/sprintbias/lib.sh (sprintbias_orient)
 
 <!-- sb:hint  The gate adds ## Grounding here before work (sources, standards,
      terms, conflicts). The worker keeps one line in it current: the files it
@@ -84,7 +79,7 @@ docs/sprintbias/lib.sh (sprintbias_orient)
        src/auth/login.ts
        docs/tests/test-login.sh
 
-       **Proof**: 2026-11-10 · <targeted test commands> · pass
+       **Proof**: 2026-11-16 · <targeted test commands> · pass
 
      The **Proof** line means the task has landed: its tests passed and the
      tasks waiting on it may start. Leave it out while a test still fails.
