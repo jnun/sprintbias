@@ -17,9 +17,10 @@ template-stamped presence:
     none/n/a/-; bare IDs with no file are treated as archived/gone)
   - **Plan** reverse-index matches plan-file membership (plan file is authority;
     primary = lowest plan id when multi-plan; `done/` skipped)
-  - **Tests** paths are close-path-sound (report only): every non-`none` path
-    exists, lives under `docs/tests/`, and is a runnable script — a typo,
-    missing, out-of-tree, or non-executable path is named with its task id
+  - **Tests** scripts are close-path-sound (report only): every script the
+    field names exists and lives under a test root (`docs/tests/`, plus config
+    `TEST_ROOTS`) — a typo, missing or out-of-root script is named with its
+    task id, and prose that names no script is reported once per task
 
 **Dependents** is the reverse of **Depends on**: if A depends on B, then B
 lists A under **Dependents**. It is graph metadata, not the `blocked/` folder.

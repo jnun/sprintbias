@@ -177,8 +177,17 @@ is    "…even with --force"               "$(in_dir next 42-person.md)" "yes"
 board
 agent 51 next 52; person 52 ' human'
 out="$(work)"
-has   "a dependent on a person task names it" "$out" "depends on 52, which only you can do"
-is    "…and waits in next/"              "$(in_dir next 51-agent.md)" "yes"
+is    "a person task holds no dependent: it lands" "$(in_dir review 51-agent.md)" "yes"
+is    "…and the person task stays"       "$(in_dir next 52-person.md)" "yes"
+is    "lib: a person task counts as met" "$(yn sprintbias_dep_landed 52)" "y"
+
+board
+agent 53 next 54; person 54 ' human'
+printf '**Safety hold**: live payment keys\n' >> "$B/docs/tasks/next/54-person.md"
+out="$(work)"
+has   "a Safety hold names it"           "$out" "depends on 54, which only you can do and which holds for safety"
+is    "…and the dependent waits in next/" "$(in_dir next 53-agent.md)" "yes"
+is    "lib: Safety hold none holds nothing" "$(printf '# T\n\n**Owner**: human\n**Safety hold**: none\n' > "$B/docs/tasks/next/55-person.md"; yn sprintbias_is_safety_hold docs/tasks/next/55-person.md)" "n"
 
 board
 agent 61; person 62 ' human'

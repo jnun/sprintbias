@@ -428,7 +428,7 @@ sed -i.bak '/^- fail: the export button/d' "$SANDBOX/docs/tasks/review/421-human
 out="$(prom plan:12 || true)"
 has "plan: member checked" "$out" "#420  **Breaker**: 4 cases tried"
 lacks "plan: human test not checked" "$(prompts)" "421-human-test.md"
-has "plan: goes on to the approval" "$out" "Approve plan 12"
+has "plan: goes on to the approval" "$out" "Close plan 12:"
 
 echo "Test 8: one plan-target reader (plan N / plan:N = plan, a bare number = task)"
 setup

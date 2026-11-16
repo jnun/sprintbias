@@ -387,7 +387,7 @@ land_task 820; land_task 821
 out=$(plan_check 120)
 assert_contains "plan check reads review" "$out" "Plan state:  review "
 assert_contains "plan check prints the three counts" "$out" "open 0 · landed 2 · signed off 0  (of 2)"
-assert_contains "plan check points at sign-off" "$out" "Every member landed"
+assert_contains "plan check points at sign-off" "$out" "reads review: every member landed"
 out=$(plan_status)
 assert_contains "status reads review" "$out" "plan 120  review   Throwaway"
 assert_eq "state is computed, latch unchanged" "STARTED" "$(latch_of "$plan")"
@@ -493,7 +493,7 @@ for id in 890 891; do
     printf '\n## Completed\n\n**Proof**: 2026-10-10 · bash x · pass\n' >> "$TMPDIR/docs/tasks/review/$id-member.md"
 done
 assert_contains "landed members make the plan read review while the human test waits" "$(plan_check 127)" "Plan state:  review "
-assert_contains "plan check points at the human test" "$(plan_check 127)" "Run the human test:"
+assert_contains "plan check points at the human test" "$(plan_check 127)" "1. Run the human test #"
 
 echo "Test: a DRAFT plan with nothing moved reads backlog (draft)"
 setup
@@ -857,7 +857,7 @@ setup
 make_plan 142 STARTED "- [ ] #920 — a" "- [ ] #921 — human test" >/dev/null
 land_task 920
 printf '# Task 921: Human test for plan 142\n\n**Owner**: human\n' > "$TMPDIR/docs/tasks/done/921-human-test-for-plan-142.md"
-assert_not_contains "plan check skips a signed-off human test" "$(plan_check 142)" "Run the human test:"
+assert_not_contains "plan check skips a signed-off human test" "$(plan_check 142)" "Run the human test #"
 
 echo "Test: a '|' in free text stays in the reason"
 setup
@@ -1057,7 +1057,7 @@ assert_eq "doing (running): a live session holds a member" "plan 4    doing    R
 assert_eq "a budget stop reads doing (paused)" "plan 5    doing    Budget stop  (1 of 2 open, paused)" "$(line_of 5)"
 assert_eq "a dependency wait reads doing" "plan 6    doing    Dependency wait  (1 of 2 open, paused)" "$(line_of 6)"
 assert_eq "a held fix reads doing" "plan 7    doing    Held fix  (1 of 1 open, 1 open fix, paused)" "$(line_of 7)"
-assert_eq "review: every member landed" "plan 8    review   Landed plan" "$(line_of 8)"
+assert_eq "review: every member landed" "plan 8    review   Landed plan  (ready to close)" "$(line_of 8)"
 assert_eq "done: every member signed off" "plan 9    done     Signed-off plan" "$(line_of 9)"
 assert_eq "blocked: a failed run" "plan 10   blocked  Failed run  (#100 run failed)" "$(line_of 10)"
 assert_eq "blocked: a doing/ claim with no session and no record" "plan 11   blocked  Stalled claim  (#110 claim stalled)" "$(line_of 11)"

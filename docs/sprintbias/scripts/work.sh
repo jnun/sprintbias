@@ -353,7 +353,8 @@ if [ -n "$TASK_ID" ]; then
   # one's own prerequisites. backlog/ and next/ ids are agent work this run
   # brings in ahead of N (_CHAIN); doing/ ids resume through the prereq pass
   # below. A prerequisite only the person can move (review/ without proof,
-  # blocked/, **Owner**: human) goes to _CHAIN_HOLD and holds N.
+  # blocked/, person work with a **Safety hold**) goes to _CHAIN_HOLD and
+  # holds N. Person work without one is met already (sprintbias_dep_landed).
   _CHAIN=""
   _CHAIN_HOLD=()
   _CHAIN_UNPROVEN=""
@@ -366,7 +367,7 @@ if [ -n "$TASK_ID" ]; then
     _seen="$_seen$_id "
     _ppath="$(sprintbias_task_path "$_id" 2>/dev/null || true)"
     if [ -n "$_ppath" ] && sprintbias_is_person_task "$_ppath"; then
-      _CHAIN_HOLD+=("$_id (yours, **Owner**: human; done it? ./sprint.sh promote --accept $_id)")
+      _CHAIN_HOLD+=("$_id (yours, held for safety by its **Safety hold**; done it? ./sprint.sh promote --accept $_id)")
       continue
     fi
     case "$(sprintbias_task_stage "$_id" 2>/dev/null || true)" in
@@ -1000,7 +1001,7 @@ _collect_prereqs_from() {
     if [ -n "$path" ] && sprintbias_is_person_task "$path"; then
       case "$_seen_advice" in *" p$id "*) continue ;; esac
       _seen_advice="$_seen_advice p$id "
-      _PREREQ_ADVICE+=("This task depends on $id, which only you can do (**Owner**: human). Done it? ./sprint.sh promote --accept $id")
+      _PREREQ_ADVICE+=("This task depends on $id, which only you can do and which holds for safety (**Safety hold**). Done it? ./sprint.sh promote --accept $id")
       continue
     fi
     case "$stage" in
@@ -2335,7 +2336,7 @@ _report_held() {
         if sprintbias_is_person_task "$(sprintbias_task_path "$id" 2>/dev/null || echo /dev/null)"; then
           case "$_adv_seen" in *" p$id "*) continue ;; esac
           _adv_seen="$_adv_seen p$id "
-          _held_advice+=("This task depends on $id, which only you can do (**Owner**: human). Done it? ./sprint.sh promote --accept $id")
+          _held_advice+=("This task depends on $id, which only you can do and which holds for safety (**Safety hold**). Done it? ./sprint.sh promote --accept $id")
           continue
         fi
         case "$stage" in

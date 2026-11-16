@@ -1,0 +1,43 @@
+# How We Test
+
+How work is proven. A task lands when the tests its Done when names pass and
+its file carries a **Proof**: line. The project's own test doc, named on the
+map's **Test:** line, adds to these and wins where they differ.
+
+## Proving work
+
+- Prove each Done when case with a test that runs without a person.
+- Run the targeted tests for the files you changed; the full suite runs once, at plan close.
+- Each test sets up what it needs (its own data, folders and stubs) and runs the same without the local .env, live keys, network or clock.
+- Log a failing test under ## Test log, explain it and fix it before the task lands.
+- A check only a person can make goes under ## Signoff (human) and joins the plan's human test.
+
+## Rule format
+
+Every policy doc (build, test, audit) writes its rules this way. A rule is a
+top-level bullet in plain words. An indented line may follow it: `Check:`, a
+fast command that proves the rule, written as the line's first backticked
+span; `Break:`, the attack the breaker tries on changed code; or both. A rule
+with neither is judged by the reviewer. Rules in a fenced block are examples.
+
+```
+- Queries pass values as parameters, never as joined strings.
+  Check: `! grep -rnE "execute\(.*(%|\+ |f\")" app/` prints nothing
+- Every route checks the caller's access before it reads data.
+  Break: call each changed route signed out, then as a user of another account.
+```
+
+## Test loop
+
+- Build the smallest testable outcome first, then grow it.
+- Audit a failing test before the code: one that leans on the local .env, keys, network or clock is wrong; make it set up what it needs, or skip without it, and record why.
+- Fix each known bug in any code the change reaches, this task's or not, as deep as a solid result needs; a step only a crew lane's owner runs goes to that owner. Never park a known failure.
+- Re-run until green. Only a failure still unexplained lands without **Proof**.
+
+## Edge cases
+
+- Test each case the task names, and the class its example stands for, then the classes below.
+- Round trips: every form the project's docs, UI, templates or examples tell people to write, and what the real tools people use emit (versions, locales, platforms).
+- Again and after: run twice; state left by an earlier version, a half-finished run, or a hand edit.
+- Empty, one, many, malformed.
+- Neighbors: other code that reads or writes the same data still works.

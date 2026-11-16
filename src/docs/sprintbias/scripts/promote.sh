@@ -33,8 +33,8 @@
 # re-runs). The stamp is a cache, never a state.
 #
 # After promoting, name any plan whose every member now sits in done/ so the
-# developer can retire it with `./sprint.sh plan done <id>`. Retirement stays an
-# explicit step — promote never retires a plan itself.
+# developer can retire it with `./sprint.sh plan done <id>`. promote plan:N is
+# the one close: its y moves the batch and retires the plan (plan-done.sh).
 
 # Bash reads a script as it runs. A long run can outlive edits to this file
 # (an agent's task, or a setup.sh update), so the braces make bash parse the
@@ -48,7 +48,6 @@ REVIEW_DIR="docs/tasks/review"
 DONE_DIR="docs/tasks/done"
 NEXT_DIR="docs/tasks/next"
 PLANS_DIR="docs/plans"
-TESTS_PREFIX="docs/tests/"
 
 # ── Args: optional task id, --dry-run, --audit, --move ───────────────
 # Default mode is the pure-shell test-gate. --audit switches to the AI
@@ -65,6 +64,7 @@ ACCEPT=0
 REPORT=""
 PLAN_ID=""
 FRESH=0
+TEST_LATER=0
 NO_BREAK=0
 BREAK_JOBS=""
 _STEADY=0
@@ -91,6 +91,7 @@ for _arg in "$@"; do
     --audit)   AUDIT=1 ;;
     --move)    MOVE=1 ;;
     --fresh)   FRESH=1 ;;
+    --test-later) TEST_LATER=1 ;;
     plan:[0-9]*) PLAN_ID="${_arg#plan:}" ;;
     -h|--help) exec "$(dirname "${BASH_SOURCE[0]}")/../../../sprint.sh" help promote ;;
     [0-9]*)    [ -z "$ONLY_ID" ] && ONLY_ID="$_arg" ;;
@@ -113,6 +114,11 @@ unset _STEADY _next_is_jobs
 if [ "$MOVE" -eq 1 ] && [ "$AUDIT" -eq 0 ]; then
   echo "✗ --move applies to --audit only. Default promote already moves proven-green tasks;" >&2
   echo "  use --dry-run to preview it. Did you mean:  ./sprint.sh promote --audit --move" >&2
+  exit 2
+fi
+
+if [ "$TEST_LATER" -eq 1 ] && [ -z "$PLAN_ID" ]; then
+  echo "✗ --test-later applies to plan:N only: ./sprint.sh promote plan:N --test-later" >&2
   exit 2
 fi
 
@@ -162,6 +168,56 @@ if [ "$REJECT" -eq 1 ]; then
   exit 0
 fi
 
+# A deferred human test (promote plan:N --test-later) closes on its own: run
+# its checks, write failures under ## Results, then --accept. Each '- fail:'
+# line becomes a fix task and the test stays open until a re-run passes.
+if [ -n "$ONLY_ID" ] && [ -z "$PLAN_ID" ]; then
+  _dp=$(sprintbias_task_path "$ONLY_ID" 2>/dev/null || true)
+  if [ -n "$_dp" ] && sprintbias_is_deferred_human_test "$_dp"; then
+    _from=$(sprintbias_meta_value "$_dp" "From plan" | tr -dc '0-9')
+    case "$_dp" in "$DONE_DIR"/*) echo "#$ONLY_ID is already closed (done/)."; exit 0 ;; esac
+    if [ "$ACCEPT" -eq 0 ]; then
+      echo "#$ONLY_ID is the deferred human test from plan ${_from:-?}: run its checks, write any"
+      echo "failure under its ## Results, then:  ./sprint.sh promote --accept $ONLY_ID"
+      exit 0
+    fi
+    _fails=$(sprintbias_human_test_failures "$_dp" | grep -c . || true)
+    if [ "$DRY_RUN" -eq 1 ]; then
+      if [ "${_fails:-0}" -gt 0 ]; then
+        echo "  (dry-run) #$ONLY_ID  $_fails failure(s) under ## Results would become fix tasks; the test would stay open."
+      else
+        echo "  ✓ #$ONLY_ID  deferred human test → would move to done/  (your sign-off)"
+      fi
+      exit 0
+    fi
+    _filed=$(sprintbias_human_test_file_failures "$_dp")
+    if [ "${_filed:-0}" -gt 0 ]; then
+      echo "  Filed $_filed fix task(s) from your results. #$ONLY_ID stays open."
+      echo "  The agents build them:  ./sprint.sh work"
+      echo "  Once they land, re-run the failed checks, then:  ./sprint.sh promote --accept $ONLY_ID"
+      exit 1
+    fi
+    # Its fix tasks close first: each one in done/ (the --reject hold rule).
+    _held=""
+    for _fid in $(sprintbias_held_fixes "$_dp"); do
+      _fst=$(sprintbias_task_stage "$_fid" 2>/dev/null || echo missing)
+      [ "$_fst" = done ] || _held="$_held        fix #$_fid → $_fst/
+"
+    done
+    if [ -n "$_held" ]; then
+      echo "  ⊘ #$ONLY_ID  held — its fix tasks are not in done/ yet:"
+      printf '%s' "$_held"
+      exit 0
+    fi
+    mkdir -p "$DONE_DIR"
+    move_file "$_dp" "$DONE_DIR/$(basename "$_dp")"
+    echo "  ✓ #$ONLY_ID  deferred human test → done/  (your sign-off)"
+    echo "Next: ./sprint.sh status"
+    exit 0
+  fi
+  unset _dp
+fi
+
 # Person-only work (**Owner**: human, not a plan's human test) is the person's
 # to close from whatever open folder it sits in: --accept moves it to done/ with
 # no breaker and no tests (the person did the work); promote <id> names that step.
@@ -202,7 +258,7 @@ mkdir -p "$DONE_DIR"
 declare -a TASKS=()
 while IFS= read -r f; do
   [ -f "$f" ] || continue
-  case "$(basename "$f")" in .TEMPLATE-*|TEMPLATE-*) continue ;; esac
+  sprintbias_is_task_name "$(basename "$f")" || continue
   if [ -n "$ONLY_ID" ]; then
     [ "$(basename "$f" | grep -oE '^[0-9]+')" = "$ONLY_ID" ] || continue
   fi
@@ -310,18 +366,30 @@ DRY_LABEL=""
 # Keyed by path → "0" pass / non-zero fail. Bash 3.2 has no assoc arrays we can
 # rely on across hosts, so use two parallel arrays.
 declare -a RC_PATHS=() RC_CODES=()
-run_test() {  # prints exit code, running the test at most once per path
-  local p="$1" i rc
+run_test() {  # PATH [ARGS] — prints exit code, running each check at most once
+  local p="$1" args="${2:-}" key i rc cmd a words=()
+  key="$p${args:+ $args}"
   for i in "${!RC_PATHS[@]}"; do
-    [ "${RC_PATHS[$i]}" = "$p" ] && { printf '%s' "${RC_CODES[$i]}"; return; }
+    [ "${RC_PATHS[$i]}" = "$key" ] && { printf '%s' "${RC_CODES[$i]}"; return; }
   done
+  cmd="$(sprintbias_test_cmd "$p")"
+  # Arguments from the field are quoted one by one, never parsed as shell.
+  read -r -a words <<< "$args" || true
+  for a in ${words[@]+"${words[@]}"}; do cmd="$cmd $(printf '%q' "$a")"; done
   set +e
   # Output is kept per path so a failure can quote it in the task's Rework.
-  bash -c "$(sprintbias_test_cmd "$p")" > "$(test_log "$p")" 2>&1
+  bash -c "$cmd" > "$(test_log "$p")" 2>&1
   rc=$?
   set -e
-  RC_PATHS+=("$p"); RC_CODES+=("$rc")
+  RC_PATHS+=("$key"); RC_CODES+=("$rc")
   printf '%s' "$rc"
+}
+
+# has_checks VALUE -> exit 0 when a **Tests** value names a script to run.
+# Empty, `none` and prose-only fields name none: they wait for --accept.
+# (Captured first: grep -q quitting early would SIGPIPE a pipe under pipefail.)
+has_checks() {
+  grep -q '^check' <<<"$(sprintbias_tests_entries "$1")"
 }
 
 test_log() { printf '%s/promote-test-%s.log' "$TEST_LOG_DIR" "$(basename "$1" | tr -c 'A-Za-z0-9._-' '_')"; }
@@ -461,6 +529,35 @@ tree_fingerprint() {
   rm -f "$list"
 }
 
+# promote_checks FILE… — run the policy docs' Check: lines once
+# for this invocation, before any Tests. A failure prints the report and exits
+# 1 with nothing moved; a pass marks FILEs' **Checks:** failing line pass.
+# --dry-run lists them. No checks: no output.
+promote_checks() {
+  local list f
+  list="$(sprintbias_policy_checks)"
+  [ -n "$list" ] || return 0
+  if [ "$DRY_RUN" -eq 1 ]; then
+    echo "  (dry-run) Checks would run:"
+    printf '%s\n' "$list" | awk -F'\t' '{ printf "    %s (%s): %s\n", ($2 == "" ? "(no rule)" : $2), $1, $3 }'
+    echo ""
+    return 0
+  fi
+  if ! sprintbias_run_checks "$list"; then
+    echo "  ✗ Checks failing — nothing moved; every task stays in review/:"
+    printf '%s' "$SPRINTBIAS_CHECKS_REPORT" | sed 's/^/    /'
+    echo ""
+    echo "  Fix the code (the Fix check: task, or ./sprint.sh work), then: ./sprint.sh promote"
+    exit 1
+  fi
+  echo "  ✓ Checks: $SPRINTBIAS_CHECKS_N passed"
+  echo ""
+  for f in "$@"; do
+    [ -f "$f" ] && grep -q '^\*\*Checks:\*\* failing' "$f" || continue
+    sed 's/^\*\*Checks:\*\* failing.*$/**Checks:** pass/' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+  done
+}
+
 # suite_cmd — the TEST_SUITE command as a shell runs it: a CR from a Windows
 # editor and one pair of quotes around the whole value (TEST_SUITE="npm test",
 # no inner quote of that kind) dropped, so the command runs instead of failing as "command not found".
@@ -493,9 +590,40 @@ if [ -n "$PLAN_ID" ]; then
 
   if [ "$STATE" = "done" ]; then
     echo "  Plan $PLAN_ID reads done: every member is in done/."
-    echo "  Retire it:  ./sprint.sh plan done $PLAN_ID"
+    if [ "$DRY_RUN" -eq 1 ]; then
+      echo "  (dry-run) Nothing moved. Close it:  ./sprint.sh promote plan:$PLAN_ID"
+      exit 0
+    fi
+    printf '  Close plan %s and retire it into docs/history/? [y/N] ' "$PLAN_ID"
+    ANSWER=""
+    read -r ANSWER || true
+    echo ""
+    case "$ANSWER" in
+      y|Y|yes|YES|Yes) exec bash "$_SPRINTBIAS_LIB_DIR/scripts/plan-done.sh" "$PLAN_ID" ;;
+    esac
+    echo "  Not closed. Close it:  ./sprint.sh promote plan:$PLAN_ID   (or ./sprint.sh plan done $PLAN_ID)"
     exit 0
   fi
+  # ── --test-later: the plan closes now, its human test runs later ─────
+  if [ "$TEST_LATER" -eq 1 ]; then
+    if [ "$DRY_RUN" -eq 1 ]; then HT=$(sprintbias_plan_human_test "$PLAN_FILE")
+    else HT=$(sprintbias_plan_ensure_human_test "$PLAN_FILE") || exit 1; fi
+    case "$HT" in "$DONE_DIR"/*) HT="" ;; esac
+    if [ -z "$HT" ]; then
+      _dht=$(sprintbias_plan_deferred_human_test "$PLAN_FILE")
+      if [ -n "$_dht" ]; then echo "  Human test #$(task_id "$_dht") is already set aside for later."
+      else echo "  Plan $PLAN_ID has no open human test to set aside."; fi
+    elif [ "$DRY_RUN" -eq 1 ]; then
+      echo "  (dry-run) Human test #$(task_id "$HT") would be set aside: off the plan, parked in review/."
+    else
+      HT=$(sprintbias_defer_human_test "$PLAN_FILE" "$HT")
+      echo "  Human test #$(task_id "$HT") set aside for later: $HT"
+      echo "    The plan closes without it. When you have run it:  ./sprint.sh promote --accept $(task_id "$HT")"
+    fi
+    echo ""
+    unset _dht
+  fi
+
   # ── The human's results come back as agent work ──────────────────────
   HT=$(sprintbias_plan_human_test "$PLAN_FILE")
   if [ -n "$HT" ]; then
@@ -576,7 +704,13 @@ EOF
     [ -n "$ready" ] || ready="$REMAIN"   # a cycle: keep plan order rather than loop
     for mid in $ready; do ORDER="$ORDER$mid "; REMAIN="${REMAIN/ $mid / }"; done
   done
-  # The human test closes last, with the batch.
+  # Open person-only members (the person's own steps) and the human test
+  # close last, with the batch: approving says the person did them.
+  for mid in $(sprintbias_plan_member_ids "$PLAN_FILE"); do
+    mpath=$(sprintbias_task_path "$mid" 2>/dev/null) || continue
+    case "$mpath" in "$DONE_DIR"/*) continue ;; esac
+    sprintbias_is_person_task "$mpath" && ORDER="$ORDER$mid "
+  done
   [ -n "$HT" ] && ORDER="$ORDER$(task_id "$HT") "
 
   # A prerequisite outside the batch still holds the close (same gate as
@@ -629,6 +763,9 @@ EOF
     echo "    #$mid  $(task_title "$(sprintbias_task_path "$mid")")"
   done
   echo ""
+  CHECK_FILES=()
+  for mid in $ORDER; do CHECK_FILES+=("$(sprintbias_task_path "$mid")"); done
+  promote_checks "${CHECK_FILES[@]}"
   if [ "$DRY_RUN" -eq 1 ]; then
     SUITE="$(suite_cmd)"
     STAMP_FP=""; [ -f "docs/tmp/promote-plan-$PLAN_ID-suite.pass" ] && read -r STAMP_FP _ < "docs/tmp/promote-plan-$PLAN_ID-suite.pass" || true
@@ -711,7 +848,7 @@ $(printf '%s\n' "$EXCERPT" | sed 's/^/> /')"
   fi
   echo ""
 
-  # ── Combined human checklist, then one approval ─────────────────────
+  # ── Is the plan ready to close? The steps, then one approval ────────
   if [ -n "$HT" ]; then
     echo "  Human test #$(task_id "$HT") — run these, then approve once:"
     echo "    $HT"
@@ -721,14 +858,25 @@ $(printf '%s\n' "$EXCERPT" | sed 's/^/> /')"
     echo "  No human checks: no member or the plan lists a Signoff (human) item."
   fi
   echo ""
-  printf '  Approve plan %s and move %s task(s) to done/? [y/N] ' "$PLAN_ID" "$N_BATCH"
+  CALL_FILES=("$PLAN_FILE")
+  for mid in $ORDER; do CALL_FILES+=("$(sprintbias_task_path "$mid")"); done
+  CALLS=$(sprintbias_consequence_list "${CALL_FILES[@]}")
+  if [ -n "$CALLS" ]; then
+    echo "  Calls that change the product:"
+    printf '%s\n' "$CALLS" | sed 's/^/    /'
+    echo ""
+  fi
+  echo "  Is plan $PLAN_ID ready to close? Before you answer y:"
+  sprintbias_plan_close_steps "$PLAN_FILE" here
+  echo ""
+  printf '  Close plan %s: move %s task(s) to done/ and retire the plan? [y/N] ' "$PLAN_ID" "$N_BATCH"
   ANSWER=""
   read -r ANSWER || true
   echo ""
   case "$ANSWER" in
     y|Y|yes|YES|Yes) ;;
     *)
-      echo "  Not approved — nothing moved. Re-run and answer y to sign off:"
+      echo "  Not closed — nothing moved. Re-run and answer y to close it:"
       echo "      ./sprint.sh promote plan:$PLAN_ID"
       if [ -n "$HT" ]; then
         echo "  Something failed? Write '- fail: <what you saw>' under ## Results in"
@@ -743,6 +891,9 @@ $(printf '%s\n' "$EXCERPT" | sed 's/^/> /')"
     echo "  ✓ #$mid → done/"
   done
   echo ""
+  if [ "$(sprintbias_plan_state "$PLAN_FILE")" = "done" ]; then
+    exec bash "$_SPRINTBIAS_LIB_DIR/scripts/plan-done.sh" "$PLAN_ID"
+  fi
   echo "  Plan $PLAN_ID reads $(sprintbias_plan_state "$PLAN_FILE"). Retire it:  ./sprint.sh plan done $PLAN_ID"
   exit 0
 fi
@@ -774,6 +925,8 @@ if [ "$AUDIT" -eq 1 ]; then
   echo "▸ promote --audit  review/ acceptance judge ($MOVE_LABEL)"
   echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
   echo ""
+  # --move closes tasks, so the checks gate it like any sign-off.
+  [ "$MOVE" -eq 1 ] && promote_checks "${TASKS[@]}"
 
   # Build the per-task accept prompt. Success criteria + ## Completed are the
   # yardstick; the changed-file list is a trust aid, so a missing manifest is not
@@ -782,7 +935,8 @@ if [ "$AUDIT" -eq 1 ]; then
     local task_file="$1"
     sprintbias_change_manifest "$task_file"
     local changed="$SPRINTBIAS_CHANGED_FILES" ctx="$SPRINTBIAS_CONTEXT_SOURCE"
-    local orient; orient="$(sprintbias_orient)"
+    local orient; orient="$(sprintbias_orient)
+$(sprintbias_policy audit)"
     local changed_block
     if [ -n "$changed" ]; then
       changed_block="CHANGED FILES (source: $ctx):
@@ -820,7 +974,8 @@ PROMPT
 
   # ── emit: hand the sweep to the surrounding agent ──────────────────
   if [ "$AI_MODE" = "emit" ]; then
-    _orient="$(sprintbias_orient)"
+    _orient="$(sprintbias_orient)
+$(sprintbias_policy audit)"
     _task_list=""
     for f in "${TASKS[@]}"; do _task_list="${_task_list}
 - ${f}"; done
@@ -1007,7 +1162,7 @@ for f in "${TASKS[@]}"; do
   grep -q '^\*\*Overwritten\*\*:' "$f" 2>/dev/null && continue
   [ -z "$(task_held_by "$f")" ] || continue
   _t=$(task_tests "$f")
-  if [ "$ACCEPT" -eq 1 ] || { [ -n "$_t" ] && [ "$(printf '%s' "$_t" | tr '[:upper:]' '[:lower:]')" != "none" ]; }; then
+  if [ "$ACCEPT" -eq 1 ] || has_checks "$_t"; then
     BREAK_FILES+=("$f")
   fi
 done
@@ -1021,6 +1176,7 @@ if [ "$SPRINTBIAS_BREAK_EMIT" -eq 1 ]; then
   exit 0
 fi
 [ ${#BREAK_FILES[@]} -gt 0 ] && echo ""
+promote_checks ${TASKS[@]+"${TASKS[@]}"}
 
 PROMOTED=0; FAILED=0; SKIPPED=0; HELD=0
 declare -a PROMOTED_IDS=()
@@ -1077,9 +1233,10 @@ EOF
     continue
   fi
 
-  # No field, or an explicit `none` → not automatable. --accept is the
-  # person's sign-off and closes it (holds still apply); otherwise it waits.
-  if [ -z "$proven" ] || [ "$(printf '%s' "$proven" | tr '[:upper:]' '[:lower:]')" = "none" ]; then
+  # No field, an explicit `none`, or prose naming no script → not automatable.
+  # --accept is the person's sign-off and closes it (holds still apply);
+  # otherwise it waits.
+  if ! has_checks "$proven"; then
     if [ "$ACCEPT" -eq 1 ]; then
       held=$(task_held_by "$f")
       if [ -n "$held" ]; then
@@ -1103,7 +1260,10 @@ EOF
       PROMOTED_IDS+=("$id")
       continue
     fi
-    echo "  ○ #$id  no **Tests** — waits for your sign-off:  ./sprint.sh promote --accept $id"
+    case "$(printf '%s' "$proven" | tr '[:upper:]' '[:lower:]')" in
+      ""|none|n/a|-) echo "  ○ #$id  no **Tests** — waits for your sign-off:  ./sprint.sh promote --accept $id" ;;
+      *) echo "  ○ #$id  **Tests** names no script (\"$proven\") — waits for your sign-off:  ./sprint.sh promote --accept $id" ;;
+    esac
     SKIPPED=$((SKIPPED + 1))
     SKIP_IDS+=("$id")
     continue
@@ -1129,26 +1289,27 @@ EOF
     continue
   fi
 
-  # Split the value on commas and whitespace into candidate test paths.
+  # One check per script the field names (sprintbias_tests_entries, the same
+  # reading validate reports on); prose in the field runs nothing.
   all_green=1
   declare -a why=()
-  IFS=', ' read -r -a paths <<< "$proven"
-  for p in "${paths[@]}"; do
-    [ -n "$p" ] || continue
-    # Guardrail: only run scripts under the testsuite. A **Tests** path
-    # elsewhere is a mis-authored field, not a licence to run any path.
-    case "$p" in
-      "$TESTS_PREFIX"*) ;;
-      *) all_green=0; why+=("$p → not under $TESTS_PREFIX"); continue ;;
-    esac
+  while IFS=$'\t' read -r kind p args; do
+    [ "$kind" = check ] || continue
+    # Guardrail: only run scripts under a test root (docs/tests/ + TEST_ROOTS).
+    # A script elsewhere is a mis-authored field, not a licence to run it.
+    if ! sprintbias_test_in_root "$p"; then
+      all_green=0; why+=("$p → not under a test root ($(sprintbias_test_roots | tr '\n' ' ' | sed 's/ $//'))"); continue
+    fi
     if [ ! -f "$p" ]; then
       all_green=0; why+=("$p → test file not found"); continue
     fi
-    rc=$(run_test "$p")
+    rc=$(run_test "$p" "$args")
     if [ "$rc" -ne 0 ]; then
       all_green=0; why+=("$p → FAIL (exit $rc)")
     fi
-  done
+  done <<EOF
+$(sprintbias_tests_entries "$proven")
+EOF
 
   if [ "$all_green" -eq 1 ]; then
     if [ "$DRY_RUN" -eq 1 ]; then
@@ -1170,7 +1331,7 @@ EOF
     FAILED=$((FAILED + 1))
     FAILED_IDS+=("$id")
   fi
-  unset why paths
+  unset why
 done
 
 # ── Closing: what each outcome means, then one result line and Next ─
@@ -1182,8 +1343,8 @@ echo "━━━━━━━━━━━━━━━━━━━━━━━━�
 unproven_note
 if [ "$SKIPPED" -gt 0 ]; then
   echo ""
-  echo "  Skipped = **Tests** is missing or \`none\`. promote only moves review/ → done/"
-  echo "  when the field names suite scripts under docs/tests/ and every one exits 0."
+  echo "  Skipped = **Tests** is missing, \`none\`, or names no script. promote only moves"
+  echo "  review/ → done/ when the field names test scripts and every one exits 0."
   echo ""
   echo "  Try each one; happy with it? Close it with your sign-off:"
   for sid in "${SKIP_IDS[@]}"; do

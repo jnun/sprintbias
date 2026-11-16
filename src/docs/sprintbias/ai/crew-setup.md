@@ -26,8 +26,8 @@ docs/sprintbias/guides/crew.md → Recommended crews; start from the closest one
    the standard is unclear or silent; a security matrix or
    reviewer agent means a security pass. Name its invariants too, the rules every change
    keeps (tenant isolation, money that balances, records never edited), and
-   find the document that holds them: the map's **Invariants:** line, or its
-   sources of truth.
+   find the documents that hold them: the map's ## Policy lines (**Build:**,
+   **Test:**, **Audit:**), or its sources of truth.
 2. **Decide.** Settle each open call from what the project already
    shows, as a `- Decided: X, because Y` line for the orcha's file (step 3
    writes them once `crew add` creates it):
@@ -38,8 +38,9 @@ docs/sprintbias/guides/crew.md → Recommended crews; start from the closest one
 3. **Build the crew now.** Run `./sprint.sh crew add <name> "<role>" [--orcha]`
    for each new member; members that exist get edits, not re-creation. Then
    fill each file: Job (2-4 sentences on its lane), Reads first (the lane's
-   own agent file, its docs and code roots, plus the invariants document: the
-   one the map's **Invariants:** line names, the map you just built included), May
+   own agent file, its docs and code roots, plus the policy docs the map's
+   ## Policy lines name, the map you just built included: **Build:** and
+   **Test:** for a builder, **Audit:** for a pass member), May
    touch (folders, powers, and who owns anything shared), Reports. The orcha's
    sections arrive filled; add the project's docs to its Reads first and your
    `- Decided:` lines under a closing ## Decided section. Keep every

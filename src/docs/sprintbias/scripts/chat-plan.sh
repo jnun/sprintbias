@@ -158,7 +158,7 @@ WHAT THE PLAN FILE MUST HOLD
 - ## Member tasks — ordered list, one line each:
     - #ID — short title
   Order = execution order (dependencies first). Checkboxes optional.
-- ## Signoff (human) — optional: what only a person can check across the whole plan. Every member is agent work that lands on assumptions; person-only checks (real hardware, look and feel) live in a member's or the plan's Signoff (human), and plan start gathers them into one human test run at the end. When a candidate member's whole job is a person testing, fold its checks into this section and leave the task out.
+- ## Signoff (human) — optional: what only a person can check across the whole plan. Every member is agent work that lands on assumptions; person-only checks (real hardware, look and feel) live in a member's or the plan's Signoff (human), and plan start gathers them into one human test run at the end. When a candidate member's whole job is a person testing, fold its checks into this section and leave the task out. No member waits on a person: the sprint finishes first, then the person tests and does their steps at plan close. A person-only task (**Owner**: human) holds a dependent only with a **Safety hold**: <why> line, for a security or safety risk (live secrets, production data, money, real users).
 - Parallelism notes (optional, under Goal/Why or Notes): record independence found during the walk, e.g. '231 ∥ 234, disjoint files; 237 after 234'. V1 execution stays sequential — capture the intelligence, do not schedule parallel runs."
 
 APPEND_PROMPT="$APPEND_PROMPT
@@ -188,7 +188,8 @@ RULES
 - One question at a time; wait for the answer.
 - Executive-summary altitude: what and why, not how. No code.
 - Write within REACH, plus $DISCUSS_FILE when you list two or more decisions. Read anything to ground recommendations.
-- The shell refreshes **Plan** reverse-index fields after this session."
+- The shell refreshes **Plan** reverse-index fields after this session.
+$(sprintbias_consequence_rule)"
 
 if sprintbias_fast_on; then
   APPEND_PROMPT="$APPEND_PROMPT

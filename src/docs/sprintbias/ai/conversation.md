@@ -31,7 +31,27 @@ done and needs no answer.
    answer into clear instruction in Problem / Done when (automated) / Signoff
    (human) / Notes, then delete the open question — the instruction *is* the
    record. A call you settled yourself gets a `- Decided: X, because Y` bullet
-   in Notes so the person sees it.
+   in Notes so the person sees it; one that changes a word people read, a
+   stored or public name, or what a person can do gets
+   `- Consequence: X, was Y, because Z` in its place.
+
+## A correction that holds for good
+
+When the person says a correction holds for good ("always", "from now on"),
+offer it as one positive rule line, yes/no with yes (suggested). On a yes, add
+it as a top-level bullet to the project's policy doc for its phase (Build,
+Test or Audit), the doc that phase's line in the project map's `## Policy`
+names: under its section when the line names one (`path` (## Section)), and
+for Build an old map's **Invariants:** line names it. A named doc that is
+missing is created at that path. When the map has no such line, create
+`docs/guides/<phase>.md` (`build.md`, `test.md` or `audit.md`) holding the
+rule and add its line to the map's `## Policy`, e.g. **Build:**
+`docs/guides/build.md`; with no map yet, name `./sprint.sh profile` to make
+one. When the doc already holds the rule in the same words (case and
+punctuation aside), show that line instead of adding it again. Confirm in one
+line: `Fixed: <doc> gains <rule>`. When that adds the map's first `## Policy` section and no task titled "Audit
+the code against our policy docs" exists in `docs/tasks/`, offer once:
+`./sprint.sh newtask "Audit the code against our policy docs"`.
 
 ## Many decisions: one issue at a time
 

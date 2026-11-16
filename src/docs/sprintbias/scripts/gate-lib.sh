@@ -62,6 +62,7 @@ _sprintbias_gate_sprint_index() {
     [ -d "$dir" ] || continue
     for f in "$dir"/*.md; do
       [ -e "$f" ] || continue
+      sprintbias_is_task_name "${f##*/}" || continue
       id="${f##*/}"; id="${id%%-*}"
       title=$(grep -m1 '^# ' "$f" 2>/dev/null | sed 's/^#[[:space:]]*//')
       [ -n "$title" ] || title="${f##*/}"
@@ -142,7 +143,10 @@ sprintbias_gate_contract() {
   cat <<EOF
 You are a senior developer reviewing a task before it enters a sprint.
 
-${SPRINTBIAS_GATE_ORIENT}${SPRINTBIAS_GATE_SPRINT_BLOCK}
+${SPRINTBIAS_GATE_ORIENT}
+$(sprintbias_policy build)
+$(sprintbias_policy test)
+$(sprintbias_policy audit)${SPRINTBIAS_GATE_SPRINT_BLOCK}
 
 The task file is at: $1 — read it first.
 
@@ -188,13 +192,11 @@ Fill the brief first (before stamping READY):
   (name its path). READY requires this (the shell enforces it).
 - Template blanks with a clear title, Notes, References or code: write a
   concise Problem and a testable Done when (automated) from them.
-- A Done when line that lists cases names a check per case, drawn from the
-  edge cases below. A gap you find in another code path: ./sprint.sh newtask
+- A Done when line that lists cases names a check per case, drawn from
+  test.md ## Edge cases. A gap you find in another code path: ./sprint.sh newtask
   "<the failing case>".
 - Notes may hold short hints and the calls you made. Leave ## Completed /
   ### Files changed for after work.
-
-$(sprintbias_edge_cases)
 
 $(sprintbias_grounding_rule)
 
@@ -217,9 +219,10 @@ Verdicts:
   as remaining work.
 - BLOCKED — the task cannot start: no reasonable reading of it exists (its
   criteria contradict each other or the code, and no queued task resolves
-  that), or an agent could do it once the person grants access or credentials
-  only the person holds. A person-only check is never a reason: move it to
-  ## Signoff (human) and stamp READY.
+  that). Waiting on a person is never a reason: a person-only check moves to
+  ## Signoff (human); missing access or credentials is built to a placeholder
+  (env var, config key, stub) with the person's step filed as person work.
+  Stamp READY.
 
 Person work: when the task's whole job needs the person's own access or
 judgment (a store listing, a production switch, approving public copy, a
@@ -227,7 +230,12 @@ sign-off on a device), it is fully defined work only the person can do. Set
 '**Owner**: human' near the top (add the field when absent), stamp READY, and
 say why in one line in ## Notes (- Decided: person work, because …). Done when
 may then list what the person does, with no test. The shell keeps it out of
-next/ and agents leave it; the person closes it with ./sprint.sh promote --accept <id>.
+next/ and agents leave it; the person does it when the plan closes, or any
+time with ./sprint.sh promote --accept <id>. It holds no other task: a
+dependent builds on the assumption it happens. Add '**Safety hold**: <why>'
+only when building a dependent first risks security or safety (live secrets,
+production data, real money, real users, an irreversible step); then its
+dependents wait for it.
 
 Dependencies (sequencing, never BLOCKED): when this task builds on work another
 task in next/ or backlog/ will produce — even a rough one — record those ids
@@ -389,6 +397,32 @@ sprintbias_gate_review() {
     # An open question with a (Suggestion: …) is taken as answered below; one
     # with no suggestion leaves the task unable to start, so it stays BLOCKED.
     _verdict="$(sprintbias_review_verdict "$task_file")"
+    # A READY or COMPLETE task needs a full ## Grounding: one resume asks for
+    # only the missing lines; a gap left after it warns, and the verdict stands.
+    # It runs before the invariants below, so they judge the file as the resume
+    # left it, and the review's stamp is written back as the one stamp.
+    if [ "$_verdict" = "READY" ] || [ "$_verdict" = "COMPLETE" ]; then
+      _gap="$(sprintbias_grounding_missing "$task_file")"
+      if [ -n "$_gap" ]; then
+        sprintbias_run -p "The gate review left ## Grounding incomplete in $task_file; missing: $_gap.
+Read the task file and the sources it touches, then add those lines.
+$(sprintbias_policy build)
+
+$(sprintbias_grounding_rule)
+
+Edit only the ## Grounding section; leave every other section as it is.
+You may only use Edit/Write on the task file at $task_file." \
+          ${_model_args[@]+"${_model_args[@]}"} \
+          --tools "$SPRINTBIAS_GATE_TOOLS" \
+          --permissions "$SPRINTBIAS_GATE_PERMISSIONS" \
+          --max-turns "$SPRINTBIAS_GATE_MAX_TURNS" \
+          --output-format json >> "$log_file" 2>&1 || true
+        sprintbias_set_review_status "$task_file" "$_verdict" || true
+        _gap="$(sprintbias_grounding_missing "$task_file")"
+        [ -n "$_gap" ] && echo "  ⚠ $task_name: ## Grounding still lacks $_gap after one resume; verdict stands" >&2
+      fi
+      unset _gap
+    fi
     # Invariant: a question with no suggestion means BLOCKED — rewrite the
     # stamp (not only the route) so next/ never keeps a READY file work refuses.
     # Speed first: take every (Suggestion: …) as the answer before judging.

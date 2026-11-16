@@ -297,6 +297,8 @@ has "a dated note says how to close it" "$(cat "$B/$dht")" "**Deferred**: 2026-1
 is "the member closes without it" "$([ -f "$B/docs/tasks/done/71-m.md" ] && echo yes)" "yes"
 lacks "the test did not close with the plan" "$(ls "$B/docs/tasks/done")" "${ht##*/}"
 lib sprintbias_is_deferred_human_test "$dht" >/dev/null && ok "it reads as a deferred human test" || bad "it reads as a deferred human test"
+is "the y retires the plan" "$([ -f "$B/docs/plans/9-walk.md" ] && echo kept || echo retired)" "retired"
+plan 9 71   # the same plan id again, to prove the deferred test's refresh
 member 73 next "Late" none "- [ ] c works"
 lib sprintbias_plan_add_member docs/plans/9-walk.md 73 >/dev/null
 is "a later refresh makes no second test (prints nothing)" "$(ensure 9)" ""

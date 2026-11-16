@@ -85,6 +85,7 @@ write_record() {
   for stage in backlog next doing blocked review done; do
     for f in "docs/tasks/$stage"/*.md; do
       [ -f "$f" ] || continue
+      sprintbias_is_task_name "${f##*/}" || continue
       [ "$(sprintbias_meta_value "$f" "From plan" | tr -d '[:space:]#')" = "$PLAN_ID" ] || continue
       id=$(basename "$f" | grep -oE '^[0-9]+' || true)
       [ -n "$id" ] || continue

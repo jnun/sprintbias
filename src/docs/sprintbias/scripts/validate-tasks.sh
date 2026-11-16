@@ -48,7 +48,7 @@ for arg in "$@"; do
             echo "  — title ID matches filename"
             echo "  — no duplicate task IDs across stages"
             echo "  — **Depends on** / **Dependents** token shape (no cycle detection)"
-            echo "  — **Tests** paths exist, live under docs/tests/, and are runnable (report only)"
+            echo "  — **Tests** scripts exist and live under a test root (docs/tests/ + TEST_ROOTS; report only)"
             echo ""
             echo "Options:"
             echo "  --fix       Auto-fix safe issues (title-line ID + Plan reverse-index drift)"
@@ -70,7 +70,7 @@ REMAINING_INVALID=0
 echo "🔍 Validating task integrity..."
 echo ""
 
-# ── Collect every task file (skip templates) ─────────────────────────
+# ── Collect every task file (skip folder docs) ─────────────────────────
 # Build a flat list of paths and an "id path" index for duplicate detection.
 # Bash 3.2 has no associative arrays, so the index is a temp file.
 TASK_FILES=()
@@ -83,9 +83,9 @@ for _stage in "${SPRINTBIAS_STAGES[@]}"; do
     for file in "$task_dir"/*.md; do
         [ -e "$file" ] || continue
         filename=$(basename "$file")
-        if [[ "$filename" == .TEMPLATE* ]] || [[ "$filename" == TEMPLATE* ]]; then
-            continue
-        fi
+        # README.md / INDEX.md / templates describe the folder; any other
+        # name is a task and must carry a numeric ID (foo.md, 12.md fail).
+        sprintbias_is_folder_doc "$filename" && continue
         TASK_FILES+=("$file")
         tid=$(task_id "$filename")
         # Index every file, even non-numeric IDs (those fail the per-file check)
@@ -144,39 +144,35 @@ EOF
 }
 
 # check_tests_field FILE — Tests-field integrity (report-only, close-path).
-# promote closes a review/ task only when every **Tests** path (legacy alias
-# **Proven by**) runs green. A path that is a typo, missing, outside docs/tests/,
-# or not a runnable script never promotes and never says why — the task strands
-# in review/ forever. Surface each here instead. Prints one
-# "path → reason" line per problem; empty output means the field is clean. A
-# `none`/empty/missing field is fine (human sign-off). Mirrors the edge check's
-# shape: pure shell, no AI, reports the offending path so a human can fix it.
+# promote closes a review/ task only when every **Tests** check (legacy alias
+# **Proven by**) runs green. A script that is a typo, missing or outside the
+# test roots never promotes and never says why — the task strands in review/
+# forever. Surface each here instead, one "path → reason" line per problem, and
+# prose once per field; empty output means the field is clean. A
+# `none`/empty/missing field is fine (human sign-off). Pure shell, no AI.
 check_tests_field() {
-    local file="$1" raw low p
+    local file="$1" raw kind p args
     raw=$(sprintbias_meta_value "$file" "Tests")
     [ -z "$raw" ] && raw=$(sprintbias_meta_value "$file" "Proven by")
     [ -z "$raw" ] && return 0
-    low=$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]')
-    case "$low" in none|n/a|-) return 0 ;; esac
-    # Split on commas and whitespace, the same shape promote runs.
-    local _paths=()
-    IFS=', ' read -r -a _paths <<< "$raw"
-    for p in "${_paths[@]}"; do
-        [ -n "$p" ] || continue
-        case "$p" in
-            docs/tests/*) ;;
-            *) printf '%s → not under docs/tests/\n' "$p"; continue ;;
+    # sprintbias_tests_entries reads the field the way promote runs it: one
+    # check per script path, prose reported once for the whole field.
+    while IFS=$'\t' read -r kind p args; do
+        case "$kind" in
+            prose)
+                printf '"%s" → prose, not a runnable check (promote skips it; name a script, or write none)\n' "$p" ;;
+            check)
+                if ! sprintbias_test_in_root "$p"; then
+                    printf '%s → not under a test root (%s; add more with TEST_ROOTS in config)\n' "$p" "$(sprintbias_test_roots | tr '\n' ' ' | sed 's/ $//')"
+                elif [ ! -e "$PROJECT_ROOT/$p" ]; then
+                    printf '%s → file not found (typo or missing)\n' "$p"
+                elif [ ! -f "$PROJECT_ROOT/$p" ]; then
+                    printf '%s → not a runnable script (not a file)\n' "$p"
+                fi ;;
         esac
-        if [ ! -e "$PROJECT_ROOT/$p" ]; then
-            printf '%s → file not found (typo or missing)\n' "$p"; continue
-        fi
-        if [ ! -f "$PROJECT_ROOT/$p" ]; then
-            printf '%s → not a runnable script (not a file)\n' "$p"; continue
-        fi
-        if [ ! -x "$PROJECT_ROOT/$p" ]; then
-            printf '%s → not a runnable script (chmod +x)\n' "$p"; continue
-        fi
-    done
+    done <<EOF
+$(sprintbias_tests_entries "$raw")
+EOF
     return 0
 }
 

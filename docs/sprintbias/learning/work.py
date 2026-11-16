@@ -251,7 +251,8 @@ def act3():
     prompt_and_type("./sprint.sh plan check 12")
     line(f"  {GREY}Plan state:{RESET}  {GREEN}review{RESET}   {DIM}(computed from the members' folders){RESET}")
     line(f"  {GREY}Counts:{RESET}      open 0 · landed 4 · signed off 0  {DIM}(of 4){RESET}")
-    line(f"  {GREY}Every member landed. Sign-off runs the full suite once, then asks for one approval.{RESET}")
+    line(f"  {GREY}Plan 12 reads review: every member landed. To close it:{RESET}")
+    line(f"  {GREY}  1. Run the human test #84, top to bottom.  2. Approve:{RESET} {CYAN}./sprint.sh promote plan:12{RESET}")
     line(f"  {GREY}Next:{RESET} {CYAN}./sprint.sh promote plan:12{RESET}")
     print()
     beat("Now the full suite (TEST_SUITE in your config), once for the whole plan. "
@@ -272,16 +273,16 @@ def act3():
         if check:
             line(f"    {GREY}- [ ]{RESET} {BLUE}#{tid}:{RESET} {WHITE}{check}{RESET}", delay=0.08)
     print()
-    sys.stdout.write(f"  {GREY}Approve plan 12 and move 5 task(s) to done/? [y/N]{RESET} ")
+    sys.stdout.write(f"  {GREY}Close plan 12: move 5 task(s) to done/ and retire the plan? [y/N]{RESET} ")
     sys.stdout.flush()
     nap(0.8)
     type_out("y", color=WHITE)
     for tid, *_ in QUEUE + [HELD]:
         ok(f"#{tid} → done/")
     ok("#84 → done/")
-    ok(f"Plan 12 reads {GREEN}done{RESET}. Retire it:  {CYAN}./sprint.sh plan done 12{RESET}")
+    ok(f"Plan 12 complete — every member in done/. Retired into {GREY}docs/history/{RESET}")
     nap(0.4)
-    beat("Agents land work. You sign it off — once per plan, not once per task. "
+    beat("Agents land work. You test and close it — once per plan, at the end. "
          "Then you commit and ship.")
     nap(0.6)
 

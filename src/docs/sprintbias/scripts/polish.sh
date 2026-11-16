@@ -393,6 +393,13 @@ task's text. When later work replaced this task's work outright, change
 nothing, say 'Overwritten by #N' in your Summary, and end VERDICT: PASS."
   fi
 
+  # The per-rule verdicts (one contract, lib.sh): into the task's ## Completed
+  # when there is a task, else into the Summary, so manual and automatic
+  # audits report alike.
+  RULES_BLOCK="$(sprintbias_rules_contract)"
+  [ -n "$TASK_FILE" ] || RULES_BLOCK="$RULES_BLOCK
+No task file: put the ### Rules checked section in your ## Summary instead."
+
   echo "▸ Auditing $FILE_COUNT changed file(s)${TASK_NAME:+ for: $TASK_NAME}"
   echo "  Context source: $CONTEXT_SOURCE"
   echo "  Max fixer passes: $MAX_PASSES"
@@ -404,6 +411,7 @@ nothing, say 'Overwritten by #N' in your Summary, and end VERDICT: PASS."
     sprintbias_run -p "You are auditing the code changes below for the developer.
 
 $(sprintbias_orient)
+$(sprintbias_policy audit)
 
 ${TASK_FILE:+ORIGINAL TASK FILE: $TASK_FILE
 }CHANGED FILES (context source: $CONTEXT_SOURCE):
@@ -422,6 +430,8 @@ for the genuinely open calls.
 3. Re-verify your fixes with read-only checks.
 
 Act decisively and reach a verdict without deepening open-endedly.
+
+$RULES_BLOCK
 
 Finish with a '## Summary' section, then a final line:
 VERDICT: PASS — no issues | FIXED — fixed all | FAIL — couldn't fix all | BLOCKED — needs human"
@@ -651,6 +661,7 @@ $FEED_FORWARD"
 
       PROMPT="Code verifier (READ-ONLY).
 $(sprintbias_orient)
+$(sprintbias_policy audit)
 
 $TASK_BLOCK
 $PASS_CONTEXT
@@ -681,6 +692,7 @@ Focus on the specific issues identified above. Fix them if you can."
 
       PROMPT="Code auditor with FRESH EYES.
 $(sprintbias_orient)
+$(sprintbias_policy audit)
 
 $TASK_BLOCK
 $PASS_CONTEXT
@@ -700,6 +712,8 @@ $BUILD_BLOCK
 You have ~$MAX_TURNS turns — enough to fix the touched lines and reach a verdict.
 Finish inside that budget: act decisively rather than deepening open-endedly.
 Raising SPRINTBIAS_AUDIT_MAX_TURNS is a last resort, not your first move.
+
+$RULES_BLOCK
 
 End with a '## Summary' section. Then your VERY LAST line must be the verdict
 and nothing after it, in exactly this form — the literal word VERDICT, a colon,
@@ -762,6 +776,7 @@ FAIL: couldn't fix all · BLOCKED: needs a human."
         SALVAGE_LOG="$LOG_DIR/log-polish-code-${_log_name%.md}-salvage-$TIMESTAMP_BASE.json"
         SALVAGE_PROMPT="Code verifier (READ-ONLY).
 $(sprintbias_orient)
+$(sprintbias_policy audit)
 
 A previous fixer pass was cut short mid-edit, so its changes landed on disk
 but were never verified. Verify ONLY what actually landed.
@@ -1034,6 +1049,7 @@ AI_MODE="$(sprintbias_ai_mode)"
 
 TASK_FILES=()
 while IFS= read -r f; do
+  sprintbias_is_task_name "${f##*/}" || continue
   # A plan's human test is the person's to run, not work to polish.
   sprintbias_is_human_task "$f" && continue
   TASK_FILES+=("$f")
@@ -1142,7 +1158,8 @@ _refine_prompt() {
   sprintbias_change_manifest "$task_file"
   local changed="$SPRINTBIAS_CHANGED_FILES"
   local ctx="$SPRINTBIAS_CONTEXT_SOURCE"
-  local orient; orient="$(sprintbias_orient)"
+  local orient; orient="$(sprintbias_orient)
+$(sprintbias_policy audit)"
 
   # Audit-gated correctness posture, mirroring polish-judge.sh / refine.md:
   # presume correct ONLY when a passing '## Audit' is on file. Otherwise a defect
@@ -1216,7 +1233,8 @@ PROMPT
 }
 
 if [ "$AI_MODE" = "emit" ]; then
-  _orient="$(sprintbias_orient)"
+  _orient="$(sprintbias_orient)
+$(sprintbias_policy audit)"
 
   _task_list=""
   for ((i=0; i<COUNT; i++)); do

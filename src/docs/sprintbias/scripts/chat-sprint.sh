@@ -92,6 +92,7 @@ build_index() {
     [ -d "$dir" ] || continue
     for f in "$dir"/*.md; do
       [ -f "$f" ] || continue
+      sprintbias_is_task_name "${f##*/}" || continue
       id="$(task_id "$f")"
       [[ "$id" =~ ^[0-9]+$ ]] || continue
       printf '%s\t%s\t%s\n' "$id" "$stage" "$f"

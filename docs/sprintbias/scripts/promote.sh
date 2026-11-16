@@ -33,8 +33,8 @@
 # re-runs). The stamp is a cache, never a state.
 #
 # After promoting, name any plan whose every member now sits in done/ so the
-# developer can retire it with `./sprint.sh plan done <id>`. Retirement stays an
-# explicit step — promote never retires a plan itself.
+# developer can retire it with `./sprint.sh plan done <id>`. promote plan:N is
+# the one close: its y moves the batch and retires the plan (plan-done.sh).
 
 # Bash reads a script as it runs. A long run can outlive edits to this file
 # (an agent's task, or a setup.sh update), so the braces make bash parse the
@@ -590,7 +590,18 @@ if [ -n "$PLAN_ID" ]; then
 
   if [ "$STATE" = "done" ]; then
     echo "  Plan $PLAN_ID reads done: every member is in done/."
-    echo "  Retire it:  ./sprint.sh plan done $PLAN_ID"
+    if [ "$DRY_RUN" -eq 1 ]; then
+      echo "  (dry-run) Nothing moved. Close it:  ./sprint.sh promote plan:$PLAN_ID"
+      exit 0
+    fi
+    printf '  Close plan %s and retire it into docs/history/? [y/N] ' "$PLAN_ID"
+    ANSWER=""
+    read -r ANSWER || true
+    echo ""
+    case "$ANSWER" in
+      y|Y|yes|YES|Yes) exec bash "$_SPRINTBIAS_LIB_DIR/scripts/plan-done.sh" "$PLAN_ID" ;;
+    esac
+    echo "  Not closed. Close it:  ./sprint.sh promote plan:$PLAN_ID   (or ./sprint.sh plan done $PLAN_ID)"
     exit 0
   fi
   # ── --test-later: the plan closes now, its human test runs later ─────
@@ -693,7 +704,13 @@ EOF
     [ -n "$ready" ] || ready="$REMAIN"   # a cycle: keep plan order rather than loop
     for mid in $ready; do ORDER="$ORDER$mid "; REMAIN="${REMAIN/ $mid / }"; done
   done
-  # The human test closes last, with the batch.
+  # Open person-only members (the person's own steps) and the human test
+  # close last, with the batch: approving says the person did them.
+  for mid in $(sprintbias_plan_member_ids "$PLAN_FILE"); do
+    mpath=$(sprintbias_task_path "$mid" 2>/dev/null) || continue
+    case "$mpath" in "$DONE_DIR"/*) continue ;; esac
+    sprintbias_is_person_task "$mpath" && ORDER="$ORDER$mid "
+  done
   [ -n "$HT" ] && ORDER="$ORDER$(task_id "$HT") "
 
   # A prerequisite outside the batch still holds the close (same gate as
@@ -831,7 +848,7 @@ $(printf '%s\n' "$EXCERPT" | sed 's/^/> /')"
   fi
   echo ""
 
-  # ── Combined human checklist, then one approval ─────────────────────
+  # ── Is the plan ready to close? The steps, then one approval ────────
   if [ -n "$HT" ]; then
     echo "  Human test #$(task_id "$HT") — run these, then approve once:"
     echo "    $HT"
@@ -841,14 +858,25 @@ $(printf '%s\n' "$EXCERPT" | sed 's/^/> /')"
     echo "  No human checks: no member or the plan lists a Signoff (human) item."
   fi
   echo ""
-  printf '  Approve plan %s and move %s task(s) to done/? [y/N] ' "$PLAN_ID" "$N_BATCH"
+  CALL_FILES=("$PLAN_FILE")
+  for mid in $ORDER; do CALL_FILES+=("$(sprintbias_task_path "$mid")"); done
+  CALLS=$(sprintbias_consequence_list "${CALL_FILES[@]}")
+  if [ -n "$CALLS" ]; then
+    echo "  Calls that change the product:"
+    printf '%s\n' "$CALLS" | sed 's/^/    /'
+    echo ""
+  fi
+  echo "  Is plan $PLAN_ID ready to close? Before you answer y:"
+  sprintbias_plan_close_steps "$PLAN_FILE" here
+  echo ""
+  printf '  Close plan %s: move %s task(s) to done/ and retire the plan? [y/N] ' "$PLAN_ID" "$N_BATCH"
   ANSWER=""
   read -r ANSWER || true
   echo ""
   case "$ANSWER" in
     y|Y|yes|YES|Yes) ;;
     *)
-      echo "  Not approved — nothing moved. Re-run and answer y to sign off:"
+      echo "  Not closed — nothing moved. Re-run and answer y to close it:"
       echo "      ./sprint.sh promote plan:$PLAN_ID"
       if [ -n "$HT" ]; then
         echo "  Something failed? Write '- fail: <what you saw>' under ## Results in"
@@ -863,6 +891,9 @@ $(printf '%s\n' "$EXCERPT" | sed 's/^/> /')"
     echo "  ✓ #$mid → done/"
   done
   echo ""
+  if [ "$(sprintbias_plan_state "$PLAN_FILE")" = "done" ]; then
+    exec bash "$_SPRINTBIAS_LIB_DIR/scripts/plan-done.sh" "$PLAN_ID"
+  fi
   echo "  Plan $PLAN_ID reads $(sprintbias_plan_state "$PLAN_FILE"). Retire it:  ./sprint.sh plan done $PLAN_ID"
   exit 0
 fi

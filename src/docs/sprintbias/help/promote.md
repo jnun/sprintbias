@@ -12,10 +12,13 @@ are your sign-off. It closes tasks two ways:
   each landed task without a `**Breaker**:` line (the human test is skipped),
   2 at a time (4 in fast mode; `--steady` one at a time, `--jobs N` sets it). A
   task whose proof the breaker removed goes back to `next/` with a Rework item
-  pointing at its `## Test log`. A breaker crash or timeout never blocks: the task is
+  pointing at its `## Test log`. A breaker crash, timeout or missing line never blocks: the task is
   stamped checked-not-run and signs off as it was. `--dry-run` lists what would
   be checked; inside an AI session promote prints the `polish --break` command
   to run first. Off: `BREAK=off` in config, or `--no-break`.
+- **Checks next** — after the breaker, promote runs the policy docs' `Check:`
+  commands once, before any Tests (`--audit --move` runs them too); a failure
+  exits 1 and moves nothing. A pass rewrites **Checks:** failing to pass.
 - **`--audit` (AI acceptance judge, opt-in)** — for work without an automated
   suite, an AI reads each task's **Done when (automated)** and judges whether the work
   that landed meets them. It reports by default and moves nothing; add `--move`
@@ -29,8 +32,9 @@ are your sign-off. It closes tasks two ways:
 - **`--reject <id> "what is wrong"`** — send a `review/` task back as a
   linked fix task, or report a `done/` task found broken later. See
   **Reject** below.
-- **`plan:N`** — sign off a whole plan in one batch: the full suite once, then
-  one approval. See **Plan sign-off** below.
+- **`plan:N`** — close a whole plan in one batch: the full suite once, then
+  one approval that also retires the plan. See **Plan sign-off** below. Add `--test-later` to close the
+  plan now and run its human test later.
 
 Before closing anything, promote files the ### Doc follow-ups recorded in
 review/ and done/ into the one open backlog task that tracks them (see
@@ -38,7 +42,9 @@ review/ and done/ into the one open backlog task that tracks them (see
 
 **The hold rule.** A `review/` task closes only when every **Depends on**
 prerequisite has landed (in `review/` with a `**Proof**:` line, or in `done/`)
-and every fix its **Held** line names is in `done/`. Otherwise it is *held*: it
+and every fix its **Held** line names is in `done/`. A `fail → #N` line under
+the task's `### Rules checked` (a rule the audit could not fix) holds it the
+same way, as a fix. Otherwise it is *held*: it
 stays in `review/`, each open item is named with its stage, and a later
 `promote` releases it once that changes. "Landed" is the same test `work` uses
 to start a dependent, so a dependent never reaches `done/` ahead of the work it
@@ -51,14 +57,17 @@ Each task in `docs/tasks/review/` may name the suite scripts that prove it:
 
     **Tests**: docs/tests/test-plan-lifecycle.sh
 
-- One path, or several (comma- or space-separated) — **all** must pass.
-- Paths must live under `docs/tests/`. A path elsewhere is treated as a
-  mis-authored field and the task stays put — promote never runs an arbitrary
-  script. To prove a task with your project's own runner, add a small script
-  there that calls it (`docs/tests/test-login.sh` running `npm test -- login`).
+- One script, or several (comma- or semicolon-separated) — **all** must pass.
+  Words after a script are its arguments (`scripts/pytest.sh tests/test_api.py`);
+  a leading `bash`, backticks and `(notes)` are ignored.
+- Scripts must live under `docs/tests/` or a folder named in config
+  `TEST_ROOTS` (`TEST_ROOTS=scripts/ ios/scripts/`). A script elsewhere is
+  treated as a mis-authored field and the task stays put — promote never runs
+  an arbitrary script.
 - Product test *loops* (`./sprint.sh newtest` markdown) are not **Tests**.
-- `none` (the template default) or no field → not automatable. The task stays
-  in `review/` for your sign-off: `./sprint.sh promote --accept <id>` closes it.
+- `none` (the template default), no field, or prose that names no script →
+  not automatable. The task stays in `review/` for your sign-off:
+  `./sprint.sh promote --accept <id>` closes it.
 
 **Docs** vs **Tests**: **Docs** is what you read while building; **Tests** is
 what promote runs to close.
@@ -82,7 +91,7 @@ For each task in `review/` (or just `[id]`):
    lines that show the failure), so `work` fixes it and lands it again.
 
 After promoting, it names any plan whose every member now sits in `done/` so you
-can retire it. Retirement stays explicit — promote never retires a plan itself:
+can retire it (`promote plan:N` retires its own plan on `y`):
 
     ./sprint.sh plan done <id>
 
@@ -168,9 +177,14 @@ the batch, and whether the suite would run. Nothing runs or moves.
    member's `## Signoff (human)` items, tagged `#ID:`, and each member's
    `### Assumptions`, tagged `#ID assumed:` (`### Decided` calls are not checks;
    the end-of-run report lists them). A plan without a human test gets one
-   here. Answer `y` and every member and the human test move to `done/`. Any
-   other answer, or no answer (stdin closed), moves nothing and says how to
-   report a failure.
+   here. Before the prompt it lists every `- Consequence:` line in the plan
+   and its members, then asks **Is plan N ready to close?** with the steps
+   still yours (the same list `plan check N` prints): run the human test, do
+   each open person-only member, read the calls. Answer `y` and every member,
+   each open person-only member and the human test move to `done/`, and the
+   plan retires into `docs/history/` (the `plan done` record). Any other
+   answer, or no answer (stdin closed), moves nothing and says how to report a
+   failure. A plan that already reads done asks once to retire it.
 
 Output (suite green):
 
@@ -190,11 +204,29 @@ Output (suite green):
       - [ ] #741: Call the API from a browser
       - [ ] #742 assumed: The scanner sends one line per barcode
     …
-    Approve plan 90 and move 4 task(s) to done/? [y/N]
+      Is plan 90 ready to close? Before you answer y:
+      1. Run the human test #744 (3 open check(s)), top to bottom:
+           docs/tasks/review/744-human-test-for-plan-90-batch.md
+         Write each failure as '- fail: <what you saw>' under its ## Results.
+      2. Answer y below: every member moves to done/ and the plan retires into docs/history/.
+      Can't test yet? ./sprint.sh promote plan:90 --test-later closes it now and keeps the test.
+
+      Close plan 90: move 4 task(s) to done/ and retire the plan? [y/N]
 
 `promote <id>` still signs off one task at a time. The human test is the one
-exception: `promote` and `--audit` pass over it, and it closes only with
-`plan:N`.
+exception: `promote` and `--audit` pass over it, and it closes with `plan:N`,
+unless you set it aside.
+
+**Run the human test later** (`plan:N --test-later`): for checks that need the
+product live with real users. It takes the human test off the plan's member
+list, sets `**Plan**: none`, `**From plan**: N` and a dated `**Deferred**:`
+line, and parks it in `review/`; then the plan signs off as usual without it.
+Later refreshes (`plan start`, `work plan N`, `promote plan:N`) add the plan's
+new checks to that test and never make a second one. When you have run it,
+`promote --accept <id>` closes it: each `- fail:` line under `## Results`
+becomes a fix task first and the test stays open until a re-run passes
+(`--dry-run` counts them). With no failures, and its fixes in `done/`, it moves
+to `done/`.
 
 ## Acceptance audit (`--audit`)
 
@@ -234,8 +266,9 @@ AI passes, and `SPRINTBIAS_MODEL_ACCEPT` / config `MODEL_ACCEPT` pin its model.
     ./sprint.sh promote --audit --move 293  # audit and close just task #293
     ./sprint.sh promote --accept 293 # your sign-off: close #293 (no Tests)
     ./sprint.sh promote --reject 293 "what is wrong"  # linked fix task; #293 held
-    ./sprint.sh promote plan:28      # sign off plan 28: full suite once, one approval
+    ./sprint.sh promote plan:28      # close plan 28: full suite once, one approval, plan retired
     ./sprint.sh promote plan:28 --fresh  # …re-running the suite even when a green run is reusable
+    ./sprint.sh promote plan:28 --test-later  # close plan 28 now; run its human test later
 
 Exit 0 when nothing failed its test; 1 when a named test failed (those tasks
 went back to `next/`). Tasks skipped for having no **Tests**, and held tasks, do

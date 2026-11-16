@@ -245,7 +245,7 @@ $CARD_RULES
    $CARD_SUGGEST
    COMPLETE = work already in the codebase (not 'file is in done/').
    READY = clear enough to work. Open **Depends on** alone is NOT blocked — the task is dependent (on hold); work holds ordered tasks until deps finish.
-   BLOCKED = THIS task cannot start: no reasonable reading of it, or it needs access or credentials only the person holds. An open choice with a reasonable pick is not BLOCKED: decide it, record it in the task's ## Notes as '- Decided: X, because Y', and carry on. UNDEFINED = too thin to act on yet. Never mark BLOCKED only because another task is still open.
+   BLOCKED = THIS task cannot start: no reasonable reading of it. Access or credentials only the person holds is not BLOCKED: build to a stub and file the person's step as an **Owner**: human task. An open choice with a reasonable pick is not BLOCKED: decide it, record it in the task's ## Notes as '- Decided: X, because Y', and carry on. UNDEFINED = too thin to act on yet. Never mark BLOCKED only because another task is still open.
    For a BLOCKED task, name the next step: ./sprint.sh chat <id>.
 3. Offer the developer the choice:
    [w] work it   — depends on stage:
@@ -273,6 +273,9 @@ DEPENDENCY RESOLUTION — only when a dep sits in blocked/ (cannot start yet), n
 When a swept task's '**Depends on**:' names a task that currently sits in blocked/, that dependency cannot start yet and must be resolved before the dependent can run. Resolve it per the shared rule below. A dep that is merely still in backlog/next/doing is normal ordering — the dependent is on hold, not BLOCKED; do not force a define on the dependent.
 
 $NEXT_BLOCKED_RESOLUTION
+
+Recording calls:
+$(sprintbias_consequence_rule)
 
 END SUMMARY: the counts, then each plan [p] touched, listed once, with its member count and its next command in full: a plan with **Status:** STARTED reads ./sprint.sh plan start <N> (the re-run gates the new member); any other plan reads ./sprint.sh plan think <N>, then $_after_think.
 
@@ -367,7 +370,7 @@ RECOMMENDATION: <one sentence telling the user what to do with it>
 
 Status definitions:
 - COMPLETE: Work has already been completed on this task (already present in the codebase). Not the same as the done/ folder — the file may still sit in $STAGE/ until the developer moves it.
-- BLOCKED: THIS task cannot start — no reasonable reading of it, or it needs access or credentials only the person holds. An open **Depends on** line alone is NOT blocked — that is dependent/on hold.
+- BLOCKED: THIS task cannot start — no reasonable reading of it. Missing access is built to a stub, not BLOCKED. An open **Depends on** line alone is NOT blocked — that is dependent/on hold.
 - UNDEFINED: Too thin to act on yet — lacks a clear problem statement or actionable success criteria (prefer UNDEFINED for thin writing; BLOCKED only when the task cannot start).
 - An open choice, open question or contradiction with a reasonable pick is NOT blocked: decide it and say READY, with the RECOMMENDATION naming the pick as '- Decided: X, because Y' to record in the task's ## Notes.
 - READY: The task is well-defined, relevant, and ready to be worked. Unfinished prerequisites listed under **Depends on** mean the task is dependent (on hold) — normal pipeline ordering; ./sprint.sh work holds it until those deps finish. Still say READY (not BLOCKED).

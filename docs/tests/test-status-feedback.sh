@@ -163,11 +163,11 @@ B="$(board p1)"
 landed "$B" 21; landed "$B" 22
 plan "$B" 3 DRAFT 21 22
 out="$(check "$B" 3)"
-has   "computed state shown"             "$out" "Plan state:  review   (computed from the members' folders)"
+has   "computed state shown"             "$out" "Plan state:  review (ready to close)   (computed from the members' folders)"
 lacks "no Plan file line"                "$out" "Plan file:"
 lacks "no stays-DRAFT paragraph"         "$out" "stays DRAFT because"
 lacks "no bare bracket latch"            "$out" "[**Status:**"
-has   "landed result line"               "$out" "Every member landed."
+has   "landed result line"               "$out" "reads review: every member landed. To close it:"
 ends_with "landed: promote plan:N"       "$out" "Next: ./sprint.sh promote plan:3"
 
 task "$B" backlog 31

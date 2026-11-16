@@ -68,6 +68,8 @@ When every question has been answered this way, that subsection reads
 
 **Decide micro-choices.** When you can write a useful `(Suggestion: …)`, apply
 it as body instruction and record it in `## Notes` as `- Decided: X, because Y`.
+A call that changes a word people read, a stored or public name, or what a
+person can do is written in its place as `- Consequence: X, was Y, because Z`.
 Only product forks that change what done looks like need the person. A question still open when the
 conversation ends stays listed with its `(Suggestion: …)`; `work` takes the
 suggestion as the answer, so it never holds the task.
@@ -198,7 +200,7 @@ The header carries the task's place in the larger body of work. Set what applies
 - **Depends on** — prerequisite task IDs that must land before this one can start. The runner holds a READY dependent task until those land (review/ with a proof line) or reach done/ — sequencing, not a block.
 - **Dependents** — reverse edge: task IDs that wait on this one. Graph metadata only — does not put anyone in `blocked/`.
 - **Parent** — a task that groups this one with related work. Task-to-task only; not **Plan**.
-- **Tests** — suite scripts that prove Done when (automated) so `./sprint.sh promote` may move `review/ → done/` without a human. Paths under `docs/tests/` (typically `test-*.sh`; to use the project's own runner, add a small script there that calls it, such as `npm test -- login`); comma-separate several — **all** must pass. `none` = human sign-off in `review/`. Set only when a real script already proves the criteria; a hopeful path that is missing keeps the task in `review/`.
+- **Tests** — suite scripts that prove Done when (automated) so `./sprint.sh promote` may move `review/ → done/` without a human. Scripts under `docs/tests/` (typically `test-*.sh`) or a folder in config `TEST_ROOTS`; words after a script are its arguments; comma-separate several — **all** must pass. `none` = human sign-off in `review/`. Set only when a real script already proves the criteria; a hopeful path that is missing keeps the task in `review/`.
 
 ### Problem Section
 
@@ -251,15 +253,23 @@ fix task the agents build. So write person-only checks here, inside the task
 they verify. A standalone task whose whole job is a person testing on hardware
 belongs in that human test instead. Work only a person can do (store listings,
 production switches, approvals) is its own `**Owner**: human` task, a
-person-only task: agents skip it and the person closes it with
-`./sprint.sh promote --accept <id>`.
+person-only task: agents skip it, it holds no other task, and the person does
+it at plan close (or any time, closing it with
+`./sprint.sh promote --accept <id>`). A task that needs it builds to the
+assumption that it happens: a placeholder for the key, a stub for the service.
+Add `**Safety hold**: <why>` to the person-only task only when building past it
+first risks security or safety (live secrets, production data, real money,
+real users, an irreversible step); then its dependents wait for it. Write its steps (set the secrets, roll out
+the release) in that task; nothing in a person-only task joins the human test.
+The check that the live thing works goes under `## Signoff (human)` of the
+agent task that built it, so the human test gathers it.
 
 Write each Signoff (human) line as one action and what you see. Name the
 exact command to type, screen to open or button to press, so a person can
 follow it without reading the code: "run `./sprint.sh shell install
 --statusline` and type `yes`", not "install it". The line is copied word for
-word into the human test, and the refresh matches it by text, so reword a
-check at its source task.
+word into the human test, so reword a check at its source task: the next
+refresh replaces the old line with the new wording.
 
 Example:
 ```markdown

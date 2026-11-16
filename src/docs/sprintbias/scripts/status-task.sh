@@ -78,8 +78,8 @@ TESTS="$(sprintbias_meta_value "$FILE" Tests | sed 's/[[:space:]]*$//')"
 PROOF=""
 if sprintbias_has_proof "$FILE"; then
   # The line sprintbias_has_proof counts: under ## Completed, outside fences.
-  PROOF="$(tr -d '\r' <"$FILE" | LC_ALL=C awk '
-      /^[[:space:]]*(```|~~~)/ { fence = !fence; next }
+  PROOF="$(tr -d '\r' <"$FILE" | LC_ALL=C awk "$SPRINTBIAS_AWK_FENCE"'
+      sb_fence($0, fence) { fence = !fence; next }
       fence { next }
       /^## Completed[[:space:]]*$/ { inc = 1; next }
       /^## / { inc = 0 }

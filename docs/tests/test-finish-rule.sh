@@ -45,8 +45,9 @@ has   "rule: one-keystroke form"           "$R" "1/2/3 with one marked (suggeste
 has   "rule: go on with the suggested option" "$R" "Go on
   with the suggested option meanwhile"
 has   "rule: headless decides"             "$R" "Without a conversation, decide."
-has   "rule: blocked/ = cannot start"      "$R" "blocked/ is for work that cannot start"
-has   "rule: access the person holds"      "$R" "access or credentials only the person holds"
+has   "rule: blocked/ = no reasonable reading" "$R" "blocked/ is for work with no reasonable reading"
+has   "rule: missing access builds to a stub" "$R" "Missing access: build to a stub"
+has   "rule: person work holds only with a Safety hold" "$R" "it holds work only with a **Safety hold**: <why> line"
 has   "rule: tool idea → newtask"          "$R" 'A tool or process idea becomes ./sprint.sh newtask'
 lines="$(printf '%s\n' "$R" | wc -l | tr -d ' ')"
 # 22: task 443 added the build-in-class / filed-scope-out lines.
@@ -268,14 +269,14 @@ has   "plan think: holds only goal questions" "$PTHINK" "HOLD a finding only whe
 lacks "plan think: no hold-for-the-human list" "$PTHINK" "genuinely their call"
 lacks "crew orcha: no one-at-a-time decisions" "$PORCHA" "Raise decisions for the human one at a time"
 has   "crew orcha: closes with the calls"   "$PORCHA" 'then the crew'"'"'s calls (each - Decided: line; ./sprint.sh newtask "<the change you want>" changes one)'
-has   "crew orcha: closes with the plan's sign-off" "$PORCHA" "hand the human one sign-off: ./sprint.sh promote plan:1."
+has   "crew orcha: closes with the plan's sign-off" "$PORCHA" "ending in one sign-off: ./sprint.sh promote plan:1."
 lacks "crew: no ask-the-human for a target" "$(cat "$SB/scripts/crew.sh")" "ask the human which plan to lead"
 
 # ── 436: blocked/ means cannot start on every surface ─────────────────
 echo ""
 echo "blocked/ = cannot start (436)"
 CF="$(cat "$SB/scripts/chat-folder.sh")"
-has   "sweep: BLOCKED = cannot start"       "$CF" "BLOCKED = THIS task cannot start: no reasonable reading of it, or it needs access or credentials only the person holds."
+has   "sweep: BLOCKED = cannot start"       "$CF" "BLOCKED = THIS task cannot start: no reasonable reading of it. Access or credentials only the person holds is not BLOCKED"
 has   "sweep: open choice is decided"       "$CF" "An open choice with a reasonable pick is not BLOCKED: decide it, record it in the task's ## Notes as '- Decided: X, because Y'"
 has   "sweep verdict: BLOCKED = cannot start" "$CF" "- BLOCKED: THIS task cannot start — no reasonable reading of it"
 has   "sweep verdict: open choice → READY + Decided" "$CF" "is NOT blocked: decide it and say READY"

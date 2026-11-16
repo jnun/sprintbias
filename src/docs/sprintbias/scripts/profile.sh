@@ -60,10 +60,13 @@ fi
 
 if [ "${1:-}" = "check" ]; then
   cd "$PROJECT_ROOT"
+  # The rule coverage line is information: it never changes the exit code.
   if sprintbias_profile_check; then
     echo -e "${GREEN}✓ Project map is current ($PROFILE_REL)${NC}"
+    sprintbias_rule_coverage || true
     exit 0
   fi
+  sprintbias_rule_coverage || true
   exit 1
 fi
 
@@ -82,6 +85,9 @@ _model_args=()
 # The stamp the check compares against. Computed here so every session writes
 # the exact same line, whichever mode or provider runs it.
 _CHECKED_LINE="$(cd "$PROJECT_ROOT" && sprintbias_map_checked_line)"
+# Offered once: the baseline audit, when this session first gives the map
+# a ## Policy section (sprintbias_baseline_offer).
+_BASELINE_OFFER="$(cd "$PROJECT_ROOT" && sprintbias_baseline_offer)"
 
 if [ -f "$PROFILE_FILE" ]; then
   echo "▸ Updating existing profile: $PROFILE_REL"
@@ -147,7 +153,8 @@ HOW TO CONDUCT THE SESSION:
 4. Write the final map to $PROFILE_REL.
 
 $(sprintbias_map_format "$_CHECKED_LINE")
-- You may only write to $PROFILE_REL. Do not modify any other files.
+- You may only write to $PROFILE_REL. Do not modify any other files.${_BASELINE_OFFER:+
+$_BASELINE_OFFER}
 - After writing the file, tell the user it's done: every AI command now orients from it, and \`./sprint.sh profile check\` (run automatically by work and plan start) flags when it drifts."
 
 # profile is a dialogue (confirm fields) — sprintbias_run_interactive keeps the

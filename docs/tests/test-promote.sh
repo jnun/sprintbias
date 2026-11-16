@@ -507,9 +507,11 @@ assert_contains "it is listed last in the plan" "$(tail -n +1 "$BOARD/docs/plans
 assert_contains "plan's own human checks" "$OUT" "- [ ] Walk the whole flow once"
 assert_contains "member checks tagged by task" "$OUT" "- [ ] #741: Call the API from a browser"
 assert_contains "names the human test" "$OUT" "Human test #$HTID — run these, then approve once:"
-assert_contains "asks once, the human test closing with the batch" "$OUT" "Approve plan 90 and move 4 task(s) to done/? [y/N]"
+assert_contains "asks once, the human test closing with the batch" "$OUT" "Close plan 90: move 4 task(s) to done/ and retire the plan? [y/N]"
 assert_contains "says how to report a failure" "$OUT" "Write '- fail: <what you saw>' under ## Results"
-assert_contains "no answer moves nothing" "$OUT" "Not approved — nothing moved"
+assert_contains "asks whether the plan is ready to close" "$OUT" "Is plan 90 ready to close? Before you answer y:"
+assert_contains "…and names the human test as step 1" "$OUT" "1. Run the human test #$HTID"
+assert_contains "no answer moves nothing" "$OUT" "Not closed — nothing moved"
 assert_eq "every member still in review/" "true" "$(all_review)"
 
 echo "Test 13: answering y on an unchanged tree reuses the green run and moves every member to done/"
@@ -521,7 +523,8 @@ assert_eq "741 in done/" "true" "$(in_done 741-api.md)"
 assert_eq "742 in done/" "true" "$(in_done 742-store.md)"
 assert_eq "743 in done/" "true" "$(in_done 743-ui.md)"
 assert_eq "the human test in done/" "true" "$(in_done "$(basename "$HT")")"
-assert_contains "plan reads done" "$OUT" "Plan 90 reads done"
+assert_contains "the y retires the plan" "$OUT" "✓ Plan 90 complete — every member in done/. Retired"
+assert_eq "the plan file is gone" "false" "$([ -f "$BOARD/docs/plans/90-batch.md" ] && echo true || echo false)"
 
 echo "Test 14: a failing suite files fix tasks for the member whose files failed, and moves nothing"
 plan_board
@@ -711,9 +714,9 @@ HT=$(ls "$BOARD"/docs/tasks/review/*-human-test-for-plan-90-*.md 2>/dev/null | h
 run_promote </dev/null
 assert_eq "the members closed on their tests" "true" "$(in_done 741-api.md)"
 run_promote plan:90 <<< "y"
-assert_contains "the plan still asks for the human test" "$OUT" "Approve plan 90 and move 1 task(s) to done/? [y/N]"
+assert_contains "the plan still asks for the human test" "$OUT" "Close plan 90: move 1 task(s) to done/ and retire the plan? [y/N]"
 assert_eq "the human test closes with the y" "true" "$(in_done "$(basename "${HT:-x}")")"
-assert_contains "then the plan reads done" "$OUT" "Plan 90 reads done"
+assert_contains "then the plan retires" "$OUT" "✓ Plan 90 complete"
 
 
 # --- Breaker (task 403): forms people write, and state left by a hand edit ---

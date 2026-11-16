@@ -54,6 +54,24 @@ KEBAB_CASE_DESC=$(sprintbias_slug "$DESCRIPTION") || {
 # Serialize ID allocation so concurrent creates never draw the same ID.
 sprintbias_lock
 
+# One open check task per rule: parallel breakers that file the same
+# "Write the check for rule: <rule>" find the first one here, under the lock.
+shopt -s nocasematch
+if [[ "$DESCRIPTION" =~ ^[[:space:]]*write\ the\ check\ for\ rule:[[:space:]]*(.*)$ ]]; then
+    shopt -u nocasematch
+    RULE="${BASH_REMATCH[1]}"
+    RULE="${RULE%"${RULE##*[![:space:]]}"}"
+    RULE="${RULE#[\"\']}"; RULE="${RULE%[\"\']}"
+    OPEN_CHECK="$(sprintbias_rule_check_open "$RULE")"
+    if [ -n "$OPEN_CHECK" ]; then
+        sprintbias_unlock
+        echo "Already open: $OPEN_CHECK"
+        echo "Add this change's evidence to its ## Problem instead of a new task."
+        exit 0
+    fi
+fi
+shopt -u nocasematch
+
 # Read highest task ID and increment with error handling
 NEW_ID=$(alloc_id sprint_TASK_ID 'docs/tasks/*/[0-9]*-*.md') || {
     echo -e "${RED}ERROR: Invalid or missing task ID in DOC_STATE.md${NC}"

@@ -196,6 +196,7 @@ fi
 
 PROMPT="Excellence audit.
 $(sprintbias_orient)
+$(sprintbias_policy audit)
 
 Follow this protocol exactly. The hard rules:
 - You NEVER edit code — enhancements become backlog tasks, not edits.

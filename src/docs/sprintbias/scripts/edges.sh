@@ -158,7 +158,7 @@ if costed:
     per = (" · $%.2f per defect caught" % (cost / caught)) if caught else ""
     print("Breaker cost: $%.2f over %d run(s)%s" % (cost, costed, per))
 if notrun:
-    print("Breaker not run (crash or timeout): %d — re-run: ./sprint.sh polish --break <id>" % notrun)
+    print("Breaker not run (crash, timeout or no line written): %d — re-run: ./sprint.sh polish --break <id>" % notrun)
 
 if escaped:
     print("")

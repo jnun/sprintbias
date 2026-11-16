@@ -41,7 +41,7 @@ plan 4    doing    Running plan  (2 of 2 open, running)
 plan 5    doing    Budget stop  (1 of 2 open, paused)
 plan 6    doing    Dependency wait  (1 of 2 open, paused)
 plan 7    doing    Held fix  (1 of 1 open, 1 open fix, paused)
-plan 8    review   Landed plan
+plan 8    review   Landed plan  (ready to close)
 plan 9    done     Signed-off plan
 plan 10   blocked  Failed run  (#100 run failed)
 plan 11   blocked  Stalled claim  (#110 claim stalled)
@@ -60,7 +60,7 @@ plan 4    doing    Running plan  (2 of 2 open, running)
 plan 5    doing    Budget stop  (1 of 2 open, paused)
 plan 6    doing    Dependency wait  (1 of 2 open, paused)
 plan 7    doing    Held fix  (1 of 1 open, 1 open fix, paused)
-plan 8    review   Landed plan
+plan 8    review   Landed plan  (ready to close)
 plan 9    done     Signed-off plan
 plan 10   blocked  Failed run  (#100 run failed)
 plan 11   blocked  Stalled claim  (#110 claim stalled)
@@ -213,7 +213,7 @@ Next: ./sprint.sh work 71
 === plan check 8
 ▸ Plan 8 health — Plan 8: Landed plan
 
-  Plan state:  review   (computed from the members' folders)
+  Plan state:  review (ready to close)   (computed from the members' folders)
   Counts:      open 0 · landed 2 · signed off 0  (of 2)
 
   Lifecycle:   review:2
@@ -223,7 +223,10 @@ Next: ./sprint.sh work 71
   #80    review    defined     landed
   #81    review    defined     landed
 
-Every member landed. Sign-off runs the full suite once, then asks for one approval.
+Plan 8 reads review: every member landed. To close it:
+  1. Approve:  ./sprint.sh promote plan:8
+     It runs the full suite once, asks once, and on y closes every member
+     to done/ and retires the plan into docs/history/.
 Next: ./sprint.sh promote plan:8
 === plan check 9
 ▸ Plan 9 health — Plan 9: Signed-off plan

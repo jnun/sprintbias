@@ -199,7 +199,7 @@ assert_contains "Stuck member hands off what it needs" "$out" "hands what it nee
 assert_not_contains "No loose 'blocked member' wording" "$out" "blocked member"
 assert_contains "Plan close at review" "$out" "Plan close: when ./sprint.sh plan check 5 reads review, run the full suite once"
 assert_contains "Fixes go to the right member" "$out" "Route each fix to the member who built the original"
-assert_contains "One sign-off batch for the human" "$out" "hand the human one sign-off: ./sprint.sh promote plan:5"
+assert_contains "One sign-off batch for the human" "$out" "ending in one sign-off: ./sprint.sh promote plan:5"
 assert_contains "Plan close arranges the human test as a walkthrough" "$out" "arrange its ## Signoff (human) as one walkthrough: rewrite **Before you start.** with the real setup"
 assert_contains "…steps in the order a person meets them" "$out" "in the order a person meets them, each setting up the next"
 assert_contains "…keeping each check's text and tag" "$out" "keep each check's exact text and its #ID tag"

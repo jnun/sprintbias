@@ -155,7 +155,7 @@ done
 echo "team-signoff and work.py show what plan check and promote print"
 SDEMO="$(cd "$TMP/empty" && python3 -I "$LEARN/team-signoff.py" --fast --no-color </dev/null 2>&1 || true)"
 for want in "(computed from the members' folders)" \
-            "Every member landed. Sign-off runs the full suite once, then asks for one approval."; do
+            "reads review: every member landed. To close it:"; do
     grep -qF -- "$want" "$ROOT/docs/sprintbias/scripts/plan-check.sh" && ok "plan-check.sh prints: $want" || bad "plan-check.sh prints: $want"
     has "team-signoff.py shows: $want" "$SDEMO" "$want"
     has "work.py shows: $want" "$DEMO" "$want"
@@ -166,10 +166,12 @@ for gone in "Plan file:" "(plan start's record; trust Plan state)"; do
     lacks "team-signoff.py drops: $gone" "$SDEMO" "$gone"
     lacks "work.py drops: $gone" "$DEMO" "$gone"
 done
-grep -qF '. Retire it:  ./sprint.sh plan done $PLAN_ID' "$ROOT/docs/sprintbias/scripts/promote.sh" \
-    && ok "promote.sh prints: Retire it:" || bad "promote.sh prints: Retire it:"
-has "team-signoff.py shows the retire line" "$SDEMO" "Plan 14 reads done. Retire it:  ./sprint.sh plan done 14"
-has "work.py shows the retire line" "$DEMO" "Plan 12 reads done. Retire it:  ./sprint.sh plan done 12"
+grep -qF 'complete — every member in done/. Retired' "$ROOT/docs/sprintbias/scripts/plan-done.sh" \
+    && ok "plan-done.sh prints: complete … Retired" || bad "plan-done.sh prints: complete … Retired"
+grep -qF 'move %s task(s) to done/ and retire the plan? [y/N]' "$ROOT/docs/sprintbias/scripts/promote.sh" \
+    && ok "promote.sh asks to close and retire" || bad "promote.sh asks to close and retire"
+has "team-signoff.py shows the retire line" "$SDEMO" "Plan 14 complete — every member in done/. Retired"
+has "work.py shows the retire line" "$DEMO" "Plan 12 complete — every member in done/. Retired"
 
 # Parity (plan 38, task 510): a real status and plan check on the seeded plan
 # board and the demos share the plan words and line shapes, compared after

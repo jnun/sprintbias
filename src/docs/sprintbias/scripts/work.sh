@@ -187,6 +187,10 @@ unset _STEADY _JOBS
 RUN_BREAK=0
 [ "$NO_BREAK" -eq 0 ] && sprintbias_break_on && RUN_BREAK=1
 
+# Checks: the Check: lines in the policy docs, read once per run. They run as
+# each task lands (_land_checks) and again at promote.
+_CHECKS_LIST="$(sprintbias_policy_checks)"
+
 # Shared workability gate — same code `gate` and `plan start` run. `work N`
 # reuses it to screen-and-promote a named backlog/blocked task inline instead
 # of growing work's own argument surface.
@@ -349,7 +353,8 @@ if [ -n "$TASK_ID" ]; then
   # one's own prerequisites. backlog/ and next/ ids are agent work this run
   # brings in ahead of N (_CHAIN); doing/ ids resume through the prereq pass
   # below. A prerequisite only the person can move (review/ without proof,
-  # blocked/, **Owner**: human) goes to _CHAIN_HOLD and holds N.
+  # blocked/, person work with a **Safety hold**) goes to _CHAIN_HOLD and
+  # holds N. Person work without one is met already (sprintbias_dep_landed).
   _CHAIN=""
   _CHAIN_HOLD=()
   _CHAIN_UNPROVEN=""
@@ -362,7 +367,7 @@ if [ -n "$TASK_ID" ]; then
     _seen="$_seen$_id "
     _ppath="$(sprintbias_task_path "$_id" 2>/dev/null || true)"
     if [ -n "$_ppath" ] && sprintbias_is_person_task "$_ppath"; then
-      _CHAIN_HOLD+=("$_id (yours, **Owner**: human; done it? ./sprint.sh promote --accept $_id)")
+      _CHAIN_HOLD+=("$_id (yours, held for safety by its **Safety hold**; done it? ./sprint.sh promote --accept $_id)")
       continue
     fi
     case "$(sprintbias_task_stage "$_id" 2>/dev/null || true)" in
@@ -996,7 +1001,7 @@ _collect_prereqs_from() {
     if [ -n "$path" ] && sprintbias_is_person_task "$path"; then
       case "$_seen_advice" in *" p$id "*) continue ;; esac
       _seen_advice="$_seen_advice p$id "
-      _PREREQ_ADVICE+=("This task depends on $id, which only you can do (**Owner**: human). Done it? ./sprint.sh promote --accept $id")
+      _PREREQ_ADVICE+=("This task depends on $id, which only you can do and which holds for safety (**Safety hold**). Done it? ./sprint.sh promote --accept $id")
       continue
     fi
     case "$stage" in
@@ -1212,8 +1217,7 @@ _close_cmd() {
   id=$(basename "$1" | grep -oE '^[0-9]+' || true)
   id="${id:-$(basename "$1")}"
   tests="$(_task_tests_value "$1")"
-  [ "$(printf '%s' "$tests" | tr '[:upper:]' '[:lower:]')" = "none" ] && tests=""
-  if [ -n "$tests" ]; then printf './sprint.sh promote %s' "$id"
+  if grep -q '^check' <<<"$(sprintbias_tests_entries "$tests")"; then printf './sprint.sh promote %s' "$id"
   else printf './sprint.sh promote --accept %s' "$id"; fi
 }
 
@@ -1225,12 +1229,13 @@ _task_title() {
 }
 
 # Every call made on the person's behalf in FILE, one "- " line each:
-# conflicts settled under ## Grounding, `Decided:` lines (gate Notes, worker
+# conflicts settled under ## Grounding, `Decided:` and `Consequence:` lines
+# (gate Notes, worker
 # ### Assumptions) and the suggestions the gate took (its Settled block).
 _task_calls() {
   {
     sprintbias_grounding_conflicts "$1"
-    grep -E '^[[:space:]]*[-*][[:space:]]+(\*\*)?Decided:' "$1" 2>/dev/null \
+    grep -E '^[[:space:]]*[-*][[:space:]]+(\*\*)?(Decided|Consequence):' "$1" 2>/dev/null \
       | sed -E 's/^[[:space:]]*[-*][[:space:]]+/- /'
     awk '
       /Settled \(accept suggestions\)/ { s = 1; next }
@@ -1270,6 +1275,25 @@ _report_human_review() {
   [ "$present" -eq 0 ] && return 0
   echo ""
   echo "▸ Your turn — $present task(s) built and waiting for you in $REVIEW_DIR/"
+  # Calls that change the product for people come first: the landed tasks'
+  # Consequence lines and their plans'.
+  local -a cfiles=()
+  local pid pf
+  for name in "${TO_REVIEW[@]}"; do
+    path="$REVIEW_DIR/$name"
+    [ -f "$path" ] || continue
+    cfiles+=("$path")
+    pid="$(sprintbias_meta_value "$path" Plan | tr -d '`*#[:space:]')"
+    case "$pid" in ''|none) continue ;; esac
+    pf="$(sprintbias_find_plan "$pid" 2>/dev/null)" || continue
+    case " ${cfiles[*]} " in *" $pf "*) ;; *) cfiles+=("$pf") ;; esac
+  done
+  c="$(sprintbias_consequence_list "${cfiles[@]}")"
+  if [ -n "$c" ]; then
+    echo ""
+    echo "  Consequences — what these calls change for people:"
+    printf '%s\n' "$c" | sed 's/^/    /'
+  fi
   for name in "${TO_REVIEW[@]}"; do
     path="$REVIEW_DIR/$name"
     [ -f "$path" ] || continue
@@ -1353,18 +1377,18 @@ fi
 # conversation.md / polish — standards decide → ## Completed. Grounding comes
 # first: the gate normally wrote ## Grounding already; the worker fills gaps
 # (e.g. a --force run that skipped the gate) before touching code.
-_TASK_RULES="$(sprintbias_grounding_rule)
+_TASK_RULES="$(sprintbias_policy build)
+
+$(sprintbias_grounding_rule)
 
 $(sprintbias_doc_sync_rule)
 
 - Implement ## Done when (automated) (an older ## Success criteria reads as
-  it) and run the tests it names, following project conventions.
-  Prerequisites in done/, or in review/ with a **Proof**: line, are complete.
+  it). Prerequisites in done/, or in review/ with a **Proof**: line, are complete.
 
 $(sprintbias_assume_rule)
 
 - Prior '## Outcome': fix its Reason, then finish.
-- Scope: files relevant to this task. Grep/Glob, Edit/Write, test what you touched.
 - Done: check off items; ## Completed with '### Files changed' (one repo-relative
   path per product file you created or modified)."
 
@@ -1430,6 +1454,20 @@ ${_fast}"
   unset _tf _tn
 
   _jobs_hint="in parallel, a few at a time"
+
+  # Checks: the policy docs' Check: lines, run on the finished change before
+  # it moves to review/. Only when there are checks.
+  _check_step=""
+  if [ -n "$_CHECKS_LIST" ]; then
+    _check_step="
+   Checks (after the breaker, before the task moves to review/): from the
+   project root run each command below. When one fails, fix the code (never
+   the Check: line) and run them again, up to two repair rounds. Still
+   failing: unless an open task is titled \"Fix check: <rule>\", run
+   ./sprint.sh newtask \"Fix check: <rule>\", then write
+   **Checks:** failing — #<that task's id> under the task's ## Completed.
+$(printf '%s\n' "$_CHECKS_LIST" | awk -F'\t' '{ printf "     - %s (%s): `%s`\n", ($2 == "" ? "(no rule)" : $2), $1, $3 }')"
+  fi
   [ "$PARALLEL" -eq 1 ] && _jobs_hint="in parallel, up to $MAX_JOBS at a time"
 
   # Breaker: a fresh context tries to break the change before it lands.
@@ -1486,6 +1524,11 @@ report whichever mode ran). Omit any section that has no tasks.
 For each task now in review/ (built — waiting on the human), one checklist:
 ▸ Your turn — <N> task(s) built and waiting for you in docs/tasks/review/
 
+  Consequences — what these calls change for people:
+    <repo path>: Consequence: <each '- Consequence:' line in these tasks and their plan files>
+    Change one: ./sprint.sh newtask \"<the change you want>\"
+  (leave this block out when there are none)
+
   #<id>  <title from the task's first heading>
     1. Check the <N> call(s) the AI made for you:
          - <each conflict line under ## Grounding, each '- Decided:' line, and each
@@ -1541,7 +1584,7 @@ $_TASK_RULES
 
 $_parallel
 
-$_proof\"$_break_step
+$_proof\"$_break_step$_check_step
 3. When the subagent returns, read the task (docs/tasks/doing/<name>, or
    docs/tasks/review/<name> when the worker moved it) and route it:
    a. contains a '## Completed' section → first DELETE any stale '## Outcome'
@@ -1584,7 +1627,7 @@ $_TASK_RULES
 
 $_parallel
 
-$_proof$_break_step
+$_proof$_break_step$_check_step
 3. Route it:
    a. you wrote a '## Completed' section → first DELETE any stale '## Outcome'
       block left by a prior failed attempt (a completed task must not carry a
@@ -1673,8 +1716,9 @@ trap '_journal run_end' EXIT
 _run_task() {
   local name="$1" display="${2:-0}" log="${3:-}" nudge="${4:-}" prompt
   [ -n "$log" ] || log="$(sprintbias_log_path work "$name")"
-  local _SPRINTBIAS_HEARTBEAT_ON=1
-  prompt="$(_task_prompt "$WORKING_DIR/$name")"
+  local _SPRINTBIAS_HEARTBEAT_ON=1 where
+  where="$(_task_where "$name")"
+  prompt="$(_task_prompt "${where:-$WORKING_DIR/$name}")"
   [ -n "$nudge" ] && prompt="$prompt
 
 $nudge"
@@ -1763,7 +1807,7 @@ _run_breaker() {
 # the parallel runner can run it in a background job (_count_blocker reads its
 # verdict afterwards, in the parent).
 _post_land() {
-  local file="$1" name="$2"
+  local file="$1" name="$2" log="${3:-}"
   _run_breaker "$file" "$name"
   if [ "$RUN_AUDIT" -eq 1 ] && [ -f "$POLISH_SCRIPT" ]; then
     echo "  ▸ Running code audit..."
@@ -1786,12 +1830,96 @@ _post_land() {
       echo "  ⚠ Excellence audit completed with findings (see task file)"
     fi
   fi
+  _land_checks "$name" "$log"
+  return 0
+}
+
+# Checks (exec): run the policy docs' Check: lines on the finished change. A
+# failure resumes the same worker with the report, up to two repair rounds.
+# Still failing: the failing lines and report go to docs/tmp/checks-fail-NAME,
+# and the parent files the fix task when it lands the task (_land_check_fail).
+_land_checks() {
+  local name="$1" log="${2:-}" round=0 st="$LOG_DIR/checks-fail-$1"
+  [ -n "$_CHECKS_LIST" ] || return 0
+  [ -f "$log" ] || log="$(sprintbias_log_path work "$name")"
+  rm -f "$st" "$st.report"
+  echo "  ▸ Checks: running the policy docs' Check: lines..."
+  while ! sprintbias_run_checks "$_CHECKS_LIST"; do
+    if [ "$round" -ge 2 ]; then
+      mkdir -p "$LOG_DIR"
+      printf '%s' "$SPRINTBIAS_CHECKS_FAILED" > "$st"
+      printf '%s' "$SPRINTBIAS_CHECKS_REPORT" > "$st.report"
+      echo "  ✗ Checks: still failing after 2 repair rounds — a fix task is filed as it lands"
+      return 0
+    fi
+    round=$((round + 1))
+    echo "  ↻ Checks failed — repair round $round of 2:"
+    printf '%s' "$SPRINTBIAS_CHECKS_REPORT" | head -n 12 | sed 's/^/    /'
+    _run_task "$name" 0 "$log" "The project's checks fail on your finished change:
+$SPRINTBIAS_CHECKS_REPORT
+Fix the code so each check passes, and keep ## Completed current. Never change
+a Check: line: policy docs are governing sources, so a check you believe is
+wrong goes under ### Doc follow-ups." || true
+  done
+  echo "  ✓ Checks: $SPRINTBIAS_CHECKS_N passed"
+  return 0
+}
+
+# File what _land_checks left for NAME, now in review/: per failing rule, reuse
+# an open task titled "Fix check: <rule>" or file one, then write
+# **Checks:** failing — #N under ## Completed. Runs in the parent, one at a time.
+_land_check_fail() {
+  local name="$1" file="$REVIEW_DIR/$1" st="$LOG_DIR/checks-fail-$1"
+  local line rest rule title n nums="" k=0 body held f
+  [ -f "$st" ] || return 0
+  # Left by an earlier, interrupted run: only this run's checks file a task.
+  if [ ! -f "$file" ] || [ -z "$_CHECKS_LIST" ]; then rm -f "$st" "$st.report"; return 0; fi
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    k=$((k + 1))
+    rest="${line#*$'\t'}"; rule="${rest%%$'\t'*}"; [ -n "$rule" ] || rule="${rest#*$'\t'}"
+    title="Fix check: $(printf '%s' "$rule" | cut -c1-70)"
+    n=""
+    for f in docs/tasks/backlog/*.md "$NEXT_DIR"/*.md "$WORKING_DIR"/*.md "$BLOCKED_DIR"/*.md "$REVIEW_DIR"/*.md; do
+      [ -f "$f" ] || continue
+      [ "$(task_title "$f")" = "$title" ] && { n="$(task_id "$f")"; break; }
+    done
+    if [ -n "$n" ]; then
+      echo "    Checks: \"$rule\" already has open fix task #$n"
+    else
+      body="$(awk -v k="$k" '/^- / { i++ } i == k' "$st.report")"
+      held="$(sprintbias_meta_value "$file" Held)"
+      if sprintbias_file_fix_task "$(task_id "$name")" "$body" "$title" > /dev/null 2>&1 \
+         && [ -n "$SPRINTBIAS_FIX_ID" ]; then
+        n="$SPRINTBIAS_FIX_ID"
+        # The fix task carries the failure; dependents are not held by it.
+        _sprintbias_write_field "$file" Held "${held:-none}" || true
+        echo "    Checks: filed fix task #$n → $SPRINTBIAS_FIX_TASK"
+      else
+        echo "    ⚠ Checks: could not file a fix task for \"$rule\""
+        continue
+      fi
+    fi
+    case ", $nums, " in *", #$n, "*) ;; *) nums="${nums:+$nums, }#$n" ;; esac
+  done < "$st"
+  rm -f "$st" "$st.report"
+  [ -n "$nums" ] || return 0
+  # One line: a re-landed task's earlier **Checks:** line (and the blank after
+  # it) gives way to this one. CRLF headings match.
+  awk -v l="**Checks:** failing — $nums" '
+    drop && /^[ \t]*\r?$/ { drop = 0; next }
+    { drop = 0 }
+    /^\*\*Checks:\*\* / { drop = 1; next }
+    { print }
+    !d && /^## Completed[ \t\r]*$/ { print ""; print l; d = 1 }' "$file" > "$file.tmp" && mv "$file.tmp" "$file"
+  echo "  ✗ **Checks:** failing — $nums (promote holds #$(task_id "$name") until they pass)"
   return 0
 }
 
 # True when _post_land has any step to run this session.
 _post_land_on() {
   [ "$RUN_BREAK" -eq 1 ] && return 0
+  [ -n "$_CHECKS_LIST" ] && return 0
   [ -f "$POLISH_SCRIPT" ] || return 1
   [ "$RUN_AUDIT" -eq 1 ] || [ "$RUN_EXCELLENCE" -eq 1 ]
 }
@@ -1845,6 +1973,7 @@ _land_completed() {
     sprintbias_has_proof "$cur" \
       || echo "    No **Proof**: line — $SPRINTBIAS_UNPROVEN_LABEL; its dependents wait."
     echo "    Requires human review → $(_close_cmd "$cur")"
+    _land_check_fail "$name"
   elif [ "$cur" = "$WORKING_DIR/$name" ]; then
     # Completed cleanly — drop any stale failure stamp from a prior attempt so
     # it doesn't ride into review/ contradicting the ## Completed section.
@@ -1859,6 +1988,7 @@ _land_completed() {
     sprintbias_has_proof "$REVIEW_DIR/$name" \
       || echo "    No **Proof**: line — $SPRINTBIAS_UNPROVEN_LABEL; its dependents wait."
     echo "    Requires human review → $(_close_cmd "$REVIEW_DIR/$name")"
+    _land_check_fail "$name"
   else
     _route_result "$name" 0 "$outcome"
   fi
@@ -1895,7 +2025,7 @@ _route_result() {
   # Completed this run (doing/, or review/ when the worker moved it itself):
   # the post-landing steps run on the file where it is, then it lands.
   if _run_completed "$name" "$outcome"; then
-    _post_land "$cur" "$name"
+    _post_land "$cur" "$name" "$log"
     _count_blocker "$name"
     _land_completed "$name" "$outcome"
     return 0
@@ -2044,7 +2174,7 @@ _declared_files() {
   local f="$1" root="$PWD"
   [ -f "$f" ] || return 0
   [ "$root" = "/" ] && root=""
-  awk -v root="$root" -v shared=" ${_SHARED_FILES:-} " '
+  awk -v root="$root" -v shared=" ${_SHARED_FILES:-} " "$SPRINTBIAS_AWK_FENCE"'
     function add(p,    lp) {
       if (index(p, "://")) return
       if (p ~ /^([A-Za-z]\.)+[A-Za-z]?\.$/) return            # e.g. i.e. U.S.
@@ -2115,7 +2245,7 @@ _declared_files() {
       word(w)
     }
     { gsub(/\r/, "") }
-    /^[[:space:]]*(```|~~~)/ { fence = !fence; next }
+    sb_fence($0, fence) { fence = !fence; next }
     fence { next }
     list {
       if ($0 ~ /^[[:space:]]*$/ && !started) next
@@ -2206,7 +2336,7 @@ _report_held() {
         if sprintbias_is_person_task "$(sprintbias_task_path "$id" 2>/dev/null || echo /dev/null)"; then
           case "$_adv_seen" in *" p$id "*) continue ;; esac
           _adv_seen="$_adv_seen p$id "
-          _held_advice+=("This task depends on $id, which only you can do (**Owner**: human). Done it? ./sprint.sh promote --accept $id")
+          _held_advice+=("This task depends on $id, which only you can do and which holds for safety (**Safety hold**). Done it? ./sprint.sh promote --accept $id")
           continue
         fi
         case "$stage" in
@@ -2434,7 +2564,7 @@ WEOF
           # Completed: hand the AI steps to a background job (it keeps the
           # slot); the parent lands it when that job exits, below.
           POST_OUT[$i]="$LOG_DIR/.post-land-${_name%.md}-$$.out"
-          ( trap 'echo >&9' EXIT; _post_land "$(_task_where "$_name")" "$_name" 9>&- ) > "${POST_OUT[$i]}" 2>&1 &
+          ( trap 'echo >&9' EXIT; _post_land "$(_task_where "$_name")" "$_name" "${LOGS[$i]}" 9>&- ) > "${POST_OUT[$i]}" 2>&1 &
           PIDS[$i]=$!
           STATE[$i]=3
           _journal post_land_started task "$_name"

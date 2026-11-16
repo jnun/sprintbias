@@ -59,10 +59,10 @@ lanes: it fixes what it can in that change and files the rest as fix tasks for
 the builder. A lane that builds only on one
 kind of machine (iOS needs a Mac with Xcode) runs its member there, even when
 the rest of the crew shares a server. Every member's Reads first points at the
-document that holds the project's invariants, the rules every change keeps
-(tenant isolation, money that balances); the project map (`./sprint.sh
-profile`, or `crew setup` when there is none) names that document on its
-**Invariants:** line.
+project's policy docs, the rules every change keeps (tenant isolation, money
+that balances): how it builds, tests and audits. The project map (`./sprint.sh
+profile`, or `crew setup` when there is none) names them on its ## Policy
+lines.
 
 ## Quick start
 

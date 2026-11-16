@@ -1680,8 +1680,8 @@ EOF
 - Ask the person only in a live conversation, and only when the answer changes
   the goal or the result: yes/no, or 1/2/3 with one marked (suggested). Go on
   with the suggested option meanwhile. Without a conversation, decide.
-- blocked/ is for work that cannot start: no reasonable reading of the task,
-  or access or credentials only the person holds.
+- blocked/ is for work with no reasonable reading. Missing access: build to a stub, land, and file
+  the person's step as an **Owner**: human task; it holds work only with a **Safety hold**: <why> line.
 - A tool or process idea becomes ./sprint.sh newtask "…"; then back to the goal.
 - Commit, push, release, promote --accept and promote plan:N stay the person's.
 EOF
@@ -2959,8 +2959,15 @@ sprintbias_dep_landed() {
     case " $seen" in *" $1 "*) return 1 ;; esac
     _sprintbias_locate "$1" || return 1
     path="$_sb_loc"
+    case "$path" in docs/tasks/done/*) return 0 ;; esac
+    # Person work never holds the build: dependents build to the assumption
+    # that the person's step happens, and the person does it at plan close.
+    # Only a **Safety hold** (see sprintbias_is_safety_hold) holds them.
+    if sprintbias_is_person_task "$path"; then
+        sprintbias_is_safety_hold "$path" && return 1
+        return 0
+    fi
     case "$path" in
-        docs/tasks/done/*)   return 0 ;;
         docs/tasks/review/*)
             sprintbias_has_proof "$path" || return 1
             # A rejected original (**Held**: fix #N) releases nothing until
@@ -3378,6 +3385,9 @@ sprintbias_deps_not_sprint_ready() {
         [ "$kind" = "id" ] || continue
         id="$tok"
         # missing → done (archived-complete); folded is never open work.
+        # Person work without a Safety hold never keeps a task out of next/.
+        _sprintbias_locate "$id" && sprintbias_is_person_task "$_sb_loc" \
+            && ! sprintbias_is_safety_hold "$_sb_loc" && continue
         class=$(sprintbias_classify_dep "$id" done)
         case "$class" in
             backlog|blocked) out="$out $id" ;;
@@ -4202,7 +4212,7 @@ EOF
 #            run or session holds a member, else "(K of T open, paused)"
 #   blocked  something went wrong; the note names the first cause; outranks
 #            every other word
-#   review   every member landed; sign-off next
+#   review   every member landed; "(ready to close)": plan check N lists the steps
 #   done     every member signed off
 # status and plan check print the same line through sprintbias_plan_summary;
 # the causes come from sprintbias_plan_causes alone.
@@ -4543,7 +4553,7 @@ EOF
     else
         case "$state" in
             done)   word="done" ;;
-            review) word="review" ;;
+            review) word="review"; note="ready to close" ;;
             empty)
                 word="backlog"
                 if [ "$human" -gt 0 ]; then note="only its human test"; else note="no members yet"; fi ;;
@@ -4622,6 +4632,19 @@ sprintbias_is_person_task() {
     sprintbias_is_human_task "$1" && ! grep -q '^## Results[[:space:]]*$' "$1" 2>/dev/null
 }
 
+# sprintbias_is_safety_hold FILE -> exit 0 when person work carries a
+# '**Safety hold**: <why>' line (any value but none): building its dependents
+# before the person acts would risk security or safety (live secrets,
+# production data, real money, real users, an irreversible step). Only such a
+# task holds its dependents; every other person task holds nothing.
+sprintbias_is_safety_hold() {
+    local v
+    v="$(sprintbias_meta_value "$1" "Safety hold")"
+    v="${v//[\`*[:space:]]/}"
+    case "$v" in ""|[Nn][Oo][Nn][Ee]) return 1 ;; esac
+    return 0
+}
+
 # sprintbias_person_tasks DIR [all] -> the person-only task files in DIR, in id
 # order. With "all", every **Owner**: human task (a plan's human test too): what
 # agents skip in a queue.
@@ -4663,6 +4686,55 @@ sprintbias_plan_human_test() {
         path=$(sprintbias_task_path "$mid") || continue
         sprintbias_is_plan_human_test "$path" && { printf '%s' "$path"; return 0; }
     done
+    return 0
+}
+
+# sprintbias_plan_close_steps PLAN_FILE [here] -> the numbered steps that
+# close a plan that reads review, for the person: run the human test, do each
+# open person-only task, read the calls that change the product, then approve.
+# Testing waits for this point: nothing during the sprint stops for a person.
+# With "here" (promote plan:N, at its prompt) the last step is the answer
+# below instead of the command.
+sprintbias_plan_close_steps() {
+    local plan="$1" pid ht n=0 mid path checks people="" files=() calls
+    pid=$(basename "$plan" | grep -oE '^[0-9]+' || true)
+    ht=$(sprintbias_plan_human_test "$plan")
+    case "$ht" in docs/tasks/done/*) ht="" ;; esac
+    files=("$plan")
+    for mid in $(sprintbias_plan_member_ids "$plan"); do
+        path=$(sprintbias_task_path "$mid" 2>/dev/null) || continue
+        files+=("$path")
+        case "$path" in docs/tasks/done/*) continue ;; esac
+        sprintbias_is_person_task "$path" \
+            && people="$people       #$mid  $(task_title "$path")"$'\n'
+    done
+    if [ -n "$ht" ]; then
+        n=$((n + 1))
+        checks=$(grep -cE '^[[:space:]]*[-*] \[ \]' "$ht" 2>/dev/null || true)
+        echo "  $n. Run the human test #$(task_id "$ht") (${checks:-0} open check(s)), top to bottom:"
+        echo "       $ht"
+        echo "     Write each failure as '- fail: <what you saw>' under its ## Results."
+    fi
+    if [ -n "$people" ]; then
+        n=$((n + 1))
+        echo "  $n. Do the step(s) only you can do; approving closes them with the plan:"
+        printf '%s' "$people"
+    fi
+    calls=$(sprintbias_consequence_list "${files[@]}" | grep -c ': Consequence:' || true)
+    if [ "${calls:-0}" -gt 0 ]; then
+        n=$((n + 1))
+        echo "  $n. Read the $calls call(s) that change the product (each - Consequence: line);"
+        echo "     change one with ./sprint.sh newtask \"<the change you want>\"."
+    fi
+    n=$((n + 1))
+    if [ "${2:-}" = "here" ]; then
+        echo "  $n. Answer y below: every member moves to done/ and the plan retires into docs/history/."
+    else
+        echo "  $n. Approve:  ./sprint.sh promote plan:$pid"
+        echo "     It runs the full suite once, asks once, and on y closes every member"
+        echo "     to done/ and retires the plan into docs/history/."
+    fi
+    [ -n "$ht" ] && echo "  Can't test yet? ./sprint.sh promote plan:$pid --test-later closes it now and keeps the test."
     return 0
 }
 

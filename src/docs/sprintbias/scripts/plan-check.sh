@@ -268,10 +268,8 @@ EOF
   fi
   case "$PLAN_STATE" in
     review)
-      _ht="$(sprintbias_plan_human_test "$PLAN_FILE")"
-      case "$_ht" in docs/tasks/done/*) _ht="" ;; esac
-      [ -n "$_ht" ] && echo "Run the human test: $_ht (failures go under its ## Results)."
-      echo "Every member landed. Sign-off runs the full suite once, then asks for one approval."
+      echo "Plan $PLAN_ID reads review: every member landed. To close it:"
+      sprintbias_plan_close_steps "$PLAN_FILE"
       _next="promote plan:$PLAN_ID" ;;
     done)
       echo "Every member signed off. Retiring writes its history record."

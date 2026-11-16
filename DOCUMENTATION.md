@@ -34,6 +34,8 @@ One command drives it: `./sprint.sh`. `./sprint.sh help` lists the commands and
 - **person-only task**: an `**Owner**: human` task with no `## Results` section:
   work only the person can do (a store listing, an approval). Agents leave it
   where it sits; the person closes it with `./sprint.sh promote --accept <id>`.
+  It holds no other task unless it carries `**Safety hold**: <why>`, for a
+  security or safety risk (live secrets, production data, money, real users).
 - **plan states**: `status` and `plan check` read each plan in folder words,
   from its members' folders: backlog, next, doing (running, or paused
   when no live run holds an open member), blocked (the note names the first
@@ -79,8 +81,8 @@ next step. When the person names no work, run `./sprint.sh status` and offer its
    `### Assumptions` and joins the human test. The person sees every call at the
    end and changes one with `./sprint.sh newtask "<the change you want>"`. An open
    question keeps its `(Suggestion: …)`, and `work` takes it as the answer.
-   `blocked/` is for work that cannot start: no reasonable reading, or access only
-   the person holds. A tool idea becomes `./sprint.sh newtask "…"`; then back to the goal.
+   `blocked/` is for work with no reasonable reading. Missing access is built to
+   a stub; the person's step and tests wait for plan close. A tool idea becomes `./sprint.sh newtask "…"`; then back to the goal.
 7. **Start from the project map** (`docs/project.md`). Ground a task
    before working it: its `## Grounding` names the sources, terms, standards and
    conflicts. Sources of truth are the authority: name a conflict openly.
@@ -138,7 +140,7 @@ docs/
 | `backlog/` | planned, not started |
 | `next/` | the sprint: passed the gate, ready to build |
 | `doing/` | actively worked, or stopped short (its `## Outcome` says why); the next `work` resumes it |
-| `blocked/` | cannot go on without you: the task is unreadable, it needs access only you have, or it spent its budget cap (a budget stop: its plan reads `doing (… paused)`, not blocked) |
+| `blocked/` | cannot go on without you: the task is unreadable, or it spent its budget cap (a budget stop: its plan reads `doing (… paused)`, not blocked) |
 | `review/` | built; **landed** once it carries a proof line, then awaiting your sign-off |
 | `done/` | **signed off** by you |
 
@@ -152,12 +154,12 @@ docs/
   or one `promote plan:N` per plan). The full suite runs once, at plan close (a
   green run is reused until the tree changes), or before sign-off for a task in no plan.
 - **blocked ≠ dependent.** *Blocked* = *this* task can't start (no reasonable
-  reading of it, or missing access); fix with `chat <id>`, then re-gate. A
+  reading of it); fix with `chat <id>`, then re-gate. A
   question is decided, not blocked (rule 6). *Dependent* = clear but waiting on
   another task via `Depends on`; it stays where it is.
 - **plan ≠ folder.** A plan (`docs/plans/N-name.md`) lists related task IDs; its
-  members stay in the task folders. `plan done` retires it into `docs/history/`
-  once every member is in `done/`.
+  members stay in the task folders. At review, `plan check N` lists your close
+  steps; `promote plan:N` closes it and retires it into `docs/history/`.
 - **COMPLETE ≠ done/.** COMPLETE is a gate verdict ("already built") and routes to
   `review/` like any finished task.
 - **A bare number is a task** (`work 5`); a plan is `plan N` or `plan:N`, in every command.

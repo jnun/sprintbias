@@ -224,6 +224,7 @@ TASK_FILES=()
 SKIPPED_REVIEWED=0
 while IFS= read -r f; do
   [ -n "$f" ] || continue
+  sprintbias_is_task_name "${f##*/}" || continue
   # Only READY skips: a BLOCKED/COMPLETE-stamped task sitting in next/ means the
   # user re-queued it after addressing the questions — re-review it.
   # Open questions on a READY stamp were demoted above, so this skip is safe.

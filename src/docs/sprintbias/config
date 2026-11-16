@@ -109,6 +109,11 @@ TEST_SUITE=
 # Empty = .py with python3 -m pytest -q, an executable directly, else bash.
 TEST_RUN=
 
+# More folders a **Tests** script may live in, besides docs/tests/,
+# space-separated (e.g. TEST_ROOTS=scripts/ ios/scripts/). promote runs only
+# scripts under these roots. Empty = docs/tests/ only.
+TEST_ROOTS=
+
 # Servers for `./sprint.sh agents` to check over ssh, as ssh aliases,
 # space-separated (e.g. AGENT_HOSTS=dev-box build-1). Personal, so it usually
 # belongs in config.local. Empty = this machine only.

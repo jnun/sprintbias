@@ -219,9 +219,10 @@ Verdicts:
   as remaining work.
 - BLOCKED — the task cannot start: no reasonable reading of it exists (its
   criteria contradict each other or the code, and no queued task resolves
-  that), or an agent could do it once the person grants access or credentials
-  only the person holds. A person-only check is never a reason: move it to
-  ## Signoff (human) and stamp READY.
+  that). Waiting on a person is never a reason: a person-only check moves to
+  ## Signoff (human); missing access or credentials is built to a placeholder
+  (env var, config key, stub) with the person's step filed as person work.
+  Stamp READY.
 
 Person work: when the task's whole job needs the person's own access or
 judgment (a store listing, a production switch, approving public copy, a
@@ -229,7 +230,12 @@ sign-off on a device), it is fully defined work only the person can do. Set
 '**Owner**: human' near the top (add the field when absent), stamp READY, and
 say why in one line in ## Notes (- Decided: person work, because …). Done when
 may then list what the person does, with no test. The shell keeps it out of
-next/ and agents leave it; the person closes it with ./sprint.sh promote --accept <id>.
+next/ and agents leave it; the person does it when the plan closes, or any
+time with ./sprint.sh promote --accept <id>. It holds no other task: a
+dependent builds on the assumption it happens. Add '**Safety hold**: <why>'
+only when building a dependent first risks security or safety (live secrets,
+production data, real money, real users, an irreversible step); then its
+dependents wait for it.
 
 Dependencies (sequencing, never BLOCKED): when this task builds on work another
 task in next/ or backlog/ will produce — even a rough one — record those ids

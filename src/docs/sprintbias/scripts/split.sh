@@ -127,7 +127,7 @@ if sprintbias_run -p "$PROMPT" \
   --output-format json > "$LOG_FILE"; then
 
   # Verify sub-tasks were actually created before deleting the original
-  NEW_TASKS=$(find docs/tasks/backlog -maxdepth 1 -name "*.md" -newer "$SPLIT_MARKER" 2>/dev/null | wc -l | tr -d ' ')
+  NEW_TASKS=$(find docs/tasks/backlog -maxdepth 1 -name "[0-9]*-*.md" -newer "$SPLIT_MARKER" 2>/dev/null | wc -l | tr -d ' ')
 
   if [ "$NEW_TASKS" -gt 0 ]; then
     # ── Heal the graph before retiring the parent ────────────────────

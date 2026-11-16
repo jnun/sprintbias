@@ -73,7 +73,9 @@ budget cycle. Reopen only when ALL of these hold:
 - The fix is **ready to re-run** — a fresh executor with the task in hand
   could implement it. A design choice inside the gap (which of two designs?)
   is yours: pick the one best practice supports and write it into the Rework
-  item as `- Decided: X, because Y`. Whether the work is wanted at all is not a
+  item as `- Decided: X, because Y`. A call that changes a word people read, a
+  stored or public name, or what a person can do is written there instead as
+  `- Consequence: X, was Y, because Z`. Whether the work is wanted at all is not a
   gap in this task: PASS it and note the question in your Summary as a
   one-line `./sprint.sh newtask "…"` the person can run.
 

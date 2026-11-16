@@ -92,10 +92,10 @@ _STRIKES=$(mktemp)
 _HOLD=""
 _HELD_LINES=()
 trap 'rm -f "$_INITIAL_BLOCKED" "$_STRIKES"' EXIT
-ls "$BLOCKED_DIR"/*.md 2>/dev/null | while read -r f; do basename "$f"; done > "$_INITIAL_BLOCKED" 2>/dev/null || true
+ls "$BLOCKED_DIR"/*.md 2>/dev/null | while read -r f; do sprintbias_is_task_name "${f##*/}" && basename "$f"; done > "$_INITIAL_BLOCKED" 2>/dev/null || true
 
 # ── Helpers ─────────────────────────────────────────────────────────
-count_tasks() { find "$1" -maxdepth 1 -name "*.md" 2>/dev/null | wc -l | tr -d ' '; }
+count_tasks() { sprintbias_count_tasks "$1"; }
 
 # next/ as agents see it: an **Owner**: human task (person-only work, or a plan's
 # human test moved here by hand) is the person's,
@@ -105,6 +105,7 @@ agent_next_names() {
   local f
   ls -1 "$NEXT_DIR"/*.md 2>/dev/null | sed 's|.*/||' | sort -t- -k1,1n \
     | while IFS= read -r f; do
+        sprintbias_is_task_name "$f" || continue
         sprintbias_is_human_task "$NEXT_DIR/$f" || printf '%s\n' "$f"
       done
 }
@@ -117,6 +118,7 @@ resumable_doing_names() {
   for f in "$DOING_DIR"/*.md; do
     [ -f "$f" ] || continue
     n="${f##*/}"
+    sprintbias_is_task_name "$n" || continue
     case " $_HOLD " in *" $n "*) continue ;; esac
     sprintbias_is_human_task "$f" && continue
     sprintbias_run_live "$n" && continue
@@ -288,6 +290,7 @@ while true; do
     for f in "$BLOCKED_DIR"/*.md; do
       [ -f "$f" ] || continue
       name="${f##*/}"
+      sprintbias_is_task_name "$name" || continue
       # Only retry tasks that weren't already in blocked/ before this run. A
       # spent budget waits for the person: a retry would spend the same cap.
       [ "$(sprintbias_outcome_result "$f")" = "budget" ] && continue

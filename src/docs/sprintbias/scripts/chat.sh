@@ -406,6 +406,7 @@ _sibling_collected=0
 for sibling in "$TASK_DIR"/*.md; do
   [ -f "$sibling" ] || continue
   _sib_name="$(basename "$sibling")"
+  sprintbias_is_task_name "$_sib_name" || continue
   [ "$_sib_name" = "$TASK_NAME" ] && continue
   _sibling_count=$((_sibling_count + 1))
   if [ "$_sibling_collected" -lt 20 ]; then
@@ -524,6 +525,7 @@ RULES:
 - Keep moving — short turns.
 - Write the durable brief in Problem, Done when (automated) and Signoff (human). ## Questions holds the stamp and findings.
 - An open question left at session end keeps its (Suggestion: …); work takes the suggestion as the answer. blocked/ is only for a task that cannot start.
+$(sprintbias_consequence_rule)
 - WRITES: $TASK_FILE, sub-tasks from ./sprint.sh newtask, and the one next-dependency handoff file below. READ anything to check assumptions; keep writes to those files.
 
 ═══ RECORD THE REFINEMENT — BUMP THE PRE-WORK COUNTER ═══

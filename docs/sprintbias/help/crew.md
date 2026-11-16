@@ -9,8 +9,8 @@ file current. Members claim a task by moving it into doing/ and setting
 **Crew** to their own name, and report each landing (review/ with a proof
 line) to the orcha, who routes what it releases in the same turn. A task with
 **Owner**: human is yours (a store listing, a production switch, an approval):
-no member takes it and the orcha routes it to no one; close it with promote
---accept <id>. At plan close the orcha runs the suite and hands you one
+no member takes it, the orcha routes it to no one, and it holds no member
+unless it carries a **Safety hold** line; close it with promote --accept <id>. At plan close the orcha runs the suite and hands you one
 sign-off: promote plan:N.
 
 Usage:

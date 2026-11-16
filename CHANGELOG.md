@@ -9,6 +9,19 @@ renames that section to the new version and date on each bump.
 
 ## Unreleased
 
+## 0.0.154 — 2026-11-16
+
+### Added
+
+- A plan that reads review now says how to close it. `plan check N` lists the steps that are yours (run the human test, do your person-only tasks, read the calls that change the product), and `status` marks the plan `(ready to close)`. `promote plan:N` asks **Is plan N ready to close?** with the same steps, and one `y` moves every member to `done/` and retires the plan into `docs/history/`, so a separate `plan done` is no longer needed.
+- A person-only task can carry `**Safety hold**: <why>` when building past it first would risk security or safety (live secrets, production data, real money, real users). Only these hold the tasks that depend on them.
+
+### Changed
+
+- The sprint no longer stops to wait for a person. A person-only task (`**Owner**: human`) no longer holds the tasks that depend on them: they build against a placeholder and finish, and you do your step when the plan closes. The gate no longer moves a task to `blocked/` because it needs access only you have. The agent builds it against a placeholder (env var, config key, stub) and files your step as a person-only task. `chat plan`, `plan think` and the crew orcha are told to plan the same way.
+
+## 0.0.153 — 2026-11-15
+
 ### Added
 
 - Audits report rule by rule: the breaker and `polish --code` write a `### Rules checked` section with a verdict and a `file:line` per policy rule the change touches, a `fail → #N` line keeps the task out of `done/` until #N lands, and a decision that goes against a rule comes back as a `- Consequence:` that names the rule.

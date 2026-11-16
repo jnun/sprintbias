@@ -32,8 +32,8 @@ are your sign-off. It closes tasks two ways:
 - **`--reject <id> "what is wrong"`** — send a `review/` task back as a
   linked fix task, or report a `done/` task found broken later. See
   **Reject** below.
-- **`plan:N`** — sign off a whole plan in one batch: the full suite once, then
-  one approval. See **Plan sign-off** below. Add `--test-later` to close the
+- **`plan:N`** — close a whole plan in one batch: the full suite once, then
+  one approval that also retires the plan. See **Plan sign-off** below. Add `--test-later` to close the
   plan now and run its human test later.
 
 Before closing anything, promote files the ### Doc follow-ups recorded in
@@ -91,7 +91,7 @@ For each task in `review/` (or just `[id]`):
    lines that show the failure), so `work` fixes it and lands it again.
 
 After promoting, it names any plan whose every member now sits in `done/` so you
-can retire it. Retirement stays explicit — promote never retires a plan itself:
+can retire it (`promote plan:N` retires its own plan on `y`):
 
     ./sprint.sh plan done <id>
 
@@ -177,9 +177,14 @@ the batch, and whether the suite would run. Nothing runs or moves.
    member's `## Signoff (human)` items, tagged `#ID:`, and each member's
    `### Assumptions`, tagged `#ID assumed:` (`### Decided` calls are not checks;
    the end-of-run report lists them). A plan without a human test gets one
-   here. Answer `y` and every member and the human test move to `done/`. Any
-   other answer, or no answer (stdin closed), moves nothing and says how to
-   report a failure.
+   here. Before the prompt it lists every `- Consequence:` line in the plan
+   and its members, then asks **Is plan N ready to close?** with the steps
+   still yours (the same list `plan check N` prints): run the human test, do
+   each open person-only member, read the calls. Answer `y` and every member,
+   each open person-only member and the human test move to `done/`, and the
+   plan retires into `docs/history/` (the `plan done` record). Any other
+   answer, or no answer (stdin closed), moves nothing and says how to report a
+   failure. A plan that already reads done asks once to retire it.
 
 Output (suite green):
 
@@ -199,7 +204,14 @@ Output (suite green):
       - [ ] #741: Call the API from a browser
       - [ ] #742 assumed: The scanner sends one line per barcode
     …
-    Approve plan 90 and move 4 task(s) to done/? [y/N]
+      Is plan 90 ready to close? Before you answer y:
+      1. Run the human test #744 (3 open check(s)), top to bottom:
+           docs/tasks/review/744-human-test-for-plan-90-batch.md
+         Write each failure as '- fail: <what you saw>' under its ## Results.
+      2. Answer y below: every member moves to done/ and the plan retires into docs/history/.
+      Can't test yet? ./sprint.sh promote plan:90 --test-later closes it now and keeps the test.
+
+      Close plan 90: move 4 task(s) to done/ and retire the plan? [y/N]
 
 `promote <id>` still signs off one task at a time. The human test is the one
 exception: `promote` and `--audit` pass over it, and it closes with `plan:N`,
@@ -254,7 +266,7 @@ AI passes, and `SPRINTBIAS_MODEL_ACCEPT` / config `MODEL_ACCEPT` pin its model.
     ./sprint.sh promote --audit --move 293  # audit and close just task #293
     ./sprint.sh promote --accept 293 # your sign-off: close #293 (no Tests)
     ./sprint.sh promote --reject 293 "what is wrong"  # linked fix task; #293 held
-    ./sprint.sh promote plan:28      # sign off plan 28: full suite once, one approval
+    ./sprint.sh promote plan:28      # close plan 28: full suite once, one approval, plan retired
     ./sprint.sh promote plan:28 --fresh  # …re-running the suite even when a green run is reusable
     ./sprint.sh promote plan:28 --test-later  # close plan 28 now; run its human test later
 

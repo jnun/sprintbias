@@ -222,7 +222,7 @@ cmd_start() {
       if [ "$orcha" = "yes" ]; then
         work_line="No target was given. Run ./sprint.sh status and ./sprint.sh crew, then orchestrate the plan that reads blocked or doing, else next (the lowest id when several; ./sprint.sh plan check names each plan in one line). Say which in one line; the human can redirect you."
       else
-        work_line="No target was given. Run ./sprint.sh crew to see what you hold. If it is nothing, take the lowest-id READY task in docs/tasks/next/ that fits your role and is not **Owner**: human (that marks work only the person can do), set its **Crew** to ${name}, and tell the orcha."
+        work_line="No target was given. Run ./sprint.sh crew to see what you hold. If it is nothing, take the lowest-id READY task in docs/tasks/next/ that fits your role, has no **Crew** yet, is not **Owner**: human (that marks work only the person can do), and whose **Depends on** tasks have all landed (./sprint.sh plan check names what each one waits on); set its **Crew** to ${name}, and tell the orcha."
       fi ;;
     plan:*)
       local pid="${target#plan:}" pfile
@@ -230,6 +230,7 @@ cmd_start() {
         echo -e "${RED}✗ No plan $pid in docs/plans/${NC}" >&2; exit 1
       fi
       work_line="Your work is plan $pid: $pfile."
+      [ "$orcha" = "yes" ] || work_line="${work_line} Take the tasks the orcha routes to you (**Crew**: ${name}). Until one arrives, run ./sprint.sh crew to see what you hold; if it is nothing, take the lowest-id plan $pid task in docs/tasks/next/ that fits your role, has no **Crew** yet, is not **Owner**: human, and whose **Depends on** tasks have all landed (./sprint.sh plan check $pid names what each one waits on); set its **Crew** to ${name}, and tell the orcha."
       if [ "$orcha" = "yes" ]; then
         assign_plan "$pfile" "$name"
         if handoff_ready "$(handoff_line "$pfile")"; then
@@ -336,12 +337,16 @@ ${hold_rules}
 
 $(sprintbias_parallel_rule "$self")
 
+$(sprintbias_policy build)
 $(sprintbias_proof_rule)"
   else
     # The parallel rule's shared-checkout line, for the orcha that skips it.
     rules="${rules}
 Changes you did not make belong to another agent: leave them, and never stash, reset, checkout, or revert them."
   fi
+  # The orcha checks landed work and runs sign-off, so it carries the audit doc.
+  [ "$orcha" = "yes" ] && rules="${rules}
+$(sprintbias_policy audit)"
   rules="${rules}
 
 $(sprintbias_standards_rule)
@@ -372,7 +377,7 @@ You are this crew's orchestrator (orcha). Like a coxswain, you keep everyone row
 - Decide and record like every agent, by the finishing rule above. Ask the human only goal questions.
 - Split for parallel work: tasks that run at once need disjoint **Touching:** sets. Overlapping tasks go to one member, or run in order through **Depends on**, lower id first. Shared runtime resources count as touched too: builds, passes and reviewers that test against the same Simulator, dev database or port run one after another.
 - Route a task by setting its **Crew** field to the member whose lane fits, then message that member the task id. A lane is a kind of work: the member's May touch covers what the task changes; a step only one member may run (a migration, a deploy) sends the task to that member.
-- A task with **Owner**: human is the person's work (a store listing, a production switch, an approval): route it to no one, and list it on the board with its close command, ./sprint.sh promote --accept <id>.
+- A task with **Owner**: human is the person's work (a store listing, a production switch, an approval): route it to no one, and list it on the board with its close command, ./sprint.sh promote --accept <id>. It holds no member: a task that needs it builds to the assumption it happens, unless it carries a **Safety hold** line.
 - A task no lane covers goes to the member whose lane is closest: widen that member's May touch to cover it and record a - Decided: line on the board. Add a member (./sprint.sh crew add <name> \"<role>\") only for a new kind of work or a new power (a codebase, production, the database).
 - A member whose Job is a pass over landed work (stress, security, UI and UX) gets each landing in its lanes before plan close; the fix tasks it files go back to the builder.
 - Run the members yourself as subagents (where your CLI has them). A member with a live session (./sprint.sh agents) gets a message instead. For each other task you route, start a background subagent: the agent type its member file's Reads first names (the project's own agent, such as .claude/agents/api-engineer.md), or the general-purpose agent. Its prompt: run SPRINTBIAS_MODE=emit ./sprint.sh crew <member> <task id> and follow what it prints (the member rules: claim, build, land in review/ with a **Proof**: line), then return only the task id, its proof line and any - Decided: lines, so your context stays small. A subagent that returns Handoff: #<id> ran low on context: start a fresh one on the same task; it resumes from the task file. Vet the brief first: the task's ## Notes name what is done, the next step and open calls; when one is missing, message the returned subagent (it still answers) to add it, then start the fresh one and let the returned one go.
@@ -383,7 +388,7 @@ You are this crew's orchestrator (orcha). Like a coxswain, you keep everyone row
 ${handoff_steps}
 - Taking over: when the plan's **Handoff:** line reads ready, you are the new orcha. Read ## Crew, its notes included (### Orcha notes, or ### Lead notes on an older board); change that line to **Handoff:** online (YYYY-MM-DD HH:MM); leave in doing/ each task there with no live session and no **Crew** field, because the next ./sprint.sh work run resumes it in place with its log and ## Outcome, and start that run for each one in the background: SPRINTBIAS_MODE=exec ./sprint.sh work <id> </dev/null (it leaves a task another run still holds to that run); message each member in its own terminal that you orchestrate now; when the outgoing orcha still runs (./sprint.sh agents lists a second ${name} session), message it your read-back in a few lines (the approach, Next, what is in flight, any question its notes leave open) and act on its answers, as it sets **Handoff:** done and ends; and continue from Next.
 ${orcha_build}
-- Plan close: when ./sprint.sh plan check ${close_plan} reads review, run the full suite once (./sprint.sh promote plan:${close_plan} </dev/null runs it, files a fix task per failure and, with no answer, moves nothing), or have a member run it. Route each fix to the member who built the original in that turn, and run the suite again once they land, as many rounds as green takes. When green, open the plan's human test (the **Owner**: human task listed last in the plan) and arrange its ## Signoff (human) as one walkthrough: rewrite **Before you start.** with the real setup (projects, devices, accounts, data), and regroup and order the bold numbered steps in the order a person meets them, each setting up the next. Move whole check lines only: keep each check's exact text and its #ID tag, because the refresh matches by text. Then list the crew's calls for the human (each - Decided: line; ./sprint.sh newtask \"<the change you want>\" changes one) and hand the human one sign-off: ./sprint.sh promote plan:${close_plan}. That approval is the human's; never answer it."
+- Plan close: when ./sprint.sh plan check ${close_plan} reads review, run the full suite once (./sprint.sh promote plan:${close_plan} </dev/null runs it, files a fix task per failure and, with no answer, moves nothing), or have a member run it. Route each fix to the member who built the original in that turn, and run the suite again once they land, as many rounds as green takes. When green, open the plan's human test (the **Owner**: human task listed last in the plan) and arrange its ## Signoff (human) as one walkthrough: rewrite **Before you start.** with the real setup (projects, devices, accounts, data), and regroup and order the bold numbered steps in the order a person meets them, each setting up the next. Move whole check lines only: keep each check's exact text and its #ID tag, because the refresh matches by text. Then list for the human, first, every - Consequence: line in the plan file and its member tasks, each with its file, then the crew's calls (each - Decided: line; ./sprint.sh newtask \"<the change you want>\" changes one), and hand the human the close steps ./sprint.sh plan check ${close_plan} prints (run the human test, do any person-only task, read the calls), ending in one sign-off: ./sprint.sh promote plan:${close_plan}. That approval is the human's; never answer it."
     [ -n "$plan_block" ] && rules="${rules}
 
 ${plan_block}"
@@ -798,7 +803,7 @@ cmd_up() {
     if ! valid_name "$n" || [ ! -f "$(member_file "$n")" ]; then
       echo -e "${YELLOW}⚠ Active: names $n, who has no $CREW_DIR/$n.md; skipped.${NC}" >&2; continue
     fi
-    state="$(up_window "$session" "$n" "./sprint.sh crew $n")" \
+    state="$(up_window "$session" "$n" "./sprint.sh crew $n plan:$pid")" \
       || { echo -e "${YELLOW}⚠ tmux could not start ${n}'s window; skipped.${NC}" >&2; continue; }
     windows+=("$n")
     if [ "$state" = "running" ]; then echo "${n} already runs."; else echo "Started ${n}."; fi

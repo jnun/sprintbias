@@ -86,7 +86,10 @@ When the plan or any member lists `## Signoff (human)` items, the start also
 makes the plan's **human test**: one `**Owner**: human` task in `review/`,
 listed last, holding every person-only check. Agents never work or wait on it;
 you run it once the plan lands, and `promote plan:N` refreshes it and turns its
-failures into fix tasks.
+failures into fix tasks. The sprint never stops for a person: a person-only
+member (`**Owner**: human`) holds no other member unless it carries
+`**Safety hold**: <why>` (a security or safety risk), and its step waits for
+plan close.
 
 **plan check [id]** — passive plan health report: it reads the files, changes
 none, and calls no AI:
@@ -131,6 +134,24 @@ Each report ends with one result line and `Next: ./sprint.sh …`: the first
 cause's command while it reads blocked, `work plan N` while members are open,
 `promote plan:N` once it reads review, `plan done N` once it reads done.
 
+Once it reads review, the report lists the steps that close the plan:
+
+    Plan 27 reads review: every member landed. To close it:
+      1. Run the human test #534 (2 open check(s)), top to bottom:
+           docs/tasks/review/534-human-test-for-plan-27-portable-shell-setup.md
+         Write each failure as '- fail: <what you saw>' under its ## Results.
+      2. Do the step(s) only you can do; approving closes them with the plan:
+           #561  Publish the store listing
+      3. Read the 2 call(s) that change the product (each - Consequence: line);
+         change one with ./sprint.sh newtask "<the change you want>".
+      4. Approve:  ./sprint.sh promote plan:27
+         It runs the full suite once, asks once, and on y closes every member
+         to done/ and retires the plan into docs/history/.
+      Can't test yet? ./sprint.sh promote plan:27 --test-later closes it now and keeps the test.
+
+A step shows only when it applies; with nothing for you to do, the list is
+the approval alone.
+
 Bare `plan check` prints one line per plan, the same line `status` prints,
 `plan N  <word>  <title>  (note)`, in the lifecycle folder words:
 
@@ -165,8 +186,9 @@ enhancements as new `backlog/` tasks; it never edits product code or reopens a
 task. Unfinished members are skipped, and so is a member already judged
 (`--force` re-judges). Bare `plan polish` picks a plan.
 
-**plan done [id]** — retire a finished plan. When every member task is in
-`docs/tasks/done/`, retires the plan into a history record: it writes
+**plan done [id]** — retire a finished plan. `promote plan:N` runs this on
+its `y`; run it yourself for a plan whose members reached `done/` another way.
+When every member task is in `docs/tasks/done/`, retires the plan into a history record: it writes
 `docs/history/YYYY-MM-DD-plan-N-<slug>.md` (the plan's Goal, Why and Decided,
 one line per member with its `**Summary**:`, and any follow-ups), stages it,
 removes the plan file, and prints a changelog line you can paste. DONE is never
@@ -206,8 +228,8 @@ Family order:
      ./sprint.sh plan start [id] --commit-only   # pure backlog→next, no AI gate
   5. ./sprint.sh work · loop        # members land in review/ with a proof line
   6. ./sprint.sh plan polish [id]    # optional: excellence-judge finished members (review/ + done/)
-  7. ./sprint.sh promote plan:[id]   # review → full suite once, one approval → done/
-  8. ./sprint.sh plan done [id]      # all members in done/ → history record, plan file removed
+  7. ./sprint.sh plan check [id]     # reads review → the steps that close it (human test, your steps, calls)
+  8. ./sprint.sh promote plan:[id]   # full suite once, one approval → done/, plan retired to docs/history/
 
   Anytime: ./sprint.sh plan check [id]   # passive "where does this stand, and why?" — no moves, no AI
 

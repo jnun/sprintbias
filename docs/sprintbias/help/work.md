@@ -25,8 +25,9 @@ A task N with unfinished prerequisites brings them in first: `work N` walks its
 backlog/ one into next/, then works the chain in dependency order with N last.
 `work N --dry-run` names the chain. N is held ("held: waiting on <id>") and
 left as it is only when a prerequisite needs you: in review/ without a proof
-line (sign it off), in blocked/ (`chat <id>`), **Owner**: human, or a
-dependency cycle. A prerequisite the gate does not grade READY stops the run.
+line (sign it off), in blocked/ (`chat <id>`), a person-only task with a
+**Safety hold** line, or a dependency cycle. A person-only prerequisite without
+one is met already: N builds to the assumption that your step happens. A prerequisite the gate does not grade READY stops the run.
 
 Work one plan: `work plan N` runs only plan N's member tasks and leaves the
 rest of next/ in place (for a closer look, or to do by hand). Members still in

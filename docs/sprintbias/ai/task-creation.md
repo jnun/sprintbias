@@ -253,8 +253,13 @@ fix task the agents build. So write person-only checks here, inside the task
 they verify. A standalone task whose whole job is a person testing on hardware
 belongs in that human test instead. Work only a person can do (store listings,
 production switches, approvals) is its own `**Owner**: human` task, a
-person-only task: agents skip it and the person closes it with
-`./sprint.sh promote --accept <id>`. Write its steps (set the secrets, roll out
+person-only task: agents skip it, it holds no other task, and the person does
+it at plan close (or any time, closing it with
+`./sprint.sh promote --accept <id>`). A task that needs it builds to the
+assumption that it happens: a placeholder for the key, a stub for the service.
+Add `**Safety hold**: <why>` to the person-only task only when building past it
+first risks security or safety (live secrets, production data, real money,
+real users, an irreversible step); then its dependents wait for it. Write its steps (set the secrets, roll out
 the release) in that task; nothing in a person-only task joins the human test.
 The check that the live thing works goes under `## Signoff (human)` of the
 agent task that built it, so the human test gathers it.

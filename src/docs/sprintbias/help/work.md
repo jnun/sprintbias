@@ -25,8 +25,9 @@ A task N with unfinished prerequisites brings them in first: `work N` walks its
 backlog/ one into next/, then works the chain in dependency order with N last.
 `work N --dry-run` names the chain. N is held ("held: waiting on <id>") and
 left as it is only when a prerequisite needs you: in review/ without a proof
-line (sign it off), in blocked/ (`chat <id>`), **Owner**: human, or a
-dependency cycle. A prerequisite the gate does not grade READY stops the run.
+line (sign it off), in blocked/ (`chat <id>`), a person-only task with a
+**Safety hold** line, or a dependency cycle. A person-only prerequisite without
+one is met already: N builds to the assumption that your step happens. A prerequisite the gate does not grade READY stops the run.
 
 Work one plan: `work plan N` runs only plan N's member tasks and leaves the
 rest of next/ in place (for a closer look, or to do by hand). Members still in
@@ -47,6 +48,8 @@ writes ## Grounding; the worker fills gaps), keeps docs in step, and files
 every ### Doc follow-ups line from review/ and done/ into one backlog task,
 *Bring project docs in step with landed work*, tagged "(from #id)" and filed
 once. Every noted conflict repeats in the end-of-run checklist.
+As each task lands, work runs the policy docs' `Check:` commands; a failure gets
+up to 2 repair rounds, then one *Fix check: <rule>* task and **Checks:** failing — #N.
 
 Parallel agents: `work 1443` and `work 1452` can run side by side, one per
 terminal in the same checkout. Each worker announces its files as **Touching:**
