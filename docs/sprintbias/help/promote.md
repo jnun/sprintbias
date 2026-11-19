@@ -8,7 +8,10 @@ are your sign-off. It closes tasks two ways:
 - **Default (test-gated, pure shell)** — a task whose **Tests** field names suite
   scripts that all run green closes itself; everything else waits for a human.
   Automation never *guesses* a task is done; it demands a passing suite.
-- **The breaker first** — before signing off, promote runs the breaker once on
+- **The breaker first** — under `BREAK=plan` (the default) a plan's breaker
+  runs once, in the break pass at `promote plan:N` (see **Plan sign-off**), so
+  `promote <id>` skips it for a task in a plan. For a task in no plan, or under
+  `BREAK=on`, promote runs the breaker once on
   each landed task without a `**Breaker**:` line (the human test is skipped),
   2 at a time (4 in fast mode; `--steady` one at a time, `--jobs N` sets it). A
   task whose proof the breaker removed goes back to `next/` with a Rework item
@@ -136,8 +139,10 @@ Output:
 
     ./sprint.sh promote plan:28
 
-Signs off a whole plan at once: the full suite runs once, and you approve the
-plan's human test with one answer.
+Signs off a whole plan at once, the last of a plan's four stages (build,
+audit, finish the plan, break pass; `help work`): the full suite runs once, the
+break pass runs, and you approve the plan's human test with one answer. This is
+the owner's one sign-off.
 `plan:N --dry-run` previews it: your results, what the breaker would check,
 the batch, and whether the suite would run. Nothing runs or moves.
 
@@ -173,6 +178,18 @@ the batch, and whether the suite would run. Nothing runs or moves.
    sign-off`, with **Fixes**: none, **Crew**: none (the orcha routes it), no
    member held, and **Tests** naming the failing scripts. Re-running lists it
    as open and files no second one. Nothing moves; exit 1.
+
+   **Break pass** (`BREAK=plan`, the default). On a green suite, one breaker
+   per area of the plan's change runs over every proven member, in `review/`
+   or already in `done/`, up to `--jobs` at once, each with its own
+   `SPRINTBIAS_SLOT` (unset under `--steady`). Each fixes what it can and
+   reports the rest. A reported defect becomes a fix task in the plan (on the
+   member it names, else on the plan), or a flaky-test bug when its test
+   passes on rerun. The plan file's `## Break pass` section gets one
+   `**Breaker**: <area> · N cases · N fixed · N filed` line per area, and is
+   rewritten on each run. A breaker that crashes or times out reads
+   `not run (crashed or timed out)`, and sign-off goes on. A fix filed: nothing
+   moves; exit 1.
 4. **Suite passes** → the human test, refreshed first: the plan's and every
    member's `## Signoff (human)` items, tagged `#ID:`, and each member's
    `### Assumptions`, tagged `#ID assumed:` (`### Decided` calls are not checks;
@@ -220,13 +237,14 @@ unless you set it aside.
 **Run the human test later** (`plan:N --test-later`): for checks that need the
 product live with real users. It takes the human test off the plan's member
 list, sets `**Plan**: none`, `**From plan**: N` and a dated `**Deferred**:`
-line, and parks it in `review/`; then the plan signs off as usual without it.
+line, and parks it in `review/`; then the plan signs off as usual without it,
+and the plan's history record names the test under `## Human test (run later)`.
 Later refreshes (`plan start`, `work plan N`, `promote plan:N`) add the plan's
 new checks to that test and never make a second one. When you have run it,
 `promote --accept <id>` closes it: each `- fail:` line under `## Results`
 becomes a fix task first and the test stays open until a re-run passes
-(`--dry-run` counts them). With no failures, and its fixes in `done/`, it moves
-to `done/`.
+(`--dry-run` counts them, or names the fixes still open). With no failures,
+and its fixes in `done/`, it moves to `done/`.
 
 ## Acceptance audit (`--audit`)
 
@@ -259,7 +277,7 @@ AI passes, and `SPRINTBIAS_MODEL_ACCEPT` / config `MODEL_ACCEPT` pin its model.
     ./sprint.sh promote plan 28      # same as plan:28 (a bare 28 is always task 28)
     ./sprint.sh promote plan 28 --dry-run  # preview the plan sign-off, move nothing
     ./sprint.sh promote --no-break   # sign off without the breaker pass
-    ./sprint.sh promote --steady     # breaker one task at a time (--jobs N: N at a time)
+    ./sprint.sh promote --steady     # run the breakers one at a time (--jobs N: N at a time)
     ./sprint.sh promote --dry-run    # run the tests, report verdicts, move nothing
     ./sprint.sh promote --audit      # AI acceptance judge: report DONE/NOT-DONE, move nothing
     ./sprint.sh promote --audit --move    # …and close the DONE ones to done/

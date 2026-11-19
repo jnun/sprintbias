@@ -27,6 +27,11 @@ Rework call twice once it was copied into ## Completed). Build a fast check
 command a breaker or worker can run, and propose its Check: line under
 ### Doc follow-ups; a person changes the policy doc.
 
+Again in #585: `sprintbias_flaky_bug` looked up the open `Flaky test: <cmd> (` bug and then filed one with no lock, so two crew members flaking on the same command at once each filed a bug (2 bugs every run). Two writers of the same bug inbox; fixed with a lock around the look-up and the filing.
+
+Again in #584: `promote`'s send-back (and a polish reopen) leaves the earlier pass's **Proof**: line in the task file, and work's new runner proof skipped any task that already had one, so a task whose Tests had just failed landed in review/ as proven and released its dependents. Two writers of the Proof line (proof.sh, the send-back) and one reader that trusted it; fixed by dropping the earlier pass's line when work starts the task from next/ (`_clear_stale_proof` in work.sh).
+
+Again in #593: work's follow-on finder (`_follow_ons` in work.sh) took any next/ or backlog/ task whose **Parent** named the finished task as a follow-on the worker had just filed. **Parent** also links chat and split children, so a READY child filed earlier was moved from backlog/ to next/, added to the plan's members and run. Two writers of **Parent** (chat/split children, the split rule) and a reader that assumed only one; fixed by leaving out every next/ and backlog/ task present when the run starts.
 
 ## Done when (automated)
 

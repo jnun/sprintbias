@@ -2,12 +2,16 @@
 # Test: provider-reality.md KU-19b holds as written (task 523).
 #   - A crew member's doing/ claim with no Claude Code session (a Grok Build
 #     member: its session lives under ~/.grok, which plan check never reads)
-#     reads stalled past SPRINTBIAS_STALL_MIN, and its plan blocked.
+#     reads stalled past STALL_MIN (15; env SPRINTBIAS_STALL_MIN), and its
+#     plan blocked.
 #   - Each documented workaround clears it: raising SPRINTBIAS_STALL_MIN for
 #     plan check (through ./sprint.sh too), or the member saving its task file.
 #   - A Claude Code session of the same name, cwd and live pid holds the claim.
 
 set -uo pipefail
+# touch -t backdates only the modified time; the claim clock also reads the
+# changed time, so the stall fixture reads the modified time alone (#602).
+export _SPRINTBIAS_CLAIM_MTIME=1
 
 PASS=0
 FAIL=0
@@ -54,7 +58,7 @@ assert_lacks "raised window passes through ./sprint.sh plan check" "$out" "#40 c
 out=$(check env SPRINTBIAS_STALL_MIN=10000000 ./sprint.sh status)
 assert_lacks "raised window passes through ./sprint.sh status" "$out" "#40 claim stalled"
 out=$(check env SPRINTBIAS_STALL_MIN=1d bash docs/sprintbias/scripts/plan-check.sh)
-assert_contains "malformed window falls back to 60 (still stalled)" "$out" "#40 claim stalled"
+assert_contains "malformed window falls back to 15 (still stalled)" "$out" "#40 claim stalled"
 
 echo "Test: KU-19b workaround — the member saves its task file"
 f=$(ls "$T"/docs/tasks/doing/40-*.md)

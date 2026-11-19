@@ -28,6 +28,8 @@
 #      the command that clears it.
 #   4. Definition — undefined / defined / in process / abandoned, derived from
 #      the task body (never a stored stamp).
+#   5. Shape — member count, critical path, widest set, shared paths and
+#      oversized members (lib.sh sprintbias_plan_shape); advice, never a cause.
 
 set -euo pipefail
 
@@ -93,7 +95,7 @@ report_plan() {
   local UNPROVEN_IDS="" HELD_LINES="" id stage file dstate standing rec
   local OPEN N_REVIEW N_DONE UNPROVEN MISSING TOTAL FIXES _moved HELD _human
   local _counts _roll _def _ht c d WHY_LINES _wid _wtext _wcmd _countline CAUSES _cause_ids
-  local _cp _cid _ccause _cev
+  local _cp _cid _ccause _cev _shape
   [ -n "$PLAN_FILE" ] || PLAN_FILE="$(find_plan "$PLAN_ID")" || return 1
 
   PLAN_TITLE=$(grep -m1 '^# ' "$PLAN_FILE" 2>/dev/null | tr -d '\r' | sed 's/^# *//')
@@ -188,6 +190,11 @@ EOF
   done
   echo "  Definition:$_def"
   echo ""
+
+  # ── Shape: the plan before its members (lib.sh sprintbias_plan_shape) ─
+  # Advice only: it moves no exit code and no Next line.
+  _shape="$(sprintbias_plan_shape "$PLAN_FILE")"
+  [ -n "$_shape" ] && printf '%s\n\n' "$_shape"
 
   # ── Per-member table ─────────────────────────────────────────────────
   echo "  Member Folder    Definition  Standing"

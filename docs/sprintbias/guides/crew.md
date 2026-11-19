@@ -121,7 +121,7 @@ Send work to passes			In a plan with pass members, routes each landing in their 
 Route work no lane covers	Sends it to the member whose lane is closest and widens that member's May touch, with a Decided: line on the board. A new member only for a new kind of work or a new power
 Trace unsigned work			Marks each released task "built on #N (landed)", so a rejection of #N shows everything it affects
 Pick one path per stretch	Runs members as subagents (each fetches its rules with SPRINTBIAS_MODE=emit ./sprint.sh crew <member> <id>, so no nested session starts; one that returns Handoff: #id gets a fresh subagent on the same task); when no plan task left in next/ needs a particular member, drains them with work --parallel plan:N in the background instead, trading each member's specialist context for speed
-Hand off early				At half its context window (CREW_HANDOFF_TOKENS, config; 100000), or once its context has been compacted, rewrites ### Orcha notes (keeping what the next orcha needs, dropping what the files now show) and sets **Handoff:** ready in ## Crew. Inside tmux, crew opens the fresh orcha in a new window while this one keeps its subagents running, answers the new orcha's read-back, and sets **Handoff:** done to end; in a plain terminal, running work lands first and the fresh orcha starts in the same terminal
+Hand off early				At half its context window (CREW_HANDOFF_TOKENS, config; empty = half the crew model's window), or once its context has been compacted, rewrites ### Orcha notes (keeping what the next orcha needs, dropping what the files now show) and sets **Handoff:** ready in ## Crew. Inside tmux, crew opens the fresh orcha in a new window while this one keeps its subagents running, answers the new orcha's read-back, and sets **Handoff:** done to end; in a plain terminal, running work lands first and the fresh orcha starts in the same terminal
 Take over					A new orcha reads ## Crew, sets **Handoff:** online, messages the outgoing orcha its read-back when that one still runs, and leaves each doing/ task with no live session and no Crew field in doing/: the next work run resumes it in place, with its log and ## Outcome. It starts that run for each one in the background (SPRINTBIAS_MODE=exec ./sprint.sh work <id> </dev/null), so the plan never waits on a task no one is working
 Close the plan				When ./sprint.sh plan check N reads review, runs the full suite once or delegates it, routes each fix task to the member who built the original, then hands the human one sign-off: ./sprint.sh promote plan:N
 Decide and record			Settles each open call by the finishing rule and records it as a - Decided: line, in every mode; asks the human only goal questions. At plan close it lists the calls; the sign-off approval is always the human's
@@ -203,11 +203,15 @@ the ## Crew board and the orcha re-reads the board each turn.
 
 Sessions run fastest and cheapest while most of the context window is free, so
 crew sessions hand off at half the window, long before auto-compaction can drop
-nuance or priorities. CREW_HANDOFF_TOKENS in docs/sprintbias/config sets the
-mark (100000: half of the ~200k where Claude Code auto-compacts at the
-earliest; the window size itself is not recorded).
+nuance or priorities. The mark is half the window of the model the session
+runs: 500000 for a 1M-window model (opus, or an id ending in [1m]), 100000
+for a 200k one or an unknown model. A number in CREW_HANDOFF_TOKENS
+(docs/sprintbias/config) pins the mark for every model; the orcha and each
+subagent read the same mark.
 
 CREW_HANDOFF_TOKENS=0 turns the count off; sessions still judge their own window.
+The same mark counts every other Claude Code session SprintBias starts (work,
+chat, plan think, polish); crew adds the count for each subagent.
 
 CLI			How the session learns it is full
 Claude Code	crew reads each session's context size, subagents included, every 30 seconds and tells that session once it passes the mark

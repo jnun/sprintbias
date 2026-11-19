@@ -152,6 +152,7 @@ eq "pass, login.sh:12 reads as pass with evidence (#566)" "$(nc '- Auth — pass
 eq "Pass (a.sh:1) reads as pass with evidence (#566)" "$(nc '- Auth — Pass (a.sh:1)')" "Auth${T}pass${T}a.sh:1"
 eq "fail, fixed. reads as fixed (#566)" "$(nc '- X — fail, fixed.')" "X${T}fixed${T}"
 eq "pass-through is not a verdict word (#566)" "$(nc '- Keys — pass-through off')" ""
+eq "a #N inside a fail's note is prose, not a fix id" "$(nc '- Stamp — fail (lib.sh:3827). Case: a breaker reports defect #741, then filing fails.')" "Stamp${T}fail${T}"
 
 # Task 567: the evidence is the balanced paren group after the verdict; a
 # note after its closing paren stays out.
@@ -360,6 +361,19 @@ has "case and quotes: points at the open task" "$out" "Already open:"
 out="$(nt "Write the check for rule: Edge cases: Logs stay clean")"
 has "a wording that holds the rule: points at the open task" "$out" "Already open:"
 eq "still one open task for the rule" "$(count_rule "Logs stay clean")" 1
+# Breaker (#587): the breaker's short form of a rule drops words the open
+# task's title keeps ("read the same data" vs "read or write the same data");
+# its words in order still name the same rule. Two shared words are too few.
+nt "Write the check for rule: Edge cases: neighbors that read or write the same data" >/dev/null
+out="$(nt "Write the check for rule: Edge cases: neighbors that read the same data")"
+has "a shorter wording, same words in order: points at the open task" "$out" "Already open:"
+out="$(nt "Write the check for rule: Logs clean")"
+has "two words in order are not the same rule" "$out" "Created task:"
+for f in "$J"/docs/tasks/backlog/*.md; do head -1 "$f" | grep -qx '# Task [0-9]*: Write the check for rule: Edge cases: neighbors that read the same data' && rm -f "$f"; done
+printf '# Task 65: c\n\n## Completed\n\n### Rules checked\n- Edge cases: neighbors that read the same data — fail, fixed (c.sh:1)\n' > "$J/docs/tasks/done/65-c.md"
+if grep -qF "neighbors that read the same data" <<<"$(jlib sprintbias_judged_fails "$NOW")"; then
+  bad "an open check task in longer words hides the short form"; else ok "an open check task in longer words hides the short form"; fi
+rm -f "$J/docs/tasks/done/65-c.md"
 # A different rule files its own task; a plain task is never folded.
 out="$(nt "Write the check for rule: Ids are UUIDs")"
 has "a different rule files its own task" "$out" "Created task:"

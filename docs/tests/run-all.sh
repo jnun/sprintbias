@@ -95,17 +95,38 @@ PASS_S=0
 FAIL_S=0
 FAILED_NAMES=()
 
+# Each script runs alone: no stdin (a prompt waiting on a key would hang the
+# suite), none of the caller's SPRINTBIAS_* settings (a --fast run or a job
+# slot must not reach the stubs), and a cap per script (RUN_ALL_TIMEOUT
+# seconds, 1800 by default; 0 turns it off). --foreground keeps each script in
+# the caller's process group: without it timeout starts a new one, and a test
+# that touches the terminal can leave the caller (promote's y/N) in the
+# background, where its read stops the job.
+clean_env=(env)
+while IFS= read -r v; do clean_env+=(-u "$v"); done < <(compgen -e | grep '^SPRINTBIAS_' || true)
+cap="${RUN_ALL_TIMEOUT:-1800}"
+cap_cmd=()
+if [ "$cap" != 0 ]; then
+  if command -v timeout >/dev/null 2>&1; then cap_cmd=(timeout --foreground "${cap}s")
+  elif command -v gtimeout >/dev/null 2>&1; then cap_cmd=(gtimeout --foreground "${cap}s")
+  fi
+fi
+
 for s in "${scripts[@]}"; do
   rel="${s#$ROOT/}"
   name=$(basename "$s")
   echo "── $rel ──"
   set +e
-  bash "$s"
+  "${clean_env[@]}" ${cap_cmd[@]+"${cap_cmd[@]}"} bash "$s" </dev/null
   rc=$?
   set -e
   if [ "$rc" -eq 0 ]; then
     echo "  ▸ script OK ($name)"
     PASS_S=$((PASS_S + 1))
+  elif [ "$rc" -eq 124 ] && [ "${#cap_cmd[@]}" -gt 0 ]; then
+    echo "  ▸ script FAIL ($name) timed out after ${cap}s"
+    FAIL_S=$((FAIL_S + 1))
+    FAILED_NAMES+=("$name (timed out)")
   else
     echo "  ▸ script FAIL ($name) exit=$rc"
     FAIL_S=$((FAIL_S + 1))

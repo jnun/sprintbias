@@ -150,6 +150,22 @@ cp docs/tasks/review/5-r.md docs/tasks/review/6-r.md
 ok "same call in two files: listed for each" [ "$(sprintbias_consequence_list docs/tasks/review/5-r.md docs/tasks/review/6-r.md | grep -c Holder)" -eq 2 ]
 printf -- '- Consequence: crlf line, was none, because windows\r\n' > docs/tasks/review/3-c.md
 has "CRLF file read" "$(sprintbias_consequence_list docs/tasks/review/3-c.md)" "3-c.md: Consequence: crlf line, was none, because windows"
+# A built task restates its planned call in ### Decided: that set alone lists.
+printf '# Task 4: B\n\n## Notes\n\n- Consequence: a plan word, was none, because planned\n\n## Completed\n\n### Decided\n\n- Consequence: the built word, was none, because built\n' > docs/tasks/review/4-s.md
+L4="$(sprintbias_consequence_list docs/tasks/review/4-s.md)"
+has "built task: its ### Decided call lists" "$L4" "Consequence: the built word"
+lacks "built task: the planned ## Notes call drops" "$L4" "a plan word"
+printf '# Task 8: P\n\n## Notes\n\n- Consequence: a plan word, was none, because planned\n' > docs/tasks/review/8-p.md
+has "unbuilt task: its ## Notes call lists" "$(sprintbias_consequence_list docs/tasks/review/8-p.md)" "Consequence: a plan word"
+SH="$(sprintbias_consequence_list docs/tasks/review/4-s.md docs/plans/9-p.md | sprintbias_consequence_show "  ")"
+eq_lines="$(printf '%s\n' "$SH" | grep -c .)"
+ok "show: one line per call, no change line" [ "$eq_lines" -eq 2 ]
+has "show: #id and the what part" "$SH" "  #4      the built word"
+has "show: a plan file reads plan N" "$SH" "  plan 9  Return replaces Release"
+lacks "show: no was part" "$SH" "was none"
+LONG="$(printf 'docs/tasks/review/7-x.md: Consequence: %s, was none, because y\n' "$(printf 'word%.0s ' $(seq 1 30))" | sprintbias_consequence_show "  ")"
+ok "show: wraps at 78 columns" [ "$(printf '%s\n' "$LONG" | awk '{ if (length($0) > 78) bad = 1 } END { print bad + 0 }')" -eq 0 ]
+ok "show: wrapped lines hang under the text" [ "$(printf '%s\n' "$LONG" | sed -n 2p | cut -c1-10)" = "          " ]
 cd "$REPO"
 
 echo "Readers keep Consequence lines"
@@ -171,10 +187,12 @@ WOUT="$(cd "$W" && env -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID -u AI_AGENT -u SP
     SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$W/stub" NO_COLOR=1 SPRINTBIAS_BREAK=off \
     bash "$SB/scripts/work.sh" </dev/null 2>&1 || true)"
 ok "work: task landed in review/" [ -f "$W/docs/tasks/review/100-holder.md" ]
-has "work: Consequences block" "$WOUT" "Consequences — what these calls change for people:"
-has "work: the task's line" "$WOUT" 'docs/tasks/review/100-holder.md: Consequence: "Holder" names the person with a unit, was "operator", because the UI names what a person holds'
-has "work: its plan's line" "$WOUT" 'docs/plans/7-units.md: Consequence: Return replaces Release'
-before "work: listed first in Your turn" "$WOUT" "Consequences — what these calls change" "#100"
+has "work: Consequences block" "$WOUT" "What changes for people (each task's ### Decided says what it replaces and why):"
+has "work: the task's line, the what part only" "$WOUT" '    #100    "Holder" names the person with a unit'
+lacks "work: the was/because stays in the file" "$(sed -n '/What changes for people/,/Change one/p' <<<"$WOUT")" 'because the UI names'
+has "work: its plan's line" "$WOUT" '    plan 7  Return replaces Release'
+has "work: one change line" "$WOUT" '    Change one: ./sprint.sh newtask'
+before "work: listed first in Your turn" "$WOUT" "What changes for people" "  #100  "
 lacks "work: Decided lines stay out of the block" "$(sed -n '/Consequences —/,/^$/p' <<<"$WOUT")" "flush order"
 # _task_calls is work.sh's; load it without running the queue.
 eval "$(sed -n '/^_task_calls() {/,/^}/p' "$SB/scripts/work.sh")"
@@ -190,6 +208,13 @@ printf '# Task 11: Later\n\n## Notes\n\n- Decided: keep it, because simple\n- Co
 CB="$(cd "$CU" && sprintbias_currency_block docs/tasks/done/10-early.md "app.sh")"
 has "currency block: Decided line" "$CB" "- Decided: keep it, because simple"
 has "currency block: Consequence line joined" "$CB" "- Consequence: action Return, was Release, because people return"
+# Breaker (#451): the proof date reads from every form sprintbias_has_proof counts.
+printf '# Task 10: Early\n\n**Created**: 2026-01-01\n\n## Completed\n\n### Files changed\napp.sh\n\n- **PROOF:** 2026-03-01 · t · pass\n' > "$CU/docs/tasks/done/10-early.md"
+CB="$(cd "$CU" && sprintbias_currency_block docs/tasks/done/10-early.md "app.sh")"
+lacks "currency block: its own variant proof date counts (#451)" "$CB" "Decided: keep it"
+sed -i.bak 's/^\*\*Proof\*\*: 2026-02-01/- **Proof:** 2026-04-01/' "$CU/docs/tasks/review/11-later.md"; rm -f "$CU"/docs/tasks/*/*.bak
+CB="$(cd "$CU" && sprintbias_currency_block docs/tasks/done/10-early.md "app.sh")"
+has "currency block: a later task's variant proof date counts (#451)" "$CB" "Decided: keep it"
 has "plan done carries ## Decided as written" "$(cat "$SB/scripts/plan-done.sh")" 'decided=$(plan_section "$plan" "Decided")'
 
 echo "plan think and crew"
@@ -210,20 +235,22 @@ POUT="$(cd "$P" && env -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID -u AI_AGENT -u SP
     SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$P/stub" SPRINTBIAS_FAST=off NO_COLOR=1 \
     bash "$SB/scripts/plan-think.sh" 1 </dev/null 2>&1 || true)"
 PREP="$(cat "$P/docs/tmp/plan-think-1-changes.md" 2>/dev/null || true)"
-has "plan think: plan's line" "$PREP" 'docs/plans/1-p.md: Consequence: "Holder" is the word, was "operator", because people hold units'
-has "plan think: member's line" "$PREP" 'docs/tasks/backlog/100-t100.md: Consequence: new field `held_since`, was none'
+has "plan think: plan's line, short" "$PREP" 'plan 1  "Holder" is the word'
+has "plan think: member's line, short" "$PREP" '#100    new field `held_since`'
+lacks "plan think: no was/because in the list" "$PREP" 'was "operator"'
 has "plan think: change line" "$PREP" "$CHANGE"
-before "plan think: Consequences before Changes" "$PREP" "Consequences — what these calls change for people:" "Changes ("
-has "plan think: printed to the person" "$POUT" "Consequence: \"Holder\" is the word"
+before "plan think: what changes before Changes" "$PREP" "What changes for people" "Changes ("
+has "plan think: printed to the person" "$POUT" '"Holder" is the word'
+has "plan think: names how to change one" "$POUT" 'Change one: ./sprint.sh newtask'
 PT="$(cat "$SB/scripts/plan-think.sh")"
-has "plan think emit: Consequence lines first" "$PT" "first print every '- Consequence:' line you wrote, each with its file"
-before "plan think emit: before What changed" "$PT" "first print every '- Consequence:' line" "print your **What changed** lines"
+has "plan think emit: what changes first" "$PT" "print 'What changes for people:'"
+before "plan think emit: before What changed" "$PT" "print 'What changes for people:'" "print your **What changed** lines"
 has "plan think emit: nothing when none" "$PT" "print nothing for this when you wrote none"
 CR="$(cat "$SB/scripts/crew.sh")"
 has "crew close: Consequence lines first" "$CR" "first, every - Consequence: line in the plan file and its member tasks, each with its file"
 before "crew close: before the crew's calls" "$CR" "every - Consequence: line in the plan file" "then the crew's calls"
 WS="$(cat "$SB/scripts/work.sh")"
-has "work emit report: Consequences block" "$WS" "<each '- Consequence:' line in these tasks and their plan files>"
+has "work emit report: Consequences block" "$WS" "<what changes: the part of each '- Consequence:' line before ', was'"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

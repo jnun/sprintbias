@@ -36,6 +36,8 @@ else
 fi
 # Every command reads docs/ from the project root, so run from there whatever
 # folder the launcher was called from (../../sprint.sh in docs/plans works).
+# Commands that take the person's own paths (start) resolve them from here.
+export SPRINTBIAS_CALLER_DIR="$PWD"
 cd "$PROJECT_ROOT" || { echo "Cannot enter the project root: $PROJECT_ROOT" >&2; exit 1; }
 
 # Count files matching $2 (default *.md) directly under directory $1.
@@ -300,6 +302,11 @@ show_command_help() {
         echo ""
         echo -e "${BLUE}Demo:${NC}  ./sprint.sh $cmd --demo   (see how it works)"
     fi
+}
+
+cmd_start() {
+    # The front door: what you want → a first plan, in one conversation.
+    run_script "start.sh" "$@"
 }
 
 cmd_newidea() {
@@ -693,6 +700,10 @@ cmd_promote() {
     run_script "promote.sh" "$@"
 }
 
+cmd_proof() {
+    run_script "proof.sh" "$@"
+}
+
 cmd_validate() {
     run_script "validate-tasks.sh" "$@"
 }
@@ -797,6 +808,7 @@ fi
 
 # Main
 case "$CMD" in
+    start)         shift; cmd_start "$@" ;;
     newidea)       shift; cmd_newidea "$@" ;;
     newtask)       shift; cmd_newtask "$@" ;;
     newfeature)    shift; cmd_newfeature "$@" ;;
@@ -823,6 +835,7 @@ case "$CMD" in
     shell)         shift; cmd_shell "$@" ;;
     polish)        shift; cmd_polish "$@" ;;
     promote)       shift; cmd_promote "$@" ;;
+    proof)         shift; cmd_proof "$@" ;;
     sync)          shift; cmd_sync "$@" ;;
     validate)      shift; cmd_validate "$@" ;;
     cleanup)       shift; cmd_cleanup "$@" ;;

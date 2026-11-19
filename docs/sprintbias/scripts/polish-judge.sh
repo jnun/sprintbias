@@ -265,7 +265,13 @@ _dir_count() { find "$1" -maxdepth 1 -name '*.md' 2>/dev/null | wc -l | tr -d ' 
 _backlog_before=$(_dir_count "$BACKLOG_DIR")
 _next_before=$(_dir_count "$NEXT_DIR")
 
-sprintbias_run -p "$PROMPT" \
+# A task's judge hands off into that task (rule 9); a plan or ad-hoc judge
+# uses the default note.
+_handoff_args=()
+if [ -n "$TASK_FILE" ]; then
+  _handoff_args=(--handoff "$(sprintbias_handoff_steps task "$TASK_FILE" "./sprint.sh polish $(task_id "$TASK_FILE")")")
+fi
+sprintbias_run -p "$PROMPT" ${_handoff_args[@]+"${_handoff_args[@]}"} \
   ${_model_args[@]+"${_model_args[@]}"} \
   ${_budget_args[@]+"${_budget_args[@]}"} \
   --tools "$TOOLS" \

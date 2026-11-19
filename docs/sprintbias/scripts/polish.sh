@@ -407,6 +407,190 @@ No task file: put the ### Rules checked section in your ## Summary instead."
   echo "$CHANGED_FILES" | sed 's/^/    /'
   echo ""
 
+  # ── Read-only audit (work, BREAK=plan) ─────────────────────────────
+  # An internal switch, not a public flag: work runs it on a plan member once
+  # it has landed, beside its dependents. One read-only run (no Edit/Write)
+  # judges the diff against the task's Done when and the policy rules; the
+  # shell, not the agent, writes the verdicts into the task's ### Rules
+  # checked and files each fail as a fix task (sprintbias_file_fix_task:
+  # **Plan** and **Fixes** set, the original's **Held** line restored, so no
+  # dependent is held). It never removes a proof. A product file the run
+  # changed anyway is put back from a snapshot, unless other work ran beside
+  # the audit (a task in doing/, or one that landed in review/ since it began):
+  # the edit may be theirs, so it is reported and left. Exit 0 always.
+  if [ "${SPRINTBIAS_AUDIT_READONLY:-0}" = 1 ] && [ -n "$TASK_FILE" ] && [ "$AI_MODE" != "emit" ]; then
+    _ro_id="$(task_id "$TASK_FILE")"
+    _ro_snap="$(mktemp -d "${TMPDIR:-/tmp}/sb-audit-snap.XXXXXX")"
+    _ro_k=0
+    while IFS= read -r _f; do
+      [ -n "$_f" ] || continue
+      case "$_f" in docs/tasks/*|docs/tmp/*) continue ;; esac
+      _ro_k=$((_ro_k + 1))
+      if [ -f "$_f" ]; then cp -p "$_f" "$_ro_snap/$_ro_k"; else : > "$_ro_snap/$_ro_k.absent"; fi
+      printf '%s\t%s\n' "$_ro_k" "$_f" >> "$_ro_snap/index"
+    done <<< "$CHANGED_FILES"
+    ls docs/tasks/review/ > "$_ro_snap/.review" 2>/dev/null || true
+
+    _ro_prompt="Read-only code audit.
+$(sprintbias_orient)
+$(sprintbias_policy audit)
+
+TASK FILE: $TASK_FILE
+
+ORIGINAL TASK:
+---
+$TASK_CONTENT
+---
+
+CHANGED FILES:
+$CHANGED_FILES
+
+The task has landed and other workers build on it now. Read its diff
+(git diff -- <file>; a new file as it stands) against its Done when and the
+policy rules. Change no file, add no tests, touch no database: the runner
+writes your report into the task file and files each fail as a fix task.
+
+Report the rules the change touches, one line each, under this heading:
+### Rules checked
+- <rule, short> — pass (<file:line>)
+- <rule, short> — fail (<file:line>): <what breaks, and the case that shows it>
+
+End with '## Summary', then a last line: VERDICT: PASS (no fail) or VERDICT: FAIL"
+    _ro_log="$LOG_DIR/log-polish-code-${TASK_NAME%.md}-readonly-$(date +%Y%m%d-%H%M%S).json"
+    _ro_args=()
+    [ -n "$MODEL" ] && _ro_args+=(--model "$MODEL")
+    if sprintbias_budget_capable && [ -n "${SPRINTBIAS_BUDGET_AUDIT:-}" ]; then
+      _ro_args+=(--budget "$SPRINTBIAS_BUDGET_AUDIT")
+    fi
+    echo "▸ Read-only audit (BREAK=plan): judging #$_ro_id against its Done when and the policy rules..."
+    sprintbias_run -p "$_ro_prompt" ${_ro_args[@]+"${_ro_args[@]}"} \
+      --tools "Read,Grep,Glob,Bash" --permissions "$PERMISSIONS" \
+      --max-turns "${SPRINTBIAS_AUDIT_MAX_TURNS:-30}" \
+      --output-format json < /dev/null > "$_ro_log" 2>/dev/null || true
+    sprintbias_interpret_run "$_ro_log"
+
+    # Put back any product file the run changed. Under BREAK=plan dependents
+    # build beside the audit, and a **Touching:** line is a plan, not a
+    # guarantee (brace forms, a task that landed meanwhile), so any other work
+    # in doing/ or newly in review/ means report, never revert.
+    # - Decided (breaker, re-decided): was "left only when a doing/ task's
+    #   Touching names the file", which reverted a landed dependent's edit.
+    _ro_put=0; unset _ro_who
+    while IFS=$'\t' read -r _k _f; do
+      [ -n "$_k" ] || continue
+      if [ -f "$_ro_snap/$_k.absent" ]; then
+        [ -e "$_f" ] || continue
+      elif [ -f "$_f" ] && cmp -s "$_ro_snap/$_k" "$_f"; then
+        continue
+      fi
+      if [ -z "${_ro_who+x}" ]; then
+        _ro_who=""
+        for _t in docs/tasks/doing/*.md docs/tasks/review/*.md; do
+          [ -f "$_t" ] && [ "$_t" != "$TASK_FILE" ] || continue
+          case "$_t" in docs/tasks/review/*)
+            grep -qxF -- "${_t##*/}" "$_ro_snap/.review" && continue ;; esac
+          _ro_who="$_ro_who${_ro_who:+, }#$(task_id "$_t")"
+        done
+      fi
+      if [ -n "$_ro_who" ]; then
+        echo "  ⚠ $_f changed during the audit; left as is, since $_ro_who worked beside it"
+        continue
+      fi
+      if [ -f "$_ro_snap/$_k.absent" ]; then rm -f "$_f"; else cp -p "$_ro_snap/$_k" "$_f"; fi
+      _ro_put=$((_ro_put + 1))
+      echo "  ⚠ The read-only audit changed $_f — put back as the task left it"
+    done < "$_ro_snap/index" 2>/dev/null || true
+    rm -rf "$_ro_snap"
+
+    if [ "$SPRINTBIAS_RUN_OUTCOME" != "finished" ]; then
+      echo "  ⚠ Read-only audit did not finish — $(sprintbias_run_hint "$SPRINTBIAS_RUN_OUTCOME") (log: $_ro_log); the task stays landed"
+      exit 0
+    fi
+
+    # The report's ### Rules checked lines, from the run's final text.
+    _ro_lines="$(printf '%s\n' "$SPRINTBIAS_RUN_VERDICT_TEXT" | tr -d '\r' | awk '
+      /^#+[ \t]+[Rr]ules [Cc]hecked[ \t]*:?[ \t]*$/ { in_r = 1; next }
+      in_r && /^#/ { in_r = 0 }
+      in_r && /^[-*+] / { print }')"
+    _ro_out="" _ro_fail=0 _ro_filed=0 _ro_n=0
+    while IFS= read -r _line; do
+      [ -n "$_line" ] || continue
+      _ro_n=$((_ro_n + 1))
+      _parsed="$(printf '### Rules checked\n%s\n' "$_line" > "$LOG_DIR/.ro-line-$$" \
+        && sprintbias_rules_checked "$LOG_DIR/.ro-line-$$")"
+      rm -f "$LOG_DIR/.ro-line-$$"
+      IFS=$'\t' read -r _rule _v _ev <<< "$_parsed"
+      # Read-only: a "fixed" verdict fixed nothing, so it reads as a fail.
+      if [ "$_v" = fail ] || [ "$_v" = fixed ]; then
+        _ro_fail=$((_ro_fail + 1))
+        if [ "$_v" = fail ] && [ -n "$_ev" ]; then
+          _ro_out="$_ro_out$_line"$'\n'; continue      # already names its fix
+        fi
+        # Audited again (a re-landed task): an open fix for the same rule is
+        # named again, not filed twice.
+        _title="Fix #$_ro_id: $(printf '%s' "$_rule" | cut -c1-70)" _open=""
+        for _t in docs/tasks/backlog/*.md docs/tasks/next/*.md docs/tasks/doing/*.md docs/tasks/review/*.md; do
+          [ -f "$_t" ] && [ "$(task_title "$_t")" = "$_title" ] && { _open="$(task_id "$_t")"; break; }
+        done
+        if [ -n "$_open" ]; then
+          _ro_out="$_ro_out- $_rule — fail → #$_open"$'\n'
+          echo "  ✗ $_rule — already has open fix task #$_open"
+          continue
+        fi
+        _held="$(sprintbias_meta_value "$TASK_FILE" Held)"
+        if sprintbias_file_fix_task "$_ro_id" "${_line#[-*+] }" "$_title" > /dev/null 2>&1 \
+           && [ -n "$SPRINTBIAS_FIX_ID" ]; then
+          # The fix carries the defect; the task's dependents are not held.
+          _sprintbias_write_field "$TASK_FILE" Held "${_held:-none}" || true
+          _ro_filed=$((_ro_filed + 1))
+          _ro_out="$_ro_out- $_rule — fail → #$SPRINTBIAS_FIX_ID"$'\n'
+          echo "  ✗ $_rule — filed fix task #$SPRINTBIAS_FIX_ID → $SPRINTBIAS_FIX_TASK"
+        else
+          _ro_out="$_ro_out$_line"$'\n'
+          echo "  ⚠ Could not file a fix task for \"$_rule\""
+        fi
+      elif [ -n "$_v" ]; then
+        _ro_out="$_ro_out$_line"$'\n'
+      fi
+    done <<< "$_ro_lines"
+
+    # Audited again (a re-landed task): a verdict line the file already has
+    # is not written twice.
+    _ro_new=""
+    while IFS= read -r _line; do
+      [ -n "$_line" ] || continue
+      grep -qxF -- "$_line" "$TASK_FILE" 2>/dev/null && continue
+      case $'\n'"$_ro_new" in *$'\n'"$_line"$'\n'*) continue ;; esac
+      _ro_new="$_ro_new$_line"$'\n'
+    done <<< "$_ro_out"
+    _ro_out="$_ro_new"
+
+    if [ -n "$_ro_out" ]; then
+      # Into the task's ### Rules checked (one section: append to the
+      # worker's, else add it before the Proof line, else at the end).
+      SB_ADD="${_ro_out%$'\n'}" awk '
+        BEGIN { add = ENVIRON["SB_ADD"] }
+        function put() { print add; done = 1 }
+        inr {
+          if ($0 ~ /^[ \t]*$/) { blanks = blanks $0 "\n"; next }
+          if ($0 ~ /^#/ || $0 ~ /^\*\*[A-Za-z ]+\*\*:/) { put(); printf "%s", blanks; blanks = ""; inr = 0 }
+          else { printf "%s", blanks; blanks = ""; print; next }
+        }
+        /^## Completed[ \t]*$/ { inc = 1 }
+        inc && !done && /^### [Rr]ules [Cc]hecked[ \t]*$/ { inr = 1; print; next }
+        inc && !done && !have && /^\*\*Proof\*\*:/ { print "### Rules checked"; put(); print "" }
+        { print }
+        END {
+          if (inr) { put(); printf "%s", blanks }
+          else if (!done) { print ""; print "### Rules checked"; print add }
+        }' have="$(grep -qE '^### [Rr]ules [Cc]hecked[[:space:]]*$' "$TASK_FILE" && echo 1 || echo 0)" \
+        "$TASK_FILE" > "$TASK_FILE.ro.tmp" && mv "$TASK_FILE.ro.tmp" "$TASK_FILE"
+    fi
+    _ro_tail=""; [ "$_ro_put" -gt 0 ] && _ro_tail=" · $_ro_put file(s) put back"
+    echo "✓ Read-only audit: $_ro_n rule(s) checked · $_ro_fail fail · $_ro_filed fix task(s) filed$_ro_tail"
+    exit 0
+  fi
+
   if [ "$AI_MODE" = "emit" ]; then
     sprintbias_run -p "You are auditing the code changes below for the developer.
 
@@ -559,6 +743,10 @@ $TASK_CONTENT
     _budget_args=(--budget "$SPRINTBIAS_BUDGET_AUDIT")
   fi
   _log_name="${TASK_NAME:-adhoc}"
+  # A task's audit hands off into that task (rule 9); an ad-hoc audit uses the
+  # default note.
+  _handoff_args=()
+  [ -n "${TASK_FILE:-}" ] && _handoff_args=(--handoff "$(sprintbias_handoff_steps task "$TASK_FILE" "./sprint.sh polish $(task_id "$TASK_FILE")")")
 
   MAX_STEPS=$((MAX_PASSES * 2))
 
@@ -725,7 +913,7 @@ FAIL: couldn't fix all · BLOCKED: needs a human."
 
     LOG_FILE="$LOG_DIR/log-polish-code-${_log_name%.md}-step${STEP}-${MODE_STEP}-$TIMESTAMP_BASE.json"
 
-    sprintbias_run -p "$PROMPT" \
+    sprintbias_run -p "$PROMPT" ${_handoff_args[@]+"${_handoff_args[@]}"} \
       ${_model_args[@]+"${_model_args[@]}"} \
       ${_budget_args[@]+"${_budget_args[@]}"} \
       --tools "$ACTIVE_TOOLS" \
@@ -795,7 +983,7 @@ exactly this form — the literal word VERDICT, a colon, a space, then ONE
 uppercase token, no bold, no punctuation, no trailing text:
 VERDICT: PASS    (landed edits hold up)   or   VERDICT: FAIL   (issues remain)"
 
-        sprintbias_run -p "$SALVAGE_PROMPT" \
+        sprintbias_run -p "$SALVAGE_PROMPT" ${_handoff_args[@]+"${_handoff_args[@]}"} \
           ${_model_args[@]+"${_model_args[@]}"} \
           ${_budget_args[@]+"${_budget_args[@]}"} \
           --tools "$TOOLS_VERIFIER" \
@@ -1385,6 +1573,7 @@ done
 _run_refine() {
   local i="$1"
   sprintbias_run -p "$(_refine_prompt "${TASK_FILES[$i]}" "${ROUNDS[$i]}")" \
+    --handoff "$(sprintbias_handoff_steps task "${TASK_FILES[$i]}" "./sprint.sh polish $(task_id "${TASK_FILES[$i]}")")" \
     ${_model_args[@]+"${_model_args[@]}"} \
     ${_budget_args[@]+"${_budget_args[@]}"} \
     --tools "$TOOLS" \

@@ -107,7 +107,9 @@ assert_contains "test.md: audits a failing test first" "$testmd" "Audit a failin
 assert_contains "test.md: unexplained failure still lands" "$testmd" "Only a failure still unexplained lands without **Proof**"
 assert_contains "test.md: environment-bound test is wrong" "$testmd" "leans on the local .env"
 assert_contains "test.md: explained failure is fixed in this task" "$testmd" "this task's or not"
-assert_contains "Proof ends in pass, no caveat" "$rule" "ends in pass, nothing after"
+# Task 584: the prompt names the proof command; proof.sh owns the line's format.
+assert_contains "Rule names the proof command" "$rule" './sprint.sh proof <id> "<targeted test'
+assert_missing "Rule no longer teaches the format's ending" "$rule" "ends in pass, nothing after"
 assert_contains "Decisions are assumed, not blocked" "$(sprintbias_assume_rule)" '- Decided: X, because Y'
 
 echo "Breaker that writes no line gets the not-run line"
@@ -145,7 +147,13 @@ printf '#!/usr/bin/env bash\nexit 3\n' > "$BRK_TMP/cli"
 brk
 assert_eq "crashed breaker: no no-line-written stamp" "0" "$(grep -c 'no line written' "$BRK_F")"
 rm -rf "$BRK_TMP"
-assert_contains "Proof line format" "$rule" "**Proof**: YYYY-MM-DD · <targeted test commands> · pass"
+assert_missing "Rule no longer spells out the Proof format (#584)" "$rule" "**Proof**: YYYY-MM-DD · <targeted test commands> · pass"
+brule="$(sprintbias_break_rule docs/tasks/review/1-x.md)"
+assert_contains "breaker re-proves with the proof command (#584)" "$brule" './sprint.sh proof 1 "<targeted test command>"'
+assert_contains "breaker logs an unfixable failure through proof (#584)" "$brule" './sprint.sh proof 1 "<the failing test>"'
+assert_missing "breaker no longer spells out the Proof format (#584)" "$brule" "**Proof**: YYYY-MM-DD · <targeted test commands> · pass"
+assert_contains "breaker notes go on the Breaker line (#451)" "$brule" "Your notes go on the **Breaker**: line"
+assert_contains "breaker files a flake as a bug, never drops the proof (#585)" "$brule" "A failure that does not reproduce on rerun is a flaky test: file it with ./sprint.sh newbug \"Flaky test: <cmd> (#<id>)\", never by removing **Proof**:."
 assert_contains "Unproven label" "$rule" "$SPRINTBIAS_UNPROVEN_LABEL"
 assert_contains "Asks for the history summary" "$rule" "open ## Completed with **Summary**:"
 assert_contains "test.md: a test per named case and its class" "$testmd" "Test each case the task names"
@@ -172,7 +180,7 @@ assert_true "Manual prose walks the steps in the same order" steps_in_order "$ma
 lines=$(printf '%s\n' "$rule" | wc -l | tr -d ' ')
 # 10: task 570 moved the loop's judgment and the edge-case classes to test.md.
 assert_true "Rule stays short (<= 10 lines, got $lines)" [ "$lines" -le 10 ]
-fmt="$(printf '%s\n' "$rule" | grep -m1 '^ *\*\*Proof\*\*:' | sed 's/^ *//')"
+fmt="**Proof**: YYYY-MM-DD · <targeted test commands> · pass"
 filled="${fmt/YYYY-MM-DD/2026-10-08}"
 filled="${filled/<targeted test commands>/bash docs/tests/test-x.sh}"
 tmpf="$(mktemp)"
@@ -228,6 +236,47 @@ assert_true "The task index reads a CRLF report fence holding an unclosed fence 
 cp -R "$REPO/docs/sprintbias" "$idxd/docs/sprintbias"
 st_out="$(bash "$idxd/docs/sprintbias/scripts/status-task.sh" 9 2>&1 || true)"
 assert_contains "status <id> shows that proof (#554 breaker)" "$st_out" "2026-10-08"
+# Task 451: the result field (after the last ' · ') starts with the word
+# pass, and the line counts anywhere after ## Completed — through the live
+# reader, the task index and status <id> alike.
+no_proof() { bash -c 'source "$1"; ! sprintbias_has_proof "$2"' _ "$REPO/docs/sprintbias/lib.sh" "$1"; }
+idx_of() { (cd "$idxd" && bash -c 'source "$1" 2>/dev/null; sprintbias_task_index_build; echo "${SPRINTBIAS_IDX_PROOF[9]:-0}"' _ "$REPO/docs/sprintbias/lib.sh"); }
+t9="$idxd/docs/tasks/review/9-x.md"
+for res in 'pass' 'pass.' 'pass (90)' 'pass (76 passed)' 'pass. Re-ran after the fix.' 'PASS (breaker re-run)'; do
+    line="**Proof**: 2026-10-11 · bash docs/tests/t.sh · $res"
+    printf '# Task 9: x\n\n## Completed\n\n### Files changed\na.sh\n\n## Test log\n\nran it\n\n%s\n' "$line" > "$t9"
+    assert_true "accepts '$res' below a later ## Test log (#451)" sprintbias_has_proof "$t9"
+    assert_true "index accepts '$res' (#451)" [ "$(idx_of)" = 1 ]
+    st_out="$(bash "$idxd/docs/sprintbias/scripts/status-task.sh" 9 2>&1 || true)"
+    assert_contains "status <id> prints the counted line for '$res' (#451)" "$st_out" "2026-10-11 · bash docs/tests/t.sh · $res"
+done
+# Breaker (#451): a line an older reader counted (ends in the word pass,
+# with or without ' · ' fields) still counts, and the result field starts
+# with the word pass however a note or markup follows it.
+for line in '**Proof**: 2026-10-11 bash t.sh pass' '**Proof**: 2026-10-11 — bash t.sh — pass.' \
+    '**Proof**: 2026-10-11 · bash t.sh · 12/12 pass' '**Proof**: 2026-10-11 · bash t.sh · pass, 90 tests' \
+    '**Proof**: 2026-10-11 · bash t.sh · pass: 90' '**Proof**: 2026-10-11 · bash t.sh · **pass**' \
+    '- **Proof:** 2026-10-11 · bash t.sh · `pass` (re-ran)'; do
+    printf '# Task 9: x\n\n## Completed\n\n## Test log\n\n%s\n' "$line" > "$t9"
+    assert_true "breaker: accepts '$line' (#451)" sprintbias_has_proof "$t9"
+    assert_true "breaker: index accepts '$line' (#451)" [ "$(idx_of)" = 1 ]
+    st_out="$(bash "$idxd/docs/sprintbias/scripts/status-task.sh" 9 2>&1 || true)"
+    assert_contains "breaker: status <id> prints '$line' (#451)" "$st_out" "${line#*2026}"
+done
+for res in 'fail' 'fail (pass on rerun)' 'passes' 'passed' 'pass-through' 'pass/fail' '**fail** (pass on rerun)'; do
+    printf '# Task 9: x\n\n## Completed\n\n**Proof**: 2026-10-11 · bash t.sh · %s\n' "$res" > "$t9"
+    assert_true "rejects '$res' (#451)" no_proof "$t9"
+    assert_true "index rejects '$res' (#451)" [ "$(idx_of)" = 0 ]
+done
+printf '# Task 9: x\n\n## Completed\n\n**Proof**: 2026-10-11 · bash docs/tests/pass.sh\n' > "$t9"
+assert_true "rejects a line with no result field (#451)" no_proof "$t9"
+assert_true "index rejects a line with no result field (#451)" [ "$(idx_of)" = 0 ]
+printf '# Task 9: x\n\n## Notes\n\n**Proof**: 2026-10-11 · bash t.sh · pass\n\n## Completed\n\ndone\n' > "$t9"
+assert_true "a proof before ## Completed still does not count (#451)" no_proof "$t9"
+assert_true "index: a proof before ## Completed does not count (#451)" [ "$(idx_of)" = 0 ]
+printf '# Task 9: x\n\n## Completed\n\n## Test log\n\n%s\n**Proof**: 2026-10-11 · bash t.sh · pass (90)\n%s\n' "$bt" "$bt" > "$t9"
+assert_true "a proof in a fence below ## Test log does not count (#451)" no_proof "$t9"
+assert_true "index: a fenced proof does not count (#451)" [ "$(idx_of)" = 0 ]
 rm -rf "$idxd"
 rm -f "$tmpf"
 
@@ -237,7 +286,8 @@ out="$(run_exec)"
 prompt="$(cat "$SANDBOX/docs/tmp/stub-prompt.txt" 2>/dev/null || true)"
 assert_contains "Exec prompt has the test loop" "$prompt" "Test loop:"
 assert_contains "Exec prompt has the submit step" "$prompt" "Submit for review:"
-assert_contains "Exec prompt has the proof format" "$prompt" "**Proof**: YYYY-MM-DD · <targeted test commands> · pass"
+assert_contains "Exec prompt has the proof command" "$prompt" './sprint.sh proof <id> "<targeted test'
+assert_missing "Exec prompt has the proof format: no format line" "$prompt" "**Proof**: YYYY-MM-DD · <targeted test commands> · pass"
 assert_contains "Exec prompt still has the parallel rule" "$prompt" "Parallel work:"
 assert_file "Unproven task still lands in review/" "$SANDBOX/docs/tasks/review/100-original.md"
 assert_contains "Router says it is unproven" "$out" "No **Proof**: line — $SPRINTBIAS_UNPROVEN_LABEL"
@@ -248,6 +298,76 @@ out="$(STUB_END=proof run_exec)"
 assert_file "Proven task lands in review/" "$SANDBOX/docs/tasks/review/100-original.md"
 assert_true "It carries proof" sprintbias_has_proof "$SANDBOX/docs/tasks/review/100-original.md"
 assert_missing "No unproven note" "$out" "$SPRINTBIAS_UNPROVEN_LABEL"
+
+echo "Test 3b (#584): the runner proves a completed task that has no Proof line"
+# with_tests TESTS: task 100 names TESTS; docs/tests/ok.sh passes, bad.sh fails.
+with_tests() {
+    setup
+    mkdir -p "$SANDBOX/docs/tests"
+    printf '#!/usr/bin/env bash\necho ran-ok >> docs/tmp/ok-runs\nexit 0\n' > "$SANDBOX/docs/tests/ok.sh"
+    printf '#!/usr/bin/env bash\necho boom\nexit 1\n' > "$SANDBOX/docs/tests/bad.sh"
+    printf '# Task 100: Original work\n\n**Tests**: %s\n\nDo the thing.\n\n## Questions\n\n**Status: READY**\n' "$1" \
+        > "$SANDBOX/docs/tasks/next/100-original.md"
+}
+R100="docs/tasks/review/100-original.md"
+with_tests docs/tests/ok.sh
+out="$(run_exec)"
+assert_file "green proof: lands in review/" "$SANDBOX/$R100"
+assert_true "green proof: proven" sprintbias_has_proof "$SANDBOX/$R100"
+assert_contains "green proof: the line names its Tests command" "$(cat "$SANDBOX/$R100")" "· bash docs/tests/ok.sh · pass"
+assert_contains "green proof: the run says it proved it" "$out" "Proof: running #100's **Tests**"
+assert_missing "green proof: no unproven note" "$out" "$SPRINTBIAS_UNPROVEN_LABEL"
+assert_true "green proof: the suite ran once" [ "$(grep -c ran-ok "$SANDBOX/docs/tmp/ok-runs")" = 1 ]
+
+with_tests none
+out="$(run_exec)"
+assert_file "Tests none: lands in review/" "$SANDBOX/$R100"
+assert_true "Tests none: unproven" bash -c 'source "$1"; ! sprintbias_has_proof "$2"' _ "$REPO/docs/sprintbias/lib.sh" "$SANDBOX/$R100"
+assert_contains "Tests none: recap names the proof command with <cmd>" "$out" "#100 $SPRINTBIAS_UNPROVEN_LABEL → ./sprint.sh proof 100 \"<cmd>\""
+
+with_tests docs/tests/bad.sh
+out="$(run_exec)"
+assert_file "failing proof: lands in review/" "$SANDBOX/$R100"
+assert_true "failing proof: unproven" bash -c 'source "$1"; ! sprintbias_has_proof "$2"' _ "$REPO/docs/sprintbias/lib.sh" "$SANDBOX/$R100"
+assert_contains "failing proof: the failure is in ## Test log" "$(cat "$SANDBOX/$R100")" "proof failed: bash docs/tests/bad.sh · exit 1"
+assert_contains "failing proof: recap names the rerun" "$out" "#100 $SPRINTBIAS_UNPROVEN_LABEL → ./sprint.sh proof 100"
+assert_missing "failing proof: no <cmd> placeholder when Tests names checks" "$out" "proof 100 \"<cmd>\""
+
+with_tests docs/tests/ok.sh
+out="$(STUB_END=proof run_exec)"
+assert_missing "already proven: not re-proved" "$out" "Proof: running"
+assert_true "already proven: the suite never ran" [ ! -f "$SANDBOX/docs/tmp/ok-runs" ]
+
+# Breaker (#584): a task sent back (promote's ## Rework) still carries its
+# earlier pass's Proof line. That line proves the old code: the runner drops
+# it at the start of the new pass and proves the new one, so failing Tests
+# land unproven instead of riding the stale line into review/ as landed.
+with_tests docs/tests/bad.sh
+printf '\n## Completed\n\n- First pass.\n\n**Proof**: 2026-11-01 · bash docs/tests/bad.sh · pass\n\n## Rework (round 1)\n\n**Why:** promote ran the Tests and they failed.\n' \
+    >> "$SANDBOX/docs/tasks/next/100-original.md"
+out="$(run_exec)"
+assert_contains "sent back: the stale proof is dropped" "$out" "dropped its earlier pass's **Proof**: line"
+assert_contains "sent back: the runner re-proves it" "$out" "Proof: running #100's **Tests**"
+assert_true "sent back, failing Tests: lands unproven" bash -c 'source "$1"; ! sprintbias_has_proof "$2"' _ "$REPO/docs/sprintbias/lib.sh" "$SANDBOX/$R100"
+assert_contains "sent back: the recap names it" "$out" "#100 $SPRINTBIAS_UNPROVEN_LABEL → ./sprint.sh proof 100"
+
+echo "Test 3c (#584): landing tidies ## Completed"
+setup
+cat > "$SANDBOX/stub-cli" <<'STUBEOF'
+#!/usr/bin/env bash
+for f in docs/tasks/doing/*.md; do
+  printf '\n## Completed\n\n**Summary**: did it\n\n## Test log\n\n- one failure\n\n### Files changed\na.sh\n\n## Completed\n\n### Decided\n- Decided: y\n' >> "$f"
+done
+printf '{"type":"result","subtype":"success","num_turns":1,"duration_ms":10,"total_cost_usd":0}\n'
+STUBEOF
+out="$(run_exec)"
+body="$(cat "$SANDBOX/$R100")"
+assert_contains "landing: says it merged the second ## Completed" "$out" "Repaired: merged a second ## Completed into the first ($R100)"
+assert_contains "landing: says it moved the stray section" "$out" "Repaired: moved ## Test log after ## Completed ($R100)"
+assert_true "landing: one ## Completed left" [ "$(grep -c '^## Completed' "$SANDBOX/$R100")" = 1 ]
+assert_true "landing: ## Test log now follows Completed's content" \
+    [ "$(grep -n '^## Test log' "$SANDBOX/$R100" | cut -d: -f1)" -gt "$(grep -n '^- Decided: y' "$SANDBOX/$R100" | cut -d: -f1)" ]
+assert_contains "landing: every line kept" "$body" "- one failure"
 
 echo "Test 4: a worker's blocked Outcome routes to blocked/ with its Reason kept"
 setup
@@ -267,7 +387,8 @@ out="$(cd "$SANDBOX" && SPRINTBIAS_MODE=emit SPRINTBIAS_PROVIDER=claude-code NO_
 assert_contains "Orchestrated emit: fresh subagents" "$out" "OWN fresh subagent"
 assert_contains "Orchestrated emit: test loop" "$out" "Test loop:"
 assert_contains "Orchestrated emit: submit step" "$out" "Submit for review:"
-assert_contains "Orchestrated emit: proof format" "$out" "**Proof**: YYYY-MM-DD · <targeted test commands> · pass"
+assert_contains "Orchestrated emit: proof command" "$out" './sprint.sh proof <id> "<targeted test'
+assert_missing "Orchestrated emit: proof format: no format line" "$out" "**Proof**: YYYY-MM-DD · <targeted test commands> · pass"
 assert_contains "Orchestrated emit: keeps a worker's blocked Outcome" "$out" "**Result**: blocked (the task cannot
       start) → keep that Outcome"
 assert_missing "Orchestrated emit: no person's-decision stop" "$(printf '%s' "$out" | tr -s ' \n' '  ')" "needs a person's decision"
@@ -277,7 +398,8 @@ out="$(cd "$SANDBOX" && SPRINTBIAS_MODE=emit SPRINTBIAS_PROVIDER=generic NO_COLO
 assert_contains "Sequential emit: one at a time" "$out" "ONE AT A TIME"
 assert_contains "Sequential emit: test loop" "$out" "Test loop:"
 assert_contains "Sequential emit: submit step" "$out" "Submit for review:"
-assert_contains "Sequential emit: proof format" "$out" "**Proof**: YYYY-MM-DD · <targeted test commands> · pass"
+assert_contains "Sequential emit: proof command" "$out" './sprint.sh proof <id> "<targeted test'
+assert_missing "Sequential emit: proof format: no format line" "$out" "**Proof**: YYYY-MM-DD · <targeted test commands> · pass"
 assert_missing "Sequential emit: no person's-decision stop" "$(printf '%s' "$out" | tr -s ' \n' '  ')" "needs a person's decision"
 
 

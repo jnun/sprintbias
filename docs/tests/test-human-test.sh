@@ -11,6 +11,8 @@
 #   3. An older flat human test and a hand-arranged one keep their order.
 #   4. Step lines and the paragraph are never read as checks; ## Results
 #      '- fail:' filing still works.
+#   11. A person-only task (**Owner**: human, any written form) adds no check,
+#      assumption or step; the agent task's check that it works does.
 #   5. Edges: a wrapped check, a checked box, a reworded check, a dependency
 #      cycle, a member with no checks, no plan-level checks.
 #
@@ -333,6 +335,44 @@ ht="$(ensure 11)"; hid="${ht##*/}"; hid="${hid%%-*}"
 promote plan:11 --test-later <<< "y" >/dev/null
 has "--accept with no failures moves it straight to done/" "$(promote --accept "$hid")" "deferred human test → done/"
 has "--test-later needs plan:N" "$(promote --test-later)" "--test-later applies to plan:N only"
+
+echo "10. breaker: a deferred human test across previews, re-runs and hand edits"
+board
+landed 91 "- [ ] g works"
+plan 13 91
+out="$(promote --test-later plan:13 --dry-run)"
+has "--dry-run with no test yet previews the one it would set aside" "$out" "would be made from the plan's checks and set aside"
+is "…and makes nothing" "$(humans)" "0"
+out="$(promote --test-later plan:13 <<< "n")"
+has "flag before plan:N works" "$out" "set aside for later"
+dht="$(grep -l '^\*\*Owner\*\*: human' "$B"/docs/tasks/review/*.md | head -1)"; dht="${dht#"$B/"}"
+hid="${dht##*/}"; hid="${hid%%-*}"
+has "a second --test-later says it is already set aside" "$(promote plan:13 --test-later <<< "n")" "already set aside"
+is "…still one human test" "$(humans)" "1"
+promote >/dev/null
+is "bulk promote leaves it in review/" "$([ -f "$B/$dht" ] && echo yes)" "yes"
+mkdir -p "$B/docs/tasks/next"; mv "$B/$dht" "$B/docs/tasks/next/"
+is "work names --accept as its close" "$(lib sprintbias_human_close "docs/tasks/next/${dht##*/}")" "./sprint.sh promote --accept $hid"
+printf -- '- fail: g is broken\n' >> "$B/docs/tasks/next/${dht##*/}"
+out="$(promote --accept "$hid")"
+lacks "a hand-moved test with a failure never closes unfiled" "$(ls "$B/docs/tasks/done")" "${dht##*/}"
+has "…its failure is filed" "$(cat "$B"/docs/tasks/*/"${dht##*/}")" "- filed #"
+has "--accept --dry-run says held while a fix is open" "$(promote --accept "$hid" --dry-run)" "held"
+board
+landed 95 "- [ ] h works"
+plan 14 95
+promote plan:14 --test-later <<< "y" >/dev/null
+rec="$(cat "$B"/docs/history/*14* 2>/dev/null || true)"
+lacks "the history record lists no follow-up for it" "$rec" "## Follow-ups"
+has "…it names the deferred human test" "$rec" "Human test for plan 14"
+board
+landed 97 "- [ ] k works"
+plan 15 97
+ht="$(ensure 15)"; hid="${ht##*/}"; hid="${hid%%-*}"
+sed -i.bak 's/^\*\*Plan\*\*: 15/**Plan**: none\
+**From plan**: #15/' "$B/$ht" && rm -f "$B/$ht.bak"
+awk -v id="$hid" '$0 !~ "^- #"id" " { print }' "$B/docs/plans/15-walk.md" > "$B/p" && mv "$B/p" "$B/docs/plans/15-walk.md"
+is "a test deferred by hand (From plan: #15) is found" "$(lib sprintbias_plan_deferred_human_test docs/plans/15-walk.md)" "$ht"
 unset SPRINTBIAS_BREAK
 
 echo "9. a check reworded in its task replaces the old line"
@@ -357,6 +397,116 @@ member 81 next "Light" none "- [ ] the light turns green within one second
 ensure 12 >/dev/null
 has "a new check beside it is added" "$(cat "$B/$ht")" "- [ ] #81: the buzzer sounds"
 is "…and nothing else changed" "$(grep -c '#81:' "$B/$ht")" "2"
+sum="$(cksum < "$B/$ht")"
+ensure 12 >/dev/null
+is "a re-run after a swap writes nothing" "$(cksum < "$B/$ht")" "$sum"
+
+echo "9b. breaker: rewordings in the forms task files are written in"
+board
+git -C "$B" init -q && git -C "$B" config user.email t@t && git -C "$B" config user.name t
+commit() { git -C "$B" add -A >/dev/null && git -C "$B" commit -qm "$1"; }
+# A check wrapped across lines in its task file, reworded on its second line.
+member 82 next "Wrap" none "- [ ] the screen shows the total after the
+  card is tapped"
+plan 16 82
+ht="$(ensure 16)"; commit one
+member 82 next "Wrap" none "- [ ] the screen shows the total after the
+  card is tapped twice"
+ensure 16 >/dev/null
+has "a wrapped check reworded: the new wording is in" "$(cat "$B/$ht")" "- [ ] #82: the screen shows the total after the card is tapped twice"
+is "…one line for the check" "$(grep -c '#82:' "$B/$ht")" "1"
+# A wrapped check reworded on its first line, its continuation unchanged.
+commit two
+member 82 next "Wrap" none "- [ ] the display shows the total after the
+  card is tapped twice"
+ensure 16 >/dev/null
+is "a wrapped check reworded on its first line: one line" "$(grep -c '#82:' "$B/$ht")" "1"
+# An assumption reworded in its task's ### Assumptions.
+board
+git -C "$B" init -q && git -C "$B" config user.email t@t && git -C "$B" config user.name t
+member 83 review "Power" none "" "- The board runs on 5V from USB"
+plan 17 83
+ht="$(ensure 17)"; commit one
+member 83 review "Power" none "" "- The board runs on 5V from a USB port"
+ensure 17 >/dev/null
+has "an assumption reworded: the new wording is in" "$(cat "$B/$ht")" "- [ ] #83 assumed: The board runs on 5V from a USB port"
+is "…one line for it" "$(grep -c '#83 assumed:' "$B/$ht")" "1"
+# A member task moved to another folder between the two wordings.
+board
+git -C "$B" init -q && git -C "$B" config user.email t@t && git -C "$B" config user.name t
+member 84 next "Move" none "- [ ] the fan spins up"
+plan 18 84
+ht="$(ensure 18)"; commit one
+rm "$B/docs/tasks/next/84-m.md"
+member 84 review "Move" none "- [ ] the fan spins up quietly"
+commit two
+ensure 18 >/dev/null
+is "a member moved between folders: one line for its reworded check" "$(grep -c '#84:' "$B/$ht")" "1"
+# A person rewords the line in the test and the member's check changes too.
+board
+git -C "$B" init -q && git -C "$B" config user.email t@t && git -C "$B" config user.name t
+member 85 next "Edit" none "- [ ] the door locks"
+plan 19 85
+ht="$(ensure 19)"; commit one
+sed -i.bak 's/#85: the door locks/#85: the door locks with the key fob/' "$B/$ht" && rm -f "$B/$ht.bak"
+member 85 next "Edit" none "- [ ] the door locks at once"
+ensure 19 >/dev/null
+has "a person's wording stays" "$(cat "$B/$ht")" "- [ ] #85: the door locks with the key fob"
+has "…and the source wording is added" "$(cat "$B/$ht")" "- [ ] #85: the door locks at once"
+# No git at all: the refresh adds, as before.
+board
+member 86 next "Nogit" none "- [ ] the bell rings"
+plan 20 86
+ht="$(ensure 20)"
+member 86 next "Nogit" none "- [ ] the bell rings twice"
+ensure 20 >/dev/null
+is "no git: the reworded check is added beside the old" "$(grep -c '#86:' "$B/$ht")" "2"
+
+echo "11. breaker #561: a person-only task's steps never join the human test"
+board
+# person ID DIR TITLE OWNER [EXTRA_META] — an **Owner** task with go-live steps
+# under Signoff (human) and an assumption, as a writer might mix them.
+person() {
+    printf '# Task %s: %s\n\n**Owner**: %s\n**Depends on**: none\n%s\n## Problem\n\nx\n\n## Signoff (human)\n\n- [ ] Set the live secret in the host (%s)\n\n## Completed\n\n### Assumptions\n- The host has a secrets screen (%s)\n' \
+        "$1" "$3" "$4" "${5:-}" "$1" "$1" > "$B/docs/tasks/$2/$1-p.md"
+}
+member 101 review "Build the payment page" none "- [ ] A live card payment shows Paid"
+person 102 next "Set the live keys" "human"
+person 103 backlog "Roll out the release" "Human (store account)"
+person 104 next "Approve the listing" '`human`' "**Safety hold**: live secrets"
+person 105 next "Agent work" "agent"
+plan 30 101 102 103 104 105
+ht="$(ensure 30)"
+body="$(signoff "$ht")"
+has "the agent task's check that it works joins" "$body" "- [ ] #101: A live card payment shows Paid"
+lacks "Owner: human: no step line joins" "$body" "(102)"
+lacks "Owner: Human (store account): no step line joins" "$body" "(103)"
+lacks "Owner: \`human\` with a Safety hold: no step line joins" "$body" "(104)"
+lacks "a person-only task's assumption never joins" "$body" "#102 assumed:"
+lacks "…nor one in another person-only task" "$body" "#104 assumed:"
+lacks "…and it gets no walkthrough step" "$body" "Set the live keys"
+has "Owner: agent still joins" "$body" "- [ ] #105: Set the live secret in the host (105)"
+has "…with its assumption" "$body" "- [ ] #105 assumed: The host has a secrets screen (105)"
+snap="$(cat "$B/$ht")"
+person 106 next "Flip the DNS" "human"
+lib sprintbias_plan_add_member docs/plans/30-walk.md 106 >/dev/null
+ensure 30 >/dev/null
+is "a person-only task added later: the refresh writes nothing" "$(cat "$B/$ht")" "$snap"
+board
+person 111 next "Only person work" "human"
+plan 31 111
+is "a plan whose only checks sit in a person-only task gets no human test" "$(ensure 31)" ""
+is "…and none is made" "$(ls "$B/docs/tasks/review" | wc -l | tr -d ' ')" "0"
+board
+person 121 next "Set the keys" "human"
+member 122 next "Use the keys" 121 "- [ ] The page loads with the live key"
+plan 32 122 121
+ht="$(ensure 32)"
+has "an agent task depending on a person-only one keeps its step" "$(signoff "$ht")" "**1. Use the keys.**"
+is "…the only check in the test" "$(items "$ht" | wc -l | tr -d ' ')" "1"
+has "the dry-run preview at sign-off lists only agent checks" \
+    "$(lib sprintbias_plan_human_checks docs/plans/32-walk.md)" "- [ ] #122: The page loads with the live key"
+lacks "…never the person-only steps" "$(lib sprintbias_plan_human_checks docs/plans/32-walk.md)" "(121)"
 
 echo "7. prompts and manual"
 has "task-creation names the layout" "$(cat "$SRC/ai/task-creation.md")" "**Before you start.**"

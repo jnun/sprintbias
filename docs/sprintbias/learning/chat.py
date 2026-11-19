@@ -5,7 +5,7 @@ SprintBias — talk an existing plan into shape: goal, order, READY.
 A pretend, cinematic run: plan 9 "Passwordless login" is a partial DRAFT —
 Goal vague, members unordered, a stray task that doesn't belong, one missing.
 `chat plan` walks the draft: sharpens the Goal, reorders members (prereqs first),
-drops the stray, adds the missing piece, notes parallelism, and flips DRAFT →
+drops the stray, adds the missing piece, wires the order, and flips DRAFT →
 READY on confirm. The only durable write is the plan file. Pure theater: it
 touches nothing in your project — no files written, no tasks moved, no network.
 
@@ -203,8 +203,8 @@ def act3():
            "links is missing — that's #213. E2E (#214) last. Drop #299 — landing "
            "page isn't this plan.")
     you("yes — 210 ∥ 211, then 212, then 213, then 214. drop 299.")
-    claude("Writing the ordered member list and a one-line parallelism note. "
-           "Only the plan file changes.")
+    claude("Writing the ordered member list, and 212's Depends on: 210, 211. "
+           "Nothing else changes.")
     print()
     spinner("chat plan: rewriting members + order", ticks=10, done="plan file updated")
     print()
@@ -225,8 +225,8 @@ def act3():
     held(f"#299 redesign landing page  {DIM}— dropped from the plan (stays in backlog){RESET}")
     ok(f"#213 rate-limit magic links  {DIM}— added; Plan reverse-index refreshed after session{RESET}")
     nap(0.4)
-    beat("Parallelism is written down so start won't serialize work that could "
-         "run side by side — and so 212 never starts before its prereqs.")
+    beat("Order lives on each task's Depends on line, so work runs 210 and 211 "
+         "side by side and 212 never starts before its prereqs.")
     nap(0.5)
 
 def act4():

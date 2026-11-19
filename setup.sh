@@ -1834,6 +1834,27 @@ if [ -f "docs/sprintbias/config" ]; then
     unset _bw _ba _bb _cfg_tmp
 fi
 
+# >>> SprintBias handoff-default migration >>>
+# ── Old shipped handoff mark → follow the window (the current default) ──
+# Earlier versions shipped CREW_HANDOFF_TOKENS=100000, and an update keeps the
+# user's config, so every install would stay on a mark a tenth of a 1M window.
+# The exact old line becomes the empty default (half the model's window); any
+# other number is the project's own mark and stays. A CRLF line (a config saved
+# on Windows) counts as the same line and keeps its line ending.
+_cfg_cr="$(printf '\r')"
+if [ -f "docs/sprintbias/config" ] && grep -qE "^CREW_HANDOFF_TOKENS=100000${_cfg_cr}?\$" docs/sprintbias/config; then
+    _cfg_tmp="$(mktemp "docs/sprintbias/config.XXXXXX")" || _cfg_tmp=""
+    if [ -n "$_cfg_tmp" ] \
+       && sed "s/^CREW_HANDOFF_TOKENS=100000\(${_cfg_cr}\{0,1\}\)\$/CREW_HANDOFF_TOKENS=\1/" docs/sprintbias/config > "$_cfg_tmp" \
+       && cat "$_cfg_tmp" > docs/sprintbias/config; then
+        msg_step "Set CREW_HANDOFF_TOKENS to follow the model's window (half of it; set a number to pin a mark)"
+    fi
+    rm -f "$_cfg_tmp" 2>/dev/null
+    unset _cfg_tmp
+fi
+unset _cfg_cr
+# <<< SprintBias handoff-default migration <<<
+
 # ============================================================================
 # AI CLI CONFIG — write the door's choice into config
 # ============================================================================
@@ -2189,6 +2210,7 @@ else
     echo "AI CLI/model config at docs/sprintbias/config (edit to change CLI or models)"
     echo ""
     echo "Get started:"
+    echo "  Type ./sprint.sh start and say what you want — the AI takes it from there"
     echo "  Read GETSTARTED.md — the first run and the everyday loop, one page"
     echo "  Type ./sprint.sh and press Enter to see every command"
 fi

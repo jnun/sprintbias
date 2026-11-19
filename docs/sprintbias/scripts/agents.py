@@ -9,8 +9,8 @@ Reads what Claude Code already writes: one registry file per live session in
 transcript ~/.claude/projects/<cwd-slug>/<sessionId>.jsonl (topic, last
 prompt, model, context size). Adds process facts from `ps` (uptime, CPU and
 memory summed over the session's child processes) and where it runs (terminal
-app, tty, or tmux window). Nothing is written except by --label and
---hook-note.
+app, tty, or tmux window). Nothing is written except by --label,
+--hook-note and --hook-handoff.
 
   agents.py [--json] [--local] [--host H]...   collect and print
   agents.py --collect                          print this machine's sessions as JSON
@@ -23,6 +23,9 @@ app, tty, or tmux window). Nothing is written except by --label and
   agents.py --hook-note FILE                   Claude Code hook: hand a note to the session
                                                (FILE) or a subagent (FILE.sub/<agent id>)
                                                once (crew's context handoff)
+  agents.py --hook-handoff MARK LIMIT STEPS    Claude Code hook: once the session's own
+                                               transcript passes LIMIT tokens, hand it the
+                                               handoff note (STEPS) once; MARK records it
 
 Claude Code keeps a subagent's transcript beside the session's:
 projects/<cwd-slug>/<sessionId>/subagents/agent-<agentId>.jsonl, and a
@@ -389,6 +392,43 @@ def hook_note(path):
     return 0
 
 
+def hook_handoff(mark, limit, steps, source="CREW_HANDOFF_TOKENS"):
+    """PostToolUse / UserPromptSubmit hook for a session SprintBias started:
+    read the context size from the event's transcript_path (the main
+    session's) and, past LIMIT, hand the session its handoff note once. MARK
+    is created (O_EXCL) by the one hook that delivers. A subagent's event
+    (agent_id) gets nothing: the note is the session's. SOURCE names where
+    the mark came from (the window or CREW_HANDOFF_TOKENS)."""
+    try:
+        event = json.load(sys.stdin)
+    except ValueError:
+        return 0
+    if not isinstance(event, dict) or event.get("agent_id") or os.path.exists(mark):
+        return 0
+    limit = int(limit)
+    n = last_context(str(event.get("transcript_path") or ""))
+    if limit <= 0 or n < limit:
+        return 0
+    try:
+        os.close(os.open(mark, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
+    except OSError:
+        return 0  # another hook claimed it
+    note = ("SprintBias context handoff: this note comes from SprintBias, the tool "
+            "that started this session. It carries %d tokens of context, past the "
+            "handoff mark of %d (%s). Hand off now: %s" % (n, limit, source, steps))
+    try:
+        print(json.dumps({"hookSpecificOutput": {
+            "hookEventName": event.get("hook_event_name") or "PostToolUse",
+            "additionalContext": note}}))
+        sys.stdout.flush()
+    except Exception:  # noqa: BLE001
+        try:
+            os.remove(mark)
+        except OSError:
+            pass
+    return 0
+
+
 def process_cwd(pid):
     link = "/proc/%d/cwd" % pid
     if os.path.exists(link):
@@ -570,9 +610,13 @@ def main(argv):
         if arg == "--collect":
             print(json.dumps(collect()))
             return 0
-        if arg in ("--context", "--contexts", "--hook-note") and i + 1 < len(argv):
+        if arg in ("--context", "--contexts", "--hook-note", "--hook-handoff") and i + 1 < len(argv):
             # Helpers beside a live session: any surprise means "no answer", never a crash.
             try:
+                if arg == "--hook-handoff":
+                    if i + 3 < len(argv):
+                        return hook_handoff(*argv[i + 1:i + 5])
+                    return 0
                 if arg == "--hook-note":
                     return hook_note(argv[i + 1])
                 parent = 0

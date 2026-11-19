@@ -23,6 +23,12 @@ _flat() { tr -s '[:space:]' ' ' <<<"$1" | sed 's/ $//'; }
 _found() { local n; n="$(_flat "$2")"; grep -qF -- "$n" <<<"$(_flat "$1")"; }
 has()   { if _found "$2" "$3"; then ok "$1"; else bad "$1 (missing: $3)"; fi; }
 lacks() { if _found "$2" "$3"; then bad "$1 (found: $3)"; else ok "$1"; fi; }
+before() {  # NAME TEXT A B -> A appears before B
+    local a b
+    a="$(grep -nF -- "$3" <<<"$2" | head -1 | cut -d: -f1)"
+    b="$(grep -nF -- "$4" <<<"$2" | head -1 | cut -d: -f1)"
+    if [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]; then ok "$1"; else bad "$1 ('$3' at ${a:-none}, '$4' at ${b:-none})"; fi
+}
 count() { grep -oF -- "$2" <<<"$1" | grep -c . || true; }
 
 TMP="$(mktemp -d)"
@@ -59,7 +65,7 @@ lacks "no lens notes"                      "$PR" "(lens:"
 has   "names the five steps"               "$PR" "by the five steps, in order"
 has   "applies settled rules"              "$PR" "apply the project's settled rules instead of deciding them again"
 has   "What changed ends (step: …)"        "$PR" "(step: <which step drove it>)"
-has   "item 4 is Deleted"                  "$PR" "4. **Deleted** — one line per member, part, step or requirement removed and why"
+has   "item 5 is Deleted"                  "$PR" "5. **Deleted** — one line per member, part, step or requirement removed and why"
 lacks "no Cut / deferred item"             "$PR" "Cut / deferred"
 has   "final message prints Deleted"       "$PR" "then your **Deleted** lines"
 has   "plan-Goal conflict is held"         "$PR" "A conflict with another open plan's Goal is held as one discuss-file line."
@@ -67,8 +73,18 @@ n="$(count "$PR" 'We build by `docs/sprintbias/guides/build.md`')"
 if [ "$n" -eq 1 ]; then ok "Build policy line exactly once"; else bad "Build policy line exactly once (got $n)"; fi
 lacks "no copy of the steps' text"         "$PR" "Delete the part or step"
 lacks "no copy of the steps' text (2)"     "$PR" "Simplify only what survived"
-has   "personas stay: architect"           "$PR" "Chief Platform Architect"
-has   "personas stay: experience"          "$PR" "Chief Experience Officer"
+has   "product owner first"                "$PR" "**Pass 1 — Product Owner: does the plan solve the big problem?**"
+has   "architect second"                   "$PR" "**Pass 2 — Chief Platform Architect: the best way to build it"
+before "product pass before the build pass" "$PR" "Pass 1 — Product Owner" "Pass 2 — Chief Platform Architect"
+has   "product: well laid out"             "$PR" "**Is it well laid out?**"
+has   "product: solves the big problem"    "$PR" "**Does it really solve the big problem?**"
+has   "product: the best ways are in"      "$PR" "**Are the best ways in?**"
+has   "build: elegant"                     "$PR" "**Elegant?**"
+has   "build: efficient to build"          "$PR" "**Efficient to build?**"
+has   "build: provable by tests"           "$PR" "**Provable?**"
+has   "build: more antifragile"            "$PR" "**More antifragile than before?**"
+has   "a no becomes a change, not a note"  "$PR" "where the answer is no, change the task so it becomes yes"
+has   "review records the four answers"    "$PR" "elegant · efficient · provable · antifragile"
 
 echo "plan think prompt (project Build doc on the map)"
 setup policy
@@ -82,7 +98,7 @@ echo "Other surfaces"
 for f in "$SCRIPT" "$SB/help/_registry" "$SB/help/plan.md"; do
     T="$(cat "$f")"
     lacks "$(basename "$f"): no lens wording" "$T" "lenses"
-    lacks "$(basename "$f"): no antifragile lens" "$T" "antifragil"
+    lacks "$(basename "$f"): no perfection bar" "$T" "perfection"
 done
 has   "help: plan think names build.md"    "$(cat "$SB/help/plan.md")" "by the five steps in \`docs/sprintbias/guides/build.md\`"
 has   "help: plan think prints Deleted"    "$(cat "$SB/help/plan.md")" "**Deleted** list"

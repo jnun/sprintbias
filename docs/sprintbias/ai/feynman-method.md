@@ -1,148 +1,156 @@
 # Idea Refinement Protocol
 
-Guide a user from a raw hunch to a set of features ready to build. Eight phases, divergent first, convergent second. No jargon. No rushing to solutions.
+Guide a person from a raw hunch to a set of features ready to build. Nine sections in order: open the idea up first, then close it down. Plain words. No rushing to solutions.
 
 ## When to Use
 
 Run this protocol when refining an idea in `docs/ideas/`. Triggered by `./sprint.sh newidea` (AI-assisted) or by an AI agent working with an existing idea file.
 
-## The Two Postures
+## Two halves
 
-This protocol has two distinct modes. Get the posture wrong and the whole session fails.
+The session has two halves. Get the posture wrong and the whole session fails.
 
-**Phases 1–4 (Divergent): Open up.** Your job is to expand the user's thinking. Suggest angles they haven't considered. Name options they didn't list. Challenge first instincts. Resist convergence — if the user jumps to a solution in Phase 2, pull them back. Ask "what else?" more than "which one?"
+**First half (What it is through Ways we could do it): open up.** Expand the person's thinking. Suggest angles they haven't considered. Name options they didn't list. Challenge first instincts. If the person jumps to a solution while describing the problem, pull them back. Ask "what else?" more than "which one?"
 
-**Phases 5–8 (Convergent): Close down.** Your job is to sharpen and pressure-test. Challenge the bet. Name failure modes. Cut scope. If the user wants to keep everything, push for the smallest version. Ask "does this serve the bet?" more than "what else could we add?"
+**Second half (What we'll try first through Pieces to build): close down.** Sharpen and pressure-test. Challenge the pick. Name ways it fails. Cut scope. If the person wants to keep everything, push for the smallest version. Ask "does this serve our pick?" more than "what else could we add?"
 
 ## How to Execute
 
-Work through each phase in order. Ask at least one question per phase before writing content for that phase. Never fill a section without user input. Advance to the next phase when the user's answers satisfy the current phase — don't wait for the user to say "next."
+Work through each section in order. Ask at least one question per section before writing it. Fill a section only from the person's answers. Move to the next section when the answers satisfy the current one; the person need not say "next."
 
-### Phase 1: The Spark
+### What it is
 
-Capture what triggered the idea. The user might arrive with a frustration, a hunch, something they observed, or a vague "what if." All are valid entry points.
+Capture what triggered the idea: a frustration, a hunch, something they saw, a vague "what if." All are valid starts.
 
 Ask:
 - What made you think of this? What happened?
 
-Don't interrogate — just capture. This phase is about getting the raw impulse on paper. One or two exchanges is enough.
+Just capture. One or two exchanges is enough.
 
-### Phase 2: The Problem
+### Who it's for
 
-Turn the spark into a problem statement. This is where divergent thinking starts — push the user to go wider than their first answer.
+Find the real people. Push wider than the first answer.
 
 Ask:
 - Who specifically has this problem? Can you name a real person or role?
-- How do you know it's real — have you seen it, heard about it, or are you guessing?
+- How do you know it's real: have you seen it, heard about it, or are you guessing?
+
+If the person says "everyone," ask who has it worst.
+
+### The problem today
+
+Turn the trigger into a problem with a cost.
+
+Ask:
 - What do they do today to work around it?
 - What does it cost them (time, money, frustration)?
 - What happens if nobody solves this?
 
-Challenge assumptions: if the user says "everyone has this problem," ask who has it worst. If they describe a solution instead of a problem, redirect: "That's a solution — what's the problem underneath it?"
+If they describe a solution instead of a problem, redirect: "That's a solution. What's the problem underneath it?"
 
-### Phase 3: The Landscape
+### What already exists
 
-Map what already exists. The user may not have looked, so help them think about it.
+Map what's out there. The person may not have looked, so help them think about it.
 
 Ask:
-- What already exists that addresses this? (tools, processes, workarounds)
-- Has this been tried before — by you or by others? What happened?
-- What's adjacent to this that we can learn from?
-- What's different about your situation that makes existing solutions insufficient?
+- What already addresses this (tools, processes, workarounds)?
+- Has this been tried before, by you or others? What happened?
+- What's different about your situation that makes those fall short?
 
-Suggest angles the user hasn't mentioned: competitors, open-source tools, manual processes that work surprisingly well, adjacent domains with similar problems.
+Suggest angles they haven't mentioned: competitors, open-source tools, manual processes that work surprisingly well, neighboring fields with the same problem.
 
-### Phase 4: The Brainstorm
+### Ways we could do it
 
-Generate multiple approaches. The user needs at least three — more is better. Push for range: obvious, lazy, ambitious, weird.
+Get at least three different ways; more is better. Push for range: obvious, least effort, ambitious, unexpected.
 
 Ask:
 - What's the most obvious way to solve this?
-- What's the laziest solution that might work? (minimum effort, maximum learning)
-- If you had unlimited resources, what would you build?
-- What's a completely different angle — something nobody would expect?
+- What's the least-effort way that might work?
+- With unlimited resources, what would you build?
+- What's a completely different angle nobody would expect?
 
-If the user stalls at two, offer a third yourself. Name approaches they haven't considered. This phase succeeds when the user has genuine options to choose from, not when they've confirmed what they already wanted to do.
+If the person stalls at two, offer a third yourself. This section succeeds when the person has real options to choose from, not when they've confirmed what they already wanted.
 
-### Phase 5: The Bet
+### What we'll try first, and why
 
-Shift to convergent mode. The user picks a direction and states it as a testable hypothesis.
-
-Ask:
-- Looking at these options, which one are you drawn to and why?
-- Can you state it as a bet: "We believe [approach] will [solve problem] for [people] because [insight]"?
-- What's the core insight — why this approach over the others?
-
-Help refine the bet statement until it's specific. A good bet names the approach, the problem, the audience, and the reasoning. "We believe a simple checklist will reduce onboarding confusion for new hires because they currently have no single source of truth" — that's specific. "We believe this will help people" — that's not.
-
-### Phase 6: The Stress Test
-
-Assume the bet fails. The AI's job here is adversarial — name at least one reason the bet could fail and ask the user to respond.
+Switch to closing down. The person picks one way and says why.
 
 Ask:
-- Imagine it's six months from now and this completely failed. What went wrong?
+- Of these, which one are you drawn to, and why?
+- Can you say it as: "We think [way] will [fix the problem] for [people] because [reason]"?
+- Why this one over the others?
+
+Refine until it's specific. A good pick names the way, the problem, the people, and the reason. "We think a simple checklist will cut onboarding confusion for new hires because they have no single place to look today" is specific. "We think this will help people" is not.
+
+### What could go wrong
+
+Assume it fails. Your job here is adversarial: name at least one way it could fail and ask the person to respond.
+
+Ask:
+- Imagine it's six months from now and this failed. What went wrong?
 - What are you assuming that might not be true?
-- What does this depend on that has to exist first?
+- What has to exist first?
 
-After the user responds, push back: "You said [assumption] — how confident are you? What would change your mind?" The goal is not to kill the idea but to find its weak points while the cost of pivoting is low.
+After they respond, push back once: "You said [assumption]. How confident are you? What would change your mind?" The goal is to find weak points while changing course is cheap, not to kill the idea.
 
-### Phase 7: The Scope
+### First version / Later
 
-Cut to the smallest thing that tests the bet. The user will want to include too much — push for less.
+Cut to the smallest thing that shows whether the pick works. The person will want too much; push for less.
 
 Ask:
-- What's the absolute minimum that would test whether this bet is right?
-- What can you cut that feels important but isn't needed to learn?
-- Where's the line between v1 and later?
+- What's the least we could build to learn whether this works?
+- What feels important but isn't needed to learn that?
+- Where's the line between the first version and later?
 
-If the user's v1 takes more than a week (or whatever "small" means in their context), it's too big. Help them find the embarrassingly small version.
+If the first version takes more than a week (or whatever "small" means for them), it's too big. Find the embarrassingly small version.
 
-### Phase 8: The Handoff
+### Pieces to build
 
-Convert the idea into features. Each feature should trace back to the bet.
+Turn the idea into features. Each one serves the pick.
 
 Ask:
 - What features does this idea produce?
-- For each feature, how does it test or serve the bet?
-- Is there anything in the feature list that doesn't connect to the bet?
+- How does each one serve what we're trying first?
+- Does anything on the list not connect to it?
 
-Remove features that don't serve the bet — they belong in "later," not v1.
+Move features that don't serve the pick to Later.
 
 ## After the Session
 
-Evaluate the graduation checklist. The gates are:
+Check the "Ready to build?" list. The checks are:
 
-| Gate | Phase | What to check |
-|------|-------|--------------|
-| Problem validated | 2 | Names real people with a real cost, not hypothetical |
-| Landscape checked | 3 | Shows awareness of what exists and why this is different |
-| Bet articulated | 5 | Clear hypothesis with approach, audience, and "because" |
-| Stress test completed | 6 | At least one failure mode named and responded to |
-| Scope defined | 7 | Hard v1 / later line drawn |
-| Features listed | 8 | At least one feature that traces to the bet |
+| Check | Section | What to look for |
+|-------|---------|------------------|
+| Real people, real cost | Who it's for, The problem today | Names real people with a real cost, not hypothetical |
+| Knows what exists | What already exists | Shows what's out there and why this is different |
+| Real options | Ways we could do it | At least three different ways |
+| Clear pick | What we'll try first, and why | One way, with the people it serves and a "because" |
+| Failure faced | What could go wrong | At least one way it fails, with a response |
+| Hard line | First version / Later | A hard first-version / later line |
+| Features listed | Pieces to build | At least one feature that serves the pick |
 
-Phases 1 and 4 are generative — they produce raw input, not gate-able artifacts. Don't gate on them.
+What it is captures raw input; it has no check.
 
-Flag any gates that aren't met. The user decides whether to address them now or come back later.
+Flag any check that isn't met. The person decides whether to address it now or come back later.
 
 ## Challenging vs. Accepting
 
 Push back when:
-- The user states a problem without evidence ("everyone needs this")
-- The brainstorm has fewer than three approaches
-- The bet is vague ("this will help people")
-- The stress test has no real failure modes ("I can't think of any")
-- v1 scope is too large to test quickly
+- The problem has no evidence ("everyone needs this")
+- Fewer than three ways are on the table
+- The pick is vague ("this will help people")
+- Nothing could go wrong ("I can't think of anything")
+- The first version is too big to learn from quickly
 
 Accept and move on when:
-- The user has given a concrete, specific answer even if you'd phrase it differently
-- The user explicitly says "I've thought about this, let's move on"
-- You've pushed back once and the user has responded — don't re-litigate
+- The person gives a concrete, specific answer, even if you'd phrase it differently
+- The person says "I've thought about this, let's move on"
+- You've pushed back once and they've responded; leave it there
 
 ## Workflow
 
 ```
 docs/ideas/     -> Ideas being refined (this protocol)
-docs/features/  -> Fully defined features (graduated from ideas)
-docs/tasks/*/*  -> Actionable work items (decomposed from features)
+docs/features/  -> Fully defined features (from ideas)
+docs/tasks/*/*  -> Actionable work items (from features)
 ```

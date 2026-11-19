@@ -6,8 +6,8 @@ Usage:
   ./sprint.sh -g newfeature                    # AI Q&A via Grok Build this run
   ./sprint.sh -c newfeature                    # AI Q&A via Claude Code this run
 
-Without a name, starts a live interactive session that asks about users,
-requirements, and success criteria, then writes a complete spec (same
+Without a name, starts a live interactive session that asks who uses it,
+what they can do, and how you'll know it works, then writes the feature (same
 interactive contract as chat / newidea). With a name, creates a blank template
 you fill in yourself. Leading `-g` / `-c` pick the AI provider for the Q&A path
 only (they do not rewrite config).

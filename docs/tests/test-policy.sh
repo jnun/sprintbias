@@ -167,6 +167,7 @@ lib() { (cd "$ROOT" && bash -c "source docs/sprintbias/lib.sh; $1"); }
 expect "orient"       "$(lib sprintbias_orient)" 0 0 0
 expect "proof rule"   "$(lib sprintbias_proof_rule)" 0 1 0
 expect "breaker rule" "$(lib 'sprintbias_break_rule T.md')" 0 1 1
+expect "plan break rule" "$(lib "sprintbias_break_plan_rule P.md docs/x R.txt T.md U.md")" 0 1 1
 GC="$(cd "$ROOT" && bash -c 'source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/gate-lib.sh
     SPRINTBIAS_GATE_ORIENT=""; SPRINTBIAS_GATE_SPRINT_BLOCK=""; sprintbias_gate_contract T.md' 2>/dev/null)"
 expect "gate contract" "$GC" 1 1 1
@@ -203,6 +204,17 @@ else bad "work prompt at most 70% of 1676 words (${words:-none})"; fi
 # Task 570 dropped the loop prose and edge-case classes: below its 1155 words.
 if [ "${words:-0}" -gt 0 ] && [ "$words" -lt 1155 ]; then ok "work prompt below 1155 words ($words)"
 else bad "work prompt below 1155 words (${words:-none})"; fi
+# The split rule (#593): past half its context with Done when items open, a
+# work worker proves what is done and files the rest as a follow-on.
+W0="$(cat "$P/docs/tmp/p.0.txt" 2>/dev/null || true)"
+for frag in "past half your context window" "With Done when items open, finish the current item" \
+    "prove it with ./sprint.sh proof <id>" "file the rest with ./sprint.sh newtask" \
+    "(**Parent** and **Depends on**: <id>, this **Plan**, the open items word for word) and end"; do
+    if grep -qF -- "$frag" <<<"$W0"; then ok "work prompt: split rule ($frag)"; else bad "work prompt: split rule ($frag)"; fi
+done
+if [ "$(grep -c '^Handoff:' <<<"$W0")" = 1 ]; then ok "work prompt: one handoff line"; else bad "work prompt: one handoff line"; fi
+if grep -qF "With Done when items open" <<<"$(lib sprintbias_orient)"; then bad "orient for other commands: no split rule"
+else ok "orient for other commands: no split rule"; fi
 # Emit hands the breaker's own prompt to a subagent, with its own test line.
 seed next
 expect "work emit" "$(SPRINTBIAS_BREAK=off emit work)" 1 1 0

@@ -4,8 +4,8 @@ SprintBias — turn a product wish into a feature spec you can plan from.
 
 A pretend, cinematic run: a PM names "team invite links" as a product feature —
 not a task yet. A one-line `newfeature` stamps the template; bare `newfeature`
-walks users, requirements, and success in a short Q&A and lands a real feature
-file. Pure theater: it touches nothing in your project — no files written, no
+walks who uses it, what they can do, and how we'll know it works in a short
+Q&A and lands a real feature file. Pure theater: it touches nothing in your project — no files written, no
 tasks moved, no network.
 
 No dependencies. Just:  python3 newfeature.py
@@ -151,7 +151,7 @@ def act1():
          "Capture the slot in one line.")
     prompt_and_type('./sprint.sh newfeature "Team invite links"')
     ok(f"Created feature: {BLUE}docs/features/team-invite-links.md{RESET}")
-    nextstep("Edit the file to define requirements and acceptance criteria.")
+    nextstep("Edit the file to say who uses it, what they can do, and how we'll know it works.")
     nap(0.4)
     beat("docs/features/ holds product specs — not backlog tasks. The file is a "
          "place to define who it's for and what success looks like before anyone "
@@ -160,7 +160,7 @@ def act1():
 
 def act2():
     act("ACT 2  ·  bare newfeature — define it in conversation",
-        "no title yet. a short Q&A fills users, requirements, and success.")
+        "no title yet. a short Q&A fills who uses it, what they can do, and how we'll know.")
 
     beat("Same wish, talked into shape. Bare `newfeature` asks who it's for, what "
          "it must do, and how you'll know it worked — then writes the file.")
@@ -179,7 +179,7 @@ def act2():
         "emails one by one, people wait.")
     nap(0.2)
 
-    claude("What must it do — the specific behaviors? (Best practice: one "
+    claude("What can they do with it — one line each? (Best practice: one "
            "revocable link per invite, not a forever open door.)")
     you("create a link with a role and expiry, revoke it, show who used it. "
         "no public forever-links.")
@@ -193,15 +193,15 @@ def act2():
     spinner("writing feature file", ticks=10, done="docs/features/team-invite-links.md")
     print()
     ok(f"Created feature: {BLUE}docs/features/team-invite-links.md{RESET}")
-    nextstep("Edit the file to define requirements and acceptance criteria.")
+    nextstep("Edit the file to say who uses it, what they can do, and how we'll know it works.")
     nap(0.3)
     card("docs/features/team-invite-links.md", CYAN, [
-        ("Users   ", "workspace admins onboarding contractors"),
-        ("Must do ", "create / revoke / audit invite links with role + expiry"),
-        ("Success ", "join with correct role; revoke blocks further joins"),
+        ("Who uses it      ", "workspace admins onboarding contractors"),
+        ("What they can do ", "an admin can create / revoke / audit invite links"),
+        ("How we'll know   ", "join with correct role; revoke blocks further joins"),
     ])
     nap(0.5)
-    beat("A feature is not a task. Next you sharpen requirements in the file, "
+    beat("A feature is not a task. Next you sharpen what people can do in the file, "
          "then fan the work into tasks when you're ready to plan — the feature "
          "file stays the product source of truth.")
     nap(0.7)
@@ -217,7 +217,7 @@ def outro():
     line(f"    {PURPLE}•{RESET} {WHITE}name or talk{RESET}            "
          f"{GREY}newfeature \"…\" stamps; bare runs the Q&A{RESET}")
     line(f"    {PURPLE}•{RESET} {WHITE}then plan from it{RESET}       "
-         f"{GREY}edit requirements, fan into tasks later{RESET}")
+         f"{GREY}sharpen the file, fan into tasks later{RESET}")
     print()
     line(f"  {DIM}what you just watched:{RESET} "
          f"{CYAN}newfeature \"…\"  ·  newfeature (Q&A) → docs/features/…{RESET}")

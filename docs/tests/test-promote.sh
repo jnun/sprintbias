@@ -220,6 +220,31 @@ run_promote
 assert_eq "arguments reach the script" "true" "$(in_done 784-args-pass.md)"
 assert_eq "an argument is quoted, never run as shell" "false" "$( [ -e "$BOARD/PWNED" ] || [ -e "$BOARD/PWNED2" ] && echo true || echo false)"
 
+# --- Test 5c (breaker, #558): two roots, one basename; args reach the Rework ---
+echo "Test 5c: scripts/test.sh and ios/scripts/test.sh keep their own logs; a file argument under a root stays an argument"
+setup
+mkdir -p "$BOARD/scripts" "$BOARD/ios/scripts" "$BOARD/tests"
+printf 'echo AAA-failure-detail; exit 1\n' > "$BOARD/scripts/test.sh"
+printf 'echo ok\n' > "$BOARD/ios/scripts/test.sh"
+printf '[ "$1" = tests/test_api.py ] || { echo error: got "$*"; exit 1; }\n' > "$BOARD/scripts/pytest.sh"
+printf 'exit 1\n' > "$BOARD/tests/test_api.py"
+printf 'TEST_ROOTS=scripts/ ios/scripts/ tests/\n' > "$BOARD/docs/sprintbias/config.local"
+make_review 786 same-basename "**Tests**: scripts/test.sh, ios/scripts/test.sh"
+make_review 787 file-arg "**Tests**: scripts/pytest.sh tests/test_api.py"
+run_promote
+_rw=$(cat "$BOARD/docs/tasks/next/786-same-basename.md" 2>/dev/null || true)
+assert_contains "the failing script's own output is quoted" "$_rw" "AAA-failure-detail"
+assert_eq "a test file under a root is the script's argument, not a second check" "true" "$(in_done 787-file-arg.md)"
+setup
+mkdir -p "$BOARD/scripts"
+printf '[ "$1" = good ] || { echo error: bad arg; exit 1; }\n' > "$BOARD/scripts/check.sh"
+printf 'TEST_ROOTS=scripts/\n' > "$BOARD/docs/sprintbias/config.local"
+make_review 788 args-fail "**Tests**: scripts/check.sh bad"
+run_promote
+_rw=$(cat "$BOARD/docs/tasks/next/788-args-fail.md" 2>/dev/null || true)
+assert_contains "the Rework command keeps the arguments" "$_rw" '`bash scripts/check.sh bad` exits 0'
+assert_contains "the Rework hint reads that run's log" "$_rw" "error: bad arg"
+
 # --- Test 6: held by an open Depends-on prereq → not moved ---
 echo "Test 6: a task with green Tests but an OPEN Depends-on prereq is held, not moved"
 setup
@@ -531,7 +556,8 @@ plan_board
 set_suite 1 "FAIL: src/store.js: save drops the last row"
 run_promote plan:90 <<< "y"
 assert_eq "suite failure exits 1" "1" "$RC"
-assert_eq "suite ran once" "1" "$(suite_runs)"
+assert_eq "a suite red on every run ran 3 times (PROOF_RERUNS default 2)" "3" "$(suite_runs)"
+assert_eq "a steady red files no flaky bug" "0" "$(ls "$BOARD"/docs/bugs/[0-9]*.md 2>/dev/null | grep -c . || true)"
 assert_eq "nothing moved, even with y piped" "true" "$(all_review)"
 FIX=$(ls "$BOARD"/docs/tasks/backlog/*-fix-742-*.md 2>/dev/null | head -1)
 assert_eq "fix task filed for the member that touched src/store.js" "true" "$([ -n "$FIX" ] && echo true || echo false)"
@@ -576,7 +602,7 @@ done
 assert_contains "output says no member's work matched" "$OUT" "matches no member's work"
 assert_contains "output names the fix task" "$OUT" "Filed fix task #$UFIXID"
 run_promote plan:90 </dev/null
-assert_eq "second run: suite not re-run" "1" "$(suite_runs)"
+assert_eq "second run: suite not re-run" "3" "$(suite_runs)"
 assert_contains "second run lists the open fix" "$OUT" "#$UFIXID  open — backlog/"
 assert_eq "second run files no second fix" "1" \
     "$(ls "$BOARD"/docs/tasks/backlog/*-fix-plan-90-*.md 2>/dev/null | grep -c . || true)"
@@ -635,6 +661,41 @@ assert_eq "no second unattributed fix" "0" \
 assert_eq "the new fix goes to the landed unattributed fix" "1" \
     "$(ls "$BOARD"/docs/tasks/backlog/*-fix-$UFIXID-fix-plan-90-*.md 2>/dev/null | grep -c . || true)"
 assert_eq "members stay unheld" "0" "$(cat "$BOARD"/docs/tasks/review/74[123]-*.md | grep -c '^\*\*Held\*\*' || true)"
+
+echo "Test 14e (#585): a red suite that passes on a rerun files one flaky bug, no fix task, writes the stamp, and goes on"
+plan_board
+mkdir -p "$BOARD/docs/bugs"; cp "$SPRINTBIAS_SRC/../bugs/.TEMPLATE-bug.md" "$BOARD/docs/bugs/"
+# Fails its first run only (counted in docs/tmp/suite-runs).
+flaky_suite() {
+    mkdir -p "$BOARD/docs/tmp"; rm -f "$BOARD/docs/tmp/suite-runs"
+    printf '#!/usr/bin/env bash\nn=$(grep -c run docs/tmp/suite-runs 2>/dev/null || true)\necho run >> docs/tmp/suite-runs\n[ "${n:-0}" -ge 1 ] || { echo "FAIL: src/store.js: timing"; exit 1; }\necho green\n' \
+        > "$BOARD/docs/tests/full-suite.sh"
+    printf 'TEST_SUITE=bash docs/tests/full-suite.sh\n' >> "$BOARD/docs/sprintbias/config.local"
+}
+flaky_suite
+run_promote plan:90 </dev/null
+assert_eq "exit 0" "0" "$RC"
+assert_eq "suite ran twice" "2" "$(suite_runs)"
+assert_contains "says it was flaky" "$OUT" "Flaky: it failed 1 of 2 runs, then passed"
+FBUG=$(ls "$BOARD"/docs/bugs/[0-9]*.md 2>/dev/null || true)
+assert_eq "one flaky bug" "1" "$(printf '%s' "$FBUG" | grep -c . || true)"
+assert_contains "bug title names the suite and plan" "$(head -1 "${FBUG:-/dev/null}")" "Flaky test: bash docs/tests/full-suite.sh (plan 90)"
+assert_contains "bug Problem carries the failing output" "$(cat "${FBUG:-/dev/null}")" "FAIL: src/store.js: timing"
+assert_eq "no fix task" "" "$(ls "$BOARD"/docs/tasks/backlog/*-fix-*.md 2>/dev/null || true)"
+assert_eq "the green stamp is written" "true" "$([ -f "$BOARD/docs/tmp/promote-plan-90-suite.pass" ] && echo true || echo false)"
+assert_contains "sign-off goes on to the close question" "$OUT" "Close plan 90:"
+rm -f "$BOARD/docs/tmp/promote-plan-90-suite.pass"
+flaky_suite
+run_promote plan:90 </dev/null
+assert_eq "second flake: exit 0" "0" "$RC"
+assert_eq "second flake: still one bug" "1" "$(ls "$BOARD"/docs/bugs/[0-9]*.md 2>/dev/null | grep -c . || true)"
+assert_eq "second flake: a second Notes line" "2" "$(grep -c '^- .* · plan 90 · 1 of 2 runs failed$' "${FBUG:-/dev/null}" || true)"
+assert_contains "second flake: says noted" "$OUT" "noted on docs/bugs/"
+rm -f "$BOARD/docs/tmp/promote-plan-90-suite.pass"
+flaky_suite; printf 'PROOF_RERUNS=0\n' >> "$BOARD/docs/sprintbias/config.local"
+run_promote plan:90 </dev/null
+assert_eq "PROOF_RERUNS=0: one red run fails sign-off" "1" "$RC"
+assert_eq "PROOF_RERUNS=0: ran once" "1" "$(suite_runs)"
 
 echo "Test 15: with no TEST_SUITE the batch says no suite ran and still shows the checklist"
 plan_board
@@ -781,6 +842,300 @@ assert_contains "the fix orders before its original" "$ORDER" "744 742"
 assert_eq "the original reaches done/" "true" "$(in_done 742-store.md)"
 assert_eq "its fix reaches done/" "true" "$(in_done 744-fix-742.md)"
 
+# --- BREAK=plan (task 587): promote <id> skips a plan member's breaker -------
+echo "Test 22: BREAK=plan — promote <id> leaves a plan member's breaker to promote plan:N"
+setup
+write_pass_test ok.sh
+printf '# Plan 95: probe\n\n## Member tasks\n\n- #790\n' > "$BOARD/docs/plans/95-probe.md"
+make_review 790 plan-member "**Tests**: docs/tests/ok.sh
+**Plan**: 95"
+make_review 791 no-plan "**Tests**: docs/tests/ok.sh
+**Plan**: none"
+brk() { set +e; OUT=$(cd "$BOARD" && SPRINTBIAS_BREAK="$1" bash docs/sprintbias/scripts/promote.sh --dry-run "${@:2}" 2>&1); RC=$?; set -e; }
+brk plan 790
+assert_not_contains "plan member: no sign-off breaker under BREAK=plan" "$OUT" "#790  would be checked"
+brk plan 791
+assert_contains "a task in no plan keeps the sign-off breaker" "$OUT" "#791  would be checked"
+brk on 790
+assert_contains "BREAK=on: the plan member gets it as before" "$OUT" "#790  would be checked"
+brk off 791
+assert_not_contains "BREAK=off: none" "$OUT" "would be checked"
+brk plan
+assert_contains "bulk promote: the no-plan task is checked" "$OUT" "#791  would be checked"
+assert_not_contains "…and the plan member is not" "$OUT" "#790  would be checked"
+
+# --- BREAK=plan (task 618): promote plan:N's break pass ---------------------
+echo "Test 24: BREAK=plan — the suite first, then one breaker per area, filing what it cannot fix"
+# The stub breaker: reads 'Report file: <path>' from -p, counts the breakers
+# alive at once (each holds a file under docs/tmp/alive/ for 2s), logs the task
+# files it was given, and writes STUB_REPORT for the lane naming STUB_FOR
+# (exits 1 with no report when STUB_CRASH=1), else 'cases: 2 / fixed: 0'.
+pass_stub() {
+    PSTUB="$BOARD/stub-break"
+    cat > "$PSTUB" <<'STUBEOF'
+#!/usr/bin/env bash
+prompt=""
+while [ $# -gt 0 ]; do case "$1" in -p) prompt="$2"; shift 2 ;; *) shift ;; esac; done
+rep=$(printf '%s\n' "$prompt" | sed -n 's/^Report file: \([^ ]*\) .*/\1/p' | head -1)
+if [ -z "$rep" ]; then
+  # A per-task breaker (BREAK=on): log whether the suite had run yet.
+  mkdir -p docs/tmp
+  if [ -f docs/tmp/suite-runs ]; then echo after; else echo before; fi >> docs/tmp/task-breaker-runs
+  exit 0
+fi
+mkdir -p docs/tmp/alive; : > "docs/tmp/alive/$$"
+# Its SPRINTBIAS_SLOT (none when unset); a slot another live breaker holds is a clash.
+sl="${SPRINTBIAS_SLOT:-none}"; echo "$sl" >> docs/tmp/slots
+mkdir -p docs/tmp/slot-held; [ -e "docs/tmp/slot-held/$sl" ] && echo clash >> docs/tmp/slots; : > "docs/tmp/slot-held/$sl"
+echo run >> docs/tmp/breaker-runs
+printf '%s\n' "$prompt" | grep -oE 'docs/tasks/[a-z]+/[0-9]+-[a-z0-9-]+\.md' >> docs/tmp/breaker-files
+sleep 2
+ls docs/tmp/alive | wc -l | tr -d ' ' >> docs/tmp/alive-counts
+rm -f "docs/tmp/alive/$$" "docs/tmp/slot-held/$sl"
+if [ -n "${STUB_FOR:-}" ] && grep -qF -- "$STUB_FOR" <<<"$prompt"; then
+  [ "${STUB_CRASH:-0}" = 1 ] && exit 1
+  # STUB_EDIT: the breaker changes code (src/api.js) with this text.
+  [ -n "${STUB_EDIT:-}" ] && { mkdir -p src; printf '%s\n' "$STUB_EDIT" >> src/api.js; }
+  printf '%b' "$STUB_REPORT" > "$rep"
+else
+  printf 'cases: 2\nfixed: 0\n' > "$rep"
+fi
+printf '{"type":"result","subtype":"success","num_turns":1,"duration_ms":10,"total_cost_usd":0}\n'
+STUBEOF
+    chmod +x "$PSTUB"
+    mkdir -p "$BOARD/docs/bugs"; cp "$SPRINTBIAS_SRC/../bugs/.TEMPLATE-bug.md" "$BOARD/docs/bugs/"
+}
+pass_promote() {
+    set +e
+    OUT=$(cd "$BOARD" && SPRINTBIAS_BREAK=plan SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$PSTUB" NO_COLOR=1 \
+        bash docs/sprintbias/scripts/promote.sh plan:90 "$@" 2>&1 </dev/null)
+    RC=$?
+    set -e
+}
+breaker_runs() { [ -f "$BOARD/docs/tmp/breaker-runs" ] && grep -c run "$BOARD/docs/tmp/breaker-runs" || echo 0; }
+pass_lines() { grep -c '^\*\*Breaker\*\*: ' "$BOARD/docs/plans/90-batch.md" || true; }
+fixes() { ls "$BOARD"/docs/tasks/backlog/ 2>/dev/null | grep -c 'fix' || true; }
+
+plan_board; pass_stub; set_suite 1 "FAIL: src/store.js: save drops the last row"
+pass_promote
+assert_eq "red suite: exit 1" "1" "$RC"
+assert_eq "red suite: zero breaker runs" "0" "$(breaker_runs)"
+assert_eq "red suite: a fix task is filed" "1" "$(fixes)"
+assert_eq "red suite: no ## Break pass" "0" "$(grep -c '^## Break pass' "$BOARD/docs/plans/90-batch.md" || true)"
+
+plan_board; pass_stub; set_suite 0 "all green"
+pass_promote --jobs 2
+assert_eq "green: exit 0 (nothing filed)" "0" "$RC"
+assert_eq "green: one breaker per lane (3)" "3" "$(breaker_runs)"
+assert_eq "--jobs 2: never more than 2 breakers alive" "2" "$(sort -n "$BOARD/docs/tmp/alive-counts" | tail -1)"
+assert_eq "--jobs 2: each lane breaker gets SPRINTBIAS_SLOT 1 or 2, never one a live lane holds" "1,2" \
+    "$(sort -u "$BOARD/docs/tmp/slots" | paste -sd, -)"
+assert_eq "one **Breaker**: line per area" "3" "$(pass_lines)"
+assert_contains "area is the shared folder, counts from the report" "$(cat "$BOARD/docs/plans/90-batch.md")" "**Breaker**: src · 2 cases · 0 fixed · 0 filed"
+assert_eq "an empty report files nothing" "0" "$(fixes)"
+assert_eq "the break stamp is written" "true" "$([ -s "$BOARD/docs/tmp/promote-plan-90-break.pass" ] && echo true || echo false)"
+assert_contains "sign-off goes on to the close question" "$OUT" "Close plan 90:"
+rm -f "$BOARD/docs/tmp/slots"
+SPRINTBIAS_SLOT=9 pass_promote --fresh --steady
+assert_eq "--steady: lanes run one at a time with SPRINTBIAS_SLOT unset, even when the caller set one" "none" \
+    "$(sort -u "$BOARD/docs/tmp/slots" | paste -sd, -)"
+assert_eq "a re-run leaves one ## Break pass" "1" "$(grep -c '^## Break pass' "$BOARD/docs/plans/90-batch.md")"
+assert_eq "…with one line per area" "3" "$(pass_lines)"
+assert_contains "the plan's other sections stay" "$(cat "$BOARD/docs/plans/90-batch.md")" "- [ ] Walk the whole flow once"
+
+plan_board; pass_stub; set_suite 0 "all green"
+STUB_FOR=741-api STUB_REPORT='cases: 5\nfixed: 1\ndefect #741: an empty key crashes | test: bash docs/tests/nope.sh\n' pass_promote
+assert_eq "defect #741: exit 1" "1" "$RC"
+FIX=$(ls "$BOARD"/docs/tasks/backlog/*fix-741*.md 2>/dev/null | head -1)
+assert_eq "defect #741: a fix task for #741" "true" "$([ -n "$FIX" ] && echo true || echo false)"
+assert_contains "…that **Fixes** #741" "$(cat "${FIX:-/dev/null}")" "**Fixes**: #741"
+assert_contains "…in the plan" "$(cat "${FIX:-/dev/null}")" "**Plan**: 90"
+assert_contains "…carrying the case" "$(cat "${FIX:-/dev/null}")" "an empty key crashes"
+assert_contains "the line counts it" "$(cat "$BOARD/docs/plans/90-batch.md")" "· 5 cases · 1 fixed · 1 filed"
+assert_contains "says nothing moved" "$OUT" "Nothing moved"
+assert_eq "no stamp when a fix is filed" "false" "$([ -f "$BOARD/docs/tmp/promote-plan-90-break.pass" ] && echo true || echo false)"
+
+plan_board; pass_stub; set_suite 0 "all green"
+CT="$BOARD/docs/sprintbias/scripts/create-task.sh"; mv "$CT" "$CT.real"
+printf '#!/usr/bin/env bash\ncase "$1" in Fix*) echo "create failed" >&2; exit 1 ;; esac\nexec bash "$0.real" "$@"\n' > "$CT"
+STUB_FOR=741-api STUB_REPORT='cases: 5\nfixed: 1\ndefect #741: an empty key crashes | test: bash docs/tests/nope.sh\n' pass_promote
+mv "$CT.real" "$CT"
+assert_contains "a defect whose fix cannot be filed is said" "$OUT" "could not file the fix for #741"
+assert_eq "…and leaves no break stamp, so the next run retries it" "false" "$([ -f "$BOARD/docs/tmp/promote-plan-90-break.pass" ] && echo true || echo false)"
+
+plan_board; pass_stub; set_suite 0 "all green"
+STUB_FOR=742-store STUB_REPORT='cases: 3\nfixed: 0\ndefect none: two writers race | test: bash docs/tests/nope.sh\n' pass_promote
+UFIX=$(grep -l '^# Task [0-9]*: Fix plan 90: two writers race' "$BOARD"/docs/tasks/backlog/*.md 2>/dev/null | head -1)
+assert_eq "defect none: an unattributed fix on the plan" "true" "$([ -n "$UFIX" ] && echo true || echo false)"
+assert_contains "…its Problem names the break pass" "$(cat "${UFIX:-/dev/null}")" "The break pass at plan 90 sign-off"
+assert_contains "…and it joins the plan" "$(cat "$BOARD/docs/plans/90-batch.md")" "#$(basename "${UFIX:-0-x}" | cut -d- -f1)"
+
+plan_board; pass_stub; set_suite 0 "all green"
+STUB_FOR=742-store STUB_REPORT='cases: 3\nfixed: 0\ndefect #742: slow disk | test: bash docs/tests/plan-green.sh\n' pass_promote
+assert_eq "a defect whose test passes on rerun: no fix task" "0" "$(fixes)"
+assert_contains "…a flaky-test bug instead" "$(head -1 "$(ls "$BOARD"/docs/bugs/[0-9]*.md 2>/dev/null | head -1)")" "Flaky test: bash docs/tests/plan-green.sh (plan 90)"
+assert_eq "…and sign-off goes on" "0" "$RC"
+
+plan_board; pass_stub; set_suite 0 "all green"
+STUB_FOR=743-ui STUB_CRASH=1 pass_promote
+assert_contains "a crashed breaker: not-run line" "$(cat "$BOARD/docs/plans/90-batch.md")" "**Breaker**: src · not run (crashed or timed out)"
+assert_eq "…the other lanes still report" "2" "$(grep -c '· 2 cases ·' "$BOARD/docs/plans/90-batch.md")"
+assert_contains "…and sign-off goes on" "$OUT" "Close plan 90:"
+assert_eq "…with no break stamp" "false" "$([ -f "$BOARD/docs/tmp/promote-plan-90-break.pass" ] && echo true || echo false)"
+
+# Members signed off alone with promote <id> (in done/) still get the pass.
+plan_board; pass_stub; set_suite 0 "all green"
+run_promote plan:90 </dev/null
+(cd "$BOARD" && SPRINTBIAS_BREAK=plan bash docs/sprintbias/scripts/promote.sh >/dev/null 2>&1 </dev/null) || true
+assert_eq "members closed alone are in done/" "true" "$(in_done 742-store.md)"
+pass_promote
+assert_eq "the pass covers every done/ member" "3" "$(grep -c '^docs/tasks/done/74[123]-' "$BOARD/docs/tmp/breaker-files" || true)"
+assert_eq "…one line per area" "3" "$(pass_lines)"
+
+# Lanes and areas: one lane, many lanes, unlisted, no shared folder.
+plan_board
+printf '# Task 750: a\n\n## Completed\n\n### Files changed\nlib/x/a.sh\nlib/x/y/b.sh\n' > "$BOARD/a.md"
+printf '# Task 751: b\n\n## Completed\n\n### Files changed\nlib/x/a.sh\n' > "$BOARD/b.md"
+printf '# Task 752: c\n\n## Completed\n\nNo list.\n' > "$BOARD/c.md"
+printf '# Task 753: d\n\n## Completed\n\n### Files changed\nsetup.sh\nsrc/z.js\n' > "$BOARD/d.md"
+areas() { (cd "$BOARD" && bash -c 'source docs/sprintbias/lib.sh; sprintbias_break_areas "$@"' _ "$@"); }
+assert_eq "one lane: tasks sharing a file, the deepest shared folder" "0 1	lib/x" "$(areas a.md b.md)"
+assert_eq "a member with no ### Files changed: area unlisted" "0	unlisted" "$(areas c.md)"
+assert_eq "many lanes: each its own area; no shared folder reads lane N" "0	lib/x
+1	unlisted
+2	lane 3" "$(areas a.md c.md d.md)"
+
+# The pass is one lib.sh function: polish --break plan:N calls it unchanged.
+plan_board; pass_stub; set_suite 0 "all green"
+set +e
+LOUT=$(cd "$BOARD" && SPRINTBIAS_BREAK=plan SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$PSTUB" NO_COLOR=1 \
+    bash -c 'source docs/sprintbias/lib.sh; sprintbias_plan_break_pass docs/plans/90-batch.md 3 0' 2>&1 </dev/null)
+LRC=$?
+set -e
+assert_eq "lib.sh alone: the pass returns 0" "0" "$LRC"
+assert_eq "lib.sh alone: one line per area" "3" "$(pass_lines)"
+
+# --- BREAK=plan (task 588): the pass under promote plan:N, safely ----------
+echo "Test 25: BREAK=plan — never beside a live run, once per tree, previewed by --dry-run; BREAK=on and off unchanged"
+task_breakers() { [ -f "$BOARD/docs/tmp/task-breaker-runs" ] && cat "$BOARD/docs/tmp/task-breaker-runs" | sort -u | tr '\n' ' ' || true; }
+
+# A live work run (its journal names a member, its pid is a work.sh) holds the pass.
+plan_board; pass_stub; set_suite 0 "all green"
+printf '#!/usr/bin/env bash\nsleep 30\n' > "$BOARD/work.sh"
+bash "$BOARD/work.sh" & LIVE_PID=$!
+printf '{"ts":"2026-11-17T00:00:00Z","event":"run","pid":"%s","count":"1"}\n{"ts":"2026-11-17T00:00:01Z","event":"task_started","task":"742-store.md","mode":"sequential"}\n' \
+    "$LIVE_PID" > "$BOARD/docs/tmp/run-work-20261117-000000.jsonl"
+pass_promote
+assert_contains "live run: one line names the member and what to wait for" "$OUT" "Held — #742 is still in a live work run (its build or audit). Nothing ran and nothing moved. When that run ends:  ./sprint.sh promote plan:90"
+assert_eq "live run: exit 0" "0" "$RC"
+assert_eq "live run: no suite run" "0" "$(suite_runs)"
+assert_eq "live run: no breaker run" "0" "$(breaker_runs)"
+assert_eq "live run: nothing moved" "true" "$(all_review)"
+assert_eq "live run: no human test written" "0" "$(ls "$BOARD"/docs/tasks/*/ | grep -c 'human-test' || true)"
+pass_promote --dry-run
+assert_contains "live run: --dry-run refuses the same way" "$OUT" "Held — #742 is still in a live work run"
+LIB_OUT=$(cd "$BOARD" && bash -c 'source docs/sprintbias/lib.sh; sprintbias_plan_break_pass docs/plans/90-batch.md 1 0; echo "rc=$?"' 2>&1 </dev/null || true)
+assert_contains "live run: the pass itself refuses too (polish calls it)" "$LIB_OUT" "rc=3"
+kill "$LIVE_PID" 2>/dev/null || true; wait "$LIVE_PID" 2>/dev/null || true
+pass_promote
+assert_eq "the run over: the pass runs" "3" "$(breaker_runs)"
+
+# Once per tree: the second promote reuses both, --fresh re-runs both.
+plan_board; pass_stub; set_suite 0 "all green"
+pass_promote --dry-run
+assert_contains "dry-run: the suite would run" "$OUT" "(dry-run) The full suite would run once:"
+assert_contains "dry-run: the break pass would run" "$OUT" "(dry-run) The break pass would run after the suite, one breaker per area:"
+assert_contains "dry-run: lists each lane's area and tasks" "$OUT" "    src: #741"
+assert_contains "…every lane" "$OUT" "    src: #743"
+assert_eq "dry-run: no suite run" "0" "$(suite_runs)"
+assert_eq "dry-run: no breaker run" "0" "$(breaker_runs)"
+assert_eq "dry-run: no ## Break pass written" "0" "$(grep -c '^## Break pass' "$BOARD/docs/plans/90-batch.md" || true)"
+pass_promote
+assert_eq "first run: one suite run" "1" "$(suite_runs)"
+assert_eq "first run: one breaker per lane" "3" "$(breaker_runs)"
+assert_not_contains "unchanged code: no second suite run" "$OUT" "changed code"
+pass_promote
+assert_eq "unchanged tree: the suite is reused" "1" "$(suite_runs)"
+assert_eq "unchanged tree: no breaker runs (exactly one per lane per tree)" "3" "$(breaker_runs)"
+assert_contains "…and says so" "$OUT" "Break pass reused"
+assert_contains "…sign-off goes on" "$OUT" "Close plan 90:"
+pass_promote --dry-run
+assert_contains "dry-run after a clean pass: the suite would be reused" "$OUT" "(dry-run) The full suite would be reused"
+assert_contains "dry-run after a clean pass: the break pass would be reused" "$OUT" "(dry-run) The break pass would be reused"
+pass_promote --fresh
+assert_eq "--fresh: the suite runs again" "2" "$(suite_runs)"
+assert_eq "--fresh: every lane's breaker runs again" "6" "$(breaker_runs)"
+pass_promote --dry-run --fresh
+assert_contains "dry-run --fresh: the break pass would run" "$OUT" "(dry-run) The break pass would run"
+mkdir -p "$BOARD/src"; echo "hand edit" > "$BOARD/src/store.js"
+pass_promote
+assert_eq "a hand edit after a clean pass: the breakers run again" "9" "$(breaker_runs)"
+echo "garbage" > "$BOARD/docs/tmp/promote-plan-90-break.pass"
+pass_promote
+assert_eq "a malformed break stamp: the breakers run again" "12" "$(breaker_runs)"
+: > "$BOARD/docs/tmp/promote-plan-90-break.pass"
+pass_promote
+assert_eq "an empty break stamp: the breakers run again" "15" "$(breaker_runs)"
+
+# Breakers that change code: the suite once more, green → sign-off, then reused.
+plan_board; pass_stub; set_suite 0 "all green"
+STUB_FOR=741-api STUB_EDIT="fixed" STUB_REPORT='cases: 1\nfixed: 1\n' pass_promote
+assert_contains "code changed: says the suite runs again" "$OUT" "The breakers changed code: running the full suite once more."
+assert_eq "code changed: the suite ran twice" "2" "$(suite_runs)"
+assert_eq "code changed: green re-run → exit 0" "0" "$RC"
+assert_contains "…and sign-off goes on" "$OUT" "Close plan 90:"
+pass_promote
+assert_eq "…then an unchanged tree reuses the suite" "2" "$(suite_runs)"
+assert_eq "…and the break pass (one pass per tree)" "3" "$(breaker_runs)"
+
+# A red re-run files fix tasks through the suite path and stops: one pass only.
+plan_board; pass_stub; set_suite 0 "all green"
+printf '#!/usr/bin/env bash\necho run >> docs/tmp/suite-runs\nif grep -q broken src/api.js 2>/dev/null; then echo "FAIL: src/api.js: broken by the fix"; exit 1; fi\necho ok\n' \
+    > "$BOARD/docs/tests/full-suite.sh"
+STUB_FOR=741-api STUB_EDIT="broken" STUB_REPORT='cases: 1\nfixed: 1\n' pass_promote
+assert_eq "red re-run: exit 1" "1" "$RC"
+# A red run retries itself (PROOF_RERUNS, the flaky rule), so count passes, not runs.
+assert_eq "red re-run: two suite passes, no more" "2" "$(printf '%s\n' "$OUT" | grep -c 'Running the full suite once' || true)"
+assert_eq "red re-run: one break pass, no loop" "3" "$(breaker_runs)"
+assert_eq "red re-run: a fix task for the member its failure names" "true" "$([ -n "$(ls "$BOARD"/docs/tasks/backlog/*fix-741*.md 2>/dev/null)" ] && echo true || echo false)"
+assert_contains "red re-run: nothing moved, re-run once fixes land" "$OUT" "Nothing moved. Work the fix task(s), land them, then re-run:"
+assert_not_contains "red re-run: no close question" "$OUT" "Close plan 90:"
+assert_eq "red re-run: no break stamp" "false" "$([ -f "$BOARD/docs/tmp/promote-plan-90-break.pass" ] && echo true || echo false)"
+assert_eq "…nothing moved" "true" "$(all_review)"
+
+# BREAK=on: per-task breakers before the suite, no plan pass. BREAK=off and
+# --no-break: the suite and no breaker.
+plan_board; pass_stub; set_suite 0 "all green"
+set +e
+OUT=$(cd "$BOARD" && SPRINTBIAS_BREAK=on SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$PSTUB" NO_COLOR=1 \
+    bash docs/sprintbias/scripts/promote.sh plan:90 --dry-run 2>&1 </dev/null); RC=$?
+set -e
+assert_contains "BREAK=on dry-run: each task would be checked" "$OUT" "#741  would be checked"
+assert_not_contains "BREAK=on dry-run: no plan break pass" "$OUT" "break pass"
+set +e
+OUT=$(cd "$BOARD" && SPRINTBIAS_BREAK=on SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$PSTUB" NO_COLOR=1 \
+    bash docs/sprintbias/scripts/promote.sh plan:90 2>&1 </dev/null); RC=$?
+set -e
+assert_eq "BREAK=on: the per-task breakers run before the suite" "before " "$(task_breakers)"
+assert_eq "BREAK=on: no lane breaker" "0" "$(breaker_runs)"
+assert_eq "BREAK=on: no ## Break pass" "0" "$(grep -c '^## Break pass' "$BOARD/docs/plans/90-batch.md" || true)"
+assert_eq "BREAK=on: the suite runs once" "1" "$(suite_runs)"
+for how in off no-break; do
+    plan_board; pass_stub; set_suite 0 "all green"
+    set +e
+    if [ "$how" = off ]; then
+        OUT=$(cd "$BOARD" && SPRINTBIAS_BREAK=off SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$PSTUB" NO_COLOR=1 \
+            bash docs/sprintbias/scripts/promote.sh plan:90 2>&1 </dev/null)
+    else
+        OUT=$(cd "$BOARD" && SPRINTBIAS_BREAK=plan SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$PSTUB" NO_COLOR=1 \
+            bash docs/sprintbias/scripts/promote.sh plan:90 --no-break 2>&1 </dev/null)
+    fi
+    RC=$?
+    set -e
+    assert_eq "$how: the suite runs" "1" "$(suite_runs)"
+    assert_eq "$how: no breaker of either kind" "0 " "$(breaker_runs) $(task_breakers)"
+    assert_contains "$how: sign-off goes on" "$OUT" "Close plan 90:"
+done
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

@@ -38,6 +38,17 @@ assert_contains() {
     fi
 }
 
+assert_absent() {
+    local desc="$1" haystack="$2" needle="$3"
+    if grep -qF -- "$needle" <<<"$haystack"; then
+        echo "  FAIL: $desc (found '$needle')"
+        FAIL=$((FAIL + 1))
+    else
+        echo "  PASS: $desc"
+        PASS=$((PASS + 1))
+    fi
+}
+
 assert_file_exists() {
     local desc="$1" path="$2"
     if [ -f "$path" ]; then
@@ -64,12 +75,51 @@ echo "Test 2: Idea file has correct title"
 content=$(cat "$TMPDIR/docs/ideas/ai-code-review.md")
 assert_contains "Title correct" "$content" "# Idea: AI Code Review"
 
-# Test 3: Idea file has the eight-phase Feynman scaffold
-echo "Test 3: Idea file has Feynman phases"
-assert_contains "Phase 1" "$content" "## Phase 1: The Spark"
-assert_contains "Phase 2" "$content" "## Phase 2: The Problem"
-assert_contains "Phase 5" "$content" "## Phase 5: The Bet"
-assert_contains "Phase 8" "$content" "## Phase 8: The Handoff"
+# Test 3: Idea file has the owner headings, in order, and a Sources line
+echo "Test 3: Idea file has owner headings in order"
+expected="## What it is
+## Who it's for
+## The problem today
+## What already exists
+## Ways we could do it
+## What we'll try first, and why
+## What could go wrong
+## First version / Later
+## Pieces to build"
+actual=$(grep -E '^## ' "$TMPDIR/docs/ideas/ai-code-review.md" | grep -vE '^## (Instructions|Ready to build\?)$')
+if [ "$actual" = "$expected" ]; then
+    echo "  PASS: Nine owner headings in order"; PASS=$((PASS + 1))
+else
+    echo "  FAIL: Headings differ. Got:"; echo "$actual" | sed 's/^/    /'; FAIL=$((FAIL + 1))
+fi
+assert_contains "Sources line" "$content" "**Sources:**"
+
+# Test 3b: Coach jargon is gone from the template
+echo "Test 3b: No coach jargon in the idea template"
+for word in Phase Spark Bet Landscape "Stress Test" pre-mortem divergent convergent; do
+    assert_absent "No '$word'" "$content" "$word"
+done
+
+# Test 3c: The session and protocol keep every check the phases made
+echo "Test 3c: Session prompt and protocol keep the checks"
+prompt=$(cd "$TMPDIR" && SPRINTBIAS_MODE=emit bash docs/sprintbias/scripts/create-idea.sh "" 2>&1 || true)
+protocol=$(cat "$SPRINTBIAS_SRC/ai/feynman-method.md")
+for doc in prompt protocol; do
+    body="${!doc}"
+    assert_contains "$doc: real people, real cost" "$body" "real people with a real cost"
+    assert_contains "$doc: three options" "$body" "at least three"
+    assert_contains "$doc: failure with response" "$body" "one way it fails, with a response"
+    assert_contains "$doc: hard first-version line" "$body" "hard first-version"
+    for h in "Who it's for" "What already exists" "Ways we could do it" "What we'll try first" "What could go wrong" "First version / Later" "Pieces to build"; do
+        assert_contains "$doc: names '$h'" "$body" "$h"
+    done
+    for word in Phase Spark Landscape "Stress Test" pre-mortem divergent convergent "eight phases"; do
+        assert_absent "$doc: no '$word'" "$body" "$word"
+    done
+done
+next=$(cd "$TMPDIR" && bash docs/sprintbias/scripts/create-idea.sh "Next Line Check" 2>&1)
+assert_contains "Next line names sections" "$next" "Next: Fill the sections top to bottom"
+assert_absent "Next line has no phases" "$next" "phases"
 
 # Test 4: Status is DRAFT
 echo "Test 4: Status is DRAFT"

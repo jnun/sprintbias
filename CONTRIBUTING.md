@@ -100,3 +100,9 @@ Plain `mv` covers a new, untracked file. `./sprint.sh promote <id>` takes a
 task whose Tests pass on to `done/`; `promote --accept` stays the human's.
 `./sprint.sh status` shows where everything stands and ends with the next
 command; `./sprint.sh help <command>` covers each one.
+
+Here the framework builds itself, so give a `work` or `promote` run the
+checkout to itself. A run keeps the `work.sh` it started with, so framework
+changes that land mid-run take effect in the next run. A second queue `work`
+or full `promote` in the same checkout stops and names the live one; run it in
+a separate clone.

@@ -48,10 +48,11 @@ for arg in "$@"; do
             echo "  — title ID matches filename"
             echo "  — no duplicate task IDs across stages"
             echo "  — **Depends on** / **Dependents** token shape (no cycle detection)"
+            echo "  — a review/ task has one ## Completed and no ## section inside it"
             echo "  — **Tests** scripts exist and live under a test root (docs/tests/ + TEST_ROOTS; report only)"
             echo ""
             echo "Options:"
-            echo "  --fix       Auto-fix safe issues (title-line ID + Plan reverse-index drift)"
+            echo "  --fix       Auto-fix safe issues (title-line ID, review/ task structure, Plan reverse-index drift)"
             echo "  --dry-run   Show what --fix would change without writing"
             echo "  --docs      Check help/*.md for flag drift against scripts"
             echo "  --commands  Check every command is fully surfaced (registry/dispatch/help/manual)"
@@ -209,6 +210,7 @@ validate_task() {
     local issues=()
     local title_line title_id
     local can_fix_title=false
+    local structure="" fixable=0 fixed=0
 
     filename=$(basename "$file")
     TOTAL_FILES=$((TOTAL_FILES + 1))
@@ -273,6 +275,21 @@ $(check_id_list_field "$file" "Depends on")
 $(check_id_list_field "$file" "Dependents" "Blocks")
 EOF
 
+    # 6. Structure of a landed task (review/ only: a doing/ file may be mid-edit
+    #    by its worker): one ## Completed, no ## section inside it.
+    case "$file" in
+        */tasks/review/*)
+            structure="$(sprintbias_tidy_task "$file" --check)"
+            local _what
+            while IFS= read -r _what; do
+                [ -n "$_what" ] || continue
+                issues+=("Structure: $_what")
+                fixable=$((fixable + 1))
+            done <<< "$structure"
+            ;;
+    esac
+    [ "$can_fix_title" = true ] && fixable=$((fixable + 1))
+
     if [ ${#issues[@]} -eq 0 ]; then
         VALID_FILES=$((VALID_FILES + 1))
         printf "${GREEN}✓${NC} %s\n" "$file"
@@ -285,20 +302,33 @@ EOF
         printf "  ${YELLOW}⚠${NC}  %s\n" "$issue"
     done
 
-    # --fix: only title-line ID mismatch / missing Task N prefix is safe.
-    # A file is "fully repaired" only when the title was its *sole* issue and
-    # the fix succeeded; any other issue (duplicate ID, bad dependency token)
-    # leaves the file invalid regardless of the title fix.
+    # --fix: the title-line ID / missing Task N prefix and a review/ task's
+    # structure are safe. A file is "fully repaired" only when every issue was
+    # one of those and each fix succeeded; any other issue (duplicate ID, bad
+    # dependency token) leaves the file invalid regardless.
     local fully_repaired=false
     if [ "$FIX_MODE" = true ] && [ "$can_fix_title" = true ]; then
         printf "  ${BLUE}🔧 Attempting to fix title...${NC}\n"
         if fix_title_line "$file" "$task_id"; then
-            FIXED_FILES=$((FIXED_FILES + 1))
             printf "  ${GREEN}✓${NC} Title fixed\n"
-            [ ${#issues[@]} -eq 1 ] && fully_repaired=true
+            fixed=$((fixed + 1))
         else
             printf "  ${RED}✗${NC} Could not auto-fix title\n"
         fi
+    fi
+    if [ "$FIX_MODE" = true ] && [ -n "$structure" ]; then
+        if [ "$DRY_RUN" = true ]; then
+            while IFS= read -r _what; do
+                printf '  [DRY RUN] Would repair: %s\n' "$_what"
+            done <<< "$structure"
+        else
+            sprintbias_tidy_task "$file"
+        fi
+        fixed=$((fixed + $(printf '%s\n' "$structure" | grep -c .)))
+    fi
+    if [ "$fixed" -gt 0 ]; then
+        FIXED_FILES=$((FIXED_FILES + 1))
+        [ "$fixed" -eq "$fixable" ] && [ "$fixable" -eq ${#issues[@]} ] && fully_repaired=true
     fi
 
     if [ "$fully_repaired" = false ]; then
@@ -396,7 +426,7 @@ echo ""
 if [ "$REMAINING_INVALID" -gt 0 ] || [ "$PLAN_DRIFT" -gt 0 ]; then
     if [ "$REMAINING_INVALID" -gt 0 ]; then
         if [ "$FIX_MODE" = false ]; then
-            echo "💡 Tip: Run with --fix to auto-correct title-line ID mismatches and Plan drift"
+            echo "💡 Tip: Run with --fix to auto-correct title-line ID mismatches, review/ task structure and Plan drift"
         else
             echo "⚠️  Some files could not be auto-fixed (duplicates / bad dependency tokens need a human)"
         fi

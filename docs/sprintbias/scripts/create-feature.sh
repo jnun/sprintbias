@@ -47,7 +47,7 @@ if [ -n "${1:-}" ]; then
     FEATURE_FILE=$(create_feature_file "$1")
     echo -e "${GREEN}Created feature: $FEATURE_FILE${NC}"
     echo ""
-    echo "Next: Edit the file to define requirements and acceptance criteria."
+    echo "Next: Edit the file to say who uses it, what they can do, and how we'll know it works."
     exit 0
 fi
 
@@ -87,22 +87,23 @@ HOW TO CONDUCT THE SESSION:
    - Be concise — no long preambles
 
    Ask about these areas in order, skipping any already answered:
-   a. WHO is this for? What's their situation? → User Stories
-   b. What are the specific things it must do? → Functional Requirements
-   c. Any non-functional concerns (performance, security, accessibility)? → Non-Functional Requirements
-   d. How will you know it works? What does success look like? → Acceptance Criteria
+   a. WHO uses it? What's their situation? → Who uses it
+   b. What can they do with it? One checkable line each, \"A customer can…\" → What they can do
+   c. How will you know it works? Include speed, security or accessibility needs → How we'll know it works
+   d. What is left out of this version on purpose? → Not in this version
 
 3. WHEN YOU HAVE ENOUGH (typically 4-6 questions), tell the user:
    \"I have enough to write this up. Here's what I'll put in the feature:\"
-   Show them a preview of: Overview, User Stories, Requirements, and Acceptance Criteria.
+   Show them a preview of: What it is, Who uses it, What they can do, How we'll know it works, and Not in this version.
 
 4. AFTER the user confirms (or adjusts), create the feature file:
    - Copy the template at $TEMPLATE_FILE to docs/features/<kebab-case-name>.md
    - Replace [FEATURE-NAME] with the feature name
    - Replace YYYY-MM-DD with today's date
-   - Fill in Overview, User Stories, Functional Requirements, Non-Functional Requirements, and Acceptance Criteria from the conversation
-   - Remove placeholder content (the blank checkboxes, the \"As a _, I want to _, so that _\" stub)
-   - Leave Technical Design, Implementation Tasks, Testing Strategy, and Documentation sections with their template placeholders — those get filled during implementation
+   - Fill in What it is, Who uses it, What they can do, How we'll know it works, and Not in this version from the conversation
+   - Write every \"What they can do\" and \"How we'll know it works\" line so a test could check it; tasks carry them into their Done when
+   - Remove placeholder content (the blank checkboxes, the \"A ___ can ___\" stub)
+   - Leave Tasks and Notes with their template placeholders — tasks get linked as they are created
    - Stage the file with git add
 
 5. TELL the user the feature has been created and show the file path.

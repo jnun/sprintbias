@@ -162,7 +162,7 @@ out="$(cd "$SANDBOX" && SPRINTBIAS_BREAK=off SPRINTBIAS_MODE=exec SPRINTBIAS_CLI
     bash docs/sprintbias/scripts/work.sh 2>&1 || true)"
 is  "BREAK=off (env): only the worker runs" "$(count_of "$(prompts)" "=====")" "1"
 setup
-sed -i.bak 's/^BREAK=on$/BREAK=off/' "$SANDBOX/docs/sprintbias/config" && rm -f "$SANDBOX/docs/sprintbias/config.bak"
+sed -i.bak 's/^BREAK=.*/BREAK=off/' "$SANDBOX/docs/sprintbias/config" && rm -f "$SANDBOX/docs/sprintbias/config.bak"
 run_exec >/dev/null
 is  "BREAK=off (config): only the worker runs" "$(count_of "$(prompts)" "=====")" "1"
 setup
@@ -407,7 +407,8 @@ out="$(prom --jobs 2 || true)"
 is  "batch: both checked in one run" "$(count_of "$(prompts)" "You are the breaker")" "2"
 has "batch: both signed off" "$(ls "$SANDBOX/docs/tasks/done/")" "408-two-b.md"
 
-echo "Test 7: promote plan:N checks members, skips the human test"
+echo "Test 7: promote plan:N checks members, skips the human test (BREAK=on; BREAK=plan's pass is test-promote.sh Test 24)"
+export SPRINTBIAS_BREAK=on
 setup
 rm -f "$SANDBOX/docs/tasks/next/100-import.md"
 mkdir -p "$SANDBOX/docs/tests"; printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/docs/tests/t.sh"
@@ -429,6 +430,8 @@ out="$(prom plan:12 || true)"
 has "plan: member checked" "$out" "#420  **Breaker**: 4 cases tried"
 lacks "plan: human test not checked" "$(prompts)" "421-human-test.md"
 has "plan: goes on to the approval" "$out" "Close plan 12:"
+
+unset SPRINTBIAS_BREAK
 
 echo "Test 8: one plan-target reader (plan N / plan:N = plan, a bare number = task)"
 setup

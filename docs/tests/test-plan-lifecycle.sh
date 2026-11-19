@@ -8,6 +8,11 @@
 #   - plan done dedups a member id listed twice (harmless when its one file is done/)
 
 set -euo pipefail
+# touch -t backdates only the modified time; the claim clock also reads the
+# changed time, so the stall fixtures read the modified time alone (#602).
+export _SPRINTBIAS_CLAIM_MTIME=1
+# A worker's session runs with SPRINTBIAS_FAST set; the golden reads config.
+unset SPRINTBIAS_FAST
 
 PASS=0
 FAIL=0
@@ -917,6 +922,16 @@ blocked_case "failed run" 3
 fresh_pair; make_task 950 doing; touch -t 202001010000 "$TMPDIR/docs/tasks/doing/950-member.md"
 blocked_case "stalled claim" 3
 fresh_pair; make_task 950 doing;                                     blocked_case "fresh claim" 0
+# A hand claim (#602): an old file moved into doing/ keeps its mtime, but the
+# move sets its ctime, so on the real claim clock it reads fresh.
+fresh_pair; make_task 950 backlog; touch -t 202001010000 "$TMPDIR/docs/tasks/backlog/950-member.md"
+mv "$TMPDIR/docs/tasks/backlog/950-member.md" "$TMPDIR/docs/tasks/doing/"
+assert_eq "hand claim: id exits 0" "0" "$(_SPRINTBIAS_CLAIM_MTIME= check_rc 150)"
+assert_eq "hand claim: bare exits 0" "0" "$(_SPRINTBIAS_CLAIM_MTIME= check_rc)"
+out=$( (cd "$TMPDIR" && _SPRINTBIAS_CLAIM_MTIME= NO_COLOR=1 bash docs/sprintbias/scripts/plan-check.sh 150 </dev/null 2>&1) || true)
+assert_not_contains "hand claim: plan check never reads it stalled" "$out" "#950   stalled"
+out=$( (cd "$TMPDIR" && _SPRINTBIAS_CLAIM_MTIME= NO_COLOR=1 bash docs/sprintbias/scripts/status-task.sh 950 </dev/null 2>&1) || true)
+assert_contains "hand claim: status <id> dates the last change to the move" "$out" "last change 0m ago"
 fresh_pair; land_task 950; printf '**Reworked**: 3\n' >> "$TMPDIR/docs/tasks/review/950-member.md"
 blocked_case "landed after rework" 0
 fresh_pair; make_task 950 next 949;                                  blocked_case "waits on a landed dep" 0
@@ -1292,6 +1307,30 @@ assert_eq "a '- #5 is decided' note under ## Notes is not a member" "1 2" \
 assert_eq "a CRLF plan ends the section at its next heading too" "1" \
     "$(cd "$TMPDIR" && source docs/sprintbias/lib.sh && printf '# P\r\n## Member tasks\r\n- #1 — a\r\n## Decisions\r\n- #5 is decided\r\n' > m.md && sprintbias_plan_member_ids m.md | tr '\n' ' ' | sed 's/ $//')"
 
+# Breaker (task 557): the writers and the currency block agree with the reader.
+cp "$SPRINTBIAS_SRC/../tasks/.TEMPLATE-task.md" "$TMPDIR/docs/tasks/.TEMPLATE-task.md"
+for _i in 571 572 573 576; do printf '# Task %s: t%s\n\n**Plan**: none\n' $_i $_i > "$TMPDIR/docs/tasks/next/$_i-t.md"; done
+assert_eq "add to a plan with no ## Member tasks heading keeps its members" "571 572 573" \
+    "$(cd "$TMPDIR" && source docs/sprintbias/lib.sh && printf '# Plan 57: P\n\n## Members\n\n- #571 — a\n- #572 — b\n\n## Notes\n\ntext\n' > docs/plans/57-p.md \
+       && sprintbias_plan_add_member docs/plans/57-p.md 573 && sprintbias_plan_member_ids docs/plans/57-p.md | tr '\n' ' ' | sed 's/ $//'; rm -f docs/plans/57-p.md)"
+assert_eq "add to a CRLF plan with no heading keeps CRLF and its members" "571 573|4" \
+    "$(cd "$TMPDIR" && source docs/sprintbias/lib.sh && printf '# Plan 57: P\r\n\r\n- #571 — a\r\n' > docs/plans/57-p.md \
+       && sprintbias_plan_add_member docs/plans/57-p.md 573 && echo "$(sprintbias_plan_member_ids docs/plans/57-p.md | tr '\n' ' ' | sed 's/ $//')|$(grep -c $'\r$' docs/plans/57-p.md)"; rm -f docs/plans/57-p.md)"
+printf '# Task 575: orig\n\n**Plan**: 57\n\n**Proof**: 2026-01-01 · x · pass\n' > "$TMPDIR/docs/tasks/review/575-orig.md"
+printf '# Task 576: other\n\n**Plan**: 57\n' > "$TMPDIR/docs/tasks/next/576-t.md"
+out=$(cd "$TMPDIR" && source docs/sprintbias/lib.sh \
+    && printf '# Plan 57: P\n\n## Why\n\n- #575 is the root cause\n\n## Member tasks\n\n- #575 — orig\n- #576 — other\n\n## Notes\n' > docs/plans/57-p.md \
+    && sprintbias_file_fix_task 575 "- it breaks" >/dev/null 2>&1 && echo "$SPRINTBIAS_FIX_ID:$(sprintbias_plan_member_ids docs/plans/57-p.md | tr '\n' ' ' | sed 's/ $//')")
+assert_eq "a fix lands under the original's member line, not a note above the section" "575 ${out%%:*} 576" "${out#*:}"
+out=$(cd "$TMPDIR" && source docs/sprintbias/lib.sh && sed -i.bak '/Held/d' docs/tasks/review/575-orig.md \
+    && printf '# Plan 57: P\n\n## Member tasks\n\n- #576 — other\n\n## Notes\n\n- #575 was split\n' > docs/plans/57-p.md \
+    && sprintbias_file_fix_task 575 "- again" >/dev/null 2>&1 && echo "$SPRINTBIAS_FIX_ID:$(sprintbias_plan_member_ids docs/plans/57-p.md | tr '\n' ' ' | sed 's/ $//')")
+assert_eq "an original named only in a note: the fix still joins ## Member tasks" "576 ${out%%:*}" "${out#*:}"
+cur=$(cd "$TMPDIR" && source docs/sprintbias/lib.sh && printf '# Plan 57: P\n\n## Member tasks\n\n- #576 — other\n\n## Notes\n\n- #575 was split\n' > docs/plans/57-p.md \
+    && sprintbias_currency_block docs/tasks/review/575-orig.md "" 2>/dev/null | grep '^- Plan:'; rm -f docs/plans/57-p.md)
+assert_contains "currency block: a task named only in a note is no longer listed" "$cur" "NO LONGER lists this task"
+rm -f "$TMPDIR"/docs/tasks/*/57[0-9]-*.md "$TMPDIR"/docs/tasks/*/57[0-9]-*.md.bak
+
 echo "Test: stage precedence — the first SPRINTBIAS_STAGES folder wins, indexed or not"
 printf '# Task 805: twin\n' > "$TMPDIR/docs/tasks/backlog/805-twin.md"
 printf '# Task 805: twin\n' > "$TMPDIR/docs/tasks/done/805-twin.md"
@@ -1443,7 +1482,8 @@ setup
 printf '# Task 880: caf\xe9 \xff\n\n**Owner**: agent\n' > "$TMPDIR/docs/tasks/backlog/880-latin1.md"
 printf '# Task 881: target\n' > "$TMPDIR/docs/tasks/next/881-target.md"
 printf '# Task 882: fix\n\n**Fixes**: #881\n**Owner**: human\n' > "$TMPDIR/docs/tasks/next/882-fix.md"
-printf '# Task 883: proven\n\n## Completed\n\n**Proof**: 2026-11-10 \xe9 x \xb7 pass\n' > "$TMPDIR/docs/tasks/review/883-proven.md"
+# The proof keeps its written ' · ' fields (#451 reads the last as the result).
+printf '# Task 883: proven\n\n## Completed\n\n**Proof**: 2026-11-10 · \xe9 x \xb7 · pass\n' > "$TMPDIR/docs/tasks/review/883-proven.md"
 printf '# P\n\n- #881 — t\n' > "$TMPDIR/docs/plans/180-p.md"
 pairs_live=$(cd "$TMPDIR" && source docs/sprintbias/lib.sh && sprintbias_plan_open_fixes docs/plans/180-p.md)
 pairs_idx=$(cd "$TMPDIR" && source docs/sprintbias/lib.sh && sprintbias_task_index_build && sprintbias_plan_open_fixes docs/plans/180-p.md)
@@ -1477,6 +1517,29 @@ out=$(cd "$TMPDIR" && source docs/sprintbias/lib.sh && sprintbias_task_index_bui
     && sprintbias_plan_open_fixes docs/plans/181-p.md && echo "owner=${SPRINTBIAS_IDX_OWNER[891]:-none}")
 assert_eq "6,000 done/ files: the open fix and cached Owner survive" "891 890
 owner==human" "$out"
+
+# --- Task 591: plan start warns on oversized members and starts anyway ---
+echo "Test 591: plan start prints the shape flags as warnings and still starts"
+cat > "$TMPDIR/docs/tasks/backlog/895-member.md" <<'TASK'
+# Task 895: New signup flow with stricter sign-in
+
+**Depends on**: none
+
+## Problem
+
+Add a consent column, change the sign-in rule, ship a signup screen and update about 88 existing test suites.
+
+## Done when (automated)
+
+- [ ] A migration adds the consent column (`bash t.sh`)
+- [ ] Update the 88 existing test suites to the new sign-in flow (`bash t.sh`)
+TASK
+make_plan 190 READY "- [ ] #895 — member" >/dev/null
+out=$(cd "$TMPDIR" && bash docs/sprintbias/scripts/plan.sh start 190 --commit-only 2>&1) || {
+    echo "  FAIL: plan start with an oversized member should exit 0"; FAIL=$((FAIL + 1)); }
+assert_contains "the flag prints as a warning" "$out" "⚠ #895   split, sweep: migration + rule change + UI + suite sweep (88 suites)"
+assert_contains "it says the plan starts anyway" "$out" "Starting anyway; ./sprint.sh plan think 190 splits them."
+assert_eq "the member still moves to next/" "yes" "$([ -f "$TMPDIR/docs/tasks/next/895-member.md" ] && echo yes || echo no)"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

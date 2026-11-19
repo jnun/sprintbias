@@ -67,8 +67,8 @@ for n, line in enumerate(lines, 1):
         if re.match(r'^["\']?\{', val):
             continue  # inline JSON: its hooks run alongside the project's (KK-46)
         v = re.match(r'^"?\$\{?([A-Za-z_][A-Za-z0-9_]*)', val)
-        if v and re.search(r'\b%s="\$\(handoff_hook_settings\b' % v.group(1), src):
-            continue  # crew's handoff JSON; its render is checked below
+        if v and re.search(r'\b%s="\$\((handoff_hook_settings|sprintbias_handoff_settings)\b' % v.group(1), src):
+            continue  # crew's or lib's handoff JSON; each render is checked below
         print("Claude --settings given a file path or unknown value: %s" % line.strip())
 PY
 }
@@ -152,6 +152,20 @@ else
         bad "handoff settings is JSON with hooks (got: ${json:0:80})"
     fi
     case "$json" in "{"*) ok "handoff settings is inline, not a path" ;; *) bad "handoff settings is inline, not a path" ;; esac
+fi
+
+echo "Every-session handoff --settings renders inline JSON"
+fn="$(sed -n '/^sprintbias_handoff_settings() {/,/^}/p' "$SB/lib.sh")"
+if [ -z "$fn" ]; then
+    bad "sprintbias_handoff_settings found in lib.sh"
+else
+    json="$(_SPRINTBIAS_LIB_DIR="$SB" bash -c "$fn"'; sprintbias_handoff_settings "$1" 100000 "hand off."' _ "$SBX/mark")"
+    if python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert "PostToolUse" in d["hooks"] and "UserPromptSubmit" in d["hooks"]' "$json" 2>/dev/null; then
+        ok "session handoff settings is JSON with hooks"
+    else
+        bad "session handoff settings is JSON with hooks (got: ${json:0:80})"
+    fi
+    case "$json" in "{"*) ok "session handoff settings is inline, not a path" ;; *) bad "session handoff settings is inline, not a path" ;; esac
 fi
 
 echo "Audit guide names the hard stops"

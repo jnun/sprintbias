@@ -347,6 +347,19 @@ assert_not_contains "TEST_ROOTS admits scripts/" "$output" "pytest.sh →"
 assert_not_contains "Its arguments are not checked as scripts" "$output" "tests/x.py"
 rm -f "$TMPDIR/docs/sprintbias/config.local"
 
+# Test 17c (breaker, #558): the reader on forms people write
+echo "Test 17c: Tests reader — a file argument under a root, a closing period, nested notes, none (note)"
+_ent=$(SPRINTBIAS_TEST_ROOTS='scripts/ tests/' bash -c 'source "$1/lib.sh" >/dev/null 2>&1
+  for v in "scripts/pytest.sh tests/test_api.py -k login" "docs/tests/a.sh docs/tests/b.sh" \
+           "Run docs/tests/a.sh." "docs/tests/a.sh (see (#12))" "none (manual check)"; do
+    printf "[%s] " "$(sprintbias_tests_entries "$v" | tr "\t\n" "|;")"
+  done' _ "$SPRINTBIAS_SRC")
+assert_contains "A test file under a root after a script is its argument, not a second check" "$_ent" "[check|scripts/pytest.sh|tests/test_api.py -k login;]"
+assert_contains "Two .sh scripts with a space are still two checks" "$_ent" "[check|docs/tests/a.sh|;check|docs/tests/b.sh|;]"
+assert_contains "A sentence's closing period leaves the path" "$_ent" "[check|docs/tests/a.sh|;prose|Run;]"
+assert_contains "A nested (note) drops whole" "$_ent" "[check|docs/tests/a.sh|;]"
+assert_contains "none with a (note) is none" "$_ent" "[] "
+
 # Test 18: the two name rules every task-folder walk shares (lib.sh)
 echo "Test 18: folder-doc and task-name helpers"
 _names=$(bash -c 'source "$1/lib.sh" >/dev/null 2>&1
@@ -358,6 +371,77 @@ _names=$(bash -c 'source "$1/lib.sh" >/dev/null 2>&1
   done' _ "$SPRINTBIAS_SRC")
 assert_contains "README/INDEX/templates are folder docs, not tasks" "$_names" "README.md:doc:- readme.md:doc:- INDEX.md:doc:- .TEMPLATE-task.md:doc:- TEMPLATE-x.md:doc:-"
 assert_contains "Only <id>-<slug>.md is a task; misnamed files are neither" "$_names" "123-x.md:-:task foo.md:-:- 12.md:-:- NOTES.md:-:-"
+
+# Test 19 (#584): a review/ task's structure — plain validate reports, --fix
+# repairs in place, a second repair changes nothing.
+echo "Test 19: review/ task structure (one ## Completed, no ## section inside it)"
+v() { bash "$TMPDIR/docs/sprintbias/scripts/validate-tasks.sh" "$@" 2>&1; }
+setup
+bt='```'
+{ good_task 30; printf '\n<!-- hint\n## Completed\n### Files changed\n-->\n\n## Completed\n\n**Summary**: did it\n\n## Test log\n\n- one failure\n\n### Files changed\na.sh\n\n**Proof**: 2026-11-17 · bash t.sh · pass\n\n## Completed\n\n### Decided\n- Decided: y\n\n%s\n## Fake\n### Files changed\n%s\n\n## Outcome\n\nkept\n' "$bt" "$bt"; } \
+    > "$TMPDIR/docs/tasks/review/30-messy.md"
+R30="$TMPDIR/docs/tasks/review/30-messy.md"
+cp "$R30" "$TMPDIR/before.md"
+rc=0; output=$(v) || rc=$?
+assert_exit_code "plain validate: a structure issue exits 1" "1" "$rc"
+assert_contains "plain validate: names the second ## Completed" "$output" "Structure: merged a second ## Completed into the first"
+assert_contains "plain validate: names the stray section" "$output" "Structure: moved ## Test log after ## Completed"
+assert_not_contains "plain validate: ## Outcome (after Completed's content) is left in place" "$output" "moved ## Outcome"
+assert_contains "plain validate: writes nothing" "$(cmp "$R30" "$TMPDIR/before.md" && echo same)" "same"
+output=$(v --fix --dry-run) || true
+assert_contains "--fix --dry-run: shows the repair" "$output" "[DRY RUN] Would repair: moved ## Test log after ## Completed"
+assert_contains "--fix --dry-run: writes nothing" "$(cmp "$R30" "$TMPDIR/before.md" && echo same)" "same"
+rc=0; output=$(v --fix) || rc=$?
+assert_contains "--fix: one line per repair" "$output" "Repaired: merged a second ## Completed into the first ("
+assert_contains "--fix: names the moved section" "$output" "Repaired: moved ## Test log after ## Completed ("
+assert_exit_code "--fix: a fully repaired file exits 0" "0" "$rc"
+# Two lines read '## Completed': the hint comment's and the one real heading.
+assert_contains "--fix: one ## Completed left (plus the hint comment's)" "count=$(grep -c '^## Completed' "$R30")" "count=2"
+assert_contains "--fix: the hint comment's headings stay" "$(cat "$R30")" "<!-- hint
+## Completed
+### Files changed
+-->"
+assert_contains "--fix: the fenced heading stays in its fence" "$(cat "$R30")" "$bt
+## Fake"
+order="$(grep -nE '^(\*\*Proof\*\*|- Decided: y|## Test log|## Outcome)' "$R30" | cut -d: -f2- | cut -c1-12 | tr '\n' '|')"
+assert_contains "--fix: Completed's content, then Test log, then Outcome" "$order" "**Proof**: 2|- Decided: y|## Test log|## Outcome|"
+assert_contains "--fix: every line kept" "$(cat "$R30")" "one failure"
+cp "$R30" "$TMPDIR/after.md"
+rc=0; output=$(v --fix) || rc=$?
+assert_not_contains "second --fix: nothing to repair" "$output" "Repaired:"
+assert_contains "second --fix: the file is byte-identical" "$(cmp "$R30" "$TMPDIR/after.md" && echo same)" "same"
+# None: a clean landed task, and a doing/ task with the same mess, are left alone.
+setup
+{ good_task 31; printf '\n## Completed\n\n**Summary**: ok\n\n**Proof**: 2026-11-17 · bash t.sh · pass\n\n## Test log\n\n- later note\n'; } > "$TMPDIR/docs/tasks/review/31-clean.md"
+{ good_task 32; printf '\n## Completed\n\n## Test log\n\n### Files changed\na.sh\n'; } > "$TMPDIR/docs/tasks/doing/32-mid-edit.md"
+cp "$TMPDIR/docs/tasks/review/31-clean.md" "$TMPDIR/c.md"; cp "$TMPDIR/docs/tasks/doing/32-mid-edit.md" "$TMPDIR/d.md"
+rc=0; output=$(v --fix) || rc=$?
+assert_exit_code "clean review/ task and doing/ task: exit 0" "0" "$rc"
+assert_not_contains "no Structure issue" "$output" "Structure:"
+assert_contains "clean review/ file untouched" "$(cmp "$TMPDIR/docs/tasks/review/31-clean.md" "$TMPDIR/c.md" && echo same)" "same"
+assert_contains "doing/ file untouched" "$(cmp "$TMPDIR/docs/tasks/doing/32-mid-edit.md" "$TMPDIR/d.md" && echo same)" "same"
+# Many: three ## Completed merge into one, bodies in order; CRLF headings read.
+setup
+{ good_task 33; printf '\n## Completed\n\nA\n\n## Completed\n\nB\n\n## Completed\n\nC\n'; } > "$TMPDIR/docs/tasks/review/33-many.md"
+output=$(v --fix) || true
+assert_contains "three Completed: one left" "count=$(grep -c '^## Completed' "$TMPDIR/docs/tasks/review/33-many.md")" "count=1"
+assert_contains "three Completed: bodies in order" "$(grep -E '^[ABC]$' "$TMPDIR/docs/tasks/review/33-many.md" | tr -d '\n')" "ABC"
+printf '# Task 34: crlf\r\n\r\n## Completed\r\n\r\nA\r\n\r\n## Completed\r\n\r\nB\r\n' > "$TMPDIR/docs/tasks/review/34-crlf.md"
+output=$(v --fix) || true
+assert_contains "CRLF: second Completed merged" "count=$(grep -c '^## Completed' "$TMPDIR/docs/tasks/review/34-crlf.md")" "count=1"
+# Breaker (#584): a labeled second section ('## Completed (round 2)', as
+# reworked tasks in done/ carry) is a second Completed. It merges whole, its
+# label kept as a ### line, so its summary and its Files changed stay together.
+setup
+R35="$TMPDIR/docs/tasks/review/35-round.md"
+{ good_task 35; printf '\n## Completed\n\nR1\n\n### Files changed\na.sh\n\n## Rework (round 1)\n\n- fix it\n\n## Completed (round 2)\n\nR2 summary\n\n### Files changed\nb.sh\n'; } > "$R35"
+output=$(v --fix) || true
+assert_contains "labeled Completed: named as merged" "$output" "Repaired: merged ## Completed (round 2) into the first ## Completed"
+assert_contains "labeled Completed: one ## Completed left" "count=$(grep -c '^## Completed' "$R35")" "count=1"
+order="$(grep -nE '^(R1|R2 summary|b\.sh|### Completed \(round 2\)|## Rework)' "$R35" | cut -d: -f2- | tr '\n' '|')"
+assert_contains "labeled Completed: round 2 stays whole, Rework after" "$order" "R1|### Completed (round 2)|R2 summary|b.sh|## Rework (round 1)|"
+cp "$R35" "$TMPDIR/after.md"; output=$(v --fix) || true
+assert_contains "labeled Completed: second --fix is a no-op" "$(cmp "$R35" "$TMPDIR/after.md" && echo same)" "same"
 
 # --- Summary ---
 echo ""

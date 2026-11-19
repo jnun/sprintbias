@@ -66,7 +66,7 @@ layers that stack:
 
 | Command | Lesson (one line) | File |
 |---------|-------------------|------|
-| `newidea` | Capture a half-formed idea through eight phases | `newidea.py` |
+| `newidea` | Shape a half-formed idea into features, section by section | `newidea.py` |
 | `newfeature` | Turn a product wish into a feature spec | `newfeature.py` |
 | `newtask` | Capture an interrupting task in one line without breaking flow | `newtask.py` |
 | `newplan` | Group known task IDs into a plan in one line | `newplan.py` |

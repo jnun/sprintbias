@@ -260,6 +260,15 @@ if [ "$MEMBER_COUNT" -gt "$PLAN_SIZE_WARN" ]; then
   echo ""
 fi
 
+# Oversized members (lib.sh sprintbias_plan_shape, the rule plan check uses):
+# a warning only; the plan starts anyway.
+_shape_flags="$(sprintbias_plan_shape "$PLAN_FILE" flags)"
+if [ -n "$_shape_flags" ]; then
+  printf '%s\n' "$_shape_flags"
+  echo "  Starting anyway; ./sprint.sh plan think $PLAN_ID splits them."
+  echo ""
+fi
+
 mkdir -p "$BACKLOG_DIR" "$NEXT_DIR"
 
 # Preflight: classify every member before any promote.

@@ -165,6 +165,28 @@ assert_eq "done/ prereq (9001) is met" "yes" "$(sprintbias_dep_landed 9001 && ec
 assert_eq "proven review/ prereq (9002) is met" "yes" "$(sprintbias_dep_landed 9002 && echo yes || echo no)"
 assert_eq "unproven review/ prereq (9021) is not met" "no" "$(sprintbias_dep_landed 9021 && echo yes || echo no)"
 
+# BREAK=plan (task 587): a plan member's audit finding (`fail → #N`) holds its
+# own sign-off, never a dependent; under BREAK=on it holds as before, and a
+# task in no plan holds under either.
+echo "sprintbias_dep_landed under BREAK=plan reads a plan member's audit fail as landed"
+mkdir -p docs/plans
+printf '# Plan 9777: audit probe\n\n## Member tasks\n\n- #9190\n' > docs/plans/9777-audit-probe.md
+printf '# Task 9191: Fix #9190\n\n**Fixes**: #9190\n' > docs/tasks/backlog/9191-fix.md
+for n in 9190 9192; do
+    pl=9777; [ "$n" = 9192 ] && pl=none
+    printf '# Task %s: Audited\n\n**Plan**: %s\n**Held**: none\n\n## Completed\n\n### Rules checked\n- Values pass as parameters — fail → #9191\n\n**Proof**: 2026-08-01 · true · pass\n' \
+        "$n" "$pl" > "docs/tasks/review/$n-audited.md"
+done
+landed() { (export SPRINTBIAS_BREAK="$1"; sprintbias_dep_landed "$2" && echo yes || echo no); }
+assert_eq "BREAK=plan: plan member with fail → #9191 still reads landed" "yes" "$(landed plan 9190)"
+assert_eq "BREAK=on: the same task holds its dependents (today's rule)" "no" "$(landed on 9190)"
+assert_eq "BREAK=plan: a task in no plan with the same fail still holds" "no" "$(landed plan 9192)"
+assert_eq "BREAK=plan: its own sign-off hold is kept (sprintbias_held_fixes)" "9191" \
+    "$(export SPRINTBIAS_BREAK=plan; sprintbias_held_fixes docs/tasks/review/9190-audited.md | tr -d '#\n')"
+printf '# Task 9193: Held\n\n**Plan**: 9777\n**Held**: fix #9191\n\n## Completed\n\n**Proof**: 2026-08-01 · true · pass\n' > docs/tasks/review/9193-held.md
+assert_eq "BREAK=plan: a **Held**: fix line (promote --reject) still holds" "no" "$(landed plan 9193)"
+rm -f docs/tasks/review/919[0-3]-*.md docs/tasks/backlog/9191-fix.md docs/plans/9777-audit-probe.md
+
 echo "sprintbias_unmet_deps releases on landed work and holds on unproven review/"
 assert_eq "dependent on done/ (9085) is released" "" "$(sprintbias_unmet_deps docs/tasks/next/9085-*.md)"
 assert_eq "dependent on done/ + proven review/ (9050) is released" "" \
@@ -319,6 +341,152 @@ assert_contains "failed twice: held in doing/" "$out" "100-item.md stopped short
 assert_contains "…and the loop stops" "$out" "Stopping: a task crashed twice"
 assert_contains "…naming the resume command" "$(printf '%s\n' "$out" | tail -1)" "Next: ./sprint.sh work 100"
 assert_eq "failed task stays in doing/" "1" "$(ls "$LOOPBOX"/docs/tasks/doing/100-*.md 2>/dev/null | wc -l | tr -d ' ')"
+
+# ── Launch order: longest chain first (task 589) ──────────────────────
+# Its own sandbox and stub: the stub appends each worked id to stub-calls, so
+# the file is the launch order. task ID [DEPENDS] [TOUCHING].
+echo "work launches the ready task with the longest chain behind it first"
+ORDERBOX=$(mktemp -d)
+trap 'rm -rf "$BOARD" "$LOOPBOX" "$ORDERBOX"' EXIT
+order_setup() {
+    rm -rf "$ORDERBOX"; mkdir -p "$ORDERBOX"/docs/tasks/{next,doing,review,blocked,backlog,done} "$ORDERBOX/docs/tmp"
+    cp -R "$REPO/docs/sprintbias" "$ORDERBOX/docs/sprintbias"
+    rm -f "$ORDERBOX/docs/sprintbias/config.local" "$ORDERBOX/docs/project.md"
+    cat > "$ORDERBOX/stub-cli" <<'STUBEOF'
+#!/usr/bin/env bash
+prompt=""
+while [ $# -gt 0 ]; do case "$1" in -p) prompt="$2"; shift 2 ;; *) shift ;; esac; done
+f="$(grep -oE 'docs/tasks/doing/[0-9]+-item\.md' <<<"$prompt" | head -1)"
+id="$(basename "$f")"; id="${id%%-*}"
+echo "$id" >> docs/tmp/stub-calls
+printf '\n## Completed\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n' >> "$f"
+printf '{"type":"result","subtype":"success"}\n'
+STUBEOF
+    chmod +x "$ORDERBOX/stub-cli"
+}
+otask() {
+    {
+        printf '# Task %s: Item %s\n\n**Depends on**: %s\n\nDo the thing.\n\n## Grounding\n\n' "$1" "$1" "${2:-none}"
+        [ -n "${3:-}" ] && printf '**Touching:** %s\n\n' "$3"
+        printf '## Questions\n\n**Status: READY**\n'
+    } > "$ORDERBOX/docs/tasks/next/$1-item.md"
+}
+run_order() {
+    (cd "$ORDERBOX" && SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$ORDERBOX/stub-cli" NO_COLOR=1 \
+        SPRINTBIAS_PROGRESS_SECS=0 SPRINTBIAS_RETRIES=0 SPRINTBIAS_ATTEMPT_TIMEOUT=0 \
+        env -u SPRINTBIAS_FAST bash docs/sprintbias/scripts/work.sh --no-break "$@" </dev/null 2>&1) || true
+}
+order_of() { tr '\n' ' ' < "$ORDERBOX/docs/tmp/stub-calls" | sed 's/ *$//'; }
+chain_queue() { order_setup; otask 10; otask 11; otask 12; otask 13 12; otask 14 13; }
+
+chain_queue; run_order --steady >/dev/null
+assert_eq "sequential (--steady): 12 (two waiting behind it) first, then 13 (one), then lowest ID" \
+    "12 13 10 11 14" "$(order_of)"
+chain_queue; run_order --jobs 1 >/dev/null
+assert_eq "--jobs 1 pool: the same order" "12 13 10 11 14" "$(order_of)"
+
+order_setup; otask 10; otask 11; otask 12
+run_order --steady >/dev/null
+assert_eq "no edges, no Touching: lowest ID first, as before" "10 11 12" "$(order_of)"
+order_setup; otask 10; otask 11; otask 12
+run_order --jobs 1 >/dev/null
+assert_eq "no edges at --jobs 1: lowest ID first" "10 11 12" "$(order_of)"
+
+order_setup; otask 10; otask 11 none "a.sh, b.sh"; otask 12 none "c.sh"
+run_order --steady >/dev/null
+assert_eq "equal chains: more Touching paths first, then lowest ID" "11 12 10" "$(order_of)"
+
+# Cycle and out-of-run ids, straight through _rank_tasks (sourced by name).
+SPRINTBIAS_SHARED_SET=1 SPRINTBIAS_SHARED_FILES=CHANGELOG.md
+eval "$(extract_fn _declared_files "$WORK")"
+eval "$(extract_fn _rank_tasks "$WORK")"
+eval "$(extract_fn _chain_of "$WORK")"
+order_setup
+otask 20 21; otask 21 20; otask 22 20; otask 23 9999; otask 24 "23, 7777"; otask 25
+cd "$ORDERBOX"
+WORKING_DIR=docs/tasks/doing
+TASK_FILES=(docs/tasks/next/2*-item.md)
+_rank_tasks
+assert_eq "cycle partners count no chain; out-of-run ids count nothing" \
+    "20:1 21:1 22:0 23:1 24:0 25:0" \
+    "$(for n in 20 21 22 23 24 25; do printf '%s:%s ' "$n" "$(_chain_of "$n")"; done | sed 's/ *$//')"
+assert_eq "…and the order is chain, then id" \
+    "20 21 23 22 24 25" "$(for f in "${TASK_FILES[@]}"; do basename "$f" | cut -d- -f1; done | tr '\n' ' ' | sed 's/ *$//')"
+TASK_FILES=(docs/tasks/doing/50-item.md docs/tasks/next/20-item.md docs/tasks/next/22-item.md)
+_rank_tasks
+assert_eq "a doing/ resume stays first" "docs/tasks/doing/50-item.md" "${TASK_FILES[0]}"
+
+cd "$BOARD"; order_setup; cd "$ORDERBOX"
+for n in $(seq 100 123); do
+    if [ "$n" -eq 100 ]; then otask "$n"; else otask "$n" "$((n - 1))" "f$n.sh, g$n.sh"; fi
+done
+TASK_FILES=(docs/tasks/next/1*-item.md)
+t0=$(python3 -c 'import time; print(time.time())')
+_rank_tasks
+t1=$(python3 -c 'import time; print(time.time())')
+assert_eq "a 24-task chain orders in under 2 s" "yes" \
+    "$(python3 -c "print('yes' if $t1 - $t0 < 2 else 'no ($t1 - $t0)')")"
+assert_eq "…with the chain head first, carrying all 23 behind it" "100:23" \
+    "$(basename "${TASK_FILES[0]}" | cut -d- -f1):$(_chain_of 100)"
+cd "$BOARD"
+
+# Breaker (589): the size key reads **Touching:** the way the shared-file rule
+# does (_declared_files), so every form an agent writes counts the same.
+order_ids() { for f in "${TASK_FILES[@]}"; do basename "$f" | cut -d- -f1; done | tr '\n' ' ' | sed 's/ *$//'; }
+order_setup; cd "$ORDERBOX"
+otask 30 none "a.sh"
+printf '# Task 31: Item 31\n\n**Depends on**: none\n\n## Grounding\n\n**Touching:**\n- b.sh\n- c.sh\n\n## Questions\n\n**Status: READY**\n' \
+    > docs/tasks/next/31-item.md
+otask 32 none "none"
+otask 33 none "help/ (work, plan, promote, chat)"
+printf '# Task 34: Item 34\n\n**Depends on**: none\n\n## Grounding\n\n- **Touching:** d.sh, e.sh, f.sh\n\n## Questions\n\n**Status: READY**\n' \
+    > docs/tasks/next/34-item.md
+otask 35 none "docs/{g.sh,h.sh,i.sh,j.sh}"
+TASK_FILES=(docs/tasks/next/3*-item.md)
+_rank_tasks
+assert_eq "Touching as the shared-file rule reads it: braces, bullet label, list; none and notes count no paths" \
+    "35 34 31 30 33 32" "$(order_ids)"
+_rank_tasks
+assert_eq "…and ranking again gives the same order" "35 34 31 30 33 32" "$(order_ids)"
+
+# Depends on as people write it: #id, a leading zero, a trailing note.
+order_setup; cd "$ORDERBOX"
+otask 40; otask 41; otask 42; otask 43 "#42"; otask 44 "042 (needs the api)"; otask 45 "#43, 41"
+TASK_FILES=(docs/tasks/next/4*-item.md)
+_rank_tasks
+assert_eq "#id, 042 and a noted id all count as edges" "42:3 43:1 41:1" \
+    "$(printf '42:%s 43:%s 41:%s' "$(_chain_of 42)" "$(_chain_of 43)" "$(_chain_of 41)")"
+assert_eq "…order: 42, then 41 and 43 (chain 1, lowest id), then the rest" "42 41 43 40 44 45" "$(order_ids)"
+cd "$BOARD"
+
+# After an earlier run: the chain head already done/, the next link leads.
+chain_queue; mv "$ORDERBOX"/docs/tasks/next/12-item.md "$ORDERBOX"/docs/tasks/done/
+run_order --steady >/dev/null
+assert_eq "12 done by an earlier run: 13 (one behind it) leads" "13 10 11 14" "$(order_of)"
+# work N: its chain runs first in chain order.
+chain_queue; run_order 14 >/dev/null
+assert_eq "work 14 runs 12, 13, then 14" "12 13 14" "$(order_of)"
+
+# BREAK=plan end to end (task 587): a plan chain runs no breaker, and the
+# dependent launches on the poll its prerequisite lands, before that
+# prerequisite's audit is done.
+echo "BREAK=plan: a plan member lands on proof and its dependent launches at once"
+order_setup; otask 20; otask 21 20
+mkdir -p "$ORDERBOX/docs/plans"
+printf '# Plan 7: probe\n\n## Member tasks\n\n- #20\n- #21\n' > "$ORDERBOX/docs/plans/7-probe.md"
+for n in 20 21; do
+    f="$ORDERBOX/docs/tasks/next/$n-item.md"
+    awk 'NR == 2 { print ""; print "**Plan**: 7" } { print }' "$f" > "$f.t" && mv "$f.t" "$f"
+done
+out="$( (cd "$ORDERBOX" && SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$ORDERBOX/stub-cli" NO_COLOR=1 \
+    SPRINTBIAS_PROGRESS_SECS=0 SPRINTBIAS_RETRIES=0 SPRINTBIAS_ATTEMPT_TIMEOUT=0 \
+    env -u SPRINTBIAS_FAST -u SPRINTBIAS_BREAK bash docs/sprintbias/scripts/work.sh --jobs 2 </dev/null 2>&1) || true)"
+lno() { printf '%s\n' "$out" | grep -nF -- "$1" | head -1 | cut -d: -f1; }
+assert_eq "no breaker runs on either plan member" "0" "$(printf '%s\n' "$out" | grep -c 'Breaker:' || true)"
+assert_eq "20 lands, then its audit starts, then 21 launches on that same poll" "yes" \
+    "$([ -n "$(lno 'Launched 2/2: 21-item.md')" ] && [ "$(lno 'Complete → docs/tasks/review/20-item.md')" -lt "$(lno 'Audit: #20 runs in the background')" ] \
+       && [ "$(lno 'Audit: #20 runs in the background')" -lt "$(lno 'Launched 2/2: 21-item.md')" ] && echo yes || echo no)"
+assert_eq "both land in review/" "2" "$(ls "$ORDERBOX/docs/tasks/review" | grep -c '^2[01]-item' || true)"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

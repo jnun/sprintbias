@@ -26,7 +26,8 @@ Post-work quality pass. The argument shape selects the mode:
                    (not the human test) in parallel lanes: tasks that
                    changed a common code file run in turn (--jobs N, 4 in
                    fast mode). Re-run a checked task by its id. No rework,
-                   no gate. (work runs it by default.)
+                   no gate. (`promote plan:N` runs it in the break
+                   pass; `work` runs it on a task in no plan.)
 
 A bare number that names a task (any folder) targets that task — the deep
 judge, or the code audit under `--code`. A number with no task behind it is a

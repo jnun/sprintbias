@@ -20,6 +20,9 @@ PASS=0
 FAIL=0
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 export NO_COLOR=1
+# touch -t backdates only the modified time; the claim clock also reads the
+# changed time, so the stall fixtures read the modified time alone (#602).
+export _SPRINTBIAS_CLAIM_MTIME=1
 
 ok()  { echo "  PASS: $1"; PASS=$((PASS + 1)); }
 bad() { echo "  FAIL: $1"; FAIL=$((FAIL + 1)); }

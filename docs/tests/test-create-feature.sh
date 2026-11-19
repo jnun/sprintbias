@@ -38,6 +38,17 @@ assert_contains() {
     fi
 }
 
+assert_absent() {
+    local desc="$1" haystack="$2" needle="$3"
+    if grep -qiF -- "$needle" <<<"$haystack"; then
+        echo "  FAIL: $desc (found '$needle')"
+        FAIL=$((FAIL + 1))
+    else
+        echo "  PASS: $desc"
+        PASS=$((PASS + 1))
+    fi
+}
+
 assert_file_exists() {
     local desc="$1" path="$2"
     if [ -f "$path" ]; then
@@ -64,13 +75,44 @@ echo "Test 2: Feature file has correct title"
 content=$(cat "$TMPDIR/docs/features/user-authentication.md")
 assert_contains "Title correct" "$content" "# Feature: User Authentication"
 
-# Test 3: Feature file has required sections
-echo "Test 3: Feature file has required sections"
+# Test 3: Feature file has the owner headings, in order
+echo "Test 3: Feature file has owner headings in order"
 assert_contains "Status field" "$content" "**Status:** BACKLOG"
-assert_contains "Overview section" "$content" "## Overview"
-assert_contains "User Stories section" "$content" "## User Stories"
-assert_contains "Requirements section" "$content" "## Requirements"
-assert_contains "Acceptance Criteria section" "$content" "## Acceptance Criteria"
+expected="## What it is
+## Who uses it
+## What they can do
+## How we'll know it works
+## Not in this version
+## Tasks
+## Notes"
+actual=$(grep -E '^## ' "$TMPDIR/docs/features/user-authentication.md")
+if [ "$actual" = "$expected" ]; then
+    echo "  PASS: Seven owner headings in order"; PASS=$((PASS + 1))
+else
+    echo "  FAIL: Headings differ. Got:"; echo "$actual" | sed 's/^/    /'; FAIL=$((FAIL + 1))
+fi
+assert_contains "Owner wording stub" "$content" "A ___ can ___"
+
+# Test 3b: Engineer jargon is gone from template, protocol and prompt
+echo "Test 3b: No engineer jargon in template, protocol or prompt"
+prompt=$(cd "$TMPDIR" && SPRINTBIAS_MODE=emit bash docs/sprintbias/scripts/create-feature.sh "" 2>&1 || true)
+protocol=$(cat "$SPRINTBIAS_SRC/ai/feature-creation.md")
+for doc in content prompt protocol; do
+    body="${!doc}"
+    for word in "User Stories" "Requirements" "Acceptance Criteria" "Implementation Tasks" "Overview" "Technical Design" "Testing Strategy"; do
+        assert_absent "$doc: no '$word'" "$body" "$word"
+    done
+done
+for doc in prompt protocol; do
+    body="${!doc}"
+    for h in "Who uses it" "What they can do" "How we'll know it works" "Not in this version"; do
+        assert_contains "$doc: names '$h'" "$body" "$h"
+    done
+    assert_contains "$doc: testable lines carry to tasks" "$body" "Done when"
+done
+next=$(cd "$TMPDIR" && bash docs/sprintbias/scripts/create-feature.sh "Next Line Check" 2>&1)
+assert_contains "Next line in owner words" "$next" "what they can do, and how we'll know it works"
+assert_absent "Next line has no acceptance criteria" "$next" "acceptance criteria"
 
 # Test 4: Created date is today
 echo "Test 4: Created date is today"

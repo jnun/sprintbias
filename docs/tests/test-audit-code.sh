@@ -291,6 +291,99 @@ else
     echo "  PASS: an older task is not listed"; PASS=$((PASS + 1))
 fi
 
+echo "Test 13: the read-only audit (BREAK=plan, task 587) edits only the task file"
+# A landed plan member; the stub records its args, edits the product file
+# (it must be put back) and reports one fail and one pass.
+setup
+R="$TMPDIR"
+mkdir -p "$R/docs/tasks"/{backlog,next,doing,review,done,blocked} "$R/docs/plans"
+cp "$(dirname "$SCRIPT_UNDER_TEST")/../../tasks/.TEMPLATE-task.md" "$R/docs/tasks/"
+cp -R "$(dirname "$SCRIPT_UNDER_TEST")/.." "$R/docs/sprintbias"; rm -f "$R/docs/sprintbias/config.local"
+printf '# Plan 12: probe\n\n## Member tasks\n\n- #950\n' > "$R/docs/plans/12-probe.md"
+printf '# Task 950: Store rows\n\n**Plan**: 12\n**Held**: none\n**Tests**: true\n\n## Done when (automated)\n\n- [ ] rows store\n\n## Completed\n\n**Summary**: did it\n\n### Files changed\n- sample.py\n\n**Proof**: 2026-10-01 · true · pass\n' \
+    > "$R/docs/tasks/review/950-store-rows.md"
+printf 'x = 1\n' > "$R/sample.py"; printf 'keep\n' > "$R/other.py"
+# It runs as `claude` on PATH, so the Claude profile passes --tools and
+# --model and reads the JSON result.
+mkdir -p "$R/bin"
+cat > "$R/bin/claude" <<'STUBEOF'
+#!/usr/bin/env bash
+printf '%s\n' "$@" > "$(dirname "$0")/../ro-args"
+echo "audit edit" >> sample.py
+echo '{"type":"result","subtype":"success","num_turns":1,"result":"### Rules checked\n- Values pass as parameters — fail (sample.py:1): joins a string\n- Docs in step — pass (sample.py:1)\n\n## Summary\nOne fail.\n\nVERDICT: FAIL"}'
+STUBEOF
+chmod +x "$R/bin/claude"
+rc=0
+output=$(cd "$R" && PATH="$R/bin:$PATH" SPRINTBIAS_MODE=exec SPRINTBIAS_CLI=claude SPRINTBIAS_RETRIES=0 SPRINTBIAS_STREAM=0 SPRINTBIAS_AUDIT_READONLY=1 \
+    SPRINTBIAS_MODEL_CODE_AUDIT=audit-model-x NO_COLOR=1 \
+    bash "$SCRIPT_UNDER_TEST" --code docs/tasks/review/950-store-rows.md 2>&1) || rc=$?
+T950="$R/docs/tasks/review/950-store-rows.md"
+assert_exit_code "Exits 0" "0" "$rc"
+assert_contains "Product file put back" "$(cat "$R/sample.py")" "x = 1"
+assert_not_contains "…without the audit's edit" "$(cat "$R/sample.py")" "audit edit"
+assert_contains "…and the put-back is reported" "$output" "changed sample.py — put back"
+assert_contains "Tools are read-only (no Edit/Write)" "$(cat "$R/ro-args")" "Read,Grep,Glob,Bash"
+assert_contains "Prompt says change no file, add no tests, touch no database" "$(cat "$R/ro-args")" "Change no file, add no tests, touch no database"
+assert_contains "Task keeps its proof" "$(cat "$T950")" "**Proof**: 2026-10-01 · true · pass"
+fix=$(grep -l '^\*\*Fixes\*\*: #950' "$R"/docs/tasks/backlog/*.md 2>/dev/null | head -1 || true)
+assert_contains "The fail became a fix task with Plan 12" "$(cat "${fix:-/dev/null}")" "**Plan**: 12"
+fid=$(basename "${fix:-x}" | cut -d- -f1)
+assert_contains "…named under ### Rules checked as fail → #N" "$(cat "$T950")" "Values pass as parameters — fail → #$fid"
+assert_contains "…the pass line kept" "$(cat "$T950")" "Docs in step — pass (sample.py:1)"
+assert_not_contains "…and the task is not Held on it" "$(grep '^\*\*Held\*\*' "$T950")" "fix #"
+assert_contains "One summary line" "$output" "Read-only audit: 2 rule(s) checked · 1 fail · 1 fix task(s) filed"
+model_seen=$(cd "$R" && bash -c 'source "$0"; SPRINTBIAS_MODEL_CODE_AUDIT=audit-model-x sprintbias_tier_model CODE_AUDIT' "$(dirname "$SCRIPT_UNDER_TEST")/../lib.sh" 2>/dev/null || true)
+[ -n "$model_seen" ] && assert_contains "Uses MODEL_CODE_AUDIT" "$(cat "$R/ro-args")" "$model_seen"
+order=$(awk '/^### Rules checked/{r=NR} /^\*\*Proof\*\*/{p=NR} END{print (r && p && r < p) ? "before" : "after"}' "$T950")
+assert_contains "Rules checked sits before the Proof line" "$order" "before"
+
+output=$(cd "$R" && PATH="$R/bin:$PATH" SPRINTBIAS_MODE=exec SPRINTBIAS_CLI=claude SPRINTBIAS_RETRIES=0 SPRINTBIAS_STREAM=0 SPRINTBIAS_AUDIT_READONLY=1 NO_COLOR=1 \
+    bash "$SCRIPT_UNDER_TEST" --code docs/tasks/review/950-store-rows.md 2>&1) || true
+assert_contains "Run again: the open fix is named, not filed twice" "$output" "already has open fix task #$fid"
+assert_contains "…one fix task in all" "$(grep -l '^\*\*Fixes\*\*: #950' "$R"/docs/tasks/backlog/*.md | wc -l | tr -d ' ')" "1"
+assert_contains "…and each verdict line is written once (breaker, again and after)" "$(grep -c 'Docs in step — pass' "$T950" | tr -d ' ')/$(grep -c '^- Values pass as parameters — fail → #' "$T950" | tr -d ' ')" "1/1"
+
+echo "Test 14: a product file a doing/ task is working on is reported, never reverted"
+printf '# Task 951: Next\n\n## Grounding\n\n**Touching:** sample.py\n' > "$R/docs/tasks/doing/951-next.md"
+printf 'x = 1\n' > "$R/sample.py"
+output=$(cd "$R" && PATH="$R/bin:$PATH" SPRINTBIAS_MODE=exec SPRINTBIAS_CLI=claude SPRINTBIAS_RETRIES=0 SPRINTBIAS_STREAM=0 SPRINTBIAS_AUDIT_READONLY=1 NO_COLOR=1 \
+    bash "$SCRIPT_UNDER_TEST" --code docs/tasks/review/950-store-rows.md 2>&1) || true
+assert_contains "Left as is, naming the worker" "$output" "left as is, since #951 worked beside it"
+assert_contains "…the file keeps the change" "$(cat "$R/sample.py")" "audit edit"
+
+echo "Test 15 (breaker, Neighbors): other work during the audit is never reverted"
+# The pool runs the audit beside its dependents. A dependent that edits the
+# same file and lands in review/ before the audit ends is no longer in doing/;
+# one whose **Touching:** uses the brace form the task template allows never
+# names the path literally. Either way the edit may be the dependent's.
+rm -f "$R/docs/tasks/doing/951-next.md"
+cat > "$R/bin/claude" <<'STUBEOF'
+#!/usr/bin/env bash
+echo "dependent edit" >> sample.py
+printf '# Task 952: Dep\n\n**Proof**: 2026-10-01 · true · pass\n' > docs/tasks/review/952-dep.md
+echo '{"type":"result","subtype":"success","num_turns":1,"result":"### Rules checked\n- Docs in step — pass (sample.py:1)\n\n## Summary\nok\n\nVERDICT: PASS"}'
+STUBEOF
+chmod +x "$R/bin/claude"
+printf 'x = 1\n' > "$R/sample.py"
+output=$(cd "$R" && PATH="$R/bin:$PATH" SPRINTBIAS_MODE=exec SPRINTBIAS_CLI=claude SPRINTBIAS_RETRIES=0 SPRINTBIAS_STREAM=0 SPRINTBIAS_AUDIT_READONLY=1 NO_COLOR=1 \
+    bash "$SCRIPT_UNDER_TEST" --code docs/tasks/review/950-store-rows.md 2>&1) || true
+assert_contains "A dependent that landed during the audit keeps its edit" "$(cat "$R/sample.py")" "dependent edit"
+assert_contains "…and the change is reported, naming it" "$output" "#952"
+rm -f "$R/docs/tasks/review/952-dep.md"
+mkdir -p "$R/src"; printf 'a\n' > "$R/src/a.py"
+printf '# Task 950: Store rows\n\n**Plan**: 12\n**Held**: none\n**Tests**: true\n\n## Completed\n\n### Files changed\n- src/a.py\n\n**Proof**: 2026-10-01 · true · pass\n' \
+    > "$R/docs/tasks/review/950-store-rows.md"
+printf '# Task 953: Next\n\n## Grounding\n\n**Touching:** src/{a,b}.py\n' > "$R/docs/tasks/doing/953-next.md"
+sed -i.bak 's#>> sample.py#>> src/a.py#; /952-dep/d' "$R/bin/claude" && rm -f "$R/bin/claude.bak"
+output=$(cd "$R" && PATH="$R/bin:$PATH" SPRINTBIAS_MODE=exec SPRINTBIAS_CLI=claude SPRINTBIAS_RETRIES=0 SPRINTBIAS_STREAM=0 SPRINTBIAS_AUDIT_READONLY=1 NO_COLOR=1 \
+    bash "$SCRIPT_UNDER_TEST" --code docs/tasks/review/950-store-rows.md 2>&1) || true
+assert_contains "A doing/ task with a brace-form Touching keeps its edit" "$(cat "$R/src/a.py")" "dependent edit"
+rm -f "$R/docs/tasks/doing/953-next.md"
+printf 'a\n' > "$R/src/a.py"
+output=$(cd "$R" && PATH="$R/bin:$PATH" SPRINTBIAS_MODE=exec SPRINTBIAS_CLI=claude SPRINTBIAS_RETRIES=0 SPRINTBIAS_STREAM=0 SPRINTBIAS_AUDIT_READONLY=1 NO_COLOR=1 \
+    bash "$SCRIPT_UNDER_TEST" --code docs/tasks/review/950-store-rows.md 2>&1) || true
+assert_not_contains "With no other work running, the audit's edit is still put back" "$(cat "$R/src/a.py")" "dependent edit"
+
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] && exit 0 || exit 1

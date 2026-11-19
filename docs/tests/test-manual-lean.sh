@@ -57,7 +57,8 @@ while IFS= read -r c; do
 done < <(grep -oE '`help [a-z]+`' "$MAN" | awk '{print $2}' | tr -d '`' | sort -u)
 
 for k in $(grep -oE '\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b|\bBREAK=' "$MAN" | tr -d '=' | sort -u); do
-  case "$k" in SPRINTBIAS_MODE|DOC_STATE) continue ;; esac  # env mode; a file name
+  # env vars sprint.sh sets (not config keys); a file name; the Rails example
+  case "$k" in SPRINTBIAS_MODE|SPRINTBIAS_SLOT|DOC_STATE|TEST_ENV_NUMBER) continue ;; esac
   if grep -qE "^#? ?$k=" "$SRC/config"; then ok "config key: $k"; else bad "config key missing from config: $k"; fi
 done
 

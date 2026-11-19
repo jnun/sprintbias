@@ -44,12 +44,24 @@ FAST=off
 # Touching file holds tasks apart.
 PARALLEL_SHARED_FILES=
 
-# Breaker: after work lands a task, a fresh agent writes tests designed to
-# fail against the change (edge cases the task never named), fixes what it
-# can, and files the rest. on (default) | off. Per run: work --no-break.
+# Minutes a doing/ task may sit unchanged, with no live run or session and no
+# Outcome stamp, before it reads stalled. A work run resumes a stalled task
+# once; plan check names it. Default 15. Per run: env SPRINTBIAS_STALL_MIN.
+STALL_MIN=15
+
+# Breaker: a fresh agent writes tests designed to fail against landed work
+# (edge cases the task never named), fixes what it can, and files the rest.
+#   plan (default) — a plan's tasks land the moment they are proven and get a
+#                    read-only code audit beside their dependents (findings
+#                    become fix tasks in the plan); the breaker runs once over
+#                    the whole plan at promote plan:N. A task in no plan keeps
+#                    the breaker after work and before promote.
+#   on             — the breaker runs after every task; dependents wait for it.
+#   off            — no breaker and no audit.
+# Per run: work --no-break / promote --no-break.
 # Each run stops at BREAK_MAX_TURNS turns or BREAK_TIMEOUT seconds (0 = no limit);
 # the defaults let a breaker finish on a normal task.
-BREAK=on
+BREAK=plan
 BREAK_MAX_TURNS=50
 BREAK_TIMEOUT=2400
 
@@ -103,6 +115,12 @@ AUDIT_MAX_PASSES=2
 # suite: sign-off says so and goes straight to the human checklist.
 TEST_SUITE=
 
+# Reruns for a failing test command: ./sprint.sh proof and the full suite at
+# sign-off rerun a failure up to this many more times. A pass on a rerun is a
+# flaky test: the work keeps its pass and a "Flaky test: <cmd>" bug is filed
+# (a second flake adds a note to it). Whole number; 0 = off; empty = 2.
+PROOF_RERUNS=2
+
 # How one **Tests** file runs (promote <id>, fix tasks). A .sh file always runs
 # with bash. Other files: this command, {} = the file's path, {file} = its name
 # (no placeholder: the path is appended), e.g. TEST_RUN=scripts/pytest.sh {file}.
@@ -119,15 +137,16 @@ TEST_ROOTS=
 # belongs in config.local. Empty = this machine only.
 AGENT_HOSTS=
 
-# Crew context handoff: a crew session hands off at half its context window
-# (half still free), once its context passes this many tokens. On Claude Code,
-# crew reads the count from the session transcript (and each subagent's own)
-# and tells that session or subagent through a hook; elsewhere the session
-# judges half of its own window. 100000 = half of the ~200k where Claude Code
-# auto-compacts at the earliest. 0 turns the count off (sessions still judge
-# half their window). Inside tmux the outgoing orcha stays until the new one
+# Context handoff: every session hands off at half its context window (half
+# still free). On Claude Code, SprintBias reads the count from the session
+# transcript of every session it starts (crew also counts each subagent's own)
+# and tells that session through a hook once it passes the mark; elsewhere the
+# session judges half of its own window. Empty = half the window of the model
+# the session runs (500000 for a 1M-window model such as opus or a [1m] id,
+# 100000 for a 200k one or an unknown model). A number pins the mark for every
+# model; 0 turns the count off (sessions still judge half their window). Inside tmux the outgoing orcha stays until the new one
 # is online and vetted; CREW_HANDOFF_OVERLAP (seconds, 1800) caps that wait,
 # and a new orcha not online within CREW_HANDOFF_ONLINE seconds (300, an
 # environment setting) is closed for an in-place restart.
-CREW_HANDOFF_TOKENS=100000
+CREW_HANDOFF_TOKENS=
 CREW_HANDOFF_OVERLAP=1800

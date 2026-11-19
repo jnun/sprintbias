@@ -573,6 +573,7 @@ fi
 
 sprintbias_run_interactive \
   --append-system-prompt "$APPEND_PROMPT" \
+  --handoff "$(sprintbias_handoff_steps chat "$TASK_FILE" "./sprint.sh chat $(task_id "$TASK_FILE")")" \
   ${_model_args[@]+"${_model_args[@]}"} \
   --tools "Read,Edit,Write,Bash,Grep,Glob" \
   --permissions "auto" \

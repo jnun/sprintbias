@@ -1,7 +1,9 @@
 Build the ready tasks: the AI works each one in a fresh session, tests it and lands it in review/.
 
-Picks up READY tasks from docs/tasks/next/ in order (by leading number)
-and works each one in a fresh AI context window.
+Picks up READY tasks from docs/tasks/next/ and works each one in a fresh AI
+context window. Among tasks ready to start, the one with the most tasks in this
+run waiting on it goes first, then the one touching more files (**Touching:**),
+then the lowest number. `--dry-run` lists that order with each task's chain.
 
 Work one task by number: `work N` (a bare number is a task id; `work count N`
 runs at most N tasks). `work N` finds task N wherever it lives:
@@ -51,10 +53,19 @@ once. Every noted conflict repeats in the end-of-run checklist.
 As each task lands, work runs the policy docs' `Check:` commands; a failure gets
 up to 2 repair rounds, then one *Fix check: <rule>* task and **Checks:** failing — #N.
 
+Split tasks: a worker past half its context with Done when items still open
+proves what it finished and files the rest as a follow-on task (**Parent** and
+**Depends on**: the task, the same **Plan**). The run prints `↳ #12 continued
+as #15`; in `work plan N` (sequential or `--jobs`) a READY follow-on in plan N
+joins the run and starts once #12 lands, otherwise it waits in next/.
+
 Parallel agents: `work 1443` and `work 1452` can run side by side, one per
 terminal in the same checkout. Each worker announces its files as **Touching:**
 in ## Grounding (DOCUMENTATION.md rule 8). A task a live run holds in doing/ is
 claimed: `work N` refuses it without --force, and other runs leave it alone.
+One queue run (`work`, `work plan N`) or full `promote` owns the checkout at a
+time; a second one stops and names the live run's pid. A task moved out of
+next/ mid-run is skipped (`↷ #N left the queue`).
 For named sessions you steer, see `help crew`.
 
 Fast mode (`./sprint.sh fast on`, or `--fast` for one run): agents skip the AI
@@ -66,7 +77,14 @@ with running #12`) and starts when the other lands. A partial path
 runs alongside any; files every task appends to stay shared
 (`PARALLEL_SHARED_FILES` in config, default CHANGELOG.md). A task's breaker and
 audits run in the background, holding its job slot; its dependents wait until
-they finish. See `help fast`.
+they finish, except for a plan member's read-only audit (below), which they
+never wait for. See `help fast`.
+
+Each parallel job runs with `SPRINTBIAS_SLOT`, the lowest number from 1 to
+--jobs that no live job holds; its proof and audit see the same number.
+Sequential runs and `promote`'s tests unset it; `promote`'s parallel
+breakers get one each. Map it in your test setup
+(`TEST_ENV_NUMBER=$SPRINTBIAS_SLOT` for Rails) so jobs keep their data apart.
 
 Progress: a single task shows each step live (`-> Edit app/x.tsx`). Parallel
 tasks print one line per running task every 30 seconds (`· #12  4m10s  Bash pnpm
@@ -101,18 +119,41 @@ So a chain (A→B→C) drains in one run. That is sequencing, not a blocked task
 Only a task that cannot start (no reasonable reading, or access or credentials
 only you hold) gets a one-line `## Outcome` and lands in `blocked/`. The test
 loop, edge cases and proof line are in DOCUMENTATION.md (**Test loop**, **Edge
-cases**); a task that lands without `**Proof**:` is reported as in review,
-unproven.
+cases**). A task that finishes with no `**Proof**:` line is proved by the
+runner (`./sprint.sh proof <id>` on its **Tests**, inside its job slot); one
+that still has none (no **Tests**, or they fail) lands in review, unproven, and
+the closing recap prints the `./sprint.sh proof` line that proves it. Landing
+also tidies `## Completed` the way `validate --fix` does.
 
-**Breaker** (on by default): after a task lands, a fresh agent tries to break
-it. A known bug is fixed now, in any code the change reaches, as deep as a
+**Four stages** (`BREAK` in config: `plan`, the default, `on` or `off`).
+Under `plan`, a plan runs build, audit, finish the plan, break pass:
+
+- **Build**: the worker builds a task and runs its targeted tests; once it is
+  proven it lands in review/, and its dependents start on that same poll.
+- **Audit**: a read-only code audit (`polish --code`, MODEL_CODE_AUDIT) runs in
+  the background beside them. It reads the diff against the task's Done when
+  and the policy rules, writes `### Rules checked` into the task file, and
+  changes nothing else. Each fail becomes a fix task with **Plan**: N and
+  **Fixes**: <id>; the task keeps its proof, and the fail holds only its own
+  sign-off.
+- **Finish the plan**: every member drains this way, longest chain first.
+- **Break pass**: at `promote plan:N`, the owner's one sign-off, the full suite
+  runs once, then one breaker per area tries to break the whole plan's change
+  (`help promote`).
+
+A task in no plan gets the breaker when it lands. `on` runs the breaker after
+every task, and dependents wait for it. `off`, or `--no-break`, runs neither
+the audit nor the breaker.
+
+The breaker is a fresh agent that tries to break landed work. A known bug is fixed now, in any code the change reaches, as deep as a
 solid result needs; only what it cannot fix after auditing is filed with
 `newtask`, and that task loses its proof line. Each case is listed under
 `### Edges found` and joins the project map's `## Known edges` at promote. It adds `**Breaker**: N cases tried · N fixed · N filed`
-under `## Completed`. Limits: targeted tests only, BREAK_MAX_TURNS (50),
+under `## Completed` (in the break pass, one line per area in the plan's
+`## Break pass`). Limits: targeted tests only, BREAK_MAX_TURNS (50),
 BREAK_TIMEOUT (2400 s; 0 = none; past it the task lands as the worker left it),
-BUDGET_BREAK when set; MODEL_BREAK picks its model. Off: `BREAK=off` in
-config, or `--no-break`. `promote` runs it on any task without a Breaker line.
+BUDGET_BREAK when set; MODEL_BREAK picks its model. `promote <id>` runs it on
+a task without a Breaker line (under `plan`, only on a task in no plan).
 A bare number is always a task; a plan is always `plan N` or `plan:N`. With no
 task N but a plan N, `work N` stops: `No task N. Did you mean: ./sprint.sh work plan N?`
 
@@ -171,7 +212,7 @@ Usage:
   ./sprint.sh work --force          # skip the readiness gate
   ./sprint.sh work --drift          # before each task, an AI checks it is still needed (not already built,
                                     # its files still exist) and fixes or skips an outdated one
-  ./sprint.sh work --no-break       # skip the breaker for this run
+  ./sprint.sh work --no-break       # skip the breaker and the plan-mode audit for this run
   ./sprint.sh work --audit          # enable post-task code audit (polish --code)
   ./sprint.sh work --excellence     # enable post-task deep-judge (polish <file>, after --audit)
   ./sprint.sh work --parallel       # run all tasks concurrently (2 jobs)
@@ -184,7 +225,8 @@ Usage:
   ./sprint.sh work --verbose        # stream full per-task event detail
   ./sprint.sh work --model <id>     # pin the model for this run only
 
-Quality chain: the breaker, then --audit (polish --code, correctness), then
+Quality chain: the breaker (or, under BREAK=plan, the read-only audit), then
+--audit (polish --code, which may fix code, in place of the read-only audit), then
 --excellence (polish <file>, deep-judge). A deep-judge BLOCKER is recorded in
 the task's '## Excellence' section and counted in the summary; the queue keeps
 going.

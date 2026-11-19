@@ -22,7 +22,7 @@ them to close it.
 
 Rule		Meaning
 Write		Tests: docs/tests/test-plan-lifecycle.sh in the task header (legacy Proven by still reads)
-Values		none (your sign-off) or one or more paths under docs/tests/
+Values		none (your sign-off) or one or more scripts under docs/tests/ or a config TEST_ROOTS folder, comma-separated; words after a script are its arguments
 Close		Every listed script green moves the task from review/ to done/
 Set it		When a real script proves the Done when, including one written in the same change
 Leave none	When no script proves it yet
@@ -52,7 +52,10 @@ bash docs/tests/test-sprint.sh    # one script
 ```
 
 A script passes when it exits 0 and ends `Results: N passed, 0 failed`.
-`run-all.sh` exits non-zero when any script fails.
+`run-all.sh` exits non-zero when any script fails. Each script runs with no
+stdin, without the caller's `SPRINTBIAS_*` settings, and under a cap of
+`RUN_ALL_TIMEOUT` seconds (1800; `0` turns it off), so a script that waits on
+a key or hangs fails by name instead of stalling the suite.
 
 ## Unit Script Contract
 
@@ -95,6 +98,21 @@ To test unshipped `docs/` work in an install, the maintainer runs
 `./ship.sh --dry-run`, then `./ship.sh`, then the commands above. Tier 3 follows
 [dual-provider-smoke.md](./dual-provider-smoke.md) the same way: a fresh
 install per provider, real `claude` and `grok` on PATH.
+
+## Plan Think Behavior
+
+The unit suite proves plan think's prompt and report; only a real model shows
+what it catches. After a change to `plan-think.sh`, run the live check: it
+plants known flaws in a small plan (a member already done, a missing
+dependency, a real one beside a shared file, a vague Done when, a repeated
+Consequence, no Touching lines) and checks the files plan think leaves. It
+costs about a dollar and a few minutes.
+
+```bash
+LIVE_SMOKE=1 bash docs/tests/smoke-live-plan-think.sh   # --keep keeps the project
+```
+
+Judge a prompt change by this check, not by the words in the prompt.
 
 ## Dependency Fixtures
 

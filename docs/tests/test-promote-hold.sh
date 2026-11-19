@@ -44,6 +44,20 @@ out="$(pr 2)"
 in_dir "dependent of a landed prerequisite closes" done 2-t.md
 has "it says proven green" "$out" "#2  proven green → done/"
 
+echo "A noted proof below a later heading lands its prerequisite (#451)"
+dep 21 none review; printf '\n## Completed\n\n## Test log\n\nran\n\n**Proof**: 2026-10-25 · bash docs/tests/green.sh · pass (90)\n' >> "$B/docs/tasks/review/21-t.md"
+printf '# Plan 7: p\n\n**Status:** STARTED\n\n## Goal\n\nx\n\n## Member tasks\n\n- #21\n' > "$B/docs/plans/7-p.md"
+out="$(cd "$B" && bash docs/sprintbias/scripts/plan-check.sh 7 </dev/null 2>&1 || true)"
+lacks "plan check: not unproven" "$out" "unproven"
+has "plan check: counts it landed" "$out" "landed 1"
+dl="$(cd "$B" && bash -c 'source docs/sprintbias/lib.sh 2>/dev/null; sprintbias_dep_landed 21 && echo yes || echo no')"
+dli="$(cd "$B" && bash -c 'source docs/sprintbias/lib.sh 2>/dev/null; sprintbias_task_index_build; sprintbias_dep_landed 21 && echo yes || echo no')"
+has "work's readiness check: landed (live)" "$dl" "yes"
+has "work's readiness check: landed (index)" "$dli" "yes"
+dep 22 21
+out="$(pr 22)"
+in_dir "promote releases its dependent" done 22-t.md
+
 echo "A prerequisite in review/ without proof holds its dependent"
 dep 3 none review
 dep 4 3

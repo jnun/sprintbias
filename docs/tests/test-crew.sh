@@ -4,6 +4,9 @@
 # member and the orcha start with (emit mode, so no AI CLI runs).
 
 set -euo pipefail
+# A run's mode (a --fast session, or a --fast work run proving this task)
+# must not reach the stubs this file drives; each case sets its own.
+unset SPRINTBIAS_FAST
 
 PASS=0
 FAIL=0
@@ -217,7 +220,7 @@ assert_contains "Lane is defined in the prompt" "$out" "A lane is a kind of work
 assert_contains "The orcha restarts a subagent that handed off" "$out" "A subagent that returns Handoff: #<id> ran low on context: start a fresh one on the same task"
 assert_contains "Landings reach pass members" "$out" "A member whose Job is a pass over landed work (stress, security, UI and UX) gets each landing"
 assert_contains "Orcha runs members as subagents" "$out" "Run the members yourself as subagents"
-assert_contains "Members prove with targeted tests" "$member" "prove the task with the targeted tests for what it changes"
+assert_contains "Members prove with the proof command" "$member" "prove the task with ./sprint.sh proof <id>"
 assert_contains "Members share a runtime resource one run at a time" "$member" "serves one test run at a time"
 assert_contains "Filed tasks carry their plan" "$out" "--from-plan <that plan's id>"
 assert_contains "Orcha serializes runs on a shared resource" "$out" "Shared runtime resources count as touched too"
@@ -357,8 +360,9 @@ out="$(crew dill 7)"
 assert_contains "Parallel rule" "$out" "Parallel work:"
 assert_contains "Announce via Touching" "$out" "**Touching:**"
 assert_contains "Test loop rule" "$out" "Test loop:"
-assert_contains "Proof line format" "$out" "**Proof**: YYYY-MM-DD · <targeted test commands> · pass"
-assert_contains "Finish with the proof line" "$out" "## Completed section with its proof line"
+assert_contains "Prove with the proof command" "$out" './sprint.sh proof <id> "<targeted test command>"'
+assert_not_contains "No hand-written Proof format" "$out" "**Proof**: YYYY-MM-DD · <targeted test commands> · pass"
+assert_contains "Proof command writes the proof line" "$out" "(a pass writes its proof line)"
 assert_contains "Sibling listed with holder" "$out" "docs/tasks/doing/9-tidy-the-footer.md (crew: orcha)"
 assert_not_contains "Own task not listed as a sibling" "$out" "- docs/tasks/doing/7-fix-the-upload.md"
 rm -f "$TMPDIR/docs/tasks/doing/9-tidy-the-footer.md"
@@ -745,6 +749,22 @@ STUB
     cfgrun="$(ptyrun "STUB_TOKENS=5000 STUB_WAIT=40")"
     assert_contains "The mark comes from config" "$cfgrun" "past the handoff mark of 4000"
     rm -f "$TMPDIR/docs/sprintbias/config.local"
+    echo "Test 6g3: unset, the orcha and each subagent share the window mark from one helper"
+    rm -rf "$cfg"; mkdir -p "$cfg"
+    win="$(ptyrun "STUB_TOKENS=150000 STUB_WAIT=40 CREW_HANDOFF_TOKENS= SPRINTBIAS_MODEL_CREW=sonnet")"
+    assert_contains "A 200k model: the session's mark is half its window" "$win" "past the handoff mark of 100000 (half the 200000-token context window of sonnet)"
+    rm -rf "$cfg"; mkdir -p "$cfg"
+    win="$(ptyrun "STUB_TOKENS=5000 STUB_SUB_TOKENS=150000 STUB_WAIT=40 CREW_HANDOFF_TOKENS= SPRINTBIAS_MODEL_CREW=sonnet")"
+    assert_contains "A subagent reads the same mark" "$win" "You are a subagent carrying 150000 tokens of context, past the handoff mark of 100000 (half the 200000-token context window of sonnet)"
+    rm -rf "$cfg"; mkdir -p "$cfg"
+    win="$(ptyrun "STUB_TOKENS=150000 STUB_SUB_TOKENS=150000 STUB_WAIT=12 CREW_HANDOFF_TOKENS=")"
+    assert_contains "The opus default (1M): 150000 is below its 500000 mark" "$win" "no flag"
+    assert_not_contains "The opus default (1M): no subagent note below 500000" "$win" "sub flag:"
+    if grep -q 'sprintbias_handoff_mark "\$model"' "$SCRIPT_UNDER_TEST" && ! grep -q 'sprintbias_cfg CREW_HANDOFF_TOKENS' "$SCRIPT_UNDER_TEST"; then
+        echo "  PASS: crew reads its mark only through sprintbias_handoff_mark"; PASS=$((PASS + 1))
+    else
+        echo "  FAIL: crew reads its mark only through sprintbias_handoff_mark"; FAIL=$((FAIL + 1))
+    fi
     echo "Test 6h: two terminals running one member each count their own session"
     # B starts later (the newest session) and is past the mark; A is below it
     # and lives through B. A watcher that read the newest session by name would
@@ -800,10 +820,14 @@ else
 fi
 
 echo "Test 6j: the handoff mark is checked and the watchers end with crew.sh"
-fns="$(awk '/^(watch_context|watch_handoff|handoff_limit|handoff_line|handoff_ready)\(\) \{/{g=1} g{print} g&&/^\}/{g=0}' "$SCRIPT_UNDER_TEST")"
-lims="$(/bin/bash -c "$fns"'
-for v in 0 000 abc -5 99999999999999999999 0120000; do printf "%s=%s " "$v" "$(handoff_limit "$v")"; done')"
-assert_contains "Mark 0 is off; junk is the default; huge is capped" "$lims" "0=0 000=0 abc=100000 -5=100000 99999999999999999999=999999999 0120000=120000 "
+fns="$(awk '/^(watch_context|watch_handoff|handoff_line|handoff_ready)\(\) \{/{g=1} g{print} g&&/^\}/{g=0}' "$SCRIPT_UNDER_TEST")"
+lims="$(/bin/bash -c 'source "$1"
+for v in 0 000 abc -5 99999999999999999999 0120000; do printf "%s=%s " "$v" "$(sprintbias_handoff_limit "$v")"; done' _ "$SPRINTBIAS_SRC/lib.sh")"
+assert_contains "Mark 0 is off; junk is unset; huge is capped" "$lims" "0=0 000=0 abc= -5= 99999999999999999999=999999999 0120000=120000 "
+# Config as people write it: an inline comment, CRLF, quotes, spaces.
+lims="$(/bin/bash -c 'source "$1"
+for v in "0 # off" "50000  # half" $'"'"'80000\r'"'"' "\"90000\"" " 70000 "; do printf "[%s] " "$(sprintbias_handoff_limit "$v")"; done' _ "$SPRINTBIAS_SRC/lib.sh")"
+assert_contains "Mark read through a comment, CRLF, quotes and spaces" "$lims" "[0] [50000] [80000] [90000] [70000] "
 w="$TMPDIR/watch"; mkdir -p "$w/scripts"
 printf 'open(%s, "a").write("poll\\n")\nprint(3000)\n' "'$w/polls'" > "$w/scripts/agents.py"
 SCRIPTS_DIR="$w/scripts" CREW_CONTEXT_POLL=0.2 /bin/bash -c "$fns"'

@@ -52,7 +52,8 @@ has   "rule: tool idea → newtask"          "$R" 'A tool or process idea become
 lines="$(printf '%s\n' "$R" | wc -l | tr -d ' ')"
 # 22: task 443 added the build-in-class / filed-scope-out lines.
 # 30: task 452 added the Consequence rule after the Decided bullet.
-if [ "$lines" -le 30 ]; then ok "rule: short (<= 30 lines, got $lines)"; else bad "rule: short (<= 30 lines, got $lines)"; fi
+# 31: a built task's ### Decided restates its planned calls (one set per task).
+if [ "$lines" -le 31 ]; then ok "rule: short (<= 31 lines, got $lines)"; else bad "rule: short (<= 31 lines, got $lines)"; fi
 has   "rule: design choice in class is built" "$R" "Decide and build each design choice inside the example's class"
 has   "rule: scope-out names its task"      "$R" "- Decided: X is out of scope, because Y; filed as #N"
 F="$(fastr on)"

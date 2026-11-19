@@ -10,6 +10,7 @@
 #   5. A crash inside a parallel batch is resumed on the next pass; the rest land.
 #   6. A batch whose every task is dependency-held prints No progress and stops.
 #   7. --hours caps a parallel batch at 2x the job count.
+#   9. A doing/ task that stalls mid-iteration is resumed by work, once.
 #   8. A worker that deletes its task or moves it to done/ or backlog/ counts
 #      as a run: the loop goes on to the rest of next/.
 #
@@ -17,6 +18,12 @@
 # run-all.sh.
 
 set -euo pipefail
+# touch -t backdates only the modified time; the claim clock also reads the
+# changed time, so the stall fixtures read the modified time alone (#602).
+export _SPRINTBIAS_CLAIM_MTIME=1
+# A run's mode (a --fast session, or a --fast work run proving this task)
+# must not reach the stubs this file drives; each case sets its own.
+unset SPRINTBIAS_FAST
 
 PASS=0
 FAIL=0
@@ -38,6 +45,7 @@ trap '[ -n "$SANDBOX" ] && rm -rf "$SANDBOX"' EXIT
 # STUB_CRASH=once exits 3 on the first worker run only; STUB_CRASH_ID=N exits
 # 3 on task N's first run only. STUB_GONE="N:ACT" makes task N's worker delete
 # its file (ACT=delete) or move it to done/ or backlog/ (ACT=done|backlog).
+# STUB_STALL=N leaves a dead doing/ claim on task N during task 100's run.
 setup() {
     [ -n "$SANDBOX" ] && rm -rf "$SANDBOX"
     SANDBOX=$(mktemp -d)
@@ -72,6 +80,13 @@ case "$prompt" in
       grep -qF "Task file: $f" <<<"$prompt" || continue
       printf '\n## Completed\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n' >> "$f"
     done
+    if [ -n "${STUB_STALL:-}" ] && grep -qF "Task file: docs/tasks/doing/100-" <<<"$prompt" \
+       && [ ! -f "docs/tasks/doing/$STUB_STALL-item.md" ] && [ ! -f docs/tmp/stalled-once ]; then
+      : > docs/tmp/stalled-once
+      printf '# Task %s: Item %s\n\nDo the thing.\n\n## Questions\n\n**Status: READY**\n' \
+        "$STUB_STALL" "$STUB_STALL" > "docs/tasks/doing/$STUB_STALL-item.md"
+      touch -t 202601010000 "docs/tasks/doing/$STUB_STALL-item.md"
+    fi
     if [ -n "${STUB_GONE:-}" ]; then
       g="docs/tasks/doing/${STUB_GONE%%:*}-item.md"
       if [ -f "$g" ] && grep -qF "Task file: $g" <<<"$prompt"; then
@@ -211,6 +226,20 @@ has   "done/ counts as completed"            "$out" "Completed: 2"
 setup 100 101
 out="$(STUB_GONE="100:backlog" run_loop)"
 has   "says it left for backlog/"            "$out" "100-item.md left the sprint → backlog/"
+
+echo "Test 9: loop resumes a task that stalls mid-run, through work"
+for mode in serial --parallel; do
+    setup 100 101
+    if [ "$mode" = serial ]; then
+        out="$(STUB_STALL=300 _SPRINTBIAS_STALL_EVERY=0 run_loop)"
+    else
+        out="$(STUB_STALL=300 _SPRINTBIAS_STALL_EVERY=0 run_loop --parallel)"
+    fi
+    has   "$mode: stall line"               "$out" "↻ #300 stalled (no live run, untouched"
+    is    "$mode: resumed once"             "$(grep -cF "↻ #300 stalled" <<<"$out")" "1"
+    is    "$mode: it lands"                 "$([ -f "$SANDBOX/docs/tasks/review/300-item.md" ] && echo review)" "review"
+    is    "$mode: doing/ is empty"          "$(n_in doing)" "0"
+done
 
 echo ""
 echo "=== $PASS passed, $FAIL failed ==="

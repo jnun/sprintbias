@@ -26,7 +26,8 @@ One command drives it: `./sprint.sh`. `./sprint.sh help` lists the commands and
   **Signed off**: in `done/`.
 - **project map**: `docs/project.md`, pointers to where the project's
   knowledge lives.
-- **breaker**: a fresh agent that tries to break a task right after it lands.
+- **breaker**: a fresh agent that tries to break landed work, one per area in a
+  plan's **break pass**.
 - **human test**: one `**Owner**: human` task per plan holding every person-only check,
   laid out as one walkthrough: set up once, then numbered steps in order.
   `promote plan:N` closes it with the plan; with `--test-later` the plan closes
@@ -69,7 +70,7 @@ next step. When the person names no work, run `./sprint.sh status` and offer its
    **Tests** pass. `promote --accept`, the `promote plan:N` approval, commit,
    push, `sync` and releases are the person's: run them only when the person
    asks in this conversation. Secrets stay the person's.
-6. **Chat asks; work finishes.** `chat`, `chat plan` and the sprint walk ask the
+6. **Chat asks; work finishes.** `start`, `chat`, `chat plan` and the sprint walk ask the
    person one question at a time, each with a `(suggested)` answer, until the work
    is clear (`docs/sprintbias/ai/conversation.md`). Everywhere else (work, the gate,
    `plan think`, crew), decide each open call by best practice, good security,
@@ -96,8 +97,12 @@ next step. When the person names no work, run `./sprint.sh status` and offer its
    higher builds around it and notes the overlap under `## Completed`. A parallel
    `work` run runs overlapping tasks one after another (config
    `PARALLEL_SHARED_FILES` lists files every task may share).
+
+   Each parallel job runs with `SPRINTBIAS_SLOT` (1, 2, …; unset otherwise).
+   Map it in your test setup to keep jobs' data apart:
+   `TEST_ENV_NUMBER=$SPRINTBIAS_SLOT` for Rails, or a test-database name suffix.
 9. **Hand off at half your context window**, every session. Past half
-   (`CREW_HANDOFF_TOKENS`, 100000; crew counts it for you), stop at a safe point,
+   (the model's window, or `CREW_HANDOFF_TOKENS`), stop at a safe point,
    land what is done, and write the handoff as instructions where the next session
    reads first (the task's `## Notes`, the plan's `## Crew` for an orcha, a
    `Context from chat` note for `chat`): what is done, the next step, the open
@@ -180,9 +185,9 @@ docs/
   or a failing suite at `promote plan:N` (`none` when no member's files match).
   `Held`: on the original, `fix #<new>`; it stays in `review/`, frees its
   dependents when the fix lands, and closes when it is in `done/`.
-- `Owner`: `human` marks person work: the gate keeps it out of `next/`, and
-  `work`, `loop` and crew leave it to the person: a plan's human test (in `review/` with a `## Results` section) or a
-  person-only task; **Words used here** says how each closes.
+- `Owner`: `human` marks person work (a plan's human test or a person-only
+  task, see **Words used here**): the gate keeps it out of `next/`, and `work`,
+  `loop` and crew leave it to the person.
 
 **Task sections:** `## Done when (automated)` (each outcome with the test or
 command that proves it), `## Signoff (human)`, `## Test log` (command, failing
@@ -205,12 +210,6 @@ older state, hand edits), empty / one / many / malformed, and neighbors (other
 code on the same data). Each known bug is fixed now, as deep as a solid result
 needs, and listed under `### Edges found`.
 
-**Breaker** (on by default): after a task lands, a fresh agent writes tests meant
-to fail against the change, fixes what it can, and removes the proof line for what
-it cannot. `promote` runs it on any task that has not had it; `polish --break
-<id|plan:N>` runs it alone; `BREAK=off` or `--no-break` turns it off (limits:
-`help work`).
-
 ## The pipeline
 
 Work flows one way: **backlog → next → doing → review → done**. One task's path:
@@ -227,8 +226,13 @@ A task enters `next/` through the gate (`work N`, `plan start`, or `chat
 Done when.
 
 For grouped work, use the spine **`chat → plan start → work → promote plan:N`**:
-gather tasks into a plan, `plan start` commits them at once, `work` or `loop`
-lands them, and one `promote plan:N` signs the plan off. `plan start` gates a
+`plan start` commits a plan's tasks at once, then it runs in four stages
+(`BREAK=plan`). **Build**: `work` or `loop` builds each task; its passing tests
+land it. **Audit**: a read-only review checks it while
+its dependents build. **Finish the plan**: every member lands, longest chain
+first. **Break pass**: at `promote plan:N`, your one sign-off, the full suite
+runs, then a breaker per area files what it cannot fix. `--no-break` skips
+audit and breaker (`help work`, `help promote`). `plan start` gates a
 member in `blocked/` with the rest; one that still cannot start stays there with
 its `./sprint.sh chat <id>` line. A member stopped by its budget cap
 sits in `blocked/` stamped `budget` while its plan reads `doing (… paused)`: raise
@@ -239,11 +243,12 @@ the cap (`BUDGET_WORK`) or split the task in its `chat <id>`.
 
 ## Commands
 
-One line each; `./sprint.sh help <cmd>` (or `<cmd> --help`) has flags and detail;
+One line each; `./sprint.sh help <cmd>` has flags and detail;
 `help <plain words>` (`help new idea`) finds a command.
 
 ```bash
 # create (rule 2)
+./sprint.sh start               # newcomers: idea → first plan
 ./sprint.sh newidea "..."       # idea (no name = AI Q&A)
 ./sprint.sh newfeature "..."    # feature (no name = AI Q&A)
 ./sprint.sh newtask "..."       # task
@@ -255,10 +260,10 @@ One line each; `./sprint.sh help <cmd>` (or `<cmd> --help`) has flags and detail
 ./sprint.sh chat [target] [id…]  # id: one task (several: one after another) · folder: one card per task · plan [id]: author · bugs: inbox · none: sprint health
 
 # plan — group and commit related tasks
-./sprint.sh plan think 5        # improve the plan + align its tasks; calls listed under ## Decided
+./sprint.sh plan think 5        # product first, then how best to build each task
 ./sprint.sh plan start 5        # gate + commit members into next/
-./sprint.sh plan check 5        # passive: each blocked cause, each member's standing, and why it is stuck
-./sprint.sh plan check          # one line per plan: backlog / next / doing / blocked / review / done
+./sprint.sh plan check 5        # each member's standing and why it is stuck
+./sprint.sh plan check          # one line per plan, in folder words (backlog … done)
 ./sprint.sh plan polish 5       # excellence-judge the plan's finished work
 ./sprint.sh plan done 5         # retire the plan into a history record (docs/history/)
 
@@ -271,17 +276,18 @@ One line each; `./sprint.sh help <cmd>` (or `<cmd> --help`) has flags and detail
                                 #   up plan:N starts the orcha; tmux adds a window per member)
 ./sprint.sh split <path>        # split a large task into subtasks
 ./sprint.sh polish [id]         # sweep review/, deep-judge a task, --code audit, or --break <id|plan:N>
-./sprint.sh promote [id]        # close review/ → done/ (breaker, then Tests; --accept <id>, --audit, --reject <id> "why",
+./sprint.sh promote [id]        # close review/ → done/ (Tests; --accept <id>, --audit, --reject <id> "why",
                                 #   plan:N = sign off a plan that reads review, one approval)
+./sprint.sh proof <id> ["cmd"]   # run tests, write its Proof
 
 # look — read-only
-./sprint.sh status              # where work stands, each line's command, then Next: (--edges: caught by agents vs found by you)
-./sprint.sh status <id>         # one task: folder, plan, depends on and dependents, proof, why it waits, then Next:
-./sprint.sh agents              # every AI session here and on your servers
+./sprint.sh status              # where work stands, each line's command, then Next: (--edges: agents' catches vs yours)
+./sprint.sh status <id>         # one task: folder, plan, deps, proof, why it waits
+./sprint.sh agents              # every AI session, local and remote
 ./sprint.sh search <keyword>    # search tasks
 ./sprint.sh history             # finished work, newest first (--since <date|tag> = release notes)
 ./sprint.sh history record      # write done/ tasks no plan record covers into docs/history/
-./sprint.sh learn [demo]        # watch the flow run (no name lists demos)
+./sprint.sh learn [demo]        # watch a demo (bare lists them)
 ./sprint.sh align               # feature alignment
 
 # keep — config & maintenance
@@ -292,7 +298,7 @@ One line each; `./sprint.sh help <cmd>` (or `<cmd> --help`) has flags and detail
 ./sprint.sh model show          # see/list/set the AI model per role
 ./sprint.sh config              # set provider + default model (interactive)
 ./sprint.sh fast [on|off]       # fast mode for this machine (bare = show; off = steady)
-./sprint.sh shell               # cozy terminal prompt: machine, path, branch, clock (install / remove; --statusline for AI windows)
+./sprint.sh shell               # terminal prompt with branch and clock (--statusline for AI windows)
 ./sprint.sh deps                # file a task auditing outdated/vulnerable deps
 ```
 
@@ -318,8 +324,8 @@ project map first when there is none.
 `crew <orcha> plan:N` runs the members as subagents (each reads its rules from
 `SPRINTBIAS_MODE=emit ./sprint.sh crew <member> <id>`); `crew <name>` starts one
 member in its own terminal. `crew up plan:N` starts each member the plan's `Active:`
-line names in its own session (tmux suggested: without it, crew warns and runs the
-members as subagents). Every member works by these:
+line names in its own session (tmux suggested; without it, members run as
+subagents). Every member works by these:
 
 1. **Claim and route through files.** A task's `Crew` field routes it to a member.
    Moving it into `doing/` with `Crew` set to your own name is the claim; a task in

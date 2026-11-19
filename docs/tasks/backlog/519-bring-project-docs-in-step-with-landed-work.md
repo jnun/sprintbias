@@ -111,3 +111,7 @@ Keep it plain text — no emoji, color, or ASCII art. See docs/sprintbias/guides
 - [ ] `docs/sprintbias/DOC_STATE.md` — still project state inside the framework folder; #536 moves it. (from #535)
 - [ ] `LEXICON.md` (#486) — add "Consequence": a call that changes words, stored names or what a person can do. (from #452)
 - [ ] `docs/project.md` — replace the Invariants line with `## Policy` (the refresh nudge now fires on it). (from #540)
+- [ ] `DOCUMENTATION.md` — still teaches writing the Proof line by hand; #596 rewords it for the four stages (named in this task's Grounding). (from #584)
+- [ ] `DOCUMENTATION.md` — the glossary word **breaker** ("right after it lands") and the BREAK wording follow the new modes in #596, as Notes record. (from #587)
+- [ ] `docs/sprintbias/guides/audit.md` — no rule changed. A line saying the plan-mode audit is read-only and runs beside dependents could go under "Before review", for a person to decide. (from #587)
+- [ ] `docs/sprintbias/guides/audit.md` — could name the per-task audit as read-only and the break pass as plan-wide by area if the owner wants the policy docs to carry the stage words; today it only says each `Break:` was tried, which stays true. (from #596)

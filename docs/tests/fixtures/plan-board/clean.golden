@@ -80,6 +80,8 @@ Next: ./sprint.sh plan check 10
   Lifecycle:   backlog:1
   Definition:  defined:1
 
+  Shape:       1 member · critical path 1 task · widest 1 at once
+
   Member Folder    Definition  Standing
   #10    backlog   defined     open
 
@@ -98,6 +100,8 @@ Next: ./sprint.sh work plan 1
   Lifecycle:   backlog:1
   Definition:  defined:1
 
+  Shape:       1 member · critical path 1 task · widest 1 at once
+
   Member Folder    Definition  Standing
   #20    backlog   defined     open
 
@@ -115,6 +119,8 @@ Next: ./sprint.sh work plan 2
 
   Lifecycle:   next:2
   Definition:  defined:2
+
+  Shape:       2 members · critical path 1 task · widest 2 at once
 
   Member Folder    Definition  Standing
   #30    next      defined     open
@@ -137,6 +143,8 @@ Next: ./sprint.sh work plan 3
   Lifecycle:   next:1  doing:1
   Definition:  defined:1  in-process:1
 
+  Shape:       2 members · critical path 1 task · widest 2 at once
+
   Member Folder    Definition  Standing
   #40    doing     in-process  open
   #41    next      defined     open
@@ -157,6 +165,8 @@ Next: ./sprint.sh work plan 4
   Lifecycle:   blocked:1  review:1
   Definition:  undefined:1  defined:1
 
+  Shape:       2 members · critical path 1 task · widest 2 at once
+
   Member Folder    Definition  Standing
   #50    review    defined     landed
   #51    blocked   undefined   open
@@ -176,6 +186,8 @@ Next: ./sprint.sh work plan 5
   Lifecycle:   next:1  review:1
   Definition:  defined:2
 
+  Shape:       2 members · critical path 1 task · widest 2 at once
+
   Member Folder    Definition  Standing
   #60    review    defined     landed
   #61    next      defined     open
@@ -193,6 +205,8 @@ Next: ./sprint.sh work plan 6
 
   Lifecycle:   review:1
   Definition:  defined:1
+
+  Shape:       1 member · critical path 1 task · widest 1 at once
 
   Member Folder    Definition  Standing
   #70    review    defined     held: fix #71
@@ -219,6 +233,8 @@ Next: ./sprint.sh work 71
   Lifecycle:   review:2
   Definition:  defined:2
 
+  Shape:       2 members · critical path 1 task · widest 2 at once
+
   Member Folder    Definition  Standing
   #80    review    defined     landed
   #81    review    defined     landed
@@ -237,6 +253,8 @@ Next: ./sprint.sh promote plan:8
   Lifecycle:   done:1
   Definition:  defined:1
 
+  Shape:       1 member · critical path 1 task · widest 1 at once
+
   Member Folder    Definition  Standing
   #90    done      defined     signed off
 
@@ -250,6 +268,8 @@ Next: ./sprint.sh plan done 9
 
   Lifecycle:   doing:1
   Definition:  abandoned:1
+
+  Shape:       1 member · critical path 1 task · widest 1 at once
 
   Member Folder    Definition  Standing
   #100   doing     abandoned   open
@@ -269,6 +289,8 @@ Next: ./sprint.sh work 100
   Lifecycle:   doing:1
   Definition:  in-process:1
 
+  Shape:       1 member · critical path 1 task · widest 1 at once
+
   Member Folder    Definition  Standing
   #110   doing     in-process  open
 
@@ -286,6 +308,8 @@ Next: ./sprint.sh work 110
 
   Lifecycle:   next:1
   Definition:  defined:1
+
+  Shape:       1 member · critical path 1 task · widest 1 at once
 
   Member Folder    Definition  Standing
   #120   next      defined     open
@@ -305,6 +329,8 @@ Next: ./sprint.sh chat 120
   Lifecycle:   blocked:1
   Definition:  undefined:1
 
+  Shape:       1 member · critical path 1 task · widest 1 at once
+
   Member Folder    Definition  Standing
   #130   blocked   undefined   open
 
@@ -322,6 +348,8 @@ Next: ./sprint.sh chat 130
 
   Lifecycle:   review:1  missing:1
   Definition:  defined:1
+
+  Shape:       2 members · critical path 1 task · widest 1 at once · missing 1
 
   Member Folder    Definition  Standing
   #140   review    defined     landed
@@ -343,6 +371,8 @@ Next: ./sprint.sh chat plan 14
 
   Lifecycle:   review:1
   Definition:  defined:1
+
+  Shape:       1 member · critical path 1 task · widest 1 at once
 
   Member Folder    Definition  Standing
   #150   review    defined     unproven
