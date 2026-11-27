@@ -63,11 +63,13 @@ for k in $(grep -oE '\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b|\bBREAK=' "$MAN" | tr -d '=' 
 done
 
 echo "4. Moved rules reachable"
-file_has "help loop: stop-short resume"      "$SRC/help/loop.md"    'stops short'
-file_has "help loop: --refill"               "$SRC/help/loop.md"    '--refill'
-file_has "help loop: --jobs"                 "$SRC/help/loop.md"    '--jobs'
+file_has "help work: the stages to sign-off"  "$SRC/help/work.md"    'look again'
+file_has "help work: --hours"                "$SRC/help/work.md"    '--hours'
+file_has "help work: --jobs"                 "$SRC/help/work.md"    '--jobs'
 file_has "help work: --max"                  "$SRC/help/work.md"    '--max'
 file_has "help work: breaker limits"         "$SRC/help/work.md"    'BREAK_MAX_TURNS|BREAK_TIMEOUT|limit'
+file_has "help work: worker time limit"      "$SRC/help/work.md"    'ran past WORK_TIMEOUT'
+file_has "config: worker time limit"         "$SRC/config"          '^WORK_TIMEOUT=7200$'
 file_has "help status: edges scorecard"      "$SRC/help/status.md"  'status --edges'
 file_has "help promote: held shows"          "$SRC/help/promote.md" 'held: fix'
 file_has "help promote: Known edges"         "$SRC/help/promote.md" 'Known edges'

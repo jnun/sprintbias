@@ -8,8 +8,8 @@
 #      task in next/, never move it, and list it once at the end with its
 #      close command; next/ holding only person tasks works nothing; work <id>
 #      refuses one; a dependent names it.
-#   3. loop counts only agent tasks: person tasks never block --refill, and a
-#      next/ of only person tasks ends with their close commands.
+#   3. work (the whole run) works only agent tasks, and a next/ of only person
+#      tasks ends with their close commands.
 #   4. crew member and orcha prompts name the rule.
 #   5. The gate prompt grades person work; a stubbed gate's Owner: human READY
 #      task stays out of next/ (plan start, promote-to-sprint).
@@ -196,23 +196,21 @@ has   "emit: the agent task is in the prompt" "$out" "docs/tasks/next/61-agent.m
 lacks "emit: the person task is not"     "$out" "- docs/tasks/next/62-person.md"
 has   "emit: listed as yours"            "$out" "promote --accept 62"
 
-echo "3. loop"
+echo "3. work runs only agent tasks and ends on the person's close command"
 board
 agent 71; person 72 ' human'
 out="$( (cd "$B" && env_clean SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$STUB" SPRINTBIAS_PROGRESS_SECS=0 \
-    bash docs/sprintbias/scripts/loop.sh --no-break </dev/null 2>&1) || true)"
-is    "loop: agent task landed"          "$(in_dir review 71-agent.md)" "yes"
-is    "loop: person task stays in next/" "$(in_dir next 72-person.md)" "yes"
-lacks "loop: never picks the person task" "$out" "Iteration 2: 72-person.md"
-has   "loop: ends on person-only next/"  "$out" "next/ holds only person-only tasks"
-has   "loop: Next names the close command" "$(printf '%s\n' "$out" | tail -1)" "Next: ./sprint.sh promote --accept 72"
-lacks "loop: Next is not gate"           "$(printf '%s\n' "$out" | tail -1)" "gate"
+    bash docs/sprintbias/scripts/pipeline.sh --no-break </dev/null 2>&1) || true)"
+is    "work: agent task landed"          "$(in_dir review 71-agent.md)" "yes"
+is    "work: person task stays in next/" "$(in_dir next 72-person.md)" "yes"
+lacks "work: never looks again for the person task" "$out" "Look again"
+has   "work: the sign-off list names the person task and its close" "$out" "#72 is a person's step: Store listing 72 → ./sprint.sh promote --accept 72"
+lacks "work: Next is not gate"           "$(printf '%s\n' "$out" | tail -1)" "gate"
 board
 person 73 ' human'
 out="$( (cd "$B" && env_clean SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$STUB" \
-    bash docs/sprintbias/scripts/loop.sh --refill </dev/null 2>&1) || true)"
-has   "loop --refill: person tasks never block the refill" "$out" "Refill requested but no READY plan"
-has   "loop --refill: then ends on the person task" "$(printf '%s\n' "$out" | tail -1)" "promote --accept 73"
+    bash docs/sprintbias/scripts/pipeline.sh </dev/null 2>&1) || true)"
+has   "work: a next/ of only person tasks ends on the close command" "$(printf '%s\n' "$out" | tail -1)" "Next: ./sprint.sh promote --accept 73"
 
 echo "4. crew prompts"
 crew="$(cat "$SRC/scripts/crew.sh")"
@@ -288,8 +286,8 @@ out="$(work)"
 is    "a human test moved into next/ by hand is never worked" "$(in_dir next 112-ht.md)" "yes"
 has   "…and is listed with its plan close command" "$out" "Done it? → ./sprint.sh promote plan:7"
 rm "$B/docs/tasks/review/111-agent.md"
-out="$( (cd "$B" && env_clean SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$STUB" bash docs/sprintbias/scripts/loop.sh --no-break </dev/null 2>&1) || true)"
-is    "loop never works it either"            "$(in_dir next 112-ht.md)" "yes"
+out="$( (cd "$B" && env_clean SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$STUB" bash docs/sprintbias/scripts/pipeline.sh --no-break </dev/null 2>&1) || true)"
+is    "work (the whole run) never works it either" "$(in_dir next 112-ht.md)" "yes"
 has   "…and ends on its close command"        "$(printf '%s\n' "$out" | tail -1)" "Next: ./sprint.sh promote plan:7"
 board
 person 121 ' human' blocked; person 122 ' human' doing

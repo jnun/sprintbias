@@ -1,40 +1,40 @@
-# Task 524: Retire align from every surface (registry, help page, manual, command matrix, dispatch, script): no test and no script caller; 2 done tasks only
+# Task 524: Retire align, newtest, deps and split from every surface
 
 **Feature**: none
 **Created**: 2026-11-10
 **Docs**: none
-**Plan**: none
+**Plan**: 46
 **From plan**: 38
 **Depends on**: none
 **Dependents**: none
 **Parent**: none
 **Fixes**: none
 **Crew**: none
-**Tests**: none
+**Tests**: docs/tests/test-command-matrix-smoke.sh
 **Refined**: 0
 **Reworked**: 0
 
 ## Problem
 
-<!-- sb:hint  Clear, simple language. Concisely define the problem at a high
-     level — who is stuck, what is wrong, why it matters. 2–5 short sentences.
-     User-story height — not a build plan. -->
-
-
+Four commands nobody uses still cost context on every `help`, in the manual
+and in the command matrix: `align` (scripts/check-alignment.sh), `newtest`
+(scripts/create-test.sh), `deps` (scripts/deps.sh) and `split`
+(scripts/split.sh). No script calls them and no plan has used them since
+plan 38. Fewer, sharper commands are the product's own rule.
 
 ## Done when (automated)
 
-<!-- sb:hint  What done looks like, proven by a machine. Each outcome is an
-     observable check; name the test or command that proves it in backticks
-     (`bash docs/tests/test-login.sh`, `npm test -- login`). When these pass, an
-     agent may land the task. A line that lists cases names a check per
-     case; an example stands for its class (other formats, re-runs, empty
-     input). For a library or detailed technical fix, state the new technical
-     needs as outcomes — still not a step outline. -->
-
-- [ ]
-- [ ]
-- [ ]
+- [ ] `align`, `newtest`, `deps` and `split` are gone from `help/_registry`,
+  their `help/*.md` pages, `DOCUMENTATION.md`, `docs/guides/command-matrix.md`
+  and the `sprint.sh` dispatch, and their scripts are deleted
+  (`./sprint.sh validate --commands`).
+- [ ] Each one, typed, prints one line naming what to use instead (`chat`,
+  `newtask`, `plan think`) and exits 1 (`bash docs/tests/test-command-matrix-smoke.sh`).
+- [ ] Tests that only covered them are deleted (`test-check-alignment.sh`, the
+  `split.sh` and `deps.sh` rows in `test-grok-provider.sh`), and the full
+  suite passes (`bash docs/tests/run-all.sh`).
+- [ ] Their `MODEL_SPLIT` and `MODEL_DEPS` config keys are removed, and a
+  project that still sets them gets no error (`bash docs/tests/test-grok-provider.sh`).
 
 ## Signoff (human)
 
@@ -50,6 +50,14 @@
 <!-- sb:hint  Optional helpful hints that assist the developer: constraints, edge
      cases, gotchas. Guidance from answered questions also lives here when it
      shapes how (and is not already a success criterion). Leave empty if none. -->
+
+- Decided: one task for all four, because they are the same change on the
+  same files; #525, #526 and #527 were merged here.
+- Decided: a typed retired command prints its replacement instead of
+  "unknown command", because people and agents with old notes will type it.
+- Consequence: `align`, `newtest`, `deps` and `split` are no longer commands,
+  was four commands, because no script, test plan or recent work uses them
+  and each costs context in every help listing.
 
 ## References
 

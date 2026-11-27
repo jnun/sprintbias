@@ -249,7 +249,7 @@ cat > "$TMPDIR/task.md" << 'EOF'
 ## Questions
 - not a conflict
 EOF
-output=$(bash -c "source '$TMPDIR/docs/sprintbias/lib.sh'; sprintbias_grounding_conflicts '$TMPDIR/task.md'")
+output=$(bash -c "source '$TMPDIR/docs/sprintbias/lib.sh'; source '$SPRINTBIAS_SRC/scripts/gate-lib.sh'; sprintbias_grounding_conflicts '$TMPDIR/task.md'")
 assert_contains "Reads the conflict line" "$output" 'glossary says "plan"'
 if grep -q 'not a conflict\|a named list' <<<"$output"; then
     echo "  FAIL: picked up lines outside **Conflicts:**"
@@ -259,7 +259,7 @@ else
     PASS=$((PASS + 1))
 fi
 sed -i.bak 's/^- Task says.*/- None found./' "$TMPDIR/task.md"
-output=$(bash -c "source '$TMPDIR/docs/sprintbias/lib.sh'; sprintbias_grounding_conflicts '$TMPDIR/task.md'")
+output=$(bash -c "source '$TMPDIR/docs/sprintbias/lib.sh'; source '$SPRINTBIAS_SRC/scripts/gate-lib.sh'; sprintbias_grounding_conflicts '$TMPDIR/task.md'")
 if [ -z "$output" ]; then
     echo "  PASS: 'None found.' yields nothing"
     PASS=$((PASS + 1))
@@ -269,7 +269,7 @@ else
 fi
 # Breaker (#544): a fenced example of the format is not a recorded conflict.
 printf '# T\n\n## Notes\n\n```\n## Grounding\n**Conflicts:**\n- example → example\n```\n' > "$TMPDIR/task.md"
-output=$(bash -c "source '$TMPDIR/docs/sprintbias/lib.sh'; sprintbias_grounding_conflicts '$TMPDIR/task.md'")
+output=$(bash -c "source '$TMPDIR/docs/sprintbias/lib.sh'; source '$SPRINTBIAS_SRC/scripts/gate-lib.sh'; sprintbias_grounding_conflicts '$TMPDIR/task.md'")
 assert_contains "Fenced example yields no conflict" "[$output]" "[]"
 
 # Test 9: doc follow-ups become one backlog task, each line filed once
@@ -379,6 +379,7 @@ touch "$TMPDIR/docs/guides/build.md"
 
 # Two edges, added before and after a Known edges section exists.
 ( cd "$TMPDIR" && source docs/sprintbias/lib.sh && SPRINTBIAS_PROJECT_MAP=docs/project.md \
+    && eval "$(sed -n '/^sprintbias_edge_text() {/,/^}/p; /^sprintbias_add_known_edge() {/,/^}/p' "$SPRINTBIAS_SRC/scripts/promote.sh")" \
     && sprintbias_add_known_edge 5 "empty ledger posts a zero entry" \
     && sprintbias_add_known_edge 6 "tenant id dropped on export" )
 _map=$(cat "$TMPDIR/docs/project.md")

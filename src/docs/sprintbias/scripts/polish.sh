@@ -1,29 +1,17 @@
 #!/usr/bin/env bash
-# polish.sh — THE post-work quality pass. Three modes, one command:
+# polish.sh — the post-work fixing pass. See: ./sprint.sh help polish
 #
-#   polish [limit] [--rounds N] [--max] [--force]
-#       Sweep review/: judge each finished task; reopen ones worth another
-#       pass into next/ via the shared workability gate (never raw promote).
-#       Protocol: docs/sprintbias/ai/refine.md
-#
-#   polish [--force] <id|file|task.md> [file...]
-#       Deep-judge ONE finished piece; file enhancement tasks to backlog/.
-#       Never edits product code. Delegates to polish-judge.sh — the one home
-#       for excellence judgment (plan polish routes there too), which also owns
-#       the skip-if-already-judged guard (--force re-judges).
-#       Protocol: docs/sprintbias/ai/audit-excellence.md
+#   polish [plan:N | <id>] [--safe] [--jobs N | --fast | --steady]
+#       The polish pass (polish-lib.sh): the full suite, one fixing run per
+#       lane (audit, breaker, the suite failures it owns), the suite again.
+#       Bare: every plan whose members all landed, and the landed tasks in no
+#       plan that polish has not seen. --safe reports and files, changes no code.
 #
 #   polish --code <id|file|task.md> [file...] [-- max-passes]
 #       Code-diff audit: fixer/verifier loop that may fix issues inline.
 #
 #   polish --break <id|task.md|plan:N>
-#       The breaker alone on landed work (review/ or done/): tests designed to
-#       fail, drawn from the edge cases. No rework, no gate.
-#
-# Argument shape selects the mode: a bare number that names an existing task
-# targets THAT task (deep judge, or code audit with --code); a number that
-# resolves to no task is a sweep limit. A bare path is the deep judge; the
-# same path with --code is the code audit. See: ./sprint.sh help polish
+#       The breaker alone on landed work (review/ or done/).
 
 # Bash reads a script as it runs. A long run can outlive edits to this file
 # (an agent's task, or a setup.sh update), so the braces make bash parse the
@@ -32,48 +20,123 @@
 set -euo pipefail
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib.sh"
-source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/gate-lib.sh"
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/polish-lib.sh"
+
+# sprintbias_currency_block TASK_FILE CHANGED_FILES -> stdout, a CURRENCY block
+# that tells a judge or fixer whether the task still describes today's code:
+#   - its plan: the state, and whether the plan still lists the task;
+#   - later tasks (landed after it, in any open or done folder) whose
+#     ### Files changed overlap its own, with their - Decided: and
+#     - Consequence: lines. These
+#     are the decision record, committed or not;
+#   - commits since it landed that touched its files.
+# Shared files every task edits (CHANGELOG.md, task files) never count as
+# overlap. Prints a block even when nothing is known, so a prompt always reads
+# the same way.
+sprintbias_currency_block() {
+    local task_file="$1" changed="$2" id plan pfile since files log
+    id="$(task_id "$task_file")"
+    plan="$(sprintbias_meta_value "$task_file" Plan | tr -d '`*#[:space:]')"
+    echo "CURRENCY:"
+    if [ -z "$plan" ] || [ "$plan" = "none" ]; then
+        echo "- Plan: none"
+    elif pfile="$(sprintbias_find_plan "$plan" 2>/dev/null)"; then
+        # The folder word status and plan check print (never the coarse
+        # "open"); called directly so its globals survive.
+        sprintbias_plan_summary "$pfile" >/dev/null
+        if sprintbias_plan_member_ids "$pfile" | grep -qx -- "$id"; then
+            echo "- Plan: $plan (reads $SPRINTBIAS_PLAN_WORD), lists this task — $pfile"
+        else
+            echo "- Plan: $plan (reads $SPRINTBIAS_PLAN_WORD), NO LONGER lists this task — $pfile"
+        fi
+    else
+        echo "- Plan: $plan (plan file not found)"
+    fi
+    since="$(grep -m1 -oiE '^(- )?\*\*proof(\*\*:|:\*\*)[[:space:]]*[0-9]{4}-[0-9]{2}-[0-9]{2}' "$task_file" | grep -oE '[0-9-]{10}' || true)"
+    [ -z "$since" ] && since="$(sprintbias_meta_value "$task_file" Created | grep -oE '[0-9-]{10}' || true)"
+    files="$(printf '%s\n' "$changed" | grep -vE '^$|^docs/tasks/|(^|/)CHANGELOG\.md$' || true)"
+    python3 - "$task_file" "$id" "$since" "$files" <<'PY' || true
+import glob, os, re, sys
+me, my_id, since, files = sys.argv[1], sys.argv[2], sys.argv[3], set(sys.argv[4].split())
+if not files:
+    print("- Later tasks on its files: unknown (no file list)"); sys.exit(0)
+def changed(text):
+    m = re.search(r"(?ms)^### Files changed\s*\n(.*?)(?=^#{2,3} |^\*\*Proof\*\*|\Z)", text)
+    out = set()
+    for line in (m.group(1).splitlines() if m else []):
+        line = re.sub(r"^[-*]\s*", "", line.strip()).strip("`")
+        line = re.split(r"\s+[(—-]", line)[0].strip("`")
+        if line: out.add(line)
+    return out
+hits = []
+for path in glob.glob("docs/tasks/*/*.md"):
+    if os.path.samefile(path, me) or "/.TEMPLATE" in path: continue
+    text = open(path, encoding="utf-8", errors="replace").read()
+    pm = re.search(r"(?mi)^(?:- )?\*\*proof(?:\*\*:|:\*\*)[ \t]*(\d{4}-\d{2}-\d{2})", text)
+    tid = re.match(r"\d+", os.path.basename(path))
+    if not tid: continue
+    tid = tid.group(0)
+    when = pm.group(1) if pm else ""
+    later = (when and since and when > since) or (when == since and int(tid) > int(my_id or 0)) \
+        or (not when and int(tid) > int(my_id or 0) and "/doing/" in path)
+    if not later: continue
+    both = sorted(files & changed(text))
+    if not both: continue
+    title = re.search(r"(?m)^# (?:Task \d+: )?(.*)$", text)
+    # A Decided or Consequence bullet may wrap; join its continuation lines.
+    decided = [k + ": " + re.sub(r"\s+", " ", d).strip() for k, d in
+               re.findall(r"(?m)^\s*-\s*(Decided|Consequence):\s*(.+(?:\n[ \t]+\S.*)*)", text)]
+    hits.append((when or "in progress", tid, path.split("/")[2], title.group(1) if title else path, both, decided[:3]))
+# A hub file (the manual, a command catalog) is touched by most later tasks;
+# overlap there says little. Files 4+ later tasks touched count as hubs.
+count = {}
+for h in hits:
+    for f in h[4]: count[f] = count.get(f, 0) + 1
+hubs = {f for f, n in count.items() if n >= 4}
+real = [h for h in hits if set(h[4]) - hubs]
+if not real:
+    print("- Later tasks on its own files: none — no later task changed the code it built.")
+else:
+    real.sort(reverse=True)
+    print("- Later tasks that changed its files (newest first; their decisions are current):")
+    for when, tid, folder, title, both, decided in real[:6]:
+        print(f"  #{tid} ({folder}, {when}) {title} — {', '.join(f for f in both if f not in hubs)}")
+        for d in decided: print(f"    - {d[:240]}")
+if hubs:
+    print(f"- Shared files many later tasks edited (normal churn, not a reversal): {', '.join(sorted(hubs))}")
+PY
+    if [ -n "$since" ] && [ -n "$files" ]; then
+        # shellcheck disable=SC2086
+        log="$(git log --since="$since" --date=short --format='  %h %ad %s' -- $files 2>/dev/null | head -10 || true)"
+        if [ -n "$log" ]; then
+            echo "- Commits since $since that touched its files (newest first):"
+            echo "$log"
+        fi
+    fi
+}
 
 # ── Mode selection ───────────────────────────────────────────────────
-# Modes: sweep | judge | code
 CODE_FLAG=0
 BREAK_FLAG=0
-MAX_TASKS=999
-MAX_ROUNDS=1
+SAFE=0
 _NO_LIMITS=0
-FORCE=0
-# Parallel fan-out — sweep only. Same surface as work: --parallel (2 jobs),
-# --fast (4), --jobs N. --jobs N caps the headless judge semaphore; in emit
-# mode --parallel/--fast only flip the wording to concurrent fan-out (the cap
-# is a headless-only knob and is never threaded into the emit prompt).
-PARALLEL=0
 MAX_JOBS=2
 _JOBS=""
 _STEADY=0
 MAX_PASSES="${SPRINTBIAS_AUDIT_MAX_PASSES:-3}"
 POSITIONAL=()
 # One plan-target reader (lib.sh): plan N / plan:N is a plan; a bare number is
-# a task. --break is the one polish mode that takes a plan, so only there does
-# a bare N with no task but a plan N stop with "Did you mean".
-_bare=0; for _a in "$@"; do [ "$_a" = "--break" ] && _bare=1; done
-if [ "$_bare" -eq 1 ]; then
-  sprintbias_plan_args --bare --cmd "polish --break" "$@"
-else
-  sprintbias_plan_args "$@"
-fi
+# a task, and a bare N that names no task but a plan stops with "Did you mean".
+sprintbias_plan_args --bare "$@"
 set -- ${SPRINTBIAS_ARGS[@]+"${SPRINTBIAS_ARGS[@]}"}
-unset _bare _a
 
 _usage() {
   cat >&2 <<'EOF'
 Usage:
-  ./sprint.sh polish [limit] [--rounds N] [--parallel|--fast|--steady|--jobs N] [--max] [--force]
-      Sweep review/: reopen tasks worth another execution pass.
-      --parallel/--fast/--jobs N fan the independent judges out concurrently.
-
-  ./sprint.sh polish <id|task.md|file> [file...]
-      Deep-judge one finished piece (an id targets that task); file
-      enhancements to backlog/.
+  ./sprint.sh polish [plan:N | <id>] [--safe] [--jobs N | --fast | --steady]
+      The polish pass: suite, one fixing run per lane, suite again.
+      Bare: every plan whose members all landed, and landed tasks in no plan.
+      --safe reports and files tasks, and changes no code.
 
   ./sprint.sh polish --code <id|task.md|file> [file...] [-- max-passes]
       Code-diff audit (fixer/verifier); may fix issues inline.
@@ -88,18 +151,14 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --code)  CODE_FLAG=1; shift ;;
     --break) BREAK_FLAG=1; shift ;;
-    --rounds)
-      [ $# -lt 2 ] && { echo "✗ --rounds needs a number" >&2; exit 1; }
-      MAX_ROUNDS="$2"; shift 2
-      ;;
+    --safe)  SAFE=1; shift ;;
     --max)   _NO_LIMITS=1; shift ;;
-    --force) FORCE=1; shift ;;
-    --parallel) PARALLEL=1; shift ;;
-    --fast)     PARALLEL=1; MAX_JOBS=4; export SPRINTBIAS_FAST=on; shift ;;
+    --parallel) shift ;;
+    --fast)     MAX_JOBS=4; export SPRINTBIAS_FAST=on; shift ;;
     --steady)   export SPRINTBIAS_FAST=off; _STEADY=1; shift ;;
     --jobs)
       [ $# -lt 2 ] && { echo "✗ --jobs needs a number" >&2; exit 1; }
-      PARALLEL=1; _JOBS="$2"; shift 2
+      _JOBS="$2"; shift 2
       ;;
     --model)
       # Pin the model for THIS run only via the resolver's per-run lever
@@ -123,13 +182,10 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-# --jobs N sets the count whatever its position (after --fast, too).
-[ -n "$_JOBS" ] && MAX_JOBS="$_JOBS"
-
-if ! [[ "$MAX_ROUNDS" =~ ^[0-9]+$ ]]; then
-  echo "✗ --rounds needs a number (got: $MAX_ROUNDS)" >&2
-  exit 1
-fi
+# Lanes at once: --jobs N, else 4 in fast mode, else 2; --steady one.
+if [ -n "$_JOBS" ]; then MAX_JOBS="$_JOBS"
+elif [ "$_STEADY" -eq 1 ]; then MAX_JOBS=1
+elif sprintbias_fast_on; then MAX_JOBS=4; fi
 if ! [[ "$MAX_PASSES" =~ ^[0-9]+$ ]]; then
   echo "✗ max-passes needs a number (got: $MAX_PASSES)" >&2
   exit 1
@@ -245,32 +301,105 @@ then: ▸ Breaker: <N> task(s) checked · <N> lost its proof — next: $_next"
   exit 0
 fi
 
-# Classify positionals into TASK_FILE / EXPLICIT_FILES / numeric limits.
+# ═════════════════════════════════════════════════════════════════════
+# MODE: pass — the polish pass (polish-lib.sh) on a plan, a task, or every
+# ready scope.
+# ═════════════════════════════════════════════════════════════════════
+if [ "$CODE_FLAG" -eq 0 ]; then
+  [ ${#POSITIONAL[@]} -le 1 ] || _usage
+  _target="${POSITIONAL[0]:-}"
+  # _plan_files PLAN_FILE — the members the pass covers: landed, no human task.
+  _plan_files() {
+    local mid p
+    for mid in $(sprintbias_plan_member_ids "$1"); do
+      p="$(sprintbias_task_path "$mid" 2>/dev/null || true)"
+      case "$p" in docs/tasks/review/*|docs/tasks/done/*) ;; *) continue ;; esac
+      sprintbias_is_human_task "$p" && continue
+      sprintbias_has_proof "$p" && printf '%s\n' "$p"
+    done
+  }
+  _rc=0; _scopes=0
+  # _pass LABEL PLAN_FILE FILE… — one scope; counts what is left.
+  _pass() {
+    local r=0
+    _scopes=$((_scopes + 1))
+    sprintbias_polish_pass "$1" "$2" "$MAX_JOBS" "$SAFE" "${@:3}" || r=$?
+    [ "$r" -eq 0 ] || _rc=1
+    echo ""
+  }
+  _files=()
+  case "$_target" in
+    plan:*)
+      _pf="$(sprintbias_find_plan "${_target#plan:}")" || { echo "✗ No plan ${_target#plan:} in $SPRINTBIAS_PLANS_DIR/" >&2; exit 1; }
+      if [ "$(sprintbias_plan_state "$_pf")" != review ]; then
+        echo "▸ Plan ${_target#plan:} reads $(sprintbias_plan_state "$_pf"), not review: polish runs once every member has landed."
+        echo "  next: ./sprint.sh work plan ${_target#plan:}"
+        exit 0
+      fi
+      while IFS= read -r _p; do [ -n "$_p" ] && _files+=("$_p"); done < <(_plan_files "$_pf")
+      _pass "plan ${_target#plan:}" "$_pf" ${_files[@]+"${_files[@]}"}
+      ;;
+    "")
+      # Every plan that reads review and is not polished on this code.
+      while IFS= read -r _pf; do
+        [ -n "$_pf" ] && [ "$(sprintbias_plan_state "$_pf")" = review ] || continue
+        sprintbias_polish_fresh "$(sprintbias_polish_key "$_pf")" && continue
+        _files=()
+        while IFS= read -r _p; do [ -n "$_p" ] && _files+=("$_p"); done < <(_plan_files "$_pf")
+        [ ${#_files[@]} -gt 0 ] && _pass "plan $(sprintbias_plan_file_id "$_pf")" "$_pf" "${_files[@]}"
+      done < <(sprintbias_plan_files 2>/dev/null)
+      # Landed tasks in no open plan that polish has not seen.
+      _files=()
+      for _p in docs/tasks/review/*.md; do
+        [ -f "$_p" ] && sprintbias_is_task_name "${_p##*/}" || continue
+        sprintbias_in_open_plan "$_p" && continue
+        sprintbias_is_human_task "$_p" && continue
+        sprintbias_has_proof "$_p" || continue
+        grep -q '^\*\*Polished\*\*:' "$_p" && continue
+        _files+=("$_p")
+      done
+      [ ${#_files[@]} -gt 0 ] && _pass "the tasks in no plan" "" "${_files[@]}"
+      ;;
+    *)
+      _p="$_target"; [ -f "$_p" ] || _p="$(sprintbias_task_path "$_target" 2>/dev/null || true)"
+      case "$_p" in
+        docs/tasks/review/*|docs/tasks/done/*|./docs/tasks/review/*|./docs/tasks/done/*) ;;
+        "") echo "✗ No task $_target found." >&2; exit 1 ;;
+        *) echo "✗ $_p has not landed; polish checks review/ or done/ work. Land it first: ./sprint.sh work $_target" >&2; exit 1 ;;
+      esac
+      _pass "task #$(task_id "$_p")" "" "$_p"
+      ;;
+  esac
+  if [ "$_scopes" -eq 0 ]; then
+    echo "▸ Nothing to polish: no plan reads review unpolished, and no landed task in no plan is new."
+    echo "next: ./sprint.sh status"
+  elif [ "$_rc" -eq 0 ]; then
+    echo "next: ./sprint.sh promote   # sign off (plans: ./sprint.sh promote plan:N)"
+  else
+    echo "next: ./sprint.sh work   # build what polish filed, then polish again"
+  fi
+  exit "$_rc"
+fi
+
+# --code: classify positionals into TASK_FILE / EXPLICIT_FILES.
 TASK_FILE=""
 EXPLICIT_FILES=()
-_has_path=0
-_numeric_limit=""
 _resolved=""
 RESOLVED_ID=""   # the id typed for the target task, for copy-pasteable guidance
 
 for p in "${POSITIONAL[@]+"${POSITIONAL[@]}"}"; do
   if [ -f "$p" ]; then
-    _has_path=1
     if [[ "$p" == *.md ]] && [ -z "$TASK_FILE" ] && [ ${#EXPLICIT_FILES[@]} -eq 0 ]; then
       TASK_FILE="$p"
     else
       EXPLICIT_FILES+=("$p")
     fi
   elif [[ "$p" =~ ^[0-9]+$ ]]; then
-    # Bare number, resolved ID-first (the user's chosen reading): a number that
-    # names an existing task file targets THAT task — uniform with work/chat —
-    # and only a number that resolves to no task falls back to the numeric
-    # sweep-limit / max-passes meaning. Exception: once --code already has a
-    # target, a trailing number is the max-passes count, never a second target.
+    # A bare number names a task; once a target is set, a trailing number is
+    # the max-passes count, never a second target.
     if [ "$CODE_FLAG" -eq 1 ] && { [ -n "$TASK_FILE" ] || [ ${#EXPLICIT_FILES[@]} -gt 0 ]; }; then
       MAX_PASSES="$p"
     elif _resolved=$(sprintbias_task_path "$p") && [ -n "$_resolved" ]; then
-      _has_path=1
       if [[ "$_resolved" == *.md ]] && [ -z "$TASK_FILE" ] && [ ${#EXPLICIT_FILES[@]} -eq 0 ]; then
         TASK_FILE="$_resolved"
         [ -z "$RESOLVED_ID" ] && RESOLVED_ID="$p"
@@ -279,7 +408,8 @@ for p in "${POSITIONAL[@]+"${POSITIONAL[@]}"}"; do
       fi
       echo "▸ Task $p → $_resolved" >&2
     else
-      _numeric_limit="$p"
+      echo "✗ No task $p found." >&2
+      exit 1
     fi
   else
     # Non-existent path-like arg — fail early with a clear message.
@@ -292,27 +422,7 @@ for p in "${POSITIONAL[@]+"${POSITIONAL[@]}"}"; do
   fi
 done
 
-if [ "$CODE_FLAG" -eq 1 ]; then
-  MODE="code"
-elif [ "$_has_path" -eq 1 ]; then
-  MODE="judge"
-else
-  MODE="sweep"
-  [ -n "$_numeric_limit" ] && MAX_TASKS="$_numeric_limit"
-fi
-
-# Parallel fan-out is a sweep-only affordance: only the review/ sweep writes
-# nothing but task files, so only it is safe to overlap. Deep-judge and --code
-# operate within one task file (and --code may edit product code), so they stay
-# single-target — the flags are ignored there with a note rather than silently.
-if [ "$PARALLEL" -eq 1 ] && [ "$MODE" != "sweep" ]; then
-  echo "▸ --parallel/--fast/--jobs apply to the review/ sweep only — ignored for $MODE mode" >&2
-  PARALLEL=0
-fi
-# Fast mode fans the sweep out at 4 jobs with no flag; --steady runs it one
-# judge at a time.
-[ "$MODE" = "sweep" ] && sprintbias_fast_parallel "$_STEADY"
-unset _STEADY _JOBS
+MODE="code"
 
 # Honest bail when no changed-file manifest can be built for a finished task.
 # By design polish never audits an unscoped tree — when it cannot tell which
@@ -559,6 +669,10 @@ $TASK_CONTENT
     _budget_args=(--budget "$SPRINTBIAS_BUDGET_AUDIT")
   fi
   _log_name="${TASK_NAME:-adhoc}"
+  # A task's audit hands off into that task (rule 9); an ad-hoc audit uses the
+  # default note.
+  _handoff_args=()
+  [ -n "${TASK_FILE:-}" ] && _handoff_args=(--handoff "$(sprintbias_handoff_steps task "$TASK_FILE" "./sprint.sh polish --code $(task_id "$TASK_FILE")")")
 
   MAX_STEPS=$((MAX_PASSES * 2))
 
@@ -725,7 +839,7 @@ FAIL: couldn't fix all · BLOCKED: needs a human."
 
     LOG_FILE="$LOG_DIR/log-polish-code-${_log_name%.md}-step${STEP}-${MODE_STEP}-$TIMESTAMP_BASE.json"
 
-    sprintbias_run -p "$PROMPT" \
+    sprintbias_run -p "$PROMPT" ${_handoff_args[@]+"${_handoff_args[@]}"} \
       ${_model_args[@]+"${_model_args[@]}"} \
       ${_budget_args[@]+"${_budget_args[@]}"} \
       --tools "$ACTIVE_TOOLS" \
@@ -795,7 +909,7 @@ exactly this form — the literal word VERDICT, a colon, a space, then ONE
 uppercase token, no bold, no punctuation, no trailing text:
 VERDICT: PASS    (landed edits hold up)   or   VERDICT: FAIL   (issues remain)"
 
-        sprintbias_run -p "$SALVAGE_PROMPT" \
+        sprintbias_run -p "$SALVAGE_PROMPT" ${_handoff_args[@]+"${_handoff_args[@]}"} \
           ${_model_args[@]+"${_model_args[@]}"} \
           ${_budget_args[@]+"${_budget_args[@]}"} \
           --tools "$TOOLS_VERIFIER" \
@@ -1001,563 +1115,5 @@ VERDICT: PASS    (landed edits hold up)   or   VERDICT: FAIL   (issues remain)"
   esac
 fi
 
-# ═════════════════════════════════════════════════════════════════════
-# MODE: judge — deep single-piece judgment → delegate to polish-judge.sh
-# ═════════════════════════════════════════════════════════════════════
-# The excellence deep-judge has one home: polish-judge.sh (so does `plan polish`,
-# which routes there per member). This mode only classifies the CLI arguments
-# (done above) and hands the resolved target off — the guard, the scoping, the
-# ## Excellence append, and enhancement filing all live in that one script.
-if [ "$MODE" = "judge" ]; then
-  _judge_args=()
-  [ "$FORCE" -eq 1 ] && _judge_args+=(--force)
-  [ -n "$TASK_FILE" ] && _judge_args+=(--task "$TASK_FILE")
-  # --model already exported SPRINTBIAS_MODEL_DEFAULT above; the child inherits it.
-  exec bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/polish-judge.sh" \
-    ${_judge_args[@]+"${_judge_args[@]}"} \
-    ${EXPLICIT_FILES[@]+"${EXPLICIT_FILES[@]}"}
-fi
-
-# ═════════════════════════════════════════════════════════════════════
-# MODE: sweep — serialized refine pass over review/ (original polish)
-# ═════════════════════════════════════════════════════════════════════
-MODEL="$(sprintbias_tier_model POLISH)"
-TOOLS="Read,Edit,Grep,Glob,Bash,Agent"
-PERMISSIONS="auto"
-# Tunable so a max-turns abort has a real next step (see _route_refine).
-MAX_TURNS="${SPRINTBIAS_AUDIT_MAX_TURNS:-30}"
-PROTOCOL="docs/sprintbias/ai/refine.md"
-
-REVIEW_DIR="docs/tasks/review"
-NEXT_DIR="docs/tasks/next"
-BLOCKED_DIR="docs/tasks/blocked"
-LOG_DIR="docs/tmp"
-
-if [ ! -f "$PROTOCOL" ]; then
-  echo "✗ Protocol file missing: $PROTOCOL" >&2
-  exit 1
-fi
-for dir in "$REVIEW_DIR" "$NEXT_DIR"; do
-  if [ ! -d "$dir" ]; then
-    echo "✗ Missing directory: $dir" >&2
-    exit 1
-  fi
-done
-mkdir -p "$LOG_DIR" "$BLOCKED_DIR"
-
-AI_MODE="$(sprintbias_ai_mode)"
-
-TASK_FILES=()
-while IFS= read -r f; do
-  sprintbias_is_task_name "${f##*/}" || continue
-  # A plan's human test is the person's to run, not work to polish.
-  sprintbias_is_human_task "$f" && continue
-  TASK_FILES+=("$f")
-done < <(
-  ls -1 "$REVIEW_DIR"/*.md 2>/dev/null \
-    | sed 's|.*/||' \
-    | sort -t- -k1,1n \
-    | sed "s|^|$REVIEW_DIR/|"
-)
-
-if [ ${#TASK_FILES[@]} -eq 0 ]; then
-  echo "No tasks in $REVIEW_DIR — nothing to polish. Build some:  ./sprint.sh work"
-  exit 0
-fi
-
-# The round cap keys on the **Reworked**: header integer — state that ONLY
-# polish increments — never on '## Rework'/'## Refine' headings in the body
-# (those can be written by a pre-work gate pass, a chat walk, or a hand edit,
-# so counting them skips tasks polish never actually judged). A missing field
-# reads as 0, so legacy review/ tasks become judgeable again rather than being
-# back-counted from old headings.
-_rework_count() {
-  local n
-  n=$(grep -m1 '^\*\*Reworked\*\*:' "$1" 2>/dev/null | sed 's/.*: *//' | tr -d '[:space:]')
-  [[ "$n" =~ ^[0-9]+$ ]] || n=0
-  echo "$n"
-}
-
-# Reopen-confirmation signal: count polish's own '## Rework' sections so the
-# runner can confirm the judge actually appended one before it reopens a task.
-_rework_sections() { local n; n=$(grep -c '^## Rework' "$1" 2>/dev/null) || true; echo "${n:-0}"; }
-
-# Increment the **Reworked**: header by 1 on a confirmed reopen. The shell owns
-# this state write (deterministic beats trusting the model to edit a header
-# exactly). A legacy task without the field gets it seeded after **Parent**:.
-_bump_reworked() {
-  local f="$1" new
-  new=$(( $(_rework_count "$f") + 1 ))
-  if grep -q '^\*\*Reworked\*\*:' "$f" 2>/dev/null; then
-    sed_inplace "s|^\*\*Reworked\*\*:.*|**Reworked**: ${new}|" "$f"
-  else
-    # Legacy task lacking the field: seed it at the end of the metadata block
-    # (the run of '**...**:' header lines), just before the blank line that
-    # closes it — so it groups with Feature/Created/… rather than floating.
-    awk -v v="$new" '
-      !ins && seen && /^[[:space:]]*$/ { print "**Reworked**: " v; ins=1 }
-      /^\*\*[^*]+\*\*:/ { seen=1 }
-      { print }
-      END { if (!ins) exit 3 }
-    ' "$f" > "$f.tmp" && mv "$f.tmp" "$f" || {
-      rm -f "$f.tmp"
-      awk -v v="$new" 'NR==1{print; print "**Reworked**: " v; next} {print}' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
-    }
-  fi
-}
-
-ELIGIBLE=()
-CAPPED=()
-for f in "${TASK_FILES[@]}"; do
-  if [ "$FORCE" -ne 1 ] && [ "$(_rework_count "$f")" -ge "$MAX_ROUNDS" ]; then
-    CAPPED+=("$f")
-  else
-    ELIGIBLE+=("$f")
-  fi
-done
-
-if [ ${#CAPPED[@]} -gt 0 ]; then
-  echo "⊘ Skipping ${#CAPPED[@]} task(s) already at the round cap ($MAX_ROUNDS):"
-  for f in "${CAPPED[@]}"; do echo "    ${f##*/}"; done
-  echo "  Re-polish anyway:  ./sprint.sh polish --force"
-  echo ""
-fi
-
-TASK_FILES=(${ELIGIBLE[@]+"${ELIGIBLE[@]}"})
-if [ ${#TASK_FILES[@]} -eq 0 ]; then
-  echo "No eligible tasks to polish in $REVIEW_DIR. Re-polish anyway:  ./sprint.sh polish --force"
-  exit 0
-fi
-
-COUNT=${#TASK_FILES[@]}
-[ "$COUNT" -gt "$MAX_TASKS" ] && COUNT=$MAX_TASKS
-
-echo "▸ $COUNT task(s) queued from $REVIEW_DIR (round cap: $MAX_ROUNDS)"
-echo ""
-
-# Stamp one header-style line (**Field**: value) at the end of the task file,
-# replacing an earlier stamp of the same field so re-runs never stack them.
-_stamp_line() {
-  local f="$1" field="$2" value="$3"
-  grep -v "^\*\*$field\*\*:" "$f" > "$f.tmp" && mv "$f.tmp" "$f"
-  printf '\n**%s**: %s\n' "$field" "$value" >> "$f"
-}
-
-# A BLOCKER is a task that cannot be worked as written: write the judge's
-# reason as its open question, stamp BLOCKED, and move it to blocked/ where
-# chat redefines it.
-_block_task() {
-  local f="$1" question="$2" today="${SPRINTBIAS_TODAY:-$(date +%Y-%m-%d)}"
-  printf '\n## Questions\n\n**Status: BLOCKED**\n\n### Questions for the developer\n- %s (polish, %s)\n' \
-    "$question" "$today" >> "$f"
-  move_file "$f" "$BLOCKED_DIR/${f##*/}"
-}
-
-_refine_prompt() {
-  local task_file="$1" next_round="$2"
-  sprintbias_change_manifest "$task_file"
-  local changed="$SPRINTBIAS_CHANGED_FILES"
-  local ctx="$SPRINTBIAS_CONTEXT_SOURCE"
-  local orient; orient="$(sprintbias_orient)
-$(sprintbias_policy audit)"
-
-  # Audit-gated correctness posture, mirroring polish-judge.sh / refine.md:
-  # presume correct ONLY when a passing '## Audit' is on file. Otherwise a defect
-  # stumbled on cannot PASS — it becomes a Rework item and the task reopens.
-  local correctness; correctness="$(sprintbias_correctness_state "$task_file")"
-  local correctness_rule
-  if [ "$correctness" = "audited" ]; then
-    correctness_rule="- Correctness IS established — a code audit (polish --code) passed on this work; judge altitude, not syntax."
-  else
-    correctness_rule="- Correctness is NOT established (state: $correctness — no passing ## Audit marker). Do NOT presume the work correct: a genuine defect you stumble on cannot PASS — write it as a Rework item (file:line and how to reproduce it) and REOPEN, so work fixes it. Never fix it yourself."
-  fi
-
-  local currency; currency="$(sprintbias_currency_block "$task_file" "$changed")"
-
-  local changed_block
-  if [ -n "$changed" ]; then
-    changed_block="CHANGED FILES (source: $ctx):
-$changed"
-  else
-    changed_block="CHANGED FILES: none detected ($ctx). Infer the change from
-the task's ## Completed section and recent git history."
-  fi
-
-  cat <<PROMPT
-Refine pass on ONE finished task.
-${orient}
-
-Follow this protocol exactly. The hard rules:
-- You NEVER edit product code — your only write is this task file.
-$correctness_rule
-- Reopen only when a second execution pass would close a real, bounded gap.
-- If you reopen, title the appended section exactly: ## Rework (round $next_round)
-
-PROTOCOL ($PROTOCOL):
----
-$(<"$PROTOCOL")
----
-
-TASK FILE: $task_file
-
-ORIGINAL TASK:
----
-$(<"$task_file")
----
-
-$changed_block
-
-$currency
-
-Steps:
-1. Check the task is current (protocol Method step 1) from the plan, the
-   later tasks and the later commits above. If later work replaced it, end with
-   VERDICT: OVERWRITTEN — <what replaced it>, and judge nothing else.
-2. Read the task (header included), the changed files, and their blast radius.
-   Run tests in the foreground and wait for their result.
-3. Trace the end-to-end path; judge the excellence dimensions.
-4. Decide: PASS, REOPEN, or BLOCKER per the protocol's reopen test. A defect
-   is a REOPEN. BLOCKER is only for a task that cannot be worked as written:
-   it misses its goal and no bounded Rework closes the gap. Its reason is the
-   one question whose answer redefines the task.
-5. If REOPEN: use Edit to APPEND a '## Rework (round $next_round)' section to
-   $task_file per the protocol — a short Why plus an '**Improve:**' list where
-   each unchecked '- [ ]' item is a bold short title + one-line done-look (the
-   only remaining-work list; scannable outcomes, not line-specific edit recipes).
-   Do not alter the task's existing Done when (automated), ## Completed section, or
-   its '**Status: READY**' stamp.
-6. Output the report per the protocol. Your VERY LAST line must be the verdict
-   and nothing after it:
-   VERDICT: PASS | VERDICT: REOPEN — <n> improvement(s) | VERDICT: BLOCKER — <question> | VERDICT: OVERWRITTEN — <what replaced it>
-PROMPT
-}
-
-if [ "$AI_MODE" = "emit" ]; then
-  _orient="$(sprintbias_orient)
-$(sprintbias_policy audit)"
-
-  _task_list=""
-  for ((i=0; i<COUNT; i++)); do
-    _f="${TASK_FILES[$i]}"
-    _n=$(( $(_rework_count "$_f") + 1 ))
-    _task_list="${_task_list}
-- ${_f}  (next round: $_n)"
-  done
-
-  _RULES="Follow docs/sprintbias/ai/refine.md exactly. You never edit product
-code — your only write is the task file. First check the task is current (its
-plan still lists it; no later commit rewrote its code or reversed its Decided
-calls); if later work replaced it, end VERDICT: OVERWRITTEN — <what replaced
-it> and judge nothing else. Run tests in the foreground and wait for them.
-Presume correctness ONLY when a passing '## Audit' is on file; otherwise a
-genuine defect you stumble on is a Rework item (file:line and repro), so the
-task reopens. BLOCKER is only for a task that cannot be worked as written (it
-misses its goal and no bounded Rework closes the gap); its reason is the one
-question whose answer redefines it. Reopen only when a
-second execution pass would close a real, bounded gap; otherwise PASS. If you
-reopen, APPEND a '## Rework (round N)' section (use the next-round number shown
-for that task) with a short Why plus an '**Improve:**' list — each unchecked
-'- [ ]' item a bold short title + one-line done-look (scannable outcomes, not
-edit recipes; the only remaining-work list). Leave the task's existing Done when
-(automated), ## Completed, and '**Status: READY**' stamp untouched. End with:
-VERDICT: PASS | REOPEN — <n> | BLOCKER — <question> | OVERWRITTEN — <what replaced it>."
-
-  if sprintbias_orchestration_capable; then
-    # --parallel/--fast only flips the dispatch wording from sequential
-    # ("one subagent, when it returns") to concurrent fan-out. The numeric
-    # --jobs cap is a headless-only knob and is deliberately NOT threaded here.
-    if [ "$PARALLEL" -eq 1 ]; then
-      _dispatch="Fan the judge subagents out CONCURRENTLY: launch one subagent per task
-file below at the same time — do not wait for one to return before starting the
-next. The judges run in parallel; you serialize only the routing. Each
-subagent's entire instruction is:
-     \"Refine ONE finished task. Read the task file at <path> and judge it.
-$(sprintbias_subagent_no_nest)
-$_RULES\"
-As each subagent returns, read its task file and route by its verdict:"
-    else
-      _dispatch="For EACH task file below:
-1. Launch a subagent whose entire instruction is:
-     \"Refine ONE finished task. Read the task file at <path> and judge it.
-$(sprintbias_subagent_no_nest)
-$_RULES\"
-2. When it returns, read the task file and route by the subagent's verdict:"
-    fi
-    sprintbias_run -p "You are running the SprintBias polish queue: $COUNT finished
-task(s) in review/ to judge.
-${_orient}
-
-Judge each task in $(sprintbias_subagent_own_fresh polish) so contexts never mix.
-You are the orchestrator — the subagents judge and rewrite; you move the files.
-
-$_dispatch
-   - REOPEN (it appended a '## Rework (round N)' section) → increment the
-     '**Reworked**:' header integer by 1 (seed the field as 1 if the task
-     lacks it), then COMMIT TO SPRINT via the shared gate ONLY:
-       bash docs/sprintbias/scripts/promote-to-sprint.sh <path>
-     NEVER raw git mv into $NEXT_DIR/. Gate routes READY → next/, BLOCKED →
-     blocked/, COMPLETE → review/.
-   - PASS    → leave it in $REVIEW_DIR/
-   - OVERWRITTEN → append '**Overwritten**: <today> · <what replaced it>' to
-     the task and leave it in $REVIEW_DIR/ (promote closes it to done/)
-   - BLOCKER → append '## Questions', then '**Status: BLOCKED**', then
-     '### Questions for the developer' with the question as one '- ' line;
-     move it to $BLOCKED_DIR/ (git mv SRC DEST || mv SRC DEST)
-   - no verdict → append '**Repolish**: <today> · <why> · ./sprint.sh polish'
-     and leave it in $REVIEW_DIR/
-
-Tasks (in order):$_task_list
-
-When every task is routed, report a one-line summary: how many reopened to
-next/, passed, overwritten, blocked (each with ./sprint.sh chat <id>), and left
-to repolish. End with the next command: ./sprint.sh work when any reopened,
-else ./sprint.sh promote."
-  else
-    sprintbias_run -p "You are running the SprintBias polish queue: $COUNT finished
-task(s) in review/ to judge.
-${_orient}
-
-Work the tasks ONE AT A TIME, in the listed order. You have no subagent tool,
-so you are the judge, not an orchestrator — after each task, reset your focus
-and start the next from a clean slate.
-
-For EACH task file below:
-1. Read the task file at <path> and judge it.
-$_RULES
-2. Route by your verdict:
-   - REOPEN (you appended a '## Rework (round N)' section) → increment the
-     '**Reworked**:' header integer by 1 (seed the field as 1 if the task
-     lacks it), then COMMIT TO SPRINT via the shared gate ONLY:
-       bash docs/sprintbias/scripts/promote-to-sprint.sh <path>
-     NEVER raw git mv into $NEXT_DIR/. Gate routes READY → next/, BLOCKED →
-     blocked/, COMPLETE → review/.
-   - PASS    → leave it in $REVIEW_DIR/
-   - OVERWRITTEN → append '**Overwritten**: <today> · <what replaced it>' to
-     the task and leave it in $REVIEW_DIR/ (promote closes it to done/)
-   - BLOCKER → append '## Questions', then '**Status: BLOCKED**', then
-     '### Questions for the developer' with the question as one '- ' line;
-     move it to $BLOCKED_DIR/ (git mv SRC DEST || mv SRC DEST)
-   - no verdict → append '**Repolish**: <today> · <why> · ./sprint.sh polish'
-     and leave it in $REVIEW_DIR/
-
-Tasks (in order):$_task_list
-
-When every task is routed, report a one-line summary: how many reopened to
-next/, passed, overwritten, blocked (each with ./sprint.sh chat <id>), and left
-to repolish. End with the next command: ./sprint.sh work when any reopened,
-else ./sprint.sh promote."
-  fi
-  exit 0
-fi
-
-REOPENED=0
-declare -a BLOCKER_IDS=()
-PASSED=0
-BLOCKED=0
-UNCLEAR=0
-OVERWRITTEN=0
-declare -a REPOLISH_LINES=()
-TOTAL_START=$SECONDS
-
-_model_args=();  [ -n "$MODEL" ] && _model_args=(--model "$MODEL")
-# Budget only on a cap-capable tier (today Claude Code) — see lib.sh.
-_budget_args=()
-if sprintbias_budget_capable && [ -n "${SPRINTBIAS_BUDGET_AUDIT:-}" ]; then
-  _budget_args=(--budget "$SPRINTBIAS_BUDGET_AUDIT")
-fi
-
-# ── Per-task state captured BEFORE any judge runs ──────────────────────
-# Log path, next-round number, and the pre-judge '## Rework' section count are
-# read up front so a backgrounded judge changes nothing the parent relies on to
-# route. Each judge writes ONLY its own task file and its own log; the parent
-# parses the verdict and owns every shared mutation (the four counters, the
-# **Reworked** bump, and the gate) AFTER a judge returns — exactly the division
-# of labour work.sh's _run_task/_route_result give.
-LOGS=(); ROUNDS=(); BEFORE=()
-for ((i=0; i<COUNT; i++)); do
-  LOGS+=("$(sprintbias_log_path polish "${TASK_FILES[$i]##*/}")")
-  ROUNDS+=("$(( $(_rework_count "${TASK_FILES[$i]}") + 1 ))")
-  BEFORE+=("$(_rework_sections "${TASK_FILES[$i]}")")
-done
-
-# Run the refine judge for task i into its OWN log. Backgroundable: it must not
-# touch a shared counter or call the gate — those are the parent's job.
-_run_refine() {
-  local i="$1"
-  sprintbias_run -p "$(_refine_prompt "${TASK_FILES[$i]}" "${ROUNDS[$i]}")" \
-    ${_model_args[@]+"${_model_args[@]}"} \
-    ${_budget_args[@]+"${_budget_args[@]}"} \
-    --tools "$TOOLS" \
-    --permissions "$PERMISSIONS" \
-    --max-turns "$MAX_TURNS" \
-    --output-format json > "${LOGS[$i]}" 2>/dev/null || true
-}
-
-# Route task i by the verdict in its log. Runs ONLY in the parent (never
-# backgrounded), so REOPENED/PASSED/BLOCKED/UNCLEAR, the **Reworked** bump, and
-# gate promotion all stay serialized even under --jobs N — no count is lost to a
-# background job and no concurrent git mv reaches the gate.
-_route_refine() {
-  local i="$1"
-  local TASK_FILE="${TASK_FILES[$i]}" TASK_NAME="${TASK_FILES[$i]##*/}"
-  local LOG_FILE="${LOGS[$i]}" NEXT_ROUND="${ROUNDS[$i]}" BEFORE_SECTIONS="${BEFORE[$i]}"
-  local VERDICT AFTER_SECTIONS
-  # One read of the judge's result: outcome + the text to grep a verdict from.
-  sprintbias_interpret_run "$LOG_FILE"
-  VERDICT=$(printf '%s' "$SPRINTBIAS_RUN_VERDICT_TEXT" | sprintbias_parse_verdict 'PASS|REOPEN|BLOCKER|OVERWRITTEN')
-  [ -z "$VERDICT" ] && VERDICT="UNCLEAR"
-  # The text after the token: what replaced the work, or the blocking question.
-  local REASON
-  REASON=$(printf '%s' "$SPRINTBIAS_RUN_VERDICT_TEXT" | { grep -E 'VERDICT:[[:space:]]*(BLOCKER|OVERWRITTEN)' || true; } | tail -1 \
-    | sed -E 's/.*VERDICT:[[:space:]]*(BLOCKER|OVERWRITTEN)[[:space:]]*(—|-|:)?[[:space:]]*//')
-  local TODAY="${SPRINTBIAS_TODAY:-$(date +%Y-%m-%d)}"
-  AFTER_SECTIONS="$(_rework_sections "$TASK_FILE")"
-
-  case "$VERDICT" in
-    REOPEN)
-      if [ "$AFTER_SECTIONS" -gt "$BEFORE_SECTIONS" ]; then
-        _bump_reworked "$TASK_FILE"
-        # Re-enter next/ only through the shared gate (same as plan start / chat).
-        sprintbias_promote_to_sprint "$TASK_FILE" polish
-        case "${SPRINTBIAS_GATE_VERDICT:-}" in
-          READY|EMIT)
-            REOPENED=$((REOPENED + 1))
-            echo "  ↩ Reopened — $(sprintbias_promote_summary "$TASK_NAME") (round $NEXT_ROUND)"
-            ;;
-          BLOCKED|COMPLETE|PERSON)
-            echo "  ↩ Rework written — $(sprintbias_promote_summary "$TASK_NAME") (not queued in next/)"
-            ;;
-          *)
-            echo "  ⚠ Rework written but gate did not promote: $(sprintbias_promote_summary "$TASK_NAME")"
-            [ -n "${SPRINTBIAS_GATE_LOG:-}" ] && echo "    Log: $SPRINTBIAS_GATE_LOG"
-            echo "    Retry the gate and run it:  ./sprint.sh work ${TASK_NAME%%-*}"
-            ;;
-        esac
-      else
-        PASSED=$((PASSED + 1))
-        echo "  ⚠ Verdict REOPEN but no '## Rework' section was written — left in review/"
-        echo "    Log: $LOG_FILE — re-run the sweep:  ./sprint.sh polish"
-      fi
-      ;;
-    PASS)
-      PASSED=$((PASSED + 1))
-      echo "  ✓ Meets the bar — left in review/"
-      ;;
-    OVERWRITTEN)
-      OVERWRITTEN=$((OVERWRITTEN + 1))
-      _stamp_line "$TASK_FILE" Overwritten "$TODAY · ${REASON:-later work replaced it}"
-      echo "  ⤳ Overwritten — ${REASON:-later work replaced it}. Left in review/ for promote"
-      ;;
-    BLOCKER)
-      BLOCKED=$((BLOCKED + 1))
-      BLOCKER_IDS+=("${TASK_NAME%%-*}")
-      _block_task "$TASK_FILE" "${REASON:-The work misses its goal and no bounded rework closes it: what should this task be? (see $LOG_FILE)}"
-      echo "  ✗ Cannot be worked as written — moved to blocked/: ${REASON:-see $LOG_FILE}"
-      echo "    Redefine it:  ./sprint.sh chat ${TASK_NAME%%-*}"
-      ;;
-    *)
-      UNCLEAR=$((UNCLEAR + 1))
-      local why cmd="./sprint.sh polish"
-      if [ "$SPRINTBIAS_RUN_OUTCOME" != "finished" ]; then
-        why="judge $(sprintbias_run_hint "$SPRINTBIAS_RUN_OUTCOME")"
-        case "$SPRINTBIAS_RUN_OUTCOME" in
-          max_turns) cmd="SPRINTBIAS_AUDIT_MAX_TURNS=$((MAX_TURNS * 2)) ./sprint.sh polish" ;;
-          no_start)  why="judge never started: check the '$SPRINTBIAS_CLI' CLI is installed and signed in" ;;
-        esac
-      else
-        why="judge finished without a VERDICT line"
-      fi
-      _stamp_line "$TASK_FILE" Repolish "$TODAY · $why · $cmd"
-      REPOLISH_LINES+=("#${TASK_NAME%%-*} → $cmd   ($why; log $LOG_FILE)")
-      echo "  ? Not polished — $why. Left in review/ with a **Repolish** note"
-      echo "    Re-run:  $cmd"
-      ;;
-  esac
-}
-
-if [ "$PARALLEL" -eq 1 ] && [ "$COUNT" -gt 1 ]; then
-  # ── Parallel sweep — fan the judges out, route each as it returns ─────
-  # A semaphore keeps at most MAX_JOBS refine calls in flight. Each judge runs
-  # backgrounded into its own log; the parent polls, and the instant one exits
-  # it routes and counts it — serialized — before topping the pool back up.
-  echo "▸ Judging up to $COUNT task(s) concurrently, --jobs $MAX_JOBS..."
-  echo ""
-  STATE=(); PIDS=()
-  for ((i=0; i<COUNT; i++)); do STATE+=(0); PIDS+=(0); done
-
-  # shellcheck disable=SC2154
-  trap '
-    echo ""; echo "▸ Interrupted — killing background judges..."
-    for p in "${PIDS[@]}"; do [ "$p" -ne 0 ] && kill "$p" 2>/dev/null; done
-    wait 2>/dev/null
-    echo "▸ Tasks left in '"$REVIEW_DIR"'/ for inspection"
-    exit 130' INT TERM
-
-  LAUNCHED=0; RUNNING=0; NEXT=0
-  _launch_more() {
-    while [ "$RUNNING" -lt "$MAX_JOBS" ] && [ "$NEXT" -lt "$COUNT" ]; do
-      _run_refine "$NEXT" &
-      PIDS[$NEXT]=$!
-      STATE[$NEXT]=1
-      RUNNING=$((RUNNING + 1)); LAUNCHED=$((LAUNCHED + 1))
-      echo "  ▸ Judging $((NEXT + 1))/$COUNT: ${TASK_FILES[$NEXT]##*/} (round ${ROUNDS[$NEXT]})"
-      NEXT=$((NEXT + 1))
-    done
-  }
-  _launch_more
-  echo ""
-
-  while [ "$RUNNING" -gt 0 ]; do
-    _progressed=0
-    for ((i=0; i<COUNT; i++)); do
-      if [ "${STATE[$i]}" -eq 1 ] && ! kill -0 "${PIDS[$i]}" 2>/dev/null; then
-        wait "${PIDS[$i]}" 2>/dev/null || true
-        STATE[$i]=2
-        RUNNING=$((RUNNING - 1))
-        echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-        echo "▸ Judged ${TASK_FILES[$i]##*/} ($((SECONDS - TOTAL_START))s elapsed)"
-        _route_refine "$i"
-        echo ""
-        _progressed=1
-      fi
-    done
-    [ "$_progressed" -eq 1 ] && _launch_more
-    [ "$RUNNING" -gt 0 ] && sleep 3
-  done
-
-else
-  # ── Sequential sweep (default) ───────────────────────────────────────
-  for ((i=0; i<COUNT; i++)); do
-    TASK_NAME="${TASK_FILES[$i]##*/}"
-    N=$((i + 1))
-    TASK_START=$SECONDS
-
-    echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-    echo "▸ Polish $N/$COUNT: $TASK_NAME (round ${ROUNDS[$i]})"
-    echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-
-    _run_refine "$i"
-    _route_refine "$i"
-
-    TASK_ELAPSED=$((SECONDS - TASK_START))
-    echo "⏱ Elapsed: $((TASK_ELAPSED / 60))m $((TASK_ELAPSED % 60))s"
-    echo ""
-  done
-fi
-
-TOTAL_ELAPSED=$((SECONDS - TOTAL_START))
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-echo "▸ Done: $REOPENED reopened → next/, $PASSED passed, $OVERWRITTEN overwritten, $BLOCKED → blocked/, $UNCLEAR to repolish — total $((TOTAL_ELAPSED / 60))m $((TOTAL_ELAPSED % 60))s"
-for _bid in ${BLOCKER_IDS[@]+"${BLOCKER_IDS[@]}"}; do
-  echo "  ✗ #$_bid blocked, redefine it → ./sprint.sh chat $_bid"
-done
-for _rl in ${REPOLISH_LINES[@]+"${REPOLISH_LINES[@]}"}; do
-  echo "  ? $_rl"
-done
-if [ "$REOPENED" -gt 0 ]; then
-  echo "  ↩ Run ./sprint.sh work to re-execute the $REOPENED reopened task(s)."
-else
-  echo "  Next: ./sprint.sh promote   # close what passed (Tests green → done/)"
-fi
 exit
 }

@@ -4,7 +4,7 @@
 #
 #   1. sprintbias_consequence_rule prints the line shape and the three trigger
 #      classes; sprintbias_assume_rule carries it after its Decided bullet; the
-#      chat prompts splice it alone; ai/refine.md, ai/task-creation.md and
+#      chat prompts splice it alone; ai/task-creation.md and
 #      ai/conversation.md name it in their Decided rules (task 553).
 #   2. sprintbias_consequence_list: none, one, two files, a wrapped line, a
 #      bold label, fenced examples skipped, a nested bullet not joined, a
@@ -24,6 +24,7 @@ REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 SB="$REPO/docs/sprintbias"
 # shellcheck source=/dev/null
 source "$SB/lib.sh"
+eval "$(sed -n '/^sprintbias_currency_block() {/,/^}/p' "$SB/scripts/polish.sh")"
 
 has() {
     if grep -qF -- "$3" <<<"$2"; then echo "  PASS: $1"; PASS=$((PASS + 1))
@@ -71,7 +72,7 @@ for s in chat.sh chat-plan.sh chat-folder.sh; do
     has "$s splices the rule" "$body" '$(sprintbias_consequence_rule)'
     lacks "$s leaves assume_rule out" "$body" 'sprintbias_assume_rule'
 done
-for g in refine.md task-creation.md conversation.md; do
+for g in task-creation.md conversation.md; do
     body="$(tr '\n' ' ' < "$SB/ai/$g" | tr -s ' ')"
     has "ai/$g: Consequence line shape" "$body" '`- Consequence: X, was Y, because Z`'
     has "ai/$g: names the three triggers" "$body" "word people read, a stored or public name, or what a person can do"
@@ -113,7 +114,7 @@ L2="$(sprintbias_consequence_list docs/tasks/review/1-a.md docs/tasks/review/2-b
 has "two files: plan path is repo-relative" "$L2" 'docs/plans/9-p.md: Consequence: Return replaces Release'
 ok "two files: three calls, one change line" [ "$(grep -c . <<<"$L2")" -eq 4 ]
 ok "two files: change line once" [ "$(grep -cF -- "$CHANGE" <<<"$L2")" -eq 1 ]
-# A Rework item in refine.md's shape: the call is an indented line under its
+# A Rework item's shape: the call is an indented line under its
 # Improve item; a Hint at the bullet's own indent is not joined; round 2 adds
 # one; the executor copies round 1's into ## Completed (listed once).
 cat > docs/tasks/review/5-r.md <<'EOF'
@@ -249,7 +250,7 @@ has "plan think emit: nothing when none" "$PT" "print nothing for this when you 
 CR="$(cat "$SB/scripts/crew.sh")"
 has "crew close: Consequence lines first" "$CR" "first, every - Consequence: line in the plan file and its member tasks, each with its file"
 before "crew close: before the crew's calls" "$CR" "every - Consequence: line in the plan file" "then the crew's calls"
-WS="$(cat "$SB/scripts/work.sh")"
+WS="$(cat "$SB/scripts/work.sh" "$SB/scripts/work-emit.sh")"
 has "work emit report: Consequences block" "$WS" "<what changes: the part of each '- Consequence:' line before ', was'"
 
 echo ""

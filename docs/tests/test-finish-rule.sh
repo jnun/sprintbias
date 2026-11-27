@@ -65,13 +65,13 @@ for gone in "goal-shaping item waits" "write the question into the task file" \
             "product/scope fork for the human"; do
     lacks "lib.sh: no \"$gone\"" "$LIB" "$gone"
 done
-G="$(cd "$ROOT" && bash -c 'source docs/sprintbias/lib.sh; sprintbias_grounding_rule')"
+G="$(cd "$ROOT" && bash -c 'source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/gate-lib.sh; sprintbias_grounding_rule')"
 has   "grounding: scope conflict is decided" "$G" "decided like any call"
 BG="$(cat "$ROOT/docs/sprintbias/guides/build.md")"
 has   "build.md: follows a standard"      "$BG" "A rule exists: follow it."
 has   "build.md: improves an unclear one" "$BG" "leaves the case out: improve it."
 has   "build.md: writes a missing one"    "$BG" "No rule exists: write one"
-D="$(cd "$ROOT" && bash -c 'source docs/sprintbias/lib.sh; sprintbias_doc_sync_rule')"
+D="$(cd "$ROOT" && bash -c 'source docs/sprintbias/lib.sh; p="/^sprintbias_doc_sync_rule() {/,/^}/p"; eval "$(sed -n "$p" docs/sprintbias/scripts/work.sh)"; sprintbias_doc_sync_rule')"
 has   "doc sync: a written standard ships with the task" "$D" "under **Standards:** is part of this task"
 CB="$(cat "$SB/scripts/chat-bugs.sh")"
 has   "chat bugs: verdict names the standard"   "$CB" "STANDARD: <"
@@ -153,7 +153,7 @@ has   "proof rule: cannot start = no reading or access" "$(cd "$ROOT" && bash -c
 
 # Breaker (426): many tasks and fast mode still carry the rule and its one
 # stop once; no spelling of a person-decision stop in any work prompt,
-# including the retry nudge run and the --drift check.
+# including the retry nudge run.
 rm -f "$W_SB"/docs/tasks/*/*.md
 for i in 101 102 103; do printf '# Task %s: T\n\nDo it.\n\n## Questions\n\n**Status: READY**\n' "$i" > "$W_SB/docs/tasks/next/$i-t.md"; done
 STOPRE='then stop|needs? (a |a person.s |your |the )?(human|person|decision)|human rewrite|product/scope'
@@ -170,7 +170,6 @@ cat > "$W_SB/stub2" <<'STUB'
 #!/usr/bin/env bash
 p=""; while [ $# -gt 0 ]; do case "$1" in -p) p="$2"; shift 2 ;; *) shift ;; esac; done
 n=$(ls docs/tmp/p.*.txt 2>/dev/null | wc -l | tr -d ' '); printf '%s' "$p" > "docs/tmp/p.$n.txt"
-case "$p" in *"still relevant before it gets worked"*) echo "OUTDATED - its files are gone"; exit 0 ;; esac
 printf '{"type":"result","subtype":"success","num_turns":1,"duration_ms":1,"total_cost_usd":0}\n'
 STUB
 chmod +x "$W_SB/stub2"
@@ -180,15 +179,12 @@ if [ -f "$W_SB/docs/tmp/p.1.txt" ]; then ok "work exec: retry nudge run rendered
 for f in "$W_SB"/docs/tmp/p.*.txt; do
     if _flat "$(cat "$f")" | grep -qiE "$STOPRE"; then bad "work exec $(basename "$f"): no person-decision stop"; else ok "work exec $(basename "$f"): no person-decision stop"; fi
 done
-rm -f "$W_SB"/docs/tasks/*/*.md "$W_SB"/docs/tmp/p.*.txt; seed_task
+# --drift is retired (#634): the gate and the worker read the code first.
 DR="$(cd "$W_SB" && SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$W_SB/stub2" NO_COLOR=1 bash "$SB/scripts/work.sh" --drift </dev/null 2>&1 || true)"
-if _flat "$(cat "$W_SB/docs/tmp/p.0.txt" 2>/dev/null)" | grep -qiE "$STOPRE"; then bad "work --drift prompt: no person-decision stop"; else ok "work --drift prompt: no person-decision stop"; fi
-# A task the drift check sends to blocked/ shows in the closing recap.
-has   "work --drift outdated: in the recap"    "$DR" "▸ Needs your attention (1 did not complete this run):"
-has   "work --drift outdated: next is chat"    "$DR" "Next: ./sprint.sh chat 100"
+has   "work --drift: retired, an unknown argument" "$DR" "Unknown argument: --drift"
 
 
-# ── 430: chat guidance interviews; refine/work guidance decides ──────
+# ── 430: chat guidance interviews; work guidance decides ──────
 echo "AI guidance (ai/)"
 CV="$(cat "$SB/ai/conversation.md")"
 has   "conversation: one issue at a time"  "$CV" "## Many decisions: one issue at a time"
@@ -198,12 +194,6 @@ has   "conversation: (suggested) pick"     "$CV" "(suggested)"
 has   "conversation: self-settled calls recorded" "$CV" '`- Decided: X, because Y`'
 has   "conversation: recap ends with the next command" "$CV" "end with
 the exact next command"
-RF="$(cat "$SB/ai/refine.md")"
-has   "refine: a design choice is decided" "$RF" "A design choice inside the gap (which of two designs?)"
-has   "refine: BLOCKER = cannot be worked as written" "$RF" "the task cannot be worked as written"
-has   "refine: a defect is a Rework item" "$RF" "genuine defect you find is a reopen"
-lacks "refine: no BLOCKER for a human choice" "$RF" "BLOCKER for human attention"
-lacks "refine: no fix-needs-a-human"       "$RF" "the fix needs a human"
 TC="$(cat "$SB/ai/task-creation.md")"
 has   "task-creation: questions become instructions" "$TC" "### Questions become instructions"
 has   "task-creation: blocked = cannot start" "$TC" "means *this* task cannot start"
@@ -297,13 +287,8 @@ has   "status: per-task chat line"          "$(cat "$ROOT/sprint.sh")" 'echo "  
 GT="$(cat "$SB/scripts/gate.sh")"
 has   "gate: per-task label"                "$GT" '⊘ Blocked (cannot start) → $BLOCKED_DIR/$TASK_NAME'
 has   "gate: summary label above chat queue" "$GT" "⊘ Blocked (cannot start) — each file's ## BLOCKED section says why:"
-WK="$(cat "$SB/scripts/work.sh")"
-has   "work: drift names its reason"        "$WK" '(drift: outdated)"'
-has   "work: drift names chat <id>"         "$WK" 'echo "    ./sprint.sh chat $(task_id "$TASK_NAME")"'
-has   "work: drift route kept"              "$WK" 'move_file "$WORKING_DIR/$TASK_NAME" "$BLOCKED_DIR/$TASK_NAME"'
-LP="$(cat "$SB/scripts/loop.sh")"
-has   "loop: a stop short names its reason" "$LP" 'stopped short ($_strike) — left in doing/; the next pass resumes it'
-has   "loop: a hold names work <id>"        "$LP" 'echo "    Resume: ./sprint.sh work $(task_id "$name")"'
+LP="$(cat "$SB/scripts/pipeline.sh")"
+has   "work: a hold names its reason and work <id>" "$LP" 'stopped short twice ($_strike) — read its log, then: ./sprint.sh work $(task_id "$_name")'
 has   "help/status: cannot start"           "$(cat "$SB/help/status.md")" "**Blocked** — \`./sprint.sh chat <id>\` answers"
 has   "help/chat: cannot start"             "$(cat "$SB/help/chat.md")" "means *this* task cannot start"
 HW="$(cat "$SB/help/work.md")"

@@ -66,13 +66,12 @@ layers that stack:
 
 | Command | Lesson (one line) | File |
 |---------|-------------------|------|
-| `newidea` | Capture a half-formed idea through eight phases | `newidea.py` |
+| `newidea` | Shape a half-formed idea into features, section by section | `newidea.py` |
 | `newfeature` | Turn a product wish into a feature spec | `newfeature.py` |
 | `newtask` | Capture an interrupting task in one line without breaking flow | `newtask.py` |
 | `newplan` | Group known task IDs into a plan in one line | `newplan.py` |
 | `newtest` | After deploy, capture a claim you can prove (gates promote) | `newtest.py` |
 | `chat` | Talk an existing plan into shape: goal, order, READY | `chat.py` |
-| `loop` | Unattended autopilot — refill, drain, gate still holds | `loop.py` |
 | `split` | Break an oversized task; the graph stays whole | `split.py` |
 | `crew` | An orcha routes a plan to named sessions; the move into doing/ is the claim | `crew.py` |
 | `polish` | A second look at review/ catches work that isn't done | `polish.py` |

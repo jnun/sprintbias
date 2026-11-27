@@ -97,10 +97,10 @@ stamps on each member:
                          no prompt)
   **Status:** DRAFT/…  → interactive: auto-mark READY (explicit start is the
                          confirm), then gate members; non-interactive (e.g.
-                         loop --refill) requires **Status:** READY
+                         work) requires **Status:** READY
 
 A successful start sets the plan file to `**Status:** STARTED`, once ("members
-committed", not "members in `next/`"); `loop --refill` picks READY plans only.
+committed", not "members in `next/`"); `work` starts READY plans only.
 
 The run ends with ready / blocked / done counts and `Next: ./sprint.sh work`.
 When the plan or any member lists `## Signoff (human)` items, the start also
@@ -230,13 +230,6 @@ in `blocked/` (not a budget stop), a member with no task file, or one in
 Bare `plan check` exits 3 when any plan reads blocked. A script that runs it
 under `set -e` reads 3 as a finding, not a crash: `plan check 4 || rc=$?`.
 
-**plan polish [id] [--force] [--model <id>]** — excellence-judge the plan's
-finished work: the same deep-judge as `polish <id>`, over every member in
-`review/` or `done/`. It appends a `## Excellence` section to each and files
-enhancements as new `backlog/` tasks; it never edits product code or reopens a
-task. Unfinished members are skipped, and so is a member already judged
-(`--force` re-judges). Bare `plan polish` picks a plan.
-
 **plan done [id]** — retire a finished plan. `promote plan:N` runs this on
 its `y`; run it yourself for a plan whose members reached `done/` another way.
 When every member task is in `docs/tasks/done/`, retires the plan into a history record: it writes
@@ -254,7 +247,6 @@ Usage:
   ./sprint.sh plan start  [id] [--commit-only] [--model <id>]
   ./sprint.sh plan check                    # one line per plan: backlog / next / doing / blocked / review / done
   ./sprint.sh plan check  [id]              # passive report: each blocked cause, why each member is stuck
-  ./sprint.sh plan polish [id] [--force] [--model <id>]
   ./sprint.sh plan done   [id]
   ./sprint.sh plan              # prints this usage (no auto-planner)
 
@@ -266,7 +258,7 @@ Model for this run only: add --model <id> (e.g. ./sprint.sh plan start 23 --mode
 Precedence (same as work/chat/gate/polish):
   --model flag / SPRINTBIAS_MODEL_<ROLE> env
     → config MODEL_<ROLE> → config MODEL_DEFAULT → tier default → CLI default
-Roles: plan think → PLAN_THINK · plan start → GATE · plan polish → EXCELLENCE.
+Roles: plan think → PLAN_THINK · plan start → GATE.
 Persist a pin with: ./sprint.sh model set gate claude-opus-5-5
 (or `model set default …`). The short alias `opus` follows Claude's latest;
 pin a full id when you want a specific generation.
@@ -277,15 +269,14 @@ Family order:
   3. ./sprint.sh plan think [id]    # optional: improve plan + align its tasks
   4. ./sprint.sh plan start [id]    # gate members, commit READY → next/ (latches STARTED)
      ./sprint.sh plan start [id] --commit-only   # pure backlog→next, no AI gate
-  5. ./sprint.sh work · loop        # build, audit, finish the plan: members land in review/ with a proof line
-  6. ./sprint.sh plan polish [id]    # optional: excellence-judge finished members (review/ + done/)
-  7. ./sprint.sh plan check [id]     # reads review → the steps that close it (human test, your steps, calls)
-  8. ./sprint.sh promote plan:[id]   # break pass, your one sign-off: full suite once, a breaker per area,
+  5. ./sprint.sh work               # starts READY plans, builds them, polishes each that landed
+                                    #   (suite, one fixing run per area, suite), then the sign-off list
+  6. ./sprint.sh plan check [id]     # reads review → the steps that close it (human test, your steps, calls)
+  7. ./sprint.sh promote plan:[id]   # your one sign-off once polish left it green:
                                      #   one approval → done/, plan retired to docs/history/
 
   Anytime: ./sprint.sh plan check [id]   # passive "where does this stand, and why?" — no moves, no AI
 
-Steps 5 and 8 are a plan's four stages: build, audit, finish the plan, break
-pass (`help work`, `help promote`).
-
-`loop --refill` runs `plan start` on the next READY plan (lowest id).
+Step 5 runs everything up to your sign-off (`help work`, `help polish`);
+step 7 is yours (`help promote`). `work` runs `plan start` on every READY
+plan, lowest id first.

@@ -49,6 +49,12 @@ PARALLEL_SHARED_FILES=
 # once; plan check names it. Default 15. Per run: env SPRINTBIAS_STALL_MIN.
 STALL_MIN=15
 
+# Seconds one worker session may run before work stops it, with everything it
+# started (0 = no limit). It lands by what it wrote: ## Completed with passing
+# Tests goes to review/, else it stays in doing/ failed for ./sprint.sh work <id>.
+# Default 7200. Per run: env SPRINTBIAS_WORK_TIMEOUT.
+WORK_TIMEOUT=7200
+
 # Breaker: a fresh agent writes tests designed to fail against landed work
 # (edge cases the task never named), fixes what it can, and files the rest.
 #   plan (default) — a plan's tasks land the moment they are proven and get a
@@ -95,7 +101,6 @@ MODEL_DEPS=
 MODEL_TRIAGE=
 # Dual-persona critique for `plan think` (not a user-facing top-level command).
 MODEL_PLAN_THINK=
-MODEL_DRIFT=
 
 # Budget caps per invocation (USD). Empty = no cap (the default): agents
 # spend what finishing the work takes. To keep each task under $5, set

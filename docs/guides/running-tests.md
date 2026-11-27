@@ -35,9 +35,9 @@ Run from the repo root, cheapest first. Stop and fix at the first red tier.
 
 Tier		Cost		What it proves								Command
 0 Integrity	seconds		Task graph and command surfaces agree		./sprint.sh validate --commands
-1 Unit		minutes		Every test-*.sh, offline					bash docs/tests/run-all.sh
+1 Unit		about 2½ min	Every test-*.sh, offline, in parallel					bash docs/tests/run-all.sh
 2 Emit		+1 min		Unit plus the emit and Grok spine smokes	bash docs/tests/run-all.sh --emit
-3 Live		30-60 min	Real installs on Claude and Grok			dual-provider-smoke.md
+3 Live		a few min	Real work under Claude and Grok			LIVE_SMOKE=1 bash docs/tests/smoke-live-dual-provider.sh
 
 After a code change an agent runs tiers 0 and 1. Before a plan closes, run 0
 through 2, and tier 3 when the change touches providers, setup or the spine.
@@ -54,8 +54,29 @@ bash docs/tests/test-sprint.sh    # one script
 A script passes when it exits 0 and ends `Results: N passed, 0 failed`.
 `run-all.sh` exits non-zero when any script fails. Each script runs with no
 stdin, without the caller's `SPRINTBIAS_*` settings, and under a cap of
-`RUN_ALL_TIMEOUT` seconds (1800; `0` turns it off), so a script that waits on
-a key or hangs fails by name instead of stalling the suite.
+`RUN_ALL_TIMEOUT` seconds (400; `0` turns it off), so a script that waits on
+a key or hangs fails by name instead of stalling the suite. At the cap, or on
+Ctrl-C, the script's whole process tree stops, so nothing it started lingers.
+
+Scripts run in parallel, one per job slot: `-j N` (or `RUN_ALL_JOBS`) sets the
+count, the CPU count by default, and `-j 1` runs one at a time. Each script's
+output is buffered and printed whole, in discovery order, with its time on its
+`script OK` / `script FAIL` line; totals, the failed list and the exit code are
+the same at any job count. The slowest scripts start first, by the last run's
+times in `docs/tmp/run-all-times`. `--slowest` adds the ten slowest after the
+totals; start there when the suite grows slow.
+
+A script that cannot share the machine (a fixed port, a machine-wide `pgrep`,
+writes outside its sandbox) goes on the `RUN_ALONE` list at the top of
+`run-all.sh`, with a one-line reason, and runs alone after the parallel batch.
+Fix the script when you can; list it only for a failure seen under `-j`.
+
+A script that fails in the batch runs once more, alone, after it. One that
+passes alone is listed under `Flaky` and does not fail the suite: it lost a
+timing race on a busy machine, and a real defect fails alone too. A time-out
+is not retried, and more than `RUN_ALL_RETRY_MAX` (5) failures reads as real
+breakage, with no retries. A script that keeps showing up as flaky has a
+timing check worth fixing.
 
 ## Unit Script Contract
 
@@ -95,9 +116,9 @@ rm -rf /tmp/test-sprint
 ```
 
 To test unshipped `docs/` work in an install, the maintainer runs
-`./ship.sh --dry-run`, then `./ship.sh`, then the commands above. Tier 3 follows
-[dual-provider-smoke.md](./dual-provider-smoke.md) the same way: a fresh
-install per provider, real `claude` and `grok` on PATH.
+`./ship.sh --dry-run`, then `./ship.sh`, then the commands above. Tier 3 is one
+command, described in [dual-provider-smoke.md](./dual-provider-smoke.md); it
+needs real `claude` and `grok` on PATH, signed in.
 
 ## Plan Think Behavior
 

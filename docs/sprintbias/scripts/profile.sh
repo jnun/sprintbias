@@ -16,6 +16,81 @@ set -euo pipefail
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib.sh"
 
+# sprintbias_policy_rules — one line per rule in the project's own policy docs
+# (the map's ## Policy lines; an old **Invariants:** map reads as Build):
+# doc<TAB>rule<TAB>checked|attacked|judged. A rule is a top-level bullet: a
+# Check: line makes it checked, a Break: line and no Check: attacked, neither
+# judged. A Check: or Break: written as its own bullet belongs to the rule
+# above. Fenced lines are examples. Each doc once; a section pointer reads only
+# that section (a whole-doc pointer covers it). A missing doc is skipped.
+sprintbias_policy_rules() {
+    local refs="" ph d ref path sec seen="|"
+    for ph in build test audit; do
+        d="$(sprintbias_policy_doc "$ph")" && refs="$refs$d"$'\n'
+    done
+    while IFS= read -r ref; do
+        [ -n "$ref" ] || continue
+        path="${ref#\`}"; path="${path%%\`*}"; sec=""
+        case "$ref" in *'` ('*')') sec="${ref#*\` (}"; sec="${sec%)}" ;; esac
+        case "$seen" in *"|$path||"*|*"|$path|$sec|"*) continue ;; esac
+        if [ -n "$sec" ] && printf '%s' "$refs" | grep -Fxq "\`$path\`"; then continue; fi
+        seen="$seen$path|$sec|"
+        [ -f "$path" ] || continue
+        awk -v doc="$path" -v sec="$sec" "$SPRINTBIAS_AWK_FENCE"'
+            function flush() {
+                if (rule != "") printf "%s\t%s\t%s\n", doc, rule, (chk ? "checked" : (brk ? "attacked" : "judged"))
+                rule = ""; chk = 0; brk = 0
+            }
+            BEGIN { on = (sec == ""); if (!on) { match(sec, /^#+/); slvl = RLENGTH } }
+            { sub(/\r$/, "") }
+            sb_fence($0, fence) { fence = !fence; next }
+            fence { next }
+            /^#+[ \t]/ {
+                flush()
+                if (sec != "") {
+                    match($0, /^#+/); l = RLENGTH; t = $0; sub(/[ \t]+$/, "", t)
+                    if (t == sec) on = 1; else if (on && l <= slvl) on = 0
+                }
+                next
+            }
+            !on { next }
+            /^[ \t]*([-*][ \t]+)?Check:/ { if (rule != "") chk = 1; next }
+            /^[ \t]*([-*][ \t]+)?Break:/ { if (rule != "") brk = 1; next }
+            /^[-*][ \t]/ { flush(); rule = $0; sub(/^[-*][ \t]+/, "", rule) }
+            END { flush() }
+        ' "$path"
+    done <<< "$refs"
+    return 0
+}
+
+# sprintbias_rule_coverage — the one coverage line for profile check, or
+# nothing when the map's policy docs hold no rules:
+#   ▸ Rules: 12 · 7 checked · 3 attacked · 2 judged
+sprintbias_rule_coverage() {
+    sprintbias_policy_rules | awk -F'\t' '
+        { n++; c[$3]++ }
+        END { if (n) printf "▸ Rules: %d · %d checked · %d attacked · %d judged\n", n, c["checked"], c["attacked"], c["judged"] }'
+}
+
+# sprintbias_baseline_offer — the profile prompt's one-time offer of the
+# baseline task: printed only when the map has no ## Policy section yet (or no
+# map exists) and no task with the baseline title is in any docs/tasks/ folder.
+sprintbias_baseline_offer() {
+    local map="$SPRINTBIAS_PROJECT_MAP"
+    if [ -f "$map" ] && tr -d '\r' < "$map" | grep -qE '^## Policy[[:space:]]*$'; then return 0; fi
+    # Each file's own first line (awk FNR; sed's 1s reads one title for all
+    # files). The one glob matches files only, so awk never meets a bare pattern.
+    if awk 'FNR == 1 { sub(/\r$/, ""); if (sub(/^# Task [0-9]+: /, "")) print }' \
+       docs/tasks/*/*.md 2>/dev/null | grep -qxF "$SPRINTBIAS_BASELINE_TITLE"; then
+        return 0
+    fi
+    cat <<OFFER
+- If the map you write gains a ## Policy section, end by offering this once:
+  ./sprint.sh newtask "$SPRINTBIAS_BASELINE_TITLE" — it checks the code that
+  already exists against the new rules and files each finding as a fix task.
+OFFER
+}
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 PROFILE_FILE="$PROJECT_ROOT/docs/project.md"

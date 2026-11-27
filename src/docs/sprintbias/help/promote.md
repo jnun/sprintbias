@@ -8,7 +8,10 @@ are your sign-off. It closes tasks two ways:
 - **Default (test-gated, pure shell)** — a task whose **Tests** field names suite
   scripts that all run green closes itself; everything else waits for a human.
   Automation never *guesses* a task is done; it demands a passing suite.
-- **The breaker first** — before signing off, promote runs the breaker once on
+- **The breaker first** — under `BREAK=plan` (the default) a plan's breaker
+  runs once, in the plan's polish pass (`help polish`), so
+  `promote <id>` skips it for a task in a plan. For a task in no plan, or under
+  `BREAK=on`, promote runs the breaker once on
   each landed task without a `**Breaker**:` line (the human test is skipped),
   2 at a time (4 in fast mode; `--steady` one at a time, `--jobs N` sets it). A
   task whose proof the breaker removed goes back to `next/` with a Rework item
@@ -32,8 +35,8 @@ are your sign-off. It closes tasks two ways:
 - **`--reject <id> "what is wrong"`** — send a `review/` task back as a
   linked fix task, or report a `done/` task found broken later. See
   **Reject** below.
-- **`plan:N`** — close a whole plan in one batch: the full suite once, then
-  one approval that also retires the plan. See **Plan sign-off** below. Add `--test-later` to close the
+- **`plan:N`** — your sign-off for a whole plan that polish left green: one
+  approval that also retires the plan. It runs no suite and no breaker. See **Plan sign-off** below. Add `--test-later` to close the
   plan now and run its human test later.
 
 Before closing anything, promote files the ### Doc follow-ups recorded in
@@ -136,10 +139,11 @@ Output:
 
     ./sprint.sh promote plan:28
 
-Signs off a whole plan at once: the full suite runs once, and you approve the
-plan's human test with one answer.
-`plan:N --dry-run` previews it: your results, what the breaker would check,
-the batch, and whether the suite would run. Nothing runs or moves.
+Signs off a whole plan at once, after `work` built and polished it
+(`help work`, `help polish`): you approve the plan's human test with one
+answer. This is the owner's one sign-off; it runs no suite and no breaker.
+`plan:N --dry-run` previews it: your results, the batch, and whether polish
+left the plan green. Nothing runs or moves.
 
 0. **Your results first.** When the plan's human test (the `**Owner**: human`
    task `plan start` made) has `- fail: <what you saw>` lines under
@@ -152,28 +156,15 @@ the batch, and whether the suite would run. Nothing runs or moves.
    no open fix task; see `./sprint.sh plan check`). Otherwise promote names each
    open, unproven or missing member, each held original once as
    `held: fix #N`, and each open fix task, then stops.
-2. It lists the landed members in dependency order and runs your project's
-   full suite once: the `TEST_SUITE` command in `docs/sprintbias/config`
-   (e.g. `TEST_SUITE=npm test`), with stdin closed; the output goes to
-   `docs/tmp/promote-plan-N-suite.log`. With `TEST_SUITE` empty it says no
-   suite ran and goes on to the checklist.
-
-   **Reuse.** A green run writes a pass stamp,
-   `docs/tmp/promote-plan-N-suite.pass`, keyed to a fingerprint of the working
-   tree (every tracked and untracked, non-ignored file, minus `docs/tmp/`) and
-   the `TEST_SUITE` command. The next `plan:N` on the same tree skips the suite
-   and says so in one line with the run's time, so the orcha's run at plan
-   close makes yours free. Any change re-runs it; `--fresh` always does; a failed run
-   clears the stamp. Without git there is no fingerprint, and the suite runs
-   every time. The stamp is a cache: delete it freely.
-3. **Suite fails** → a fix task per member whose `### Files changed`,
-   **Touching:** or **Tests** paths appear in the failing lines, filed like
-   `--reject` with the failing output. When none match, the failure may predate
-   the plan: one fix task on the plan, `Fix plan N: full suite failed at
-   sign-off`, with **Fixes**: none, **Crew**: none (the orcha routes it), no
-   member held, and **Tests** naming the failing scripts. Re-running lists it
-   as open and files no second one. Nothing moves; exit 1.
-4. **Suite passes** → the human test, refreshed first: the plan's and every
+2. It lists the landed members in dependency order and checks that polish
+   passed on this code: the stamp `docs/tmp/polish-plan-N.pass` (written by a
+   green polish pass with nothing filed) must match a fingerprint of the code
+   (every tracked and untracked, non-ignored file outside `docs/tasks/`,
+   `docs/plans/`, `docs/bugs/` and `docs/tmp/`). No stamp, or the code changed
+   since: `Not polished on this code yet`, the command to polish, nothing
+   moves; exit 1. Without git any stamp holds.
+3. A live work run on a member holds the sign-off: nothing moves.
+4. **Polished** → the human test, refreshed first: the plan's and every
    member's `## Signoff (human)` items, tagged `#ID:`, and each member's
    `### Assumptions`, tagged `#ID assumed:` (`### Decided` calls are not checks;
    the end-of-run report lists them). A plan without a human test gets one
@@ -186,7 +177,7 @@ the batch, and whether the suite would run. Nothing runs or moves.
    answer, or no answer (stdin closed), moves nothing and says how to report a
    failure. A plan that already reads done asks once to retire it.
 
-Output (suite green):
+Output (polished):
 
     Plan 90 reads review. 4 task(s) to sign off, in dependency order:
       #742  store
@@ -194,8 +185,7 @@ Output (suite green):
       #743  ui
       #744  Human test for plan 90: Batch
 
-    Running the full suite once:  npm test
-    ✓ Full suite passed. Output: docs/tmp/promote-plan-90-suite.log
+    ✓ Polished 2026-11-27: suite green, nothing left to fix.
 
     Human test #744 — run these, then approve once:
       docs/tasks/review/744-human-test-for-plan-90-batch.md
@@ -220,20 +210,21 @@ unless you set it aside.
 **Run the human test later** (`plan:N --test-later`): for checks that need the
 product live with real users. It takes the human test off the plan's member
 list, sets `**Plan**: none`, `**From plan**: N` and a dated `**Deferred**:`
-line, and parks it in `review/`; then the plan signs off as usual without it.
+line, and parks it in `review/`; then the plan signs off as usual without it,
+and the plan's history record names the test under `## Human test (run later)`.
 Later refreshes (`plan start`, `work plan N`, `promote plan:N`) add the plan's
 new checks to that test and never make a second one. When you have run it,
 `promote --accept <id>` closes it: each `- fail:` line under `## Results`
 becomes a fix task first and the test stays open until a re-run passes
-(`--dry-run` counts them). With no failures, and its fixes in `done/`, it moves
-to `done/`.
+(`--dry-run` counts them, or names the fixes still open). With no failures,
+and its fixes in `done/`, it moves to `done/`.
 
 ## Acceptance audit (`--audit`)
 
 Three questions sit at the end of the lifecycle; keep them straight:
 
 - **promote** (default) asks *"do the **Tests** pass?"* — correctness proof.
-- **polish** asks *"is there a bounded gap worth another pass?"* — excellence.
+- **polish** asks *"what does the change get wrong?"* — and fixes it.
 - **promote --audit** asks *"is **Done when (automated)** met?"* — acceptance.
 
 `--audit` judges each `review/` task independently in a fresh context against its
@@ -259,15 +250,14 @@ AI passes, and `SPRINTBIAS_MODEL_ACCEPT` / config `MODEL_ACCEPT` pin its model.
     ./sprint.sh promote plan 28      # same as plan:28 (a bare 28 is always task 28)
     ./sprint.sh promote plan 28 --dry-run  # preview the plan sign-off, move nothing
     ./sprint.sh promote --no-break   # sign off without the breaker pass
-    ./sprint.sh promote --steady     # breaker one task at a time (--jobs N: N at a time)
+    ./sprint.sh promote --steady     # run the breakers one at a time (--jobs N: N at a time)
     ./sprint.sh promote --dry-run    # run the tests, report verdicts, move nothing
     ./sprint.sh promote --audit      # AI acceptance judge: report DONE/NOT-DONE, move nothing
     ./sprint.sh promote --audit --move    # …and close the DONE ones to done/
     ./sprint.sh promote --audit --move 293  # audit and close just task #293
     ./sprint.sh promote --accept 293 # your sign-off: close #293 (no Tests)
     ./sprint.sh promote --reject 293 "what is wrong"  # linked fix task; #293 held
-    ./sprint.sh promote plan:28      # close plan 28: full suite once, one approval, plan retired
-    ./sprint.sh promote plan:28 --fresh  # …re-running the suite even when a green run is reusable
+    ./sprint.sh promote plan:28      # close plan 28 once polish left it green: one approval, plan retired
     ./sprint.sh promote plan:28 --test-later  # close plan 28 now; run its human test later
 
 Exit 0 when nothing failed its test; 1 when a named test failed (those tasks
@@ -278,7 +268,7 @@ run next:
     ▸ 1 promoted, 0 sent back to work, 1 held, 0 skipped (no **Tests**)
     Next: ./sprint.sh status   # see what the held tasks wait for; promote again once it lands
 
-`plan:N` exits 1 when the full suite fails, 0 otherwise.
+`plan:N` exits 1 when polish has not passed on this code, 0 otherwise.
 
 ## Related commands
 

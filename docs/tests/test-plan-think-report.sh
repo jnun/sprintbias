@@ -358,7 +358,7 @@ has   "the review has five items"             "$PROMPT_SRC" "with five items:"
 lacks "no Final order item (the plan holds it)" "$PROMPT_SRC" "**Final order**"
 lacks "no Decided item (the files hold them)" "$PROMPT_SRC" "6. **Decided**"
 has   "emit mode asks for the lines as the final message" "$PROMPT_SRC" "Then print your **What changed** lines"
-has   "lib.sh header lists the snapshot helper" "$(sed -n '1,200p' "$ROOT/docs/sprintbias/lib.sh")" "sprintbias_change_snapshot"
+has   "plan-think.sh defines the snapshot helper" "$(grep -n '^sprintbias_change_snapshot()' "$ROOT/docs/sprintbias/scripts/plan-think.sh")" "sprintbias_change_snapshot()"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

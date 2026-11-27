@@ -4,6 +4,16 @@
 SprintBias keeps your project's work as markdown files in your repo. The folder
 a task sits in is its status, and an AI agent helps you define and build it.
 
+## New to this?
+
+1. Open Claude (the desktop app or Claude Code) in your project folder, once
+   SprintBias is installed there (## Install below).
+2. Tell it what you want: "I have an idea for a booking page".
+3. Attach your notes or documents, or point at where they are.
+
+It turns that into a plan and offers to build it. In a terminal,
+`./sprint.sh start` does the same.
+
 ## What you need
 
 - `bash` and `git`
@@ -59,15 +69,15 @@ docs/tasks/done/      signed off
 
 Tasks enter `next/` through the gate: `work 12`, `plan start`, or `chat backlog`.
 For other moves, use `git mv SRC DEST || mv SRC DEST`. Plain `work` builds
-everything ready in `next/`. `./sprint.sh status` shows the board.
+everything forward: it starts READY plans, builds, polishes what landed and
+ends with what is yours to sign off. `./sprint.sh status` shows the board.
 
 ## Going further
 
 ```bash
 ./sprint.sh newplan "Auth" 12 13 14   # group tasks into a plan
-./sprint.sh plan start 7              # commit the whole plan to next/
-./sprint.sh loop --refill --retry     # keep starting and working plans
-./sprint.sh promote plan 7            # sign off the whole plan: breaker, full suite once, one y
+./sprint.sh work plan 7               # start, build and polish the whole plan
+./sprint.sh promote plan 7            # sign off the whole plan: one y
 
 ./sprint.sh crew add orcha "Holds the plan" --orcha # several named AI sessions
 ./sprint.sh crew orcha plan:7                       # one terminal per member

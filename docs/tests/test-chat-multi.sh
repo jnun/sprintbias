@@ -15,6 +15,7 @@ lacks() { if grep -qF -- "$3" <<<"$2"; then bad "$1 (found: $3)"; else ok "$1"; 
 same()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (want '$3', got '$(tr '\n' ' ' <<<"$2")')"; fi; }
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+source "$ROOT/docs/tests/lib-pty.sh"
 export NO_COLOR=1
 
 board() {
@@ -51,11 +52,9 @@ plain() {  # plain BOARD MODE ARGS… → output, no terminal; exits with chat's
 tty_run() {  # tty_run BOARD ANSWERS ARGS… → output through a pseudo-terminal
     local b="$1" answers="$2"; shift 2
     local cmd="cd '$b' && $ENVS ${TTY_ENV:-} SPRINTBIAS_MODE=exec bash docs/sprintbias/scripts/chat.sh $*; echo rc=\$?"
-    if script -q /dev/null true </dev/null >/dev/null 2>&1; then
-        { sleep 3; printf '%b' "$answers"; sleep 3; } | script -q /dev/null bash -c "$cmd" 2>&1
-    else
-        { sleep 3; printf '%b' "$answers"; sleep 3; } | script -q -c "$cmd" /dev/null 2>&1
-    fi
+    # Answers wait in the terminal until chat reads them; with none, the input
+    # ends at once and each prompt reads q. The run's rc= line ends the wait.
+    ANSWERS="$answers" pty_run "$cmd" 'pty_quiet; printf "%b" "$ANSWERS"; if [ -n "$ANSWERS" ]; then pty_wait "rc=" 20; pty_quiet 5; fi'
 }
 
 log() { cat "$1/docs/tmp/chat-log" 2>/dev/null; }
@@ -211,5 +210,6 @@ if command -v script >/dev/null 2>&1; then
 fi
 
 echo ""
+pty_tally
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

@@ -315,7 +315,7 @@ out="$(run_exec)"
 assert_file "green proof: lands in review/" "$SANDBOX/$R100"
 assert_true "green proof: proven" sprintbias_has_proof "$SANDBOX/$R100"
 assert_contains "green proof: the line names its Tests command" "$(cat "$SANDBOX/$R100")" "· bash docs/tests/ok.sh · pass"
-assert_contains "green proof: the run says it proved it" "$out" "Proof: running #100's **Tests**"
+assert_contains "green proof: the run says it proved it" "$out" "▸ Proof: running"
 assert_missing "green proof: no unproven note" "$out" "$SPRINTBIAS_UNPROVEN_LABEL"
 assert_true "green proof: the suite ran once" [ "$(grep -c ran-ok "$SANDBOX/docs/tmp/ok-runs")" = 1 ]
 
@@ -335,7 +335,7 @@ assert_missing "failing proof: no <cmd> placeholder when Tests names checks" "$o
 
 with_tests docs/tests/ok.sh
 out="$(STUB_END=proof run_exec)"
-assert_missing "already proven: not re-proved" "$out" "Proof: running"
+assert_contains "already proven: not re-proved" "$out" "· Proof: skipped — the worker proved it"
 assert_true "already proven: the suite never ran" [ ! -f "$SANDBOX/docs/tmp/ok-runs" ]
 
 # Breaker (#584): a task sent back (promote's ## Rework) still carries its
@@ -347,7 +347,7 @@ printf '\n## Completed\n\n- First pass.\n\n**Proof**: 2026-11-01 · bash docs/te
     >> "$SANDBOX/docs/tasks/next/100-original.md"
 out="$(run_exec)"
 assert_contains "sent back: the stale proof is dropped" "$out" "dropped its earlier pass's **Proof**: line"
-assert_contains "sent back: the runner re-proves it" "$out" "Proof: running #100's **Tests**"
+assert_contains "sent back: the runner re-proves it" "$out" "▸ Proof: running"
 assert_true "sent back, failing Tests: lands unproven" bash -c 'source "$1"; ! sprintbias_has_proof "$2"' _ "$REPO/docs/sprintbias/lib.sh" "$SANDBOX/$R100"
 assert_contains "sent back: the recap names it" "$out" "#100 $SPRINTBIAS_UNPROVEN_LABEL → ./sprint.sh proof 100"
 

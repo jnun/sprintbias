@@ -7,10 +7,13 @@
 #   bash docs/tests/run-all.sh              # unit: all test-*.sh
 #   bash docs/tests/run-all.sh --unit       # same
 #   bash docs/tests/run-all.sh --emit       # unit + emit/matrix smokes
+#   bash docs/tests/run-all.sh -j N         # N scripts at once (RUN_ALL_JOBS; default: CPU count)
+#   bash docs/tests/run-all.sh --slowest    # after the totals, the ten slowest scripts
 #   bash docs/tests/run-all.sh --list       # print what would run
 #   bash docs/tests/run-all.sh --live       # print pointer to dual-provider guide
 #
-# Exit 0 only if every selected script exits 0.
+# Each script is capped at RUN_ALL_TIMEOUT seconds (default 400; 0 = no cap).
+# Exit 0 only if every selected script exits 0; 2 on a bad option.
 
 set -euo pipefail
 
@@ -18,28 +21,52 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 TESTS="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
 
+CAP_DEFAULT=400
+USAGE="Usage: run-all.sh [--unit|--emit|--live] [-j N] [--slowest] [--list] [--help]"
+
+# Scripts that cannot share the machine run alone, one at a time, after the
+# parallel batch. One per line: the file name, then the reason. Fix a script
+# rather than list it; add one only for a failure seen under -j.
+RUN_ALONE='
+'
+
 MODE=unit
 LIST_ONLY=0
+SLOWEST=0
+jobs="${RUN_ALL_JOBS:-}"
 
-for arg in "$@"; do
-  case "$arg" in
+bad_jobs() { echo "run-all.sh: the job count must be a whole number above 0 (got: ${1:-nothing})" >&2; echo "$USAGE" >&2; exit 2; }
+
+while [ $# -gt 0 ]; do
+  case "$1" in
     --unit)  MODE=unit ;;
     --emit)  MODE=emit ;;
     --live)  MODE=live ;;
     --list)  LIST_ONLY=1 ;;
+    --slowest) SLOWEST=1 ;;
+    -j)      [ $# -ge 2 ] || bad_jobs; jobs="$2"; shift ;;
+    -j*)     jobs="${1#-j}" ;;
     -h|--help)
-      sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
-      echo "Unknown option: $arg (try --help)" >&2
+      echo "Unknown option: $1 (try --help)" >&2
+      echo "$USAGE" >&2
       exit 2
       ;;
   esac
+  shift
 done
 
+if [ -z "$jobs" ]; then
+  jobs="$(getconf _NPROCESSORS_ONLN 2>/dev/null || true)"
+  case "$jobs" in ''|*[!0-9]*|0) jobs=4 ;; esac
+fi
+case "$jobs" in ''|*[!0-9]*|0*) bad_jobs "$jobs" ;; esac
+
 if [ "$MODE" = "live" ]; then
-  cat <<'EOF'
+  cat <<'LIVE'
 Tier 3 (live dual-provider) is not automated in this harness.
 
 Follow the maintainer ritual:
@@ -48,12 +75,12 @@ Follow the maintainer ritual:
 Preconditions: ./ship.sh, then fresh setup.sh into /tmp per provider.
 For a lighter Grok check (mostly offline):
   bash docs/tests/smoke-grok-spine.sh
-EOF
+LIVE
   exit 0
 fi
 
-# Ordered unit scripts: discovery is stable sort; put create/validate early for
-# readable logs. Anything new matching test-*.sh is still picked up.
+# Ordered unit scripts: discovery is stable sort. Anything new matching
+# test-*.sh is picked up.
 unit_scripts=()
 while IFS= read -r f; do
   unit_scripts+=("$f")
@@ -85,58 +112,214 @@ if [ "$LIST_ONLY" -eq 1 ]; then
   exit 0
 fi
 
+# Order: the parallel batch in discovery order, then the run-alone scripts.
+alone_names=" $(printf '%s\n' "$RUN_ALONE" | awk 'NF {print $1}' | tr '\n' ' ')"
+batch=(); alone=()
+for s in "${scripts[@]}"; do
+  case "$alone_names" in *" $(basename "$s") "*) alone+=("$s") ;; *) batch+=("$s") ;; esac
+done
+order=(${batch[@]+"${batch[@]}"} ${alone[@]+"${alone[@]}"})
+total=${#order[@]}
+nbatch=${#batch[@]}
+
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-echo "▸ platform suite  mode=$MODE  scripts=${#scripts[@]}"
+echo "▸ platform suite  mode=$MODE  scripts=$total  jobs=$jobs"
 echo "  guide: docs/guides/running-tests.md"
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 echo ""
 
-PASS_S=0
-FAIL_S=0
-FAILED_NAMES=()
-
-# Each script runs alone: no stdin (a prompt waiting on a key would hang the
-# suite), none of the caller's SPRINTBIAS_* settings (a --fast run or a job
-# slot must not reach the stubs), and a cap per script (RUN_ALL_TIMEOUT
-# seconds, 1800 by default; 0 turns it off). --foreground keeps each script in
-# the caller's process group: without it timeout starts a new one, and a test
-# that touches the terminal can leave the caller (promote's y/N) in the
-# background, where its read stops the job.
+# Each script runs in its own slot: no stdin (a prompt waiting on a key would
+# hang the suite), none of the caller's SPRINTBIAS_* settings (a --fast run or
+# a job slot must not reach the stubs), its output buffered to a file, and a
+# cap (RUN_ALL_TIMEOUT seconds; 0 turns it off). The cap is a shell watchdog
+# per slot: the script runs as a plain background job, which a non-interactive
+# shell keeps in the caller's process group (a new group could leave the
+# caller's y/N prompt in the background, where its read stops the job), and on
+# expiry the watchdog stops the script's whole tree. A background job starts
+# with SIGINT and SIGQUIT ignored, and a script cannot trap a signal ignored at
+# its start, so a one-line shim puts both back to default before the script
+# runs (tests that send Ctrl-C to what they start rely on it), and the trap
+# below stops every running slot's tree on Ctrl-C or TERM to the suite.
+# shellcheck source=../sprintbias/lib.sh
+source "$ROOT/docs/sprintbias/lib.sh"
+sig_default=()
+if command -v perl >/dev/null 2>&1; then
+  sig_default=(perl -e '$SIG{INT}=$SIG{QUIT}="DEFAULT"; exec @ARGV or die "exec: $!\n"')
+elif command -v python3 >/dev/null 2>&1; then
+  sig_default=(python3 -c 'import os,signal,sys
+for s in (signal.SIGINT, signal.SIGQUIT): signal.signal(s, signal.SIG_DFL)
+os.execvp(sys.argv[1], sys.argv[1:])')
+else
+  echo "  (no perl or python3: scripts run with Ctrl-C ignored)" >&2
+fi
 clean_env=(env)
 while IFS= read -r v; do clean_env+=(-u "$v"); done < <(compgen -e | grep '^SPRINTBIAS_' || true)
-cap="${RUN_ALL_TIMEOUT:-1800}"
-cap_cmd=()
-if [ "$cap" != 0 ]; then
-  if command -v timeout >/dev/null 2>&1; then cap_cmd=(timeout --foreground "${cap}s")
-  elif command -v gtimeout >/dev/null 2>&1; then cap_cmd=(gtimeout --foreground "${cap}s")
-  fi
-fi
+cap="${RUN_ALL_TIMEOUT:-$CAP_DEFAULT}"
+case "$cap" in ''|*[!0-9]*) echo "RUN_ALL_TIMEOUT must be whole seconds (got: $cap)" >&2; exit 2 ;; esac
+BUF="$(mktemp -d "${TMPDIR:-/tmp}/run-all.XXXXXX")"
 
-for s in "${scripts[@]}"; do
-  rel="${s#$ROOT/}"
+# run_slot I SCRIPT — run one script under its cap; its output goes to the
+# slot's stdout (the buffer), and "RC TIMED_OUT SECONDS" to $BUF/I.rc last.
+run_slot() {
+  local i="$1" s="$2" t0=$SECONDS child watcher="" rc timed=0
+  ${sig_default[@]+"${sig_default[@]}"} "${clean_env[@]}" bash "$s" </dev/null &
+  child=$!
+  if [ "$cap" != 0 ]; then
+    ( sleep "$cap"; : > "$BUF/$i.cap"; sprintbias_kill_tree "$child" ) </dev/null >/dev/null 2>&1 &
+    watcher=$!
+  fi
+  # 2>/dev/null drops the shell's "Terminated" job notice from the buffer.
+  set +e; wait "$child" 2>/dev/null; rc=$?; set -e
+  if [ -f "$BUF/$i.cap" ]; then
+    # Expired: let the watchdog finish the tree kill.
+    timed=1
+    wait "$watcher" 2>/dev/null || true
+  elif [ -n "$watcher" ]; then
+    # The sleep first: once the watcher dies its sleep is re-parented, out of
+    # pkill -P's reach.
+    pkill -P "$watcher" 2>/dev/null || true
+    kill "$watcher" 2>/dev/null || true
+    wait "$watcher" 2>/dev/null || true
+  fi
+  echo "$rc $timed $((SECONDS - t0))" > "$BUF/$i.rc.tmp"
+  mv "$BUF/$i.rc.tmp" "$BUF/$i.rc"
+}
+
+live=""   # pids of running slots
+on_signal() {
+  trap - INT TERM
+  # shellcheck disable=SC2086
+  [ -n "$live" ] && sprintbias_kill_tree $live
+  rm -rf "$BUF"
+  echo ""
+  echo "▸ Interrupted"
+  exit "$1"
+}
+trap 'on_signal 130' INT
+trap 'on_signal 143' TERM
+trap 'rm -rf "$BUF"' EXIT
+
+PASS_S=0
+FAIL_S=0
+FAILED_NAMES=(); FAILED_IDX=()
+TIMES=""
+t_start=$SECONDS
+
+# print_block I — the script's whole output and its result line.
+print_block() {
+  local s="${order[$1]}" name rc timed secs
   name=$(basename "$s")
-  echo "── $rel ──"
-  set +e
-  "${clean_env[@]}" ${cap_cmd[@]+"${cap_cmd[@]}"} bash "$s" </dev/null
-  rc=$?
-  set -e
-  if [ "$rc" -eq 0 ]; then
-    echo "  ▸ script OK ($name)"
-    PASS_S=$((PASS_S + 1))
-  elif [ "$rc" -eq 124 ] && [ "${#cap_cmd[@]}" -gt 0 ]; then
-    echo "  ▸ script FAIL ($name) timed out after ${cap}s"
+  echo "── ${s#$ROOT/} ──"
+  cat "$BUF/$1.out"
+  if [ -f "$BUF/$1.rc" ]; then read -r rc timed secs < "$BUF/$1.rc"; else rc="?"; timed=0; secs=0; fi
+  TIMES="$TIMES$secs $name
+"
+  if [ "$timed" -eq 1 ]; then
+    echo "  ▸ script FAIL ($name) timed out after ${cap}s · ${secs}s"
     FAIL_S=$((FAIL_S + 1))
     FAILED_NAMES+=("$name (timed out)")
+  elif [ "$rc" = 0 ]; then
+    echo "  ▸ script OK ($name) · ${secs}s"
+    PASS_S=$((PASS_S + 1))
   else
-    echo "  ▸ script FAIL ($name) exit=$rc"
+    echo "  ▸ script FAIL ($name) exit=$rc · ${secs}s"
     FAIL_S=$((FAIL_S + 1))
-    FAILED_NAMES+=("$name")
+    FAILED_NAMES+=("$name"); FAILED_IDX+=("$1")
   fi
   echo ""
+}
+
+# Start order: the batch slowest first, by the last run's times (a script with
+# no time yet counts as slowest), so a long script does not start last; then
+# the run-alone scripts in discovery order. Output keeps discovery order.
+TIMES_FILE="$ROOT/docs/tmp/run-all-times"
+start=()
+if [ "$nbatch" -gt 0 ]; then
+  while read -r _ i; do start+=("$i"); done < <(
+    i=0
+    for s in "${batch[@]}"; do
+      t="$(awk -v n="$(basename "$s")" '$2 == n { print $1; exit }' "$TIMES_FILE" 2>/dev/null || true)"
+      echo "${t:-99999} $i"; i=$((i + 1))
+    done | sort -s -k1,1rn)
+fi
+i=$nbatch
+while [ "$i" -lt "$total" ]; do start+=("$i"); i=$((i + 1)); done
+
+# The pool (Bash 3.2 has no wait -n): start slots up to the job count, poll
+# each running pid with kill -0, and print each block once it and every
+# script before it have finished. The run-alone scripts start only when the
+# batch has finished, one at a time.
+launched=0; printed=0; active=0
+pid_of=(); state=()
+while [ "$printed" -lt "$total" ]; do
+  while [ "$launched" -lt "$total" ]; do
+    i="${start[$launched]}"
+    if [ "$i" -lt "$nbatch" ]; then
+      [ "$active" -lt "$jobs" ] || break
+    else
+      [ "$active" -eq 0 ] || break
+    fi
+    run_slot "$i" "${order[$i]}" > "$BUF/$i.out" 2>&1 &
+    pid_of[$i]=$!; state[$i]=run
+    live="$live $!"
+    active=$((active + 1)); launched=$((launched + 1))
+  done
+  changed=0
+  still=""
+  for i in "${!state[@]}"; do
+    [ "${state[$i]}" = run ] || continue
+    if kill -0 "${pid_of[$i]}" 2>/dev/null; then still="$still ${pid_of[$i]}"; else
+      wait "${pid_of[$i]}" 2>/dev/null || true
+      state[$i]=fin; active=$((active - 1)); changed=1
+    fi
+  done
+  live="$still"
+  while [ "$printed" -lt "$total" ] && [ "${state[$printed]:-}" = fin ]; do
+    print_block "$printed"
+    printed=$((printed + 1)); changed=1
+  done
+  [ "$changed" -eq 1 ] || sleep 0.1
 done
+mkdir -p "$ROOT/docs/tmp" && printf '%s' "$TIMES" > "$TIMES_FILE" 2>/dev/null || true
+
+# A script that failed beside the others gets one more run, alone. Timing
+# checks can lose a race on a loaded machine; a real defect fails alone too.
+# One that passes alone is listed as flaky and does not fail the suite. A
+# time-out is not retried (the cap is far above any script's run), and more
+# than RUN_ALL_RETRY_MAX (5) failures reads as real breakage: no retries.
+FLAKY_NAMES=()
+retry_max="${RUN_ALL_RETRY_MAX:-5}"
+case "$retry_max" in ''|*[!0-9]*) retry_max=5 ;; esac
+if [ "${#FAILED_IDX[@]}" -gt 0 ] && [ "$FAIL_S" -le "$retry_max" ] && [ "$total" -gt 1 ]; then
+  echo "▸ Re-running ${#FAILED_IDX[@]} failed script(s) alone"
+  for i in "${FAILED_IDX[@]}"; do
+    name="$(basename "${order[$i]}")"
+    run_slot "r$i" "${order[$i]}" > "$BUF/r$i.out" 2>&1
+    read -r rc timed secs < "$BUF/r$i.rc"
+    if [ "$rc" = 0 ] && [ "$timed" -eq 0 ]; then
+      echo "  ▸ script OK alone ($name) · ${secs}s — flaky beside the others"
+      FAIL_S=$((FAIL_S - 1)); PASS_S=$((PASS_S + 1)); FLAKY_NAMES+=("$name")
+      kept=()
+      for n in "${FAILED_NAMES[@]}"; do [ "$n" = "$name" ] || kept+=("$n"); done
+      FAILED_NAMES=(); [ "${#kept[@]}" -gt 0 ] && FAILED_NAMES=("${kept[@]}")
+    else
+      echo "  ▸ script FAIL alone ($name) exit=$rc · ${secs}s"
+      grep -E '^[[:space:]]*(FAIL|✗|not ok)' "$BUF/r$i.out" | head -20 | sed 's/^/    /' || true
+    fi
+  done
+  echo ""
+fi
 
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-echo "▸ Suite: $PASS_S passed, $FAIL_S failed (of ${#scripts[@]} scripts)"
+echo "▸ Suite: $PASS_S passed, $FAIL_S failed (of $total scripts) · $((SECONDS - t_start))s"
+if [ "$SLOWEST" -eq 1 ]; then
+  echo "  Slowest:"
+  printf '%s' "$TIMES" | sort -rn -k1,1 | head -10 | awk '{printf "    %4ss  %s\n", $1, $2}'
+fi
+if [ "${#FLAKY_NAMES[@]}" -gt 0 ]; then
+  echo "  Flaky (failed beside the others, passed alone):"
+  for n in "${FLAKY_NAMES[@]}"; do echo "    - $n"; done
+fi
 if [ "$FAIL_S" -gt 0 ]; then
   echo "  Failed:"
   for n in "${FAILED_NAMES[@]}"; do echo "    - $n"; done

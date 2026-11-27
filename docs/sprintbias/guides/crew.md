@@ -11,7 +11,7 @@ play the three parts in order: `./sprint.sh learn teamwork` (claim and share),
 ## When to use a crew
 
 Situation																		Use
-One task, or a queue of clear tasks												./sprint.sh work, or loop for autopilot
+One task, or a queue of clear tasks												./sprint.sh work (runs to your sign-off)
 Several kinds of work at once that you want to steer							a crew
 Work that needs different powers (production access, the database, the build)	a crew, one member per power
 A big problem that spans many tasks and needs one plan held in mind				a crew with an orcha
@@ -33,7 +33,7 @@ included), builds the project map first when there is none, builds the closest o
 calls it made.
 
 Project shape									Crew (orcha first)			Who owns what
-One codebase, a clear queue						none						./sprint.sh work, or loop
+One codebase, a clear queue						none						./sprint.sh work
 One codebase, work you want to steer			orcha, builder, checker		builder: product code; checker: runs tests, polishes review/, files bugs
 Two codebases sharing a contract (API + app)	orcha, api, app				each its own codebase; the contract has one owner (usually api)
 Any of these, plus production you deploy		add ops						ops: the only member with production credentials
@@ -123,7 +123,7 @@ Trace unsigned work			Marks each released task "built on #N (landed)", so a reje
 Pick one path per stretch	Runs members as subagents (each fetches its rules with SPRINTBIAS_MODE=emit ./sprint.sh crew <member> <id>, so no nested session starts; one that returns Handoff: #id gets a fresh subagent on the same task); when no plan task left in next/ needs a particular member, drains them with work --parallel plan:N in the background instead, trading each member's specialist context for speed
 Hand off early				At half its context window (CREW_HANDOFF_TOKENS, config; empty = half the crew model's window), or once its context has been compacted, rewrites ### Orcha notes (keeping what the next orcha needs, dropping what the files now show) and sets **Handoff:** ready in ## Crew. Inside tmux, crew opens the fresh orcha in a new window while this one keeps its subagents running, answers the new orcha's read-back, and sets **Handoff:** done to end; in a plain terminal, running work lands first and the fresh orcha starts in the same terminal
 Take over					A new orcha reads ## Crew, sets **Handoff:** online, messages the outgoing orcha its read-back when that one still runs, and leaves each doing/ task with no live session and no Crew field in doing/: the next work run resumes it in place, with its log and ## Outcome. It starts that run for each one in the background (SPRINTBIAS_MODE=exec ./sprint.sh work <id> </dev/null), so the plan never waits on a task no one is working
-Close the plan				When ./sprint.sh plan check N reads review, runs the full suite once or delegates it, routes each fix task to the member who built the original, then hands the human one sign-off: ./sprint.sh promote plan:N
+Close the plan				When ./sprint.sh plan check N reads review, runs ./sprint.sh polish plan:N (the suite, one fixing run per area, the suite again), routes each task it files to the member who built the original, then hands the human one sign-off: ./sprint.sh promote plan:N
 Decide and record			Settles each open call by the finishing rule and records it as a - Decided: line, in every mode; asks the human only goal questions. At plan close it lists the calls; the sign-off approval is always the human's
 
 A ## Crew board in a plan file looks like this:
@@ -154,14 +154,15 @@ Open calls: none
 ### Closing a plan
 
 1. ./sprint.sh plan check N reads review: every member is in review/ with a proof line.
-2. The orcha runs the full suite once, or has a member run it.
-   ./sprint.sh promote plan:N </dev/null runs the project's TEST_SUITE, files a
-   fix task per failure, and with no answer moves nothing.
-3. Each fix task goes to the member who built the original; an unattributed one
-   (Fixes: none, matching no member's files) goes to the closest lane. A rejection found by
+2. The orcha runs ./sprint.sh polish plan:N </dev/null: the project's
+   TEST_SUITE, one fixing run per area that fixes in place, the suite again.
+   It files a task only for a person's step or a fix still failing after 2
+   repair rounds (reverted).
+3. Each filed task goes to the member who built the original; an unattributed one
+   (Fixes: none) goes to the closest lane. A rejection found by
    reading (./sprint.sh promote --reject <id> "report") works the same way. The
    board's "built on" marks show which landed tasks to re-check.
-4. When the fixes land and the suite is green, the orcha hands the human one
+4. When polish ends green with nothing filed, the orcha hands the human one
    command: ./sprint.sh promote plan:N. The human answers its approval and the
    whole plan moves to done/.
 
@@ -263,7 +264,7 @@ Start		Start the orcha on the plan. It reads the board and routes the day's task
 Morning		The orcha runs each routed member as a subagent, a wave at once. Each claims, works, and reports
 Midday		Run ./sprint.sh crew to see who holds what; open crew <name> for a member you want to steer
 Ongoing		Members land tasks in review/ with proof; the orcha routes what each landing releases
-Plan close	The orcha runs the suite and hands you ./sprint.sh promote plan:N. You approve once, commit, and push
+Plan close	The orcha runs polish and hands you ./sprint.sh promote plan:N. You approve once, commit, and push
 Next day	Start fresh sessions. The board and task files carry the state, not the chat history
 
 ## Troubleshooting

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """
-SprintBias — a second look at review/ catches work that isn't actually done.
+SprintBias — polish fixes what the second look finds, before you sign off.
 
-A pretend, cinematic run: three tasks sit in review/ looking finished. `polish`
-sweeps them — two pass and stay, one reopens: weak success criteria, a missing
-edge case, ## Rework appended, gated back into next/. The felt lesson is a
-second-look safety net before close. Pure theater: it touches nothing in your
-project — no files written, no tasks moved, no network.
+A pretend, cinematic run: three tasks of a plan sit in review/ looking
+finished. `polish` runs the full suite (red), one fixing run per area fixes the
+failure in place and records it as a Decided line, and the suite runs green
+again. Nothing is filed: only a person's step or a fix that still fails would
+be. Pure theater: it touches nothing in your project — no files written, no
+tasks moved, no network.
 
 No dependencies. Just:  python3 polish.py
 Flags:  --fast (no delays)   --no-color   -h/--help
@@ -110,9 +111,9 @@ def nextstep(t): line(f"  {DIM}next:{RESET} {CYAN}{t}{RESET}")
 # ── the show ──────────────────────────────────────────────────────────────────
 def banner():
     print()
-    line(f"   {BOLD}{WHITE}Sprint{BLUE}Bias{RESET}   {DIM}second look before close{RESET}", delay=0)
+    line(f"   {BOLD}{WHITE}Sprint{BLUE}Bias{RESET}   {DIM}fix before sign-off{RESET}", delay=0)
     print()
-    line(f"   {DIM}a pretend run — polish sweeps review/ and catches rot{RESET}")
+    line(f"   {DIM}a pretend run — polish fixes what the second look finds{RESET}")
     if not FAST:
         line(f"   {DIM}(run with --fast to skip the pauses){RESET}")
     print()
@@ -124,89 +125,61 @@ def banner():
 
 def act1():
     act("ACT 1  ·  work looked done",
-        "three tasks in review/ after work — ready to promote, or so it seems.")
+        "plan 9's three tasks landed in review/ — ready to sign off, or so it seems.")
 
-    beat("The drain landed everything in review/. Before close, a second look — "
-         "`polish` sweeps the folder for work that only looks finished.")
-    prompt_and_type("./sprint.sh polish")
+    beat("Every member landed. `work` runs polish next on its own; here we run it "
+         "by hand: the full suite first, before anyone signs off.")
+    prompt_and_type("./sprint.sh polish plan 9")
     print()
-    line(f"  {CYAN}▸ polish{RESET}  {DIM}sweep review/  ·  3 tasks{RESET}")
-    note("judging each task against its Problem + Success — not a flag tour")
-    print()
-    line(f"  {GREY}in review/{RESET}", delay=0.08)
-    ok(f"{BLUE}71{RESET}  rate-limit the login endpoint")
-    ok(f"{BLUE}74{RESET}  add Retry-After header to 429s")
-    ok(f"{BLUE}80{RESET}  cache the pricing lookup")
+    line(f"  {CYAN}▸ Polish plan 9{RESET}  {DIM}3 task(s){RESET}")
+    line(f"  {GREY}Suite: npm test{RESET}")
+    held("Suite red (exit 1): 429 response has no Retry-After value")
     nap(0.5)
 
 def act2():
-    act("ACT 2  ·  the sweep",
-        "PASS stays put; REOPEN appends ## Rework and sends weak work back through the gate.")
+    act("ACT 2  ·  one fixing run per area",
+        "each area audits its change, tries to break it, and fixes the failure it owns.")
 
     print()
-    spinner("polish: task 71  " + f"{DIM}rate-limit the login endpoint{RESET}",
-            ticks=9, done="PASS")
-    ok(f"#71 PASS  {DIM}— stays in review/{RESET}")
-    line(f"      {GREY}Success holds: 6th try → 429; limiter wired; tests named{RESET}")
+    spinner("area api  " + f"{DIM}#71 #74 — share src/limit.ts{RESET}", ticks=12, done="1 fixed")
+    ok(f"fixed #74: Retry-After carries the reset window in seconds")
+    line(f"      {GREY}its test re-runs green · - Decided: fixed …, because clients sleep on it{RESET}")
     print()
     nap(0.25)
-    spinner("polish: task 74  " + f"{DIM}add Retry-After header to 429s{RESET}",
-            ticks=12, done="REOPEN", tone=ORANGE, mark="↺")
+    spinner("area cache  " + f"{DIM}#80{RESET}", ticks=9, done="0 fixed")
+    ok(f"#80 holds: 6 cases tried, nothing broke")
     print()
-    note(f"{BOLD}REOPEN{RESET} — looks done, isn't. Weak success criteria; edge case missing.")
-    line(f"      {GREY}Success:{RESET} {DIM}\"header present\" — but no value, no unit, no "
-         f"check that clients can sleep on it{RESET}")
-    line(f"      {GREY}Gap:{RESET}     {DIM}429 without a reset window still leaves clients "
-         f"guessing how long to wait{RESET}")
-    ok(f"Appended {BOLD}## Rework{RESET} with what the second look found.")
-    moved("review/74", "next/74   · reopened via gate")
-    line(f"      {DIM}gate re-screens on the way back in — not a raw folder shove{RESET}")
-    print()
-    nap(0.25)
-    spinner("polish: task 80  " + f"{DIM}cache the pricing lookup{RESET}",
-            ticks=9, done="PASS")
-    ok(f"#80 PASS  {DIM}— stays in review/{RESET}")
+    line(f"  {GREY}Suite: npm test{RESET}")
+    ok("Suite green")
     nap(0.4)
-    beat("Two stayed. One came back. The safety net is the point — rot doesn't "
-         "get a free pass into done/ just because work already ran.")
+    beat("The failure was clear, so polish fixed it — no task, no second run. A finding "
+         "that still fails after 2 repair rounds is put back and filed once.")
     nap(0.5)
 
 def act3():
-    act("ACT 3  ·  after the sweep",
-        "review/ is honest again; the reopened task waits for a real fix.")
+    act("ACT 3  ·  after polish",
+        "the plan is stamped green; only your sign-off is left.")
 
-    line(f"  {CYAN}review/{RESET} {DIM}— still candidates for promote{RESET}", delay=0.08)
-    ok(f"{BLUE}71{RESET}  rate-limit the login endpoint   {GREEN}PASS{RESET}")
-    ok(f"{BLUE}80{RESET}  cache the pricing lookup        {GREEN}PASS{RESET}")
+    line(f"  {DIM}summary{RESET}  {GREEN}1 fixed{RESET}  ·  {GREY}0 filed{RESET}  ·  {GREEN}suite green{RESET}")
     print()
-    line(f"  {CYAN}next/{RESET} {DIM}— reopened, with ## Rework as the brief{RESET}", delay=0.08)
-    note(f"{ORANGE}74{RESET}  add Retry-After header to 429s   "
-         f"{DIM}— fix the success check, cover the reset window{RESET}")
-    print()
-    line(f"  {DIM}summary{RESET}  {GREEN}2 PASS{RESET}  ·  {ORANGE}1 REOPEN{RESET}  ·  "
-         f"{GREY}0 left vague without a reason{RESET}")
-    print()
-    nextstep("./sprint.sh work 74   → rework with ## Rework in context")
-    nextstep("./sprint.sh promote   → close only what's proven (after rework lands)")
+    nextstep("./sprint.sh promote plan:9   → your one sign-off")
     nap(0.4)
-    beat("Deep-judge and --code exist for sharper audits — this demo's hero is "
-         "the default sweep: review/ gets a second look before you trust it closed.")
+    beat("--safe reports and files instead of fixing; --code audits one task; "
+         "--break runs the breaker alone.")
     nap(0.5)
 
 def outro():
     print()
     rule("═")
-    line(f"{BOLD}{GREEN}  done — second look caught what \"done\" missed.{RESET}")
+    line(f"{BOLD}{GREEN}  done — polish fixed what \"done\" missed.{RESET}")
     print()
     line(f"  {DIM}what you just watched:{RESET}")
-    line(f"    {PURPLE}•{RESET} {WHITE}sweep review/{RESET}          "
-         f"{GREY}one command, every task that looked finished{RESET}")
-    line(f"    {PURPLE}•{RESET} {WHITE}PASS stays{RESET}             "
-         f"{GREY}solid work remains a promote candidate{RESET}")
-    line(f"    {PURPLE}•{RESET} {WHITE}REOPEN is honest{RESET}       "
-         f"{GREY}## Rework + gate back to next/ — not a silent fail{RESET}")
-    line(f"    {PURPLE}•{RESET} {WHITE}safety net before close{RESET} "
-         f"{GREY}polish, then promote — rot doesn't ship{RESET}")
+    line(f"    {PURPLE}•{RESET} {WHITE}suite first{RESET}            "
+         f"{GREY}the whole plan, once every member landed{RESET}")
+    line(f"    {PURPLE}•{RESET} {WHITE}fix in place{RESET}           "
+         f"{GREY}each fix re-runs its test and is a Decided line{RESET}")
+    line(f"    {PURPLE}•{RESET} {WHITE}file only what is yours{RESET} "
+         f"{GREY}a person's step, or a fix that still fails{RESET}")
     print()
     line(f"  {DIM}the spine:{RESET} "
          f"{CYAN}work → {BOLD}polish{RESET}{CYAN} → promote{RESET}")

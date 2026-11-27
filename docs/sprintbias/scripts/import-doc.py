@@ -109,9 +109,41 @@ def open_zip(path, kind):
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
 
+MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
+
+
+def docx_children(el):
+    """el's children, with each mc:AlternateContent read as one branch: its
+    first mc:Choice, else its mc:Fallback (how Office resolves the pair)."""
+    for child in el:
+        if child.tag == MC + "AlternateContent":
+            branch = child.find(MC + "Choice")
+            if branch is None:
+                branch = child.find(MC + "Fallback")
+            if branch is not None:
+                yield from docx_children(branch)
+        else:
+            yield child
+
+
+def docx_walk(el):
+    for child in docx_children(el):
+        yield child
+        yield from docx_walk(child)
+
+
+def docx_paras(el):
+    """The outermost w:p under el; a text box's paragraphs ride inside its anchor."""
+    for child in docx_children(el):
+        if child.tag == W + "p":
+            yield child
+        else:
+            yield from docx_paras(child)
+
+
 def docx_text(el):
     parts = []
-    for node in el.iter():
+    for node in docx_walk(el):
         tag = node.tag
         if tag == W + "t":
             parts.append(node.text or "")
@@ -223,7 +255,7 @@ def convert_docx(path, data):
             rows = [[docx_text(tc) for tc in tr.findall(W + "tc")] for tr in el.findall(W + "tr")]
             blocks.append(("raw", 0, table_md(rows)))
         elif el.tag == W + "sdt":  # content controls (Word tables of contents, forms)
-            for p in el.iter(W + "p"):
+            for p in docx_paras(el):
                 blocks.append(docx_para(p, styles, bullets))
     return blocks_to_md(blocks)
 
@@ -294,12 +326,14 @@ def convert_odt(path, data):
 class HtmlToMd(html.parser.HTMLParser):
     BLOCK = {"p", "div", "section", "article", "blockquote", "tr", "table", "header",
              "footer", "main", "aside", "nav", "figure", "dl", "dt", "dd", "hr", "form"}
-    SKIP = {"script", "style", "head", "title", "template", "noscript", "svg"}
+    SKIP = {"script", "style", "title", "template", "noscript", "svg"}
+    # A head ends at </head>, <body>, or any tag a head cannot hold, as browsers parse it.
+    HEAD = {"meta", "link", "base", "title", "style", "script", "noscript", "template"}
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.blocks, self.buf, self.kind, self.level = [], [], "p", 0
-        self.lists, self.skip, self.pre = [], 0, 0
+        self.lists, self.skip, self.pre, self.head = [], 0, 0, False
 
     def flush(self):
         text = "".join(self.buf)
@@ -310,6 +344,11 @@ class HtmlToMd(html.parser.HTMLParser):
         self.buf, self.kind, self.level = [], "p", 0
 
     def handle_starttag(self, tag, attrs):
+        if tag == "head":
+            self.head = True
+            return
+        if self.head and tag not in self.HEAD:
+            self.head = False
         if tag in self.SKIP:
             self.skip += 1
         elif self.skip:
@@ -332,6 +371,13 @@ class HtmlToMd(html.parser.HTMLParser):
         elif tag in ("td", "th"):
             self.buf.append(" ")
         elif tag in self.BLOCK:
+            self.block()
+
+    def block(self):
+        # a block inside a list item (loose lists: <li><p>…</p></li>) joins the item
+        if self.kind in ("li", "ol"):
+            self.buf.append(" ")
+        else:
             self.flush()
 
     def handle_startendtag(self, tag, attrs):
@@ -340,7 +386,9 @@ class HtmlToMd(html.parser.HTMLParser):
         self.handle_starttag(tag, attrs)
 
     def handle_endtag(self, tag):
-        if tag in self.SKIP:
+        if tag == "head":
+            self.head = False
+        elif tag in self.SKIP:
             self.skip = max(self.skip - 1, 0)
         elif self.skip:
             return
@@ -351,11 +399,15 @@ class HtmlToMd(html.parser.HTMLParser):
         elif tag == "pre":
             self.flush()
             self.pre = max(self.pre - 1, 0)
-        elif tag == "li" or re.match(r"h[1-6]$", tag) or tag in self.BLOCK:
+        elif tag in self.BLOCK:
+            self.block()
+        elif tag == "li" or re.match(r"h[1-6]$", tag):
             self.flush()
 
     def handle_data(self, data):
-        if not self.skip:
+        if self.head and not self.skip and data.strip():
+            self.head = False
+        if not self.skip and not self.head:
             self.buf.append(data)
 
 

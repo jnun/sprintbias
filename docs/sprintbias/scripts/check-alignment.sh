@@ -5,6 +5,12 @@ set -euo pipefail
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib.sh"
 
+# task_feature FILE -> value of the **Feature**: field (empty if absent).
+# Same pipefail/set -e guard as task_title.
+task_feature() {
+    { grep -m1 '\*\*Feature\*\*:' "$1" 2>/dev/null || true; } | sed 's/.*\*\*Feature\*\*: *//'
+}
+
 echo -e "${BOLD}================================================"
 echo "  Feature-Task Alignment Analysis"
 echo -e "================================================${NC}\n"

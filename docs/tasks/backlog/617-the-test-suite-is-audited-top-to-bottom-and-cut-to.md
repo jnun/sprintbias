@@ -3,9 +3,9 @@
 **Feature**: none
 **Created**: 2026-11-17
 **Docs**: none
-**Plan**: none
+**Plan**: 46
 **From plan**: none
-**Depends on**: none
+**Depends on**: 683
 **Dependents**: none
 **Parent**: none
 **Fixes**: none
@@ -37,6 +37,7 @@ The platform suite has grown to 66 scripts and about 20,400 lines, one or more p
 - [ ] The suite ends with fewer scripts and fewer lines than 66 scripts / 20,400 lines, and the full run is faster than the timed baseline, both recorded under ## Completed (`bash docs/tests/run-all.sh`)
 - [ ] Every behavior a deleted check covered is still covered by a kept check, or the deletion's `- Decided:` line says why the behavior needs no test (`bash docs/tests/run-all.sh`)
 - [ ] Every **Tests** line and backticked test command in open tasks (backlog/, next/, doing/, review/), `docs/guides/running-tests.md` and `CONTRIBUTING.md` names a script that still exists (`./sprint.sh validate --commands`)
+- [ ] `docs/sprintbias/guides/test.md` states the rule for new tests: a new test comes from a real failure (a `- fail:` line from a person, a breaker case, a bug report) and names it, never from a guess about what might break (`./sprint.sh validate --commands`)
 
 ## Signoff (human)
 

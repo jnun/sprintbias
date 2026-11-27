@@ -95,12 +95,12 @@ check "--steady leaves config.local alone" '[ "$(cat "$LOCAL")" = "FAST=on" ]'
 out="$(sb --steady -c fast)"
 check "--steady combines with -c"         '[[ "$out" == *"fast: off"* ]]'
 
-# work / polish --fast keep 4 jobs and export fast on for the run.
+# work / polish --fast keep 4 jobs and export fast on for the run (one parse arm: --assist is retired, #634).
 W="$ROOT/docs/sprintbias/scripts/work.sh"
 P="$ROOT/docs/sprintbias/scripts/polish.sh"
-check "work --fast: 4 jobs + fast on"     '[ "$(grep -cE -- "--fast\)[[:space:]]+PARALLEL=1; MAX_JOBS=4; export SPRINTBIAS_FAST=on" "$W")" = 2 ]'
+check "work --fast: 4 jobs + fast on"     '[ "$(grep -cE -- "--fast\)[[:space:]]+PARALLEL=1; MAX_JOBS=4; export SPRINTBIAS_FAST=on" "$W")" = 1 ]'
 check "work --steady: fast off"           'grep -qE -- "--steady\)[[:space:]]+export SPRINTBIAS_FAST=off" "$W"'
-check "polish --fast: 4 jobs + fast on"   'grep -qE -- "--fast\)[[:space:]]+PARALLEL=1; MAX_JOBS=4; export SPRINTBIAS_FAST=on" "$P"'
+check "polish --fast: 4 jobs + fast on"   'grep -qE -- "--fast\)[[:space:]]+MAX_JOBS=4; export SPRINTBIAS_FAST=on" "$P"'
 check "polish --steady: fast off"         'grep -qE -- "--steady\)[[:space:]]+export SPRINTBIAS_FAST=off" "$P"'
 
 # ── Fast skips permission prompts ────────────────────────────────────
@@ -140,7 +140,7 @@ done
 echo "Parallel"
 par() {  # par FAST PARALLEL MAX_JOBS STEADY → "PARALLEL MAX_JOBS" after fast mode
     (cd "$B" && env SPRINTBIAS_FAST="$1" PARALLEL="$2" MAX_JOBS="$3" bash -c \
-        'source docs/sprintbias/lib.sh; sprintbias_fast_parallel '"$4"'; echo "$PARALLEL $MAX_JOBS"')
+        'source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/gate-lib.sh; sprintbias_fast_parallel '"$4"'; echo "$PARALLEL $MAX_JOBS"')
 }
 check "fast on, no flag → parallel at 4"   '[ "$(par on 0 2 0)" = "1 4" ]'
 check "fast off, no flag → sequential"     '[ "$(par off 0 2 0)" = "0 2" ]'
@@ -149,9 +149,9 @@ check "fast on, --parallel → 2 jobs"       '[ "$(par on 1 2 0)" = "1 2" ]'
 check "fast on, --steady → sequential"     '[ "$(par on 0 2 1)" = "0 2" ]'
 check "--steady beats --parallel"          '[ "$(par off 1 2 1)" = "0 2" ]'
 check "work settles via sprintbias_fast_parallel"   'grep -q "sprintbias_fast_parallel \"\$_STEADY\"" "$W"'
-check "polish settles via sprintbias_fast_parallel" 'grep -q "\"\$MODE\" = \"sweep\" ] && sprintbias_fast_parallel \"\$_STEADY\"" "$P"'
+check "polish lanes: 4 at once in fast mode" 'grep -q "elif sprintbias_fast_on; then MAX_JOBS=4; fi" "$P"'
 check "work --jobs sets the count after flags" 'grep -q "\[ -n \"\$_JOBS\" \] && MAX_JOBS=\"\$_JOBS\"" "$W"'
-check "polish --jobs sets the count after flags" 'grep -q "\[ -n \"\$_JOBS\" \] && MAX_JOBS=\"\$_JOBS\"" "$P"'
+check "polish --jobs sets the count after flags" 'grep -q "if \[ -n \"\$_JOBS\" \]; then MAX_JOBS=\"\$_JOBS\"" "$P"'
 out="$(sb work --jobs abc)" || true
 check "work --jobs still validates"        '[[ "$out" == *"--jobs needs a number"* ]]'
 

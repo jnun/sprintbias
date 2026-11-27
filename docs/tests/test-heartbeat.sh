@@ -3,8 +3,11 @@
 #   1. Under an outer ticker, a skipped start/stop pair leaves the line owned,
 #      so a retry's start starts no second ticker.
 #   2. An inner skipped pair leaves the outer ticker running; the outer stop ends it.
-#   3. A run killed by run_with_timeout's watchdog (never reaching stop) takes
+#   3. A run stopped by sprintbias_run_bounded's watchdog (never reaching stop) takes
 #      its ticker with it: no orphan prints dots over the next prompt.
+#   4. 25 captures in a row, out=$(start; CMD; stop), each end within 1 s of CMD.
+#   5. A capture whose start is not redirected and whose ticker is killed
+#      mid-sleep (left past its stop) still ends within 1 s of CMD.
 # The ticker needs a terminal, so the checks run under script(1); skips without one.
 
 set -uo pipefail
@@ -13,11 +16,8 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 if [ "${1:-}" != "--inner" ]; then
     command -v script >/dev/null 2>&1 || { echo "  SKIP: no script(1)"; echo "Results: 0 passed, 0 failed"; exit 0; }
     cmd="bash '$0' --inner"
-    if script -q /dev/null true </dev/null >/dev/null 2>&1; then
-        out="$(script -q /dev/null bash -c "$cmd" </dev/null 2>&1)"
-    else
-        out="$(script -q -c "$cmd" /dev/null </dev/null 2>&1)"
-    fi
+    source "$ROOT/docs/tests/lib-pty.sh"
+    out="$(pty_run "$cmd" 2>&1)"; rm -f "$PTY_TIMEOUTS"
     printf '%s\n' "$out" | tr -d '\r' | grep -E 'PASS|FAIL|SKIP|Results'
     printf '%s\n' "$out" | grep -q 'Results: [0-9]* passed, 0 failed'
     exit $?
@@ -36,7 +36,7 @@ TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 
 echo "Test 1: a retry under an outer ticker starts no second one"
 (
-    _SPRINTBIAS_HEARTBEAT_ON=1          # what run_with_timeout_dots claims
+    _SPRINTBIAS_HEARTBEAT_ON=1          # what an outer ticker claims
     _sprintbias_heartbeat_start; _sprintbias_heartbeat_stop   # first attempt
     _sprintbias_heartbeat_start                               # the retry
     [ -z "$_SPRINTBIAS_HEARTBEAT_PID" ] && [ -n "${_SPRINTBIAS_HEARTBEAT_ON:-}" ]
@@ -51,11 +51,36 @@ alive "$outer" && bad "nested: outer stop ends it" || ok "nested: outer stop end
 
 echo "Test 3: a timed-out run leaves no orphan ticker"
 run_body() { _sprintbias_heartbeat_start; echo "$_SPRINTBIAS_HEARTBEAT_PID" > "$TMP/pid"; sleep 30; _sprintbias_heartbeat_stop; }
-run_with_timeout 2 run_body
+sprintbias_run_bounded 2 - run_body
 sleep 3
 t="$(cat "$TMP/pid" 2>/dev/null)"
 [ -n "$t" ] && ok "timeout: the run started a ticker" || bad "timeout: the run started a ticker"
 [ -n "$t" ] && alive "$t" && { bad "timeout: ticker gone after the kill"; kill "$t" 2>/dev/null; } || ok "timeout: ticker gone after the kill"
+
+now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
+# A 2 s interval: a ticker that held the capture would add a whole interval.
+CMD_MS=300; BUDGET_MS=1000; export SPRINTBIAS_HEARTBEAT_SECS=2
+
+echo "Test 4: 25 captures in a row each end within 1 s of CMD"
+slow=0; worst=0
+for i in $(seq 1 25); do
+    t0="$(now_ms)"
+    out="$( _sprintbias_heartbeat_start >/dev/null 2>&1; sleep 0.3; echo "run $i"; _sprintbias_heartbeat_stop )"
+    ms=$(( $(now_ms) - t0 - CMD_MS ))
+    [ "$ms" -gt "$worst" ] && worst="$ms"
+    { [ "$out" = "run $i" ] && [ "$ms" -le "$BUDGET_MS" ]; } || slow=$((slow + 1))
+done
+[ "$slow" -eq 0 ] && ok "repeat: 25 captures, worst ${worst} ms past CMD" \
+    || bad "repeat: $slow of 25 captures slow or wrong (worst ${worst} ms past CMD)"
+
+echo "Test 5: a ticker left past its stop holds no fd of the capture"
+t0="$(now_ms)"
+out="$( _sprintbias_heartbeat_start; echo "$_SPRINTBIAS_HEARTBEAT_PID" > "$TMP/tick"
+        sleep 0.3; kill -KILL "$_SPRINTBIAS_HEARTBEAT_PID" 2>/dev/null; echo done )"
+ms=$(( $(now_ms) - t0 - CMD_MS ))
+[ "$out" = "done" ] && [ "$ms" -le "$BUDGET_MS" ] && ok "unredirected, ticker killed mid-sleep: ${ms} ms past CMD" \
+    || bad "unredirected, ticker killed mid-sleep: ${ms} ms past CMD (output '$out')"
+printf '\n' >/dev/tty
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

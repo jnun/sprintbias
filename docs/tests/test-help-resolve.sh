@@ -62,9 +62,9 @@ check "idea → newidea (keyword)"           '[ "$(sb help idea)" = "$out" ]'
 check "an idea? ignores filler + punctuation" '[ "$(sb help "an idea?")" = "$out" ]'
 check "ideas → newidea (plural)"           '[ "$(sb help ideas)" = "$out" ]'
 check "single hit exits 0"                 '[ "$(rc help idea)" = 0 ]'
-out="$(sb help review)"
+out="$(sb help fix)"
 check "several hits → candidate list"      '[[ "$out" == *"Commands that match"* && "$out" == *"  promote "* && "$out" == *"  polish "* ]]'
-check "candidates carry the summary"       '[[ "$out" == *"After work — quality sweep"* ]]'
+check "candidates carry the summary"       '[[ "$out" == *"After work (work runs it)"* ]]'
 check "candidate list prints no page"      '! grep -q "^\./sprint\.sh " <<<"$out"'
 check "candidate list exits 0"             '[ "$(rc help review)" = 0 ]'
 out="$(sb help xyzzy frobnicate)"

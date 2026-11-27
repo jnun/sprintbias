@@ -1,6 +1,28 @@
-Build the ready tasks: the AI works each one in a fresh session, tests it and lands it in review/.
+Run everything forward until only your sign-off is left.
 
-Picks up READY tasks from docs/tasks/next/ and works each one in a fresh AI
+One `work` runs every stage, in order:
+
+  1. resume the tasks an earlier run left in doing/
+  2. start every READY plan (`plan start`: the gate, then next/)
+  3. work all of next/ (below: each task lands in review/ with a proof line)
+  4. look again: work what became workable during the run (a new member, an
+     unblocked task), at most 3 more rounds
+  5. polish what landed: each plan whose members all landed, and each landed
+     task in no plan (`help polish`): the full suite, one fixing run per
+     area, the suite again. A fix is made in place and recorded as
+     `- Decided: fixed <what>, because …` in its task; a task is filed only
+     for your step or a fix that still fails after 2 repair rounds (reverted)
+  6. the sign-off list: what is ready for you, what needs you and why, with
+     the exact commands, and each ready plan's human test written
+
+`work N` and `work plan N` run the same stages on one task or one plan.
+Bounds: 3 look-again rounds, a second AI CLI crash stops the run, `--hours N`
+stops starting new stages after N hours. `--safe` makes polish report and
+file tasks and change no code. `--no-break` skips the breaker and the polish
+pass. `count N` and `--dry-run` run only the queue (stage 3), and so does an
+agent session in emit mode.
+
+The queue: work picks up READY tasks from docs/tasks/next/ and works each one in a fresh AI
 context window. Among tasks ready to start, the one with the most tasks in this
 run waiting on it goes first, then the one touching more files (**Touching:**),
 then the lowest number. `--dry-run` lists that order with each task's chain.
@@ -38,7 +60,7 @@ start is needed.
 
 Person-only tasks: a task with **Owner**: human is work only you can do (a
 store listing, a production switch, an approval). Every run (plan N,
---parallel, fast, emit, and `loop`) leaves one in next/, never moves it to
+--parallel, fast and emit) leaves one in next/, never moves it to
 doing/, and lists it once at the end under **Yours** with its close command,
 `./sprint.sh promote --accept <id>`. A next/ holding only person-only tasks
 works nothing and says so. `--dry-run` prints what a run would work and what it
@@ -50,8 +72,20 @@ writes ## Grounding; the worker fills gaps), keeps docs in step, and files
 every ### Doc follow-ups line from review/ and done/ into one backlog task,
 *Bring project docs in step with landed work*, tagged "(from #id)" and filed
 once. Every noted conflict repeats in the end-of-run checklist.
-As each task lands, work runs the policy docs' `Check:` commands; a failure gets
-up to 2 repair rounds, then one *Fix check: <rule>* task and **Checks:** failing — #N.
+Landing steps: a task that wrote `## Completed` goes through one path before
+it lands, in this order: **Proof** (its **Tests**, when it has no proof line),
+**Checks** (the policy docs' `Check:` commands; a failure gets up to 2 repair
+rounds, then one *Fix check: <rule>* task and **Checks:** failing — #N),
+**Breaker** and **Audit** (`--audit`). Each prints one line the same way:
+
+    ✓ Checks: pass — 3 passed
+    ⚠ Breaker: findings — 4 cases tried · 1 fixed · 1 filed
+    · Audit: skipped — off (polish audits it once it lands; --audit runs it now)
+
+Each step's output goes to docs/tmp/log-<step>-<task>-*.json, and each runs
+under BREAK_TIMEOUT (2400 s; 0 = none): a step past it is stopped with
+everything it started and reads skipped, and so does one that crashes. No step
+fails the queue; the task lands as the worker left it.
 
 Split tasks: a worker past half its context with Done when items still open
 proves what it finished and files the rest as a follow-on task (**Parent** and
@@ -75,10 +109,9 @@ files overlap never run at once: the later one waits (`⏸ #13 waits: shares x.s
 with running #12`) and starts when the other lands. A partial path
 (`help/chat.md`) overlaps any path ending in it; a task with no Touching line
 runs alongside any; files every task appends to stay shared
-(`PARALLEL_SHARED_FILES` in config, default CHANGELOG.md). A task's breaker and
-audits run in the background, holding its job slot; its dependents wait until
-they finish, except for a plan member's read-only audit (below), which they
-never wait for. See `help fast`.
+(`PARALLEL_SHARED_FILES` in config, default CHANGELOG.md). A task's landing
+steps run in the background, holding its job slot; its dependents wait until
+they finish. See `help fast`.
 
 Each parallel job runs with `SPRINTBIAS_SLOT`, the lowest number from 1 to
 --jobs that no live job holds; its proof and audit see the same number.
@@ -125,32 +158,18 @@ that still has none (no **Tests**, or they fail) lands in review, unproven, and
 the closing recap prints the `./sprint.sh proof` line that proves it. Landing
 also tidies `## Completed` the way `validate --fix` does.
 
-**Four stages** (`BREAK` in config: `plan`, the default, `on` or `off`).
-Under `plan`, a plan runs build, audit, finish the plan, break pass:
-
-- **Build**: the worker builds a task and runs its targeted tests; once it is
-  proven it lands in review/, and its dependents start on that same poll.
-- **Audit**: a read-only code audit (`polish --code`, MODEL_CODE_AUDIT) runs in
-  the background beside them. It reads the diff against the task's Done when
-  and the policy rules, writes `### Rules checked` into the task file, and
-  changes nothing else. Each fail becomes a fix task with **Plan**: N and
-  **Fixes**: <id>; the task keeps its proof, and the fail holds only its own
-  sign-off.
-- **Finish the plan**: every member drains this way, longest chain first.
-- **Break pass**: at `promote plan:N`, the owner's one sign-off, the full suite
-  runs once, then one breaker per area tries to break the whole plan's change
-  (`help promote`).
-
-A task in no plan gets the breaker when it lands. `on` runs the breaker after
-every task, and dependents wait for it. `off`, or `--no-break`, runs neither
-the audit nor the breaker.
+**When the breaker runs** (`BREAK` in config: `plan`, the default, `on` or
+`off`). Under `plan`, a plan member lands on its proof and checks, and its
+dependents start on that same poll; once every member has landed, polish
+audits and breaks the whole plan's change, one fixing run per area. A task
+in no plan gets the breaker when it lands. `on` runs the breaker after every
+task, and dependents wait for it. `off`, or `--no-break`, runs no breaker.
 
 The breaker is a fresh agent that tries to break landed work. A known bug is fixed now, in any code the change reaches, as deep as a
 solid result needs; only what it cannot fix after auditing is filed with
 `newtask`, and that task loses its proof line. Each case is listed under
 `### Edges found` and joins the project map's `## Known edges` at promote. It adds `**Breaker**: N cases tried · N fixed · N filed`
-under `## Completed` (in the break pass, one line per area in the plan's
-`## Break pass`). Limits: targeted tests only, BREAK_MAX_TURNS (50),
+under `## Completed` (in polish, one line per area in the plan's `## Polish`). Limits: targeted tests only, BREAK_MAX_TURNS (50),
 BREAK_TIMEOUT (2400 s; 0 = none; past it the task lands as the worker left it),
 BUDGET_BREAK when set; MODEL_BREAK picks its model. `promote <id>` runs it on
 a task without a Breaker line (under `plan`, only on a task in no plan).
@@ -179,19 +198,33 @@ For each ready task it:
                                      BUDGET_WORK or split the task
       crashed, never started, or hit a turn cap → stays in doing/ (Outcome:
                                      failed) and the queue stops
+      ran past WORK_TIMEOUT        → stopped with everything it started
+                                     (7200 s; 0 = none; each session and slot
+                                     gets its own); lands by what it wrote:
+                                     ## Completed with passing Tests → review/,
+                                     else doing/ (Outcome: failed, timed out)
     blocked/ holds work that cannot start. A run that stopped
     short stays in doing/, and the next `work` resumes it.
 
 Landed work waits in `review/` for your sign-off: `./sprint.sh promote`, or
-`promote plan:N` for a whole plan. Anything that did not complete is listed
+`promote plan:N` for a whole plan once polish left it green. Anything that did not complete is listed
 under **Needs your attention** with its reason, where it is, and its next
 command: `./sprint.sh work <id>` to resume a doing/ task, `./sprint.sh chat
 <id>` for a blocked/ one.
 
-Every run ends with one result line, then the one command to run next:
+Every run ends with the sign-off list, then the one command to run next:
+
+    ▸ Sign-off — 12m 40s, 2 work round(s)
+      Ready for you:
+        plan 32: polished, suite green — run the human test docs/tasks/review/318-….md → ./sprint.sh promote plan:32
+        #311 Add CSV export → ./sprint.sh promote 311
+      Needs you:
+        #320 is blocked: it needs an answer (its ## Questions) → ./sprint.sh chat 320
+    Next: ./sprint.sh promote plan:32
+
+A queue-only run (`count N`, `--dry-run`) ends with one result line instead:
 
     ▸ Done: 2 completed, 0 failed, 0 incomplete, 0 skipped — total 4m 10s
-    Next: ./sprint.sh promote   # sign off what landed, after the checklist above
 
 The next command is `chat <id>` when a task did not complete, the close
 command for one landed task, `plan check N` after `work plan N`, the close
@@ -203,33 +236,28 @@ BUDGET_WORK=5.00 in docs/sprintbias/config.local (Claude Code only). Commit,
 push and release are yours: `work` builds the change and stops.
 
 Usage:
-  ./sprint.sh work                  # run all ready tasks in next/
-  ./sprint.sh work 311              # work just task 311 (a bare number is a task id)
+  ./sprint.sh work                  # run everything forward to your sign-off
+  ./sprint.sh work 311              # the same stages on task 311 (a bare number is a task id)
   ./sprint.sh work count 3          # run at most 3 ready tasks
   ./sprint.sh work count 1          # run just the next task in the queue
-  ./sprint.sh work plan 32          # work only plan 32's tasks in next/
+  ./sprint.sh work plan 32          # the same stages on plan 32 only
+  ./sprint.sh work --safe           # polish reports and files tasks, changes no code
+  ./sprint.sh work --hours 4        # start no new stage after 4 hours
   ./sprint.sh work --dry-run        # list what this run would work (and leave for you); move nothing
   ./sprint.sh work --force          # skip the readiness gate
-  ./sprint.sh work --drift          # before each task, an AI checks it is still needed (not already built,
-                                    # its files still exist) and fixes or skips an outdated one
-  ./sprint.sh work --no-break       # skip the breaker and the plan-mode audit for this run
-  ./sprint.sh work --audit          # enable post-task code audit (polish --code)
-  ./sprint.sh work --excellence     # enable post-task deep-judge (polish <file>, after --audit)
+  ./sprint.sh work --no-break       # skip the breaker and the polish pass for this run
+  ./sprint.sh work --audit          # code audit as each task lands (polish --code)
   ./sprint.sh work --parallel       # run all tasks concurrently (2 jobs)
   ./sprint.sh work --fast           # fast mode for this run: no prompts, 4 jobs
   ./sprint.sh work --steady         # steady for this run: one task at a time
   ./sprint.sh work --jobs N         # run parallel with N concurrent jobs
   ./sprint.sh work --max            # clear the budget cap (where one applies)
   ./sprint.sh work --fast --max     # parallel (4 jobs), cap cleared
-  ./sprint.sh work --assist         # interactive mode picker
-  ./sprint.sh work --verbose        # stream full per-task event detail
   ./sprint.sh work --model <id>     # pin the model for this run only
 
-Quality chain: the breaker (or, under BREAK=plan, the read-only audit), then
---audit (polish --code, which may fix code, in place of the read-only audit), then
---excellence (polish <file>, deep-judge). A deep-judge BLOCKER is recorded in
-the task's '## Excellence' section and counted in the summary; the queue keeps
-going.
+Quality chain: the checks as each task lands, then the breaker (a task in no
+plan, or every task under BREAK=on), then --audit when set (polish --code,
+which may fix code), then polish once the work has landed.
 
 Inside an AI session (Claude Code, Grok Build, Cursor, …) tasks are dispatched
 to fresh subagents in the current session. In a plain terminal they run via the
@@ -250,5 +278,5 @@ to pin the model without editing config. Precedence, highest first:
     → config MODEL_WORK → config MODEL_DEFAULT → tier default → CLI default
 See and set persistent pins with ./sprint.sh model (help model).
 
-Full workflow: `./sprint.sh plan start <id>` (gate + commit a plan into next/),
-then `./sprint.sh work` (or `loop`).
+Full workflow: mark a plan READY, then `./sprint.sh work`: it starts the plan,
+builds it, polishes it and ends with your sign-off (`promote plan:N`).

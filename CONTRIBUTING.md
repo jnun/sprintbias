@@ -54,9 +54,12 @@ comes from `pointer_block` in `setup.sh`.
 
 1. **Edit the live file**: under `docs/`, `setup.sh`, or a `src/` pointer file.
    Guides follow [doc-style.md](docs/sprintbias/guides/doc-style.md).
-2. **Run it**: the real `./sprint.sh` command, then tiers 0 and 1
-   (`./sprint.sh validate --commands`, `bash docs/tests/run-all.sh`). The full
-   ladder is [docs/guides/running-tests.md](docs/guides/running-tests.md).
+2. **Run it**: the real `./sprint.sh` command, `./sprint.sh validate
+   --commands`, and the test scripts for what you changed (the task's
+   **Tests** and their neighbors). The full suite (`bash docs/tests/run-all.sh`)
+   runs once at plan close (`promote plan:N`) or by the maintainer before
+   `./ship.sh`; a task's worker leaves it to them. The full ladder is
+   [docs/guides/running-tests.md](docs/guides/running-tests.md).
 3. **Keep the surfaces in step** in the same change:
    - A user-facing command (added, renamed, retired, new flag) →
      `help/_registry`, its `help/<cmd>.md`, `DOCUMENTATION.md`, and

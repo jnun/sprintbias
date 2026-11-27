@@ -1,0 +1,207 @@
+# shellcheck shell=bash
+# work-emit.sh — work's emit mode: hand the queue to the surrounding agent.
+#
+# Sourced by work.sh (not a command: no registry row, no help page) once the
+# queue is built, gated and ranked; it reads work.sh's settings (TASK_FILES,
+# COUNT, _TASK_RULES, _CHECKS_LIST, RUN_BREAK, BREAK_MODE, RUN_AUDIT,
+# PARALLEL, MAX_JOBS). On orchestration-capable tiers
+# (claude-code Task tool; grok-build spawn_subagent) it emits one prompt that
+# hands each task to a FRESH subagent, so contexts never mix; other tiers get
+# the same steps worked one at a time. Same routing rules either way.
+
+# Emit orchestrator goal (fan-out + sequential).
+_WORKER_GOAL="Land each task ## Completed → review/. Workers decide, record and finish
+(the finishing rule each worker carries); only work that cannot start goes to blocked/."
+
+_orient="$(sprintbias_orient)"
+_parallel="$(sprintbias_parallel_rule)"
+_proof="$(sprintbias_proof_rule)"
+# Fast mode rides with the proof rule so every worker prompt carries it.
+_fast="$(sprintbias_fast_rules)"
+[ -n "$_fast" ] && _proof="${_proof}
+
+${_fast}"
+
+_task_list=""
+for ((i=0; i<COUNT; i++)); do
+  _tf="${TASK_FILES[$i]}"
+  _tn="${_tf##*/}"
+  case "$_tf" in
+    "$WORKING_DIR"/*)
+      _task_list="${_task_list}
+- $_tf  (already in doing/ — RESUME unfinished work; do not re-gate)"
+      ;;
+    *)
+      _task_list="${_task_list}
+- $_tf"
+      ;;
+  esac
+done
+unset _tf _tn
+
+_jobs_hint="in parallel, a few at a time"
+
+# Checks: the policy docs' Check: lines, run on the finished change before
+# it moves to review/. Only when there are checks.
+_check_step=""
+if [ -n "$_CHECKS_LIST" ]; then
+  _check_step="
+   Checks (before the breaker and before the task moves to review/): from the
+   project root run each command below. When one fails, fix the code (never
+   the Check: line) and run them again, up to two repair rounds. Still
+   failing: unless an open task is titled \"Fix check: <rule>\", run
+   ./sprint.sh newtask \"Fix check: <rule>\", then write
+   **Checks:** failing — #<that task's id> under the task's ## Completed.
+$(printf '%s\n' "$_CHECKS_LIST" | awk -F'\t' '{ printf "     - %s (%s): `%s`\n", ($2 == "" ? "(no rule)" : $2), $1, $3 }')"
+fi
+[ "$PARALLEL" -eq 1 ] && _jobs_hint="in parallel, up to $MAX_JOBS at a time"
+
+# Breaker: a fresh context tries to break the change before it lands.
+_break_step=""
+# BREAK=plan: plan members get theirs once, in the plan's polish pass.
+_break_who="the task has '## Completed'"
+[ "$BREAK_MODE" = plan ] && _break_who="the task has '## Completed' and its **Plan** is none"
+if [ "$RUN_BREAK" -eq 1 ]; then
+  if sprintbias_orchestration_capable; then
+    _break_step="
+   Breaker (whenever $_break_who, in doing/ or already moved
+   to review/ by the worker; <stage> is where it is now): launch one more
+   FRESH subagent whose entire instruction is:
+     \"$(sprintbias_subagent_no_nest)
+$(sprintbias_break_rule "docs/tasks/<stage>/<name>")\""
+  else
+    _break_step="
+   Breaker (whenever $_break_who, in doing/ or already moved
+   to review/; <stage> is where it is now): reset your focus and act as a
+   fresh reviewer:
+$(sprintbias_break_rule "docs/tasks/<stage>/<name>")"
+  fi
+fi
+
+_audit_step=""
+[ "$RUN_AUDIT" -eq 1 ] && _audit_step="
+   d. If it landed in review/, run: ./sprint.sh polish --code docs/tasks/review/<name>"
+
+_dep_order_note="
+Dependency order: only start a task when every '**Depends on**' id is in
+done/, or in review/ with a '**Proof**:' line under ## Completed (or absent
+from disk). A review/ task without proof is in review, unproven and holds its
+dependents. Among runnable tasks, take the first in the list below: it is in
+launch order (most tasks waiting on it in this run, then most **Touching:**
+files, then lowest ID).
+If a listed path is already under doing/, it is a RESUME — work it in place
+(do not move from next/). Prerequisites still in backlog/ or blocked/ are
+NOT auto-lifted; leave their dependents in next/ and tell the user to run
+./sprint.sh chat <id>."
+
+# The closing report: the same shape work prints in exec mode
+# (_report_human_review, _report_failures), so a person reads one recap
+# whichever mode ran.
+_EMIT_REPORT="When every task has been routed, print a final summary in exactly this
+shape (it must match what work prints in exec mode, so the user sees the same
+report whichever mode ran). Omit any section that has no tasks.
+
+▸ Done: <N> completed, <N> failed, <N> incomplete, <N> skipped
+
+For each task now in review/ (built — waiting on the human), one checklist:
+▸ Your turn — <N> task(s) built and waiting for you in docs/tasks/review/
+
+  What changes for people (each task's ### Decided says what it replaces and why):
+    #<id>   <what changes: the part of each '- Consequence:' line before ', was', one per line; a task with calls under ## Completed shows only those; 'plan <N>' for a plan file's>
+    Change one: ./sprint.sh newtask \"<the change you want>\"
+  (leave this block out when there are none)
+
+  #<id>  <title from the task's first heading>
+    1. Check the <N> call(s) the AI made for you:
+         - <each conflict line under ## Grounding, each '- Decided:' line, and each
+           suggestion the gate took (its 'Settled (accept suggestions)' block), as written>
+       Want one changed? → ./sprint.sh newtask \"<the change you want>\"
+    2. Try the change. Something wrong?
+       → ./sprint.sh promote --reject <id> \"what is wrong\"
+    3. Happy with it? Sign it off (the breaker checks it first):
+       → ./sprint.sh promote --accept <id>
+  (for each '- Decided:' line saying out of scope with no #<id>, add after step 1:
+         Unfiled gap: <the gap> → ./sprint.sh newtask \"<the gap>\"
+   and when the task has no **Proof** line, add after step 1:
+    2. Its tests have not passed yet — read ## Test log in docs/tasks/review/<name>
+       → ./sprint.sh work <id>   # try again once you know why
+   drop step 1 and renumber when there are no calls. When the
+   task's Tests field names suite scripts, step 3 reads instead:)
+    3. Happy with it? Sign it off (the breaker checks it, then its tests):
+       → ./sprint.sh promote <id>
+
+For each task that did NOT complete (landed in blocked/, or stopped short in doing/):
+▸ Needs your attention (<N> did not complete this run):
+    <name>  [failed|incomplete|blocked]
+      Why:   <the one-line Reason from that task's ## Outcome stamp>
+      Where: <docs/tasks/blocked/<name>, or docs/tasks/doing/<name> when it stopped short>
+      → ./sprint.sh work <id>   # resume it (doing/)
+      → ./sprint.sh chat <id>   # rework or redefine with AI assistance (blocked/)
+
+When any task recorded '### Doc follow-ups', end with:
+▸ Doc follow-ups recorded (<N>) — filed into one backlog task on the next
+  ./sprint.sh work or promote.
+
+Use each task's numeric id for <id>."
+
+# One prompt for both tiers: an orchestrator hands each task to a fresh
+# subagent; without a subagent tool the agent works them one at a time.
+if sprintbias_orchestration_capable; then
+  _how="Execute each task in $(sprintbias_subagent_own_fresh work) so tasks never share
+context. Dispatch them $_jobs_hint. You are the orchestrator — the subagents
+do the work, you move the files."
+  _do="2. Launch a subagent whose entire instruction is:
+     \"Execute ONE task. Read the task file at docs/tasks/doing/<name> and do the work.
+$(sprintbias_subagent_no_nest)
+$_TASK_RULES
+
+$_parallel
+
+$_proof\"$_check_step$_break_step
+3. When the subagent returns, read the task (docs/tasks/doing/<name>, or
+   docs/tasks/review/<name> when the worker moved it) and route it:
+   a. contains a '## Completed' section"
+else
+  _how="Work the tasks ONE AT A TIME, in dependency order (then the listed launch order). You do not
+have a subagent tool, so you are the worker, not an orchestrator — after
+finishing each task, reset your focus and start the next one from a clean slate."
+  _do="2. Read docs/tasks/doing/<name> and do the work:
+$_TASK_RULES
+
+$_parallel
+
+$_proof$_check_step$_break_step
+3. Route it:
+   a. you wrote a '## Completed' section"
+fi
+sprintbias_run -p "You are running the SprintBias task queue: $COUNT task(s) to execute.
+${_orient}
+
+$_how
+
+Always move with: git mv SRC DEST || mv SRC DEST (git mv first; plain mv finishes when untracked).
+$_dep_order_note
+$_WORKER_GOAL
+
+For EACH task file listed below (honor dependency order):
+1. If it is not already in doing/: move it — git mv <path> docs/tasks/doing/ || mv <path> docs/tasks/doing/
+   If it is already in doing/, skip the move (resume in place).
+$_do → first DELETE any stale '## Outcome'
+      block left by a prior failed attempt (a completed task must not carry a
+      contradictory failure stamp into review/), then, unless it is already
+      there, git mv it to docs/tasks/review/ || mv it to docs/tasks/review/
+      Then tell the user: Requires human review; close it with ./sprint.sh promote <id> (or ./sprint.sh promote --accept <id> when its **Tests** line is none).
+   b. the worker wrote ## Outcome with **Result**: blocked (the task cannot
+      start) → keep that Outcome and git mv it to docs/tasks/blocked/ ||
+      mv it to docs/tasks/blocked/
+   c. otherwise (it stopped short) → leave it in docs/tasks/doing/, where the
+      next ./sprint.sh work resumes it, ending with a durable ## Outcome stamp
+      so every dependent's hold line can name the reason:
+        ## Outcome
+        **Result**: incomplete
+        **Reason**: <one line — why it stopped short>
+        **At**: <today, YYYY-MM-DD>${_audit_step}
+
+Tasks (in order):$_task_list
+
+$_EMIT_REPORT"

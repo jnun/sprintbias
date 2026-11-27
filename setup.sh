@@ -1720,6 +1720,15 @@ RETIRED_FRAMEWORK_FILES=(
     "docs/data/INDEX.md"
     "docs/guides/INDEX.md"
     "docs/sprintbias/scripts/INDEX.md"
+    # loop → work (work runs everything to sign-off); the deep judge and the
+    # polish sweep → the polish fixing pass
+    "docs/sprintbias/scripts/loop.sh"
+    "docs/sprintbias/help/loop.md"
+    "docs/sprintbias/learning/loop.py"
+    "docs/sprintbias/scripts/polish-judge.sh"
+    "docs/sprintbias/scripts/plan-polish.sh"
+    "docs/sprintbias/ai/refine.md"
+    "docs/sprintbias/ai/audit-excellence.md"
 )
 
 _retired_removed=0

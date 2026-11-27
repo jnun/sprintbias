@@ -92,8 +92,8 @@ converter from task 620, and tell the AI where it landed. A machine without
 ## References
 
 docs/ideas/super-newb-get-started.md
-docs/tasks/next/620-import-doc-py-turns-word-odt-html-rtf-and-text-fil.md (converter interface: `--into`, last-line folder, exit 0/1, `-2` clash)
-docs/tasks/next/477-start-one-front-door-from-what-you-want-to-a-first.md (start.sh, ai/start.md, help/start.md, registry row)
+docs/tasks/review/620-import-doc-py-turns-word-odt-html-rtf-and-text-fil.md (converter interface: `--into`, last-line folder, exit 0/1, `-2` clash)
+docs/tasks/review/477-start-one-front-door-from-what-you-want-to-a-first.md (start.sh, ai/start.md, help/start.md, registry row)
 docs/sprintbias/scripts/import-doc.py (lands with #620)
 docs/sprintbias/lib.sh (`sprintbias_run_interactive` at 7369)
 docs/guides/running-tests.md (## Unit Script Contract)

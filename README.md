@@ -59,8 +59,8 @@ That’s the whole loop: capture work, see it, ship it.
 Then scale up — plans, autopilot, a crew of named sessions, either AI:
 
 ```bash
-./sprint.sh newplan "Auth" 12 13 && ./sprint.sh plan start 5   # group → next/
-./sprint.sh loop --refill --retry                              # autopilot
+./sprint.sh newplan "Auth" 12 13                               # group into a plan
+./sprint.sh work                                               # start, build, polish → your sign-off
 ./sprint.sh crew lead plan:5                                   # one terminal per member
 ./sprint.sh agents                                             # every session, here and on servers
 ./sprint.sh -g work                                            # Grok Build (-c = Claude Code)

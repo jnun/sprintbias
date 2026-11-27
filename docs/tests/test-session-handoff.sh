@@ -124,17 +124,17 @@ has_not "work below: no note" "$w" "SprintBias context handoff"
 mark="$(sed -n 's/^mark: //p' <<<"$w" | head -1)"
 if [ -n "$mark" ] && [ ! -e "$mark" ]; then ok "work below: no mark is left"; else bad "work below: no mark is left ($mark)"; fi
 
-echo "polish: the note hands off into the task, resumed with polish"
+echo "polish --code: the note hands off into the task, resumed with polish"
 reset; task 21 review
-sb STUB_TOKENS=150000 CREW_HANDOFF_TOKENS=120000 -- polish 21
+sb STUB_TOKENS=150000 CREW_HANDOFF_TOKENS=120000 -- polish --code 21
 p="$(logs 21)"
 has "polish: the session gets the note" "$p" '"additionalContext": "SprintBias context handoff'
 has "polish: the handoff goes to the task's ## Notes" "$p" "under ## Notes in docs/tasks/review/21-thing-21.md"
 has_not "polish: no split (polish finishes a landed task)" "$p" "split the task"
-has "polish: the note names the resume command" "$p" "./sprint.sh polish 21"
+has "polish: the note names the resume command" "$p" "./sprint.sh polish --code 21"
 has "polish: delivered once" "$p" "again hook: []"
 reset; task 22 review
-sb STUB_TOKENS=5000 CREW_HANDOFF_TOKENS=120000 -- polish 22
+sb STUB_TOKENS=5000 CREW_HANDOFF_TOKENS=120000 -- polish --code 22
 has_not "polish below: no note" "$(logs 22)" "SprintBias context handoff"
 
 echo "chat: the note writes the Context from chat note, resumed with chat"

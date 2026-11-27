@@ -4,12 +4,12 @@
 # Invoked as: ./sprint.sh promote [id] [--dry-run]
 #             ./sprint.sh promote --accept <id>     (your sign-off: closes a task with no Tests)
 #             ./sprint.sh promote --reject <id> "what is wrong"
-#             ./sprint.sh promote plan:N [--fresh]   (sign off a whole plan that reads review)
+#             ./sprint.sh promote plan:N   (sign off a whole plan once polish is green)
 #
 # Pure shell, except the breaker: before sign-off, each landed task with no
 # **Breaker**: line gets one breaker pass (sprintbias_break_signoff; off with
 # BREAK=off or --no-break; under BREAK=plan only a task in no plan gets it
-# here, and plan members get theirs at promote plan:N). This is the one automated way a task leaves review/ for
+# here, and plan members get theirs from polish). This is the one automated way a task leaves review/ for
 # done/. For each task in docs/tasks/review/, read its **Tests**: field (legacy
 # alias **Proven by**) — one or more docs/tests/*.sh paths that prove the work.
 # Run them. Every named test green → git mv review/ → done/. A task whose field
@@ -26,15 +26,10 @@
 # closes over successive runs — single pass, no --drain). --reject files the
 # fix task through sprintbias_file_fix_task in lib.sh.
 #
-# plan:N is the sign-off batch: on a plan that reads review it runs the project's full
-# suite once (config TEST_SUITE), files fix tasks on failure, and on success
-# shows the plan's combined Signoff (human) checklist; one "y" moves every
-# member to done/. A green run leaves a pass stamp in docs/tmp/ keyed to a
-# working-tree fingerprint; the next plan:N on the same tree reuses it (--fresh
-# re-runs). The stamp is a cache, never a state. Under BREAK=plan the break
-# pass (sprintbias_plan_break_pass) runs instead: never beside a live work run,
-# the suite, one breaker per area, the suite again if they changed code; its
-# own stamp reuses a clean pass the same way.
+# plan:N is the sign-off: on a plan that reads review and that polish left
+# green on this code (its docs/tmp/polish-plan-N.pass stamp), it shows the
+# plan's combined Signoff (human) checklist; one "y" moves every member to
+# done/. It runs no suite and no breaker: polish does (polish-lib.sh).
 #
 # After promoting, name any plan whose every member now sits in done/ so the
 # developer can retire it with `./sprint.sh plan done <id>`. promote plan:N is
@@ -47,6 +42,147 @@
 set -euo pipefail
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib.sh"
+# The polish pass's stamp and the suite helpers (polish-lib.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/polish-lib.sh"
+
+# sprintbias_held_fixes FILE -> the fix task ids named on FILE's '**Held**:'
+# line ('**Held**: fix #412' or, after a second rejection, 'fix #412, fix
+# #415'), one per line. Only '#N' counts, so a date or note on the line is not
+# read as a fix id. Empty when the task carries no hold.
+sprintbias_held_fixes() {
+    local fix
+    _sprintbias_held_ids "$1"
+    for fix in $_sb_held; do printf '%s\n' "$fix"; done
+}
+
+# sprintbias_edge_text "report" — the one-line form a ## Known edges entry
+# takes: list markers dropped, tabs, CRs and runs of spaces squeezed, 200 chars.
+sprintbias_edge_text() {
+    local text
+    text=$(printf '%s\n' "$1" | tr '\t\r' '  ' | sed -E 's/^[[:space:]]*([-*]|[0-9]+[.)])[[:space:]]+//' \
+        | sed '/^[[:space:]]*$/d' | paste -sd' ' - | tr -s ' ' | sed -E 's/^ //; s/ $//')
+    [ "${#text}" -gt 200 ] && text="${text:0:197}..."
+    printf '%s' "$text"
+}
+
+# sprintbias_add_known_edge ID "report" — append one line to the project map's
+# ## Known edges (created when missing): the rejected case, so later work on
+# that area tests it. Silent no-op without a map. Called by promote --reject.
+sprintbias_add_known_edge() {
+    local id="$1" text map="$SPRINTBIAS_PROJECT_MAP" tmp
+    [ -f "$map" ] || return 0
+    text=$(sprintbias_edge_text "$2")
+    [ -n "$text" ] || return 0
+    tmp="$map.edge.$$"
+    SB_EDGE="- $text (#$id)" awk '
+        BEGIN { e = ENVIRON["SB_EDGE"] }
+        /^## / { if (in_k && !done) { print e; print ""; done = 1 } in_k = ($0 ~ /^## Known edges/) }
+        in_k && /^[[:space:]]*$/ && !done { blank++; next }
+        in_k && blank { for (; blank > 0; blank--) print "" }
+        { print }
+        END {
+            if (in_k && !done) { print e; done = 1 }
+            if (!done) { print ""; print "## Known edges"; print ""; print e }
+        }' "$map" > "$tmp" && mv "$tmp" "$map"
+    return 0
+}
+
+# sprintbias_lift_edges FILE… — copy each "- <class>: <case>" line under a
+# task's ### Edges found (the defects its worker or breaker confirmed) into the
+# project map's ## Known edges, once (a case wrapped onto indented lines
+# joins its bullet). Run at sign-off, one task at a time, so
+# parallel agents never edit the map together. Silent no-op without a map.
+sprintbias_lift_edges() {
+    local f id line n=0
+    [ -f "$SPRINTBIAS_PROJECT_MAP" ] || return 0
+    for f in "$@"; do
+        [ -f "$f" ] || continue
+        id="$(task_id "$f")"
+        while IFS= read -r line; do
+            line="$(sprintbias_edge_text "$line")"
+            [ -n "$line" ] || continue
+            # Once: the same text already under ## Known edges, from any task.
+            SB_EDGE="$line" awk '
+                /^## / { in_k = ($0 ~ /^## Known edges/); next }
+                in_k && /^- / { b = substr($0, 3); sub(/[ \t\r]*\(#[0-9]+\)[ \t\r]*$/, "", b)
+                    if (b == ENVIRON["SB_EDGE"]) { found = 1; exit } }
+                END { exit !found }' "$SPRINTBIAS_PROJECT_MAP" && continue
+            sprintbias_add_known_edge "$id" "$line"
+            n=$((n + 1))
+        done < <(tr -d '\r' < "$f" | awk '
+            function out() { if (cur != "") print cur; cur = "" }
+            /^### Edges found/ { out(); on = 1; next }
+            /^#/ { out(); on = 0; next }
+            on && /^[-*] / { out(); cur = $0; next }
+            on && cur != "" && /^[ \t]+[^ \t]/ { sub(/^[ \t]+/, ""); cur = cur " " $0; next }
+            { out() }
+            END { out() }')
+    done
+    [ "$n" -gt 0 ] && echo "▸ Added $n case(s) to ## Known edges in $SPRINTBIAS_PROJECT_MAP"
+    return 0
+}
+
+# sprintbias_defer_human_test PLAN_FILE HT -> set the plan's human test aside
+# to run later: drop it from the plan's ## Member tasks, set **Plan**: none and
+# **From plan**: N, stamp **Deferred**: <date>, and park it in review/. The plan
+# then closes without it; later refreshes add the plan's new checks to it.
+# Prints the test's new path.
+sprintbias_defer_human_test() {
+    local plan="$1" ht="$2" pid hid today tmp f
+    pid=$(sprintbias_plan_file_id "$plan"); hid=$(task_id "$ht")
+    today="${SPRINTBIAS_TODAY:-$(date +%Y-%m-%d)}"
+    tmp=$(mktemp "${TMPDIR:-/tmp}/sprintbias-defer.XXXXXX") || return 1
+    awk -v id="$hid" '
+        /^## Member tasks[[:space:]]*$/ { sec = 1; print; next }
+        sec && /^## / { sec = 0 }
+        sec { l = $0; sub(/^- (\[[ xX]\] )?#0*/, "", l)
+              if (l != $0 && match(l, /^[0-9]+/) && substr(l, 1, RLENGTH) == id) next }
+        { print }' "$plan" > "$tmp" && cat "$tmp" > "$plan"
+    rm -f "$tmp"
+    for f in "Plan:none" "From plan:$pid" "Deferred:$today — plan $pid closes without this test; run it later, then ./sprint.sh promote --accept $hid"; do
+        _sprintbias_write_field "$ht" "${f%%:*}" "${f#*:}" || {
+            tmp=$(mktemp "${TMPDIR:-/tmp}/sprintbias-defer.XXXXXX") || return 1
+            awk -v line="**${f%%:*}**: ${f#*:}" 'NR == 1 { print; print ""; print line; next } { print }' "$ht" > "$tmp" \
+                && cat "$tmp" > "$ht"; rm -f "$tmp"; }
+    done
+    case "$ht" in docs/tasks/review/*) ;; *)
+        mkdir -p docs/tasks/review
+        move_file "$ht" "docs/tasks/review/${ht##*/}"; ht="docs/tasks/review/${ht##*/}" ;;
+    esac
+    printf '%s' "$ht"
+}
+
+# sprintbias_human_test_failures HT -> the "- fail: …" lines under ## Results
+# (comments skipped), one per line. Read-only; used by filing and --dry-run.
+sprintbias_human_test_failures() {
+    awk '/^## Results[[:space:]]*$/ { cap = 1; next } cap && /^## / { exit }
+         !cap { next }
+         incom { if (index($0, "-->")) incom = 0; next }
+         index($0, "<!--") { if (!index($0, "-->")) incom = 1; next }
+         /^[[:space:]]*[-*][[:space:]]*[Ff][Aa][Ii][Ll]:/ { print }' "$1" 2>/dev/null
+}
+
+# sprintbias_human_test_file_failures HT_FILE -> file one fix task per
+# '- fail: …' line under the human test's ## Results and mark the line
+# '- filed #N: …' so it is never filed twice. Prints how many it filed.
+sprintbias_human_test_file_failures() {
+    local ht="$1" hid line text n=0
+    hid=$(task_id "$ht")
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        text=$(printf '%s' "$line" | sed -E 's/^[[:space:]]*[-*][[:space:]]*[Ff][Aa][Ii][Ll]:[[:space:]]*//')
+        sprintbias_file_fix_task "$hid" "$text" "Fix #$hid: $(printf '%s' "$text" | cut -c1-60)" >/dev/null || continue
+        SB_OLD="$line" SB_NEW="- filed #$SPRINTBIAS_FIX_ID: $text" awk '
+            BEGIN { o = ENVIRON["SB_OLD"]; nw = ENVIRON["SB_NEW"] }
+            !d && $0 == o { print nw; d = 1; next } { print }
+        ' "$ht" > "$ht.tmp" && mv "$ht.tmp" "$ht"
+        echo "    fix #$SPRINTBIAS_FIX_ID ← $text" >&2
+        n=$((n + 1))
+    done <<EOT
+$(sprintbias_human_test_failures "$ht")
+EOT
+    printf '%s' "$n"
+}
 
 # promote and its plan-wide break pass test with the project's default setup:
 # SPRINTBIAS_SLOT belongs to work's parallel jobs only.
@@ -71,7 +207,6 @@ REJECT=0
 ACCEPT=0
 REPORT=""
 PLAN_ID=""
-FRESH=0
 TEST_LATER=0
 NO_BREAK=0
 BREAK_JOBS=""
@@ -98,7 +233,6 @@ for _arg in "$@"; do
     --dry-run) DRY_RUN=1 ;;
     --audit)   AUDIT=1 ;;
     --move)    MOVE=1 ;;
-    --fresh)   FRESH=1 ;;
     --test-later) TEST_LATER=1 ;;
     plan:[0-9]*) PLAN_ID="${_arg#plan:}" ;;
     -h|--help) exec "$(dirname "${BASH_SOURCE[0]}")/../../../sprint.sh" help promote ;;
@@ -127,11 +261,6 @@ fi
 
 if [ "$TEST_LATER" -eq 1 ] && [ -z "$PLAN_ID" ]; then
   echo "✗ --test-later applies to plan:N only: ./sprint.sh promote plan:N --test-later" >&2
-  exit 2
-fi
-
-if [ "$FRESH" -eq 1 ] && [ -z "$PLAN_ID" ]; then
-  echo "✗ --fresh applies to plan:N only: ./sprint.sh promote plan:N --fresh" >&2
   exit 2
 fi
 
@@ -455,15 +584,11 @@ send_back() {
 # ═════════════════════════════════════════════════════════════════════
 # MODE: plan:N — the sign-off batch. A plan signs off as one unit:
 #   1. only a plan that reads review (every member landed, no open fix task)
-#      proceeds;
-#   2. the project's full suite (config TEST_SUITE) runs once;
-#   3. a failure files fix tasks (sprintbias_file_fix_task) for the members
-#      whose files the failing output names — or, when none match, one
-#      unattributed fix on the plan — and moves nothing;
-#   4. a pass shows the plan's human test (created or refreshed here from
-#      every ## Signoff (human) and ### Assumptions) and asks once — "y" moves
-#      every member and the human test to done/. No answer moves nothing:
-#      humans own done/.
+#      and that polish left green on this code proceeds;
+#   2. it shows the plan's human test (created or refreshed here from every
+#      ## Signoff (human) and ### Assumptions) and asks once — "y" moves every
+#      member and the human test to done/. No answer moves nothing: humans
+#      own done/.
 # At any state, each '- fail: …' line under the human test's ## Results is
 # filed as a fix task first, so what the person found reaches the agents.
 # ═════════════════════════════════════════════════════════════════════
@@ -483,14 +608,6 @@ signoff_items() {
     }
   ' "$1" 2>/dev/null
 }
-
-# The suite helpers live in lib.sh (sprintbias_*), so polish can share the
-# plan's break pass; these names stay for the lines below.
-member_paths() { sprintbias_member_paths "$@"; }
-member_hit() { sprintbias_member_hit "$@"; }
-failing_tests() { sprintbias_failing_tests "$@"; }
-tree_fingerprint() { sprintbias_tree_fingerprint "$@"; }
-suite_cmd() { sprintbias_suite_cmd "$@"; }
 
 # promote_checks FILE… — run the policy docs' Check: lines once
 # for this invocation, before any Tests. A failure prints the report and exits
@@ -523,7 +640,7 @@ promote_checks() {
 
 if [ -n "$PLAN_ID" ]; then
   if [ -n "$ONLY_ID" ] || [ "$AUDIT" -eq 1 ] || [ "$MOVE" -eq 1 ] || [ "$REJECT" -eq 1 ]; then
-    echo "✗ plan:N stands alone (only --fresh or --dry-run may join it): ./sprint.sh promote plan:$PLAN_ID" >&2
+    echo "✗ plan:N stands alone (only --dry-run or --test-later may join it): ./sprint.sh promote plan:$PLAN_ID" >&2
     exit 2
   fi
   PLAN_FILE=$(sprintbias_find_plan "$PLAN_ID") || {
@@ -627,10 +744,9 @@ EOF
     exit 0
   fi
 
-  # BREAK=plan: never beside a live work run (a plan-mode audit runs after
-  # its task reaches review/, so the folder alone cannot tell).
-  if [ "$(sprintbias_break_mode)" = plan ] && LIVE=$(sprintbias_plan_live_member "$PLAN_FILE"); then
-    sprintbias_plan_live_line "$PLAN_ID" "$LIVE"
+  # Never beside a live work run: polish and sign-off wait for it.
+  if LIVE=$(sprintbias_plan_live_member "$PLAN_FILE"); then
+    echo "  Held — #$LIVE is still in a live work run. Nothing moved. When that run ends:  ./sprint.sh promote plan:$PLAN_ID"
     exit 0
   fi
 
@@ -691,31 +807,6 @@ EOF
     exit 0
   fi
 
-  # ── The breaker, once per member that has not had it ──────────────
-  # BREAK=plan breaks the plan once, by area, after the suite (below).
-  if [ "$(sprintbias_break_mode)" != plan ]; then
-    BREAK_FILES=()
-    for mid in $ORDER; do BREAK_FILES+=("$(sprintbias_task_path "$mid")"); done
-    sprintbias_break_signoff "$BREAK_JOBS" "$DRY_RUN" "${BREAK_FILES[@]}"
-    [ "$DRY_RUN" -eq 1 ] || sprintbias_lift_edges "${BREAK_FILES[@]}"
-    if [ "$SPRINTBIAS_BREAK_EMIT" -eq 1 ]; then
-      echo ""
-      echo "  Nothing moved. Then:  ./sprint.sh promote plan:$PLAN_ID"
-      exit 0
-    fi
-    if [ -n "$SPRINTBIAS_BREAK_LOST" ]; then
-      echo ""
-      echo "  The breaker found failures it could not fix; these lost their **Proof**: line:"
-      for mid in $SPRINTBIAS_BREAK_LOST; do
-        echo "    #$mid  read ## Test log in $(sprintbias_task_path "$mid") → ./sprint.sh work $mid"
-      done
-      echo ""
-      echo "  Nothing moved. Land the fixes, then:  ./sprint.sh promote plan:$PLAN_ID"
-      exit 1
-    fi
-    [ ${#BREAK_FILES[@]} -gt 0 ] && echo ""
-  fi
-
   N_BATCH=$(printf '%s' "$ORDER" | wc -w | tr -d ' ')
   echo "  Plan $PLAN_ID reads review. $N_BATCH task(s) to sign off, in dependency order:"
   for mid in $ORDER; do
@@ -725,37 +816,18 @@ EOF
   CHECK_FILES=()
   for mid in $ORDER; do CHECK_FILES+=("$(sprintbias_task_path "$mid")"); done
   promote_checks "${CHECK_FILES[@]}"
-  if [ "$DRY_RUN" -eq 1 ]; then
-    SUITE="$(suite_cmd)"
-    STAMP_FP=""; [ -f "docs/tmp/promote-plan-$PLAN_ID-suite.pass" ] && read -r STAMP_FP _ < "docs/tmp/promote-plan-$PLAN_ID-suite.pass" || true
-    if [ -z "$SUITE" ]; then echo "  (dry-run) No full suite: TEST_SUITE is empty."
-    elif [ "$FRESH" -eq 0 ] && [ -n "$STAMP_FP" ] && [ "$STAMP_FP" = "$(tree_fingerprint "$SUITE")" ]; then
-      echo "  (dry-run) The full suite would be reused: nothing changed since its last green run."
-    else echo "  (dry-run) The full suite would run once:  $SUITE"; fi
-    [ "$(sprintbias_break_mode)" = plan ] && sprintbias_plan_break_preview "$PLAN_FILE" "$FRESH"
-    echo "  (dry-run) Nothing ran and nothing moved. Sign off:  ./sprint.sh promote plan:$PLAN_ID"
-    exit 0
-  fi
-
-  # ── The full suite, once ────────────────────────────────────────────
-  # BREAK=plan: the break pass runs the suite first, then one breaker per area.
-  if [ "$(sprintbias_break_mode)" = plan ]; then
-    PASS_RC=0
-    sprintbias_plan_break_pass "$PLAN_FILE" "$BREAK_JOBS" "$FRESH" || PASS_RC=$?
-    if [ "$SPRINTBIAS_BREAK_EMIT" -eq 1 ]; then
-      echo ""
-      echo "  Nothing moved. Then:  ./sprint.sh promote plan:$PLAN_ID"
-      exit 0
-    fi
-    [ "$PASS_RC" -eq 3 ] && exit 0   # a live work run holds a member
-    if [ "$PASS_RC" -eq 2 ]; then
-      echo ""
-      echo "  Nothing moved. Work the fix task(s), land them, then re-run:"
-      echo "      ./sprint.sh promote plan:$PLAN_ID"
-    fi
-    [ "$PASS_RC" -eq 0 ] || exit 1
+  # Sign-off only: polish ran the suite and the fixing pass on this code.
+  if sprintbias_polish_fresh "plan-$PLAN_ID"; then
+    read -r _ _at < "docs/tmp/polish-plan-$PLAN_ID.pass" || true
+    echo "  ✓ Polished $_at: suite green, nothing left to fix."
   else
-    sprintbias_plan_suite "$PLAN_FILE" "$FRESH" "$BATCH" || exit 1
+    echo "  Not polished on this code yet: polish runs the suite and fixes what it finds."
+    echo "  Nothing moved. Run:  ./sprint.sh polish plan:$PLAN_ID   (or ./sprint.sh work plan $PLAN_ID)"
+    exit 1
+  fi
+  if [ "$DRY_RUN" -eq 1 ]; then
+    echo "  (dry-run) Nothing moved. Sign off:  ./sprint.sh promote plan:$PLAN_ID"
+    exit 0
   fi
   echo ""
 
@@ -1064,8 +1136,8 @@ for f in "${TASKS[@]}"; do
   # Overwritten work closes as it stands; there is nothing current to break.
   grep -q '^\*\*Overwritten\*\*:' "$f" 2>/dev/null && continue
   [ -z "$(task_held_by "$f")" ] || continue
-  # BREAK=plan: a plan member's breaker runs once over its plan at
-  # promote plan:N; a task in no plan keeps this one (sprintbias_break_task).
+  # BREAK=plan: a plan member is broken in its plan's polish pass; a task
+  # in no plan keeps this one when polish has not broken it (sprintbias_break_task).
   sprintbias_break_task "$f" || continue
   _t=$(task_tests "$f")
   if [ "$ACCEPT" -eq 1 ] || has_checks "$_t"; then

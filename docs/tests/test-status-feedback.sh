@@ -191,6 +191,15 @@ ends_with "unproven: work <id>"          "$(check "$B" 6)" "Next: ./sprint.sh wo
 plan "$B" 7 DRAFT
 ends_with "empty plan: chat plan N"      "$(check "$B" 7)" "Next: ./sprint.sh chat plan 7"
 
+# A task that landed after its session ended early carries a **Result**: review
+# note (#630): plan check reads it landed, never failed.
+landed "$B" 81
+printf '\n## Outcome\n**Result**: review\n**Reason**: session ended crashed (exit 3)\n**At**: 2026-11-18\n' >> "$B/docs/tasks/review/81-t.md"
+plan "$B" 8 STARTED 81
+out="$(check "$B" 8)"
+has   "early end landed: plan reads review" "$out" "reads review: every member landed."
+lacks "early end landed: never failed"   "$out" "failed"
+
 # ── status <id>: one task explained (task 509) ───────────────────────
 echo "status <id>: one task, its folder, plan, edges, proof, cause and Next"
 B="$(board s4)"
@@ -252,6 +261,12 @@ has   "landed: proof line"               "$out" "Proof:       2026-10-25 · bash
 has   "plans listed ascending"           "$out" "Plan:        12 (also in 20)"
 ends_with "review landed: promote N"     "$out" "Next: ./sprint.sh promote 7"
 ends_with "landed, no Tests: --accept"   "$(st1 14)" "Next: ./sprint.sh promote --accept 14"
+tf review 28 $'**Depends on**: none\n**Tests**: docs/tests/x.sh' "$PROOF"$'\n\n## Outcome\n**Result**: review\n**Reason**: session ended timed out (WORK_TIMEOUT)\n**At**: 2026-11-18'
+out="$(st1 28)"
+has   "early end landed: proof shown"    "$out" "Proof:       2026-10-25 · bash t.sh · pass"
+lacks "early end landed: not failed"     "$out" "failed"
+lacks "early end landed: not paused"     "$out" "paused"
+ends_with "early end landed: promote N"  "$out" "Next: ./sprint.sh promote 28"
 
 out="$(st1 8)"
 has   "unproven: Tests when no proof"    "$out" "Tests:       docs/tests/x.sh"

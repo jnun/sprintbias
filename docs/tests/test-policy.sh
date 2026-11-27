@@ -23,6 +23,9 @@ count() { grep -oF -- "$2" <<<"$1" | wc -l | tr -d ' '; }
 
 SBX="$(mktemp -d)"
 trap 'rm -rf "$SBX"' EXIT
+# A run's own settings never reach the renders: a worker or a --fast run
+# exports SPRINTBIAS_* (FAST, RUN_LOCK, CALLER_DIR, …) to the tests it runs.
+while IFS= read -r v; do unset "$v"; done < <(compgen -e | grep '^SPRINTBIAS_' || true)
 
 echo "=== test-policy.sh ==="
 
@@ -47,6 +50,34 @@ for item in "migrations" "Configuration and secrets" "values never appear" "Exis
 done
 has "audit.md: before review/" "$AUDIT" "## Before review"
 has "audit.md: before a release" "$AUDIT" "## Before release"
+
+# ── Code line caps: the big scripts stop growing by default ───────────
+# Caps are the size on the day the check landed, rounded up. Over a cap,
+# delete or move code out; the cap is not the thing to change.
+echo "Code line caps"
+line_cap() {   # line_cap FILE CAP: 0 at or under, 1 over, missing or unreadable (message on stdout)
+    if [ ! -f "$1" ]; then echo "$1 missing"; return 1; fi
+    if [ ! -r "$1" ]; then echo "$1 unreadable"; return 1; fi
+    local n; n="$(awk 'END { print NR }' "$1")"   # NR counts a last line without its newline
+    if [ "$n" -le "$2" ]; then echo "$n/$2"; return 0; fi
+    echo "$1 is $n lines, over its cap of $2: delete or move code out instead of raising the cap"; return 1
+}
+for pair in "lib.sh:6500" "scripts/work.sh:2900"; do
+    f="$SB/${pair%%:*}"; cap="${pair##*:}"
+    if msg="$(line_cap "$f" "$cap")"; then ok "${pair%%:*} at most $cap lines ($msg)"; else bad "$msg"; fi
+done
+LC="$SBX/linecap.sh"; : > "$LC"; for _ in 1 2 3; do echo x >> "$LC"; done
+if line_cap "$LC" 3 >/dev/null; then ok "line cap: a file at its cap passes"; else bad "line cap: a file at its cap passes"; fi
+echo x >> "$LC"
+msg="$(line_cap "$LC" 3)" && bad "line cap: one over fails" || has "line cap: one over fails, says delete or move" "$msg" "4 lines, over its cap of 3: delete or move code out"
+printf 'x\nx\nx\nx' > "$LC"   # one over, last line unterminated
+msg="$(line_cap "$LC" 3)" && bad "line cap: one over without a final newline fails" || has "line cap: one over without a final newline fails" "$msg" "4 lines, over its cap of 3"
+msg="$(line_cap "$SBX/nope.sh" 3)" && bad "line cap: a missing file fails" || has "line cap: a missing file fails, path named" "$msg" "$SBX/nope.sh missing"
+if [ "$(id -u)" != 0 ]; then   # root reads a mode-000 file, so the case only holds for a normal user
+    printf 'x\n' > "$SBX/noread.sh"; chmod 000 "$SBX/noread.sh"
+    msg="$(line_cap "$SBX/noread.sh" 3 2>&1)" && bad "line cap: an unreadable file fails" || eq "line cap: an unreadable file fails, path named, no delete advice" "$msg" "$SBX/noread.sh unreadable"
+    chmod 600 "$SBX/noread.sh"
+fi
 
 # ── Rule format: one home, one example of each ────────────────────────
 echo "Rule format"
@@ -134,7 +165,7 @@ lacks "a bulleted Policy Build line ends the nudge" "$PC" "uses **Invariants:**"
 # ── Policy docs are governing sources ─────────────────────────────────
 echo "Doc sync"
 printf '# P\n\n## Policy\n**Build:** `docs/guides/build.md`\n**Test:** `docs/guides/test.md`\n' > "$SBX/p/docs/project.md"
-DS="$(cd "$SBX/p" && SPRINTBIAS_PROJECT_MAP=docs/project.md bash -c "source '$SB/lib.sh'; sprintbias_doc_sync_rule")"
+DS="$(cd "$SBX/p" && SPRINTBIAS_PROJECT_MAP=docs/project.md bash -c "source '$SB/lib.sh'; eval \"\$(sed -n '/^sprintbias_doc_sync_rule() {/,/^}/p' '$SB/scripts/work.sh')\"; sprintbias_doc_sync_rule")"
 has "doc sync: policy docs are governing" "$DS" "and the
 policy docs:"
 has "doc sync: lists the framework guides" "$DS" '`docs/sprintbias/guides/build.md`, `test.md`, `audit.md`'
@@ -163,12 +194,22 @@ expect() {
     for m in "${MARKERS[@]}"; do grep -qF -- "$m" <<<"$body" && bad_m="$bad_m [$m]"; done
     eq "$label: no guide text" "$bad_m" ""
 }
-lib() { (cd "$ROOT" && bash -c "source docs/sprintbias/lib.sh; $1"); }
+# Renders run in a copy of the framework, the project map and the project
+# guides, so a file another run rewrites in the live checkout mid-test never
+# changes what they read, and they render the full project form.
+LP="$SBX/lib"; mkdir -p "$LP/docs"; cp -R "$SB" "$LP/docs/sprintbias"; rm -f "$LP/docs/sprintbias/config.local"
+[ -f "$ROOT/docs/project.md" ] && cp "$ROOT/docs/project.md" "$LP/docs/project.md"
+[ -d "$ROOT/docs/guides" ] && cp -R "$ROOT/docs/guides" "$LP/docs/guides"
+if [ -f "$ROOT/docs/project.md" ]; then
+    lacks_map="$(cd "$LP" && bash -c 'source docs/sprintbias/lib.sh; sprintbias_orient' | grep -c 'Project map: none yet' || true)"
+    eq "renders see the project map" "$lacks_map" "0"
+fi
+lib() { (cd "$LP" && bash -c "source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/polish-lib.sh; $1"); }
 expect "orient"       "$(lib sprintbias_orient)" 0 0 0
 expect "proof rule"   "$(lib sprintbias_proof_rule)" 0 1 0
 expect "breaker rule" "$(lib 'sprintbias_break_rule T.md')" 0 1 1
-expect "plan break rule" "$(lib "sprintbias_break_plan_rule P.md docs/x R.txt T.md U.md")" 0 1 1
-GC="$(cd "$ROOT" && bash -c 'source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/gate-lib.sh
+expect "polish lane rule" "$(lib "sprintbias_polish_rule 'plan 1' docs/x R.txt 0 1 '' T.md U.md")" 0 1 1
+GC="$(cd "$LP" && bash -c 'source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/gate-lib.sh
     SPRINTBIAS_GATE_ORIENT=""; SPRINTBIAS_GATE_SPRINT_BLOCK=""; sprintbias_gate_contract T.md' 2>/dev/null)"
 expect "gate contract" "$GC" 1 1 1
 
@@ -212,6 +253,14 @@ for frag in "past half your context window" "With Done when items open, finish t
     "(**Parent** and **Depends on**: <id>, this **Plan**, the open items word for word) and end"; do
     if grep -qF -- "$frag" <<<"$W0"; then ok "work prompt: split rule ($frag)"; else bad "work prompt: split rule ($frag)"; fi
 done
+# The full-suite rule (#631): a plan member's full-suite Done when line is met
+# at plan close; a task in no plan runs it. Named generally, never run-all.sh.
+for frag in "A Done when line naming the project's full suite: in a plan, plan close (promote plan:N) meets it" \
+    "run the task's **Tests** and targeted tests" "In no plan, run it."; do
+    if grep -qF -- "$frag" <<<"$W0"; then ok "work prompt: full-suite rule ($frag)"
+    else bad "work prompt: full-suite rule ($frag)"; fi
+done
+if grep -qF "run-all.sh" <<<"$W0"; then bad "work prompt: no run-all.sh"; else ok "work prompt: no run-all.sh"; fi
 if [ "$(grep -c '^Handoff:' <<<"$W0")" = 1 ]; then ok "work prompt: one handoff line"; else bad "work prompt: one handoff line"; fi
 if grep -qF "With Done when items open" <<<"$(lib sprintbias_orient)"; then bad "orient for other commands: no split rule"
 else ok "orient for other commands: no split rule"; fi
@@ -234,8 +283,8 @@ seed review
 echo 'x' > "$P/thing.sh"
 printf '\n## Completed\n\n**Summary**: did it\n\n### Files changed\nthing.sh\n\n**Proof**: 2026-11-12 · bash t.sh · pass\n' >> "$P/docs/tasks/review/100-thing.md"
 expect "promote --audit emit" "$(emit promote --audit)" 0 0 1
-expect "polish sweep emit"    "$(emit polish)" 0 0 1
-expect "polish deep-judge emit" "$(emit polish 100)" 0 0 1
+expect "polish pass emit"     "$(emit polish)" 0 1 1
+expect "polish <id> emit"     "$(emit polish 100)" 0 1 1
 expect "polish --code emit" "$(emit polish --code 100)" 0 0 1
 
 # The breaker carries the test and audit lines itself (#545), so a sign-off
@@ -248,13 +297,12 @@ rm -f "$P"/docs/tmp/p.*.txt
 expect "break run (work, polish --break)" "$(cat "$P/docs/tmp/p.0.txt" 2>/dev/null || true)" 0 1 1
 has "sign-off passes audit to the breaker" "$(sed -n '/^sprintbias_break_signoff()/,/^}/p' "$SB/lib.sh")" ')" audit </dev/null'
 
-# Exec-only prompts (polish verifier, auditor, salvage, refine; promote
+# Exec-only prompts (polish verifier, auditor, salvage; promote
 # --audit exec): each prompt body splices the audit line once.
 for site in 'PROMPT="Code verifier (READ-ONLY).' 'PROMPT="Code auditor with FRESH EYES.' 'SALVAGE_PROMPT="Code verifier (READ-ONLY).'; do
     body="$(awk -v s="$site" 'index($0, s) { f=1 } f { print } f && /^\$\(sprintbias_policy/ { exit }' "$SB/scripts/polish.sh" | head -6)"
     eq "polish $site carries audit once" "$(count "$body" 'sprintbias_policy audit')" "1"
 done
-eq "polish refine prompt carries audit" "$(sed -n '/^_refine_prompt()/,/^}/p' "$SB/scripts/polish.sh" | grep -c 'sprintbias_policy audit')" "1"
 eq "promote accept prompt carries audit" "$(sed -n '/_accept_prompt() {/,/^  }/p' "$SB/scripts/promote.sh" | grep -c 'sprintbias_policy audit')" "1"
 
 # ── Baseline (task 546): audit.md states it; profile and chat offer it once ──
@@ -298,7 +346,7 @@ eq "only other tasks: offer stays" "$(count "$(prof)" "$OFFER")" "1"
 
 echo "Grounding gaps"
 GM="$SBX/gm"; mkdir -p "$GM"
-gm() { printf "$1" > "$GM/t.md"; (source "$ROOT/docs/sprintbias/lib.sh"; sprintbias_grounding_missing "$GM/t.md"); }
+gm() { printf "$1" > "$GM/t.md"; (source "$ROOT/docs/sprintbias/lib.sh"; source "$ROOT/docs/sprintbias/scripts/gate-lib.sh"; sprintbias_grounding_missing "$GM/t.md"); }
 FULL='# T\n\n## Grounding\n\n**Sources:** a\n**Standards:** b\n**Terms:** c\n**Conflicts:** d\n'
 eq "full section: nothing" "$(gm "$FULL")" ""
 eq "no section: names it" "$(gm '# T\n\n## Notes\n\nx\n')" "## Grounding"
@@ -358,7 +406,7 @@ has "gap left: verdict stands" "$out" "verdict=READY"
 RESUME="$(cat "$GP/docs/tmp/resume")"
 has "resume: names the gap" "$RESUME" "missing: ## Grounding"
 has "resume: carries the grounding contract" "$RESUME" "**Sources:**"
-has "resume: carries the build policy line the contract cites" "$RESUME" "We build by `docs/sprintbias/guides/build.md`"
+has "resume: carries the build policy line the contract cites" "$RESUME" 'We build by `docs/sprintbias/guides/build.md`'
 lacks "resume: no review contract" "$RESUME" "Verdicts:"
 lacks "resume: no stamp instruction" "$RESUME" "keep the stamp"
 T9="$GP/docs/tasks/next/9-thing.md"
@@ -393,7 +441,7 @@ has "resume adds a question: overridden" "$out" "overriding stamp to BLOCKED"
 echo "Stamp rewrite"
 T571="$SBX/571.md"
 printf '# Task 1: X\n\n## Questions\n\nEarlier round: **Status: READY** was the stamp.\n**Status: READY** was right; kept.\n\n**Status: BLOCKED**\n\n**Status: READY**\n' > "$T571"
-(source "$SB/lib.sh"; sprintbias_set_review_status "$T571" COMPLETE)
+(source "$SB/lib.sh"; source "$SB/scripts/gate-lib.sh"; sprintbias_set_review_status "$T571" COMPLETE)
 eq "stamp mid-line above: one stamp line" "$(grep -cE '^\*\*Status: [A-Z]+\*\*[[:space:]]*$' "$T571")" "1"
 eq "stamp mid-line above: reads the new status" "$(source "$SB/lib.sh"; sprintbias_review_verdict "$T571")" "COMPLETE"
 has "prose with the stamp mid-line kept" "$(cat "$T571")" "Earlier round: **Status: READY** was the stamp."

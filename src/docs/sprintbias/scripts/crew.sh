@@ -26,6 +26,85 @@ set -euo pipefail
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$(cd "$SCRIPTS_DIR/.." && pwd)/lib.sh"
 
+# The standards loop for crew sessions, builders and passes alike. A task the
+# gate grounded carries it on its **Standards:** line; a task filed mid-plan
+# (a fix, a pass finding) reaches a member ungated, so the member carries it.
+sprintbias_standards_rule() {
+    cat <<'EOF'
+Standards: every design call follows, improves or writes a written rule, as
+build.md ## Grounding says. Building, name the rule on the task's ## Grounding
+**Standards:** line. Reviewing, check the work against the rule, and where the
+review finds the rule unclear or silent, write or improve it before you file the fix.
+EOF
+}
+
+# sprintbias_plan_waves PLAN_FILE -> the plan's open members laid out in waves
+# for parallel work: wave 1 has no open in-plan prerequisite, wave N waits only
+# on earlier waves. Each line names the task, its stage, its **Crew** holder,
+# and what it waits on. Finished members (review/, done/) are left out. A
+# dependency cycle is listed as Unordered rather than looping. bash 3.2: plain
+# space-padded strings, no associative arrays. Always returns 0.
+sprintbias_plan_waves() {
+    local plan="$1" id path stage open=" " deps=" " remaining wave=0 ready line
+    local d crew after outside
+    for id in $(sprintbias_plan_member_ids "$plan"); do
+        stage="$(sprintbias_task_stage "$id" 2>/dev/null || true)"
+        case "$stage" in backlog|next|doing|blocked) open="$open$id " ;; esac
+    done
+    [ "$open" = " " ] && { echo "Every member is finished (review/ or done/)."; return 0; }
+    # deps: "id:dep,dep;" pairs, in-plan open prerequisites only.
+    for id in $open; do
+        path="$(sprintbias_task_path "$id" 2>/dev/null || true)"
+        d=""
+        while read -r kind tok; do
+            [ "$kind" = id ] && case "$open" in *" $tok "*) d="$d$tok," ;; esac
+        done <<EOF
+$(sprintbias_iter_id_list "$(sprintbias_meta_value "$path" "Depends on")")
+EOF
+        deps="$deps$id:$d; "
+    done
+    remaining="$open"
+    while [ -n "${remaining// /}" ]; do
+        ready=""
+        for id in $remaining; do
+            d="${deps#* $id:}"; d="${d%%;*}"
+            local blocked=0 x
+            for x in ${d//,/ }; do
+                case "$remaining" in *" $x "*) blocked=1 ;; esac
+            done
+            [ "$blocked" -eq 0 ] && ready="$ready$id "
+        done
+        if [ -z "$ready" ]; then
+            echo "Unordered (a dependency cycle holds these; settle it first):"
+            for id in $remaining; do echo "- #$id"; done
+            break
+        fi
+        wave=$((wave + 1))
+        if [ "$wave" -eq 1 ]; then
+            echo "Wave 1 (start together):"
+        else
+            echo "Wave $wave (each starts when its own prerequisites land in review/ with proof):"
+        fi
+        for id in $ready; do
+            path="$(sprintbias_task_path "$id" 2>/dev/null || true)"
+            stage="$(sprintbias_task_stage "$id" 2>/dev/null || true)"
+            line="- #$id $(task_title "$path") [$stage/]"
+            crew="$(sprintbias_meta_value "$path" Crew)"
+            case "$crew" in ''|[Nn]one) ;; *) line="$line crew: $crew" ;; esac
+            d="${deps#* $id:}"; d="${d%%;*}"; d="${d%,}"
+            [ -n "$d" ] && line="$line, after #${d//,/, #}"
+            outside=""
+            for x in $(sprintbias_unmet_deps "$path"); do
+                case "$open" in *" $x "*) ;; *) outside="$outside #$x" ;; esac
+            done
+            [ -n "$outside" ] && line="$line, waits outside the plan on$outside"
+            echo "$line"
+            remaining="${remaining/ $id / }"
+        done
+    done
+    return 0
+}
+
 CREW_DIR="docs/crew"
 TEMPLATE="$CREW_DIR/.TEMPLATE-crew.md"
 
@@ -270,15 +349,17 @@ ${start_line}
 
   # Context handoff. Where crew can count this session's context (Claude Code
   # writes it to the session transcript, and each subagent's to its own), a
-  # watcher compares it with CREW_HANDOFF_TOKENS and, past it, writes the
-  # handoff note a hook hands that session or subagent. Elsewhere the session
-  # judges its own context. The flag is keyed on this crew.sh ($$), so two
-  # terminals running one member never share one.
-  local counted=0 limit flag="docs/tmp/crew-${name}-$$-handoff"
-  limit="${CREW_HANDOFF_TOKENS:-$(sprintbias_cfg CREW_HANDOFF_TOKENS)}"
-  limit="$(handoff_limit "$limit")"
-  if [ "$limit" -gt 0 ] && sprintbias_interactive_ok && [ "$(sprintbias_ai_tier)" = "claude-code" ] \
-     && [ -f "$SCRIPTS_DIR/agents.py" ] && command -v python3 >/dev/null 2>&1; then
+  # watcher compares it with the handoff mark (sprintbias_handoff_mark: half
+  # the crew model's window, or CREW_HANDOFF_TOKENS when set; the orcha and
+  # each subagent share it) and, past it, writes the handoff note a hook hands
+  # that session or subagent. Elsewhere the session judges its own context.
+  # The flag is keyed on this crew.sh ($$), so two terminals running one
+  # member never share one.
+  local model; model="$(sprintbias_tier_model CREW)"
+  local counted=0 limit src flag="docs/tmp/crew-${name}-$$-handoff"
+  IFS=$'\t' read -r limit src <<<"$(sprintbias_handoff_mark "$model")"
+  limit="${limit:-0}"
+  if [ "$limit" -gt 0 ] && sprintbias_interactive_ok && sprintbias_handoff_counted; then
     counted=1
   fi
   # Overlap: inside tmux, crew opens the new orcha in its own window while the
@@ -327,7 +408,7 @@ Crew rules:
   if [ "$orcha" != "yes" ] || sprintbias_fast_on; then
     rules="${rules}
 ${hold_rules}
-4. Land the normal way: prove the task with the targeted tests for what it changes, fill its ## Completed section with its proof line, move it to review/, and report the landing (task id and proof line) to the orcha by message, or on the plan's ## Crew board when your CLI cannot message. Then start your next task; when stuck, tell the orcha and the owner what you need and take your next.
+4. Land the normal way: fill its ## Completed section, prove the task with ./sprint.sh proof <id> \"<targeted test command>\" (a pass writes its proof line), move it to review/, and report the landing (task id and proof line) to the orcha by message, or on the plan's ## Crew board when your CLI cannot message. Then start your next task; when stuck, tell the orcha and the owner what you need and take your next.
 5. A shared runtime resource (the iOS Simulator and its build folder, a dev database, a server port) serves one test run at a time: before you run against it, check that no other run is using it (for the Simulator, pgrep xcodebuild) and wait for that run to finish."
     # An orcha hands off by its own steps (below); this one is a member's,
     # in its own terminal or as the orcha's subagent.
@@ -380,7 +461,7 @@ You are this crew's orchestrator (orcha). Like a coxswain, you keep everyone row
 - A task with **Owner**: human is the person's work (a store listing, a production switch, an approval): route it to no one, and list it on the board with its close command, ./sprint.sh promote --accept <id>. It holds no member: a task that needs it builds to the assumption it happens, unless it carries a **Safety hold** line.
 - A task no lane covers goes to the member whose lane is closest: widen that member's May touch to cover it and record a - Decided: line on the board. Add a member (./sprint.sh crew add <name> \"<role>\") only for a new kind of work or a new power (a codebase, production, the database).
 - A member whose Job is a pass over landed work (stress, security, UI and UX) gets each landing in its lanes before plan close; the fix tasks it files go back to the builder.
-- Run the members yourself as subagents (where your CLI has them). A member with a live session (./sprint.sh agents) gets a message instead. For each other task you route, start a background subagent: the agent type its member file's Reads first names (the project's own agent, such as .claude/agents/api-engineer.md), or the general-purpose agent. Its prompt: run SPRINTBIAS_MODE=emit ./sprint.sh crew <member> <task id> and follow what it prints (the member rules: claim, build, land in review/ with a **Proof**: line), then return only the task id, its proof line and any - Decided: lines, so your context stays small. A subagent that returns Handoff: #<id> ran low on context: start a fresh one on the same task; it resumes from the task file. Vet the brief first: the task's ## Notes name what is done, the next step and open calls; when one is missing, message the returned subagent (it still answers) to add it, then start the fresh one and let the returned one go.
+- Run the members yourself as subagents (where your CLI has them). A member with a live session (./sprint.sh agents) gets a message instead. For each other task you route, start a background subagent: the agent type its member file's Reads first names (the project's own agent, such as .claude/agents/api-engineer.md), or the general-purpose agent. Its prompt: run SPRINTBIAS_MODE=emit ./sprint.sh crew <member> <task id> and follow what it prints (the member rules: claim, build, prove with ./sprint.sh proof, land in review/), then return only the task id, its proof line and any - Decided: lines, so your context stays small. A subagent that returns Handoff: #<id> ran low on context: start a fresh one on the same task; it resumes from the task file. Vet the brief first: the task's ## Notes name what is done, the next step and open calls; when one is missing, message the returned subagent (it still answers) to add it, then start the fresh one and let the returned one go.
 - Subagents start none of their own, so you run each pass's reviewers: when a pass member's Job names reviewer agents (security, contracts, gates), start those agents on the landing directly.
 - One coordination path per stretch of the plan: when every plan task left in next/ needs no particular member (no lane-only step such as a migration or deploy, no member with a live session holding one), drain them with the shell pool instead of subagents: SPRINTBIAS_MODE=exec ./sprint.sh work --parallel plan:${close_plan} </dev/null, run in the background. It trades each member's specialist context (member file, agent type) for speed, so it suits generic tasks. It claims each task, keeps dependents waiting until their prerequisites land, and runs a few at a time in fresh sessions; start no subagent on a next/ task while it runs. Record its landings as built by the work pool and route what they release as usual.
 - Stay light and hand off early: work runs fastest and cheapest while most of the context window is free, so read state from the files when you need it instead of holding it. Hand off ${when_full}, or once your context has been compacted:
@@ -394,7 +475,6 @@ ${orcha_build}
 ${plan_block}"
   fi
 
-  local model; model="$(sprintbias_tier_model CREW)"
   local -a model_args=()
   [ -n "$model" ] && model_args=(--model "$model")
 
@@ -439,7 +519,7 @@ ${plan_block}"
     fi
     if [ "$counted" -eq 1 ]; then
       rm -rf "$flag" "$flag.sent" "$flag.tmp" "$flag.sub" 2>/dev/null || true
-      watch_context "$name" "$flag" "$limit" "$orcha" "$$" </dev/null >/dev/null 2>&1 &
+      watch_context "$name" "$flag" "$limit" "$orcha" "$$" "$src" </dev/null >/dev/null 2>&1 &
       counter=$!
     fi
     CREW_WATCHERS="$watcher $counter"
@@ -523,7 +603,7 @@ crew_secs() {
 # this watcher is skipped). Ends with SHELL_PID.
 watch_handoff() {
   local file="$1" start="$2" shell="$3" overlap="${4:-0}" next="${5:-}" name="${6:-}" target="${7:-}"
-  local line="" self pid poll grace win cap online now since
+  local line="" self poll grace win cap online now since
   poll="$(crew_secs "${CREW_HANDOFF_POLL:-}" 5)"
   grace="$(crew_secs "${CREW_HANDOFF_GRACE:-}" 20)"
   cap="$(crew_secs "${CREW_HANDOFF_OVERLAP:-$(sprintbias_cfg CREW_HANDOFF_OVERLAP)}" 1800 int)"
@@ -554,9 +634,8 @@ watch_handoff() {
   fi
   sleep "$grace"
   kill -0 "$shell" 2>/dev/null || return 0
-  for pid in $(pgrep -P "$shell" 2>/dev/null); do
-    [ "$pid" = "$self" ] || kill -TERM "$pid" 2>/dev/null || true
-  done
+  # shellcheck disable=SC2046
+  sprintbias_kill_tree $(pgrep -P "$shell" 2>/dev/null | grep -vx "$self")
 }
 
 # open_successor NAME TARGET -> the new window's id: open a fresh orcha in a
@@ -585,17 +664,7 @@ close_successor() {
   tmux rename-window -t "${TMUX_PANE:-}" "$2" 2>/dev/null || true
 }
 
-# handoff_limit VALUE -> the token mark: digits only (else 100000), 0 = off,
-# capped at nine digits so the shell compare never overflows.
-handoff_limit() {
-  local v="$1"
-  case "$v" in ""|*[!0-9]*) v=100000 ;; esac
-  v="${v#"${v%%[!0]*}"}"
-  [ "${#v}" -le 9 ] || v=999999999
-  printf '%s' "${v:-0}"
-}
-
-# watch_context NAME FLAG LIMIT ORCHA CREW_PID
+# watch_context NAME FLAG LIMIT ORCHA CREW_PID [SOURCE]
 # Runs beside a Claude Code session. Every CREW_CONTEXT_POLL seconds (30) it
 # reads the context tokens of the session CREW_PID launched and of each of its
 # subagents (agents.py --contexts --parent). Past LIMIT it writes the handoff
@@ -604,7 +673,7 @@ handoff_limit() {
 # failed read is "no answer yet": this helper never stops or slows the
 # session. LIMIT 0 is off; it ends with CREW_PID.
 watch_context() {
-  local name="$1" flag="$2" limit="$3" orcha="$4" crew_pid="$5" out who n steps
+  local name="$1" flag="$2" limit="$3" orcha="$4" crew_pid="$5" src="${6:-CREW_HANDOFF_TOKENS}" out who n steps
   [ "$limit" -gt 0 ] 2>/dev/null || return 0
   steps="hand off as crew rule 6 says: stop at a safe point, land the task if it is done or write what the next worker needs under its ## Notes, then tell the person in one line to run ./sprint.sh crew ${name}"
   [ "$orcha" = "yes" ] && steps="finish your current step, then hand off as your orcha rules say (Orcha notes, tell the crew, Handoff: ready, and the steps after it)"
@@ -615,10 +684,10 @@ watch_context() {
       case "$n" in ""|*[!0-9]*) continue ;; esac
       [ "$n" -ge "$limit" ] || continue
       if [ "$who" = "main" ]; then
-        [ -f "$flag" ] || write_note "$flag" "Crew context handoff: this session carries ${n} tokens of context, past the handoff mark of ${limit} (CREW_HANDOFF_TOKENS). Hand off now: ${steps}."
+        [ -f "$flag" ] || write_note "$flag" "Crew context handoff: this session carries ${n} tokens of context, past the handoff mark of ${limit} (${src}). Hand off now: ${steps}."
       else
         case "$who" in ""|*[!A-Za-z0-9_-]*) continue ;; esac
-        [ -f "$flag.sub/$who" ] || write_note "$flag.sub/$who" "Crew context handoff: this note comes from crew, the tool running this session. You are a subagent carrying ${n} tokens of context, past the handoff mark of ${limit} (CREW_HANDOFF_TOKENS). Stop at a safe point: land the task if it is done; otherwise write what the next worker needs under its ## Notes and leave it in doing/. Then return Handoff: #<task id>, and the orcha starts a fresh subagent on it."
+        [ -f "$flag.sub/$who" ] || write_note "$flag.sub/$who" "Crew context handoff: this note comes from crew, the tool running this session. You are a subagent carrying ${n} tokens of context, past the handoff mark of ${limit} (${src}). Stop at a safe point: land the task if it is done; otherwise write what the next worker needs under its ## Notes and leave it in doing/. Then return Handoff: #<task id>, and the orcha starts a fresh subagent on it."
       fi
     done <<CONTEXTS
 $out

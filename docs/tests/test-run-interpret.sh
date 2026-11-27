@@ -110,21 +110,9 @@ stream_log "$TMPDIR/s-budget.log" '{"type":"result","subtype":"error_max_budget_
 # The stream stopped before any result event: the run died mid-stream.
 head -3 "$TMPDIR/s-fin.log" > "$TMPDIR/s-cut.log"
 
-# The lib.sh fallback (a profile with an exec but no reader of its own).
-fallback() {
-    bash -c '
-        set -euo pipefail
-        export SPRINTBIAS_CLI=someunknowncli
-        source "'"$SPRINTBIAS"'/lib.sh"
-        _sprintbias_interpret_run_fallback "$1"
-        printf "%s\n" "$SPRINTBIAS_RUN_OUTCOME"
-    ' _ "$1"
-}
-
 echo "Test 9: multi-line stream logs classify from the last result event"
-for reader in claude fallback; do
-    if [ "$reader" = claude ]; then r() { sed -n 1p <<<"$(interp claude "$1")"; }
-    else r() { fallback "$1"; }; fi
+for reader in claude; do
+    r() { sed -n 1p <<<"$(interp "$reader" "$1")"; }
     assert_eq "$reader: clean finish → finished"                  "finished"  "$(r "$TMPDIR/s-fin.log")"
     assert_eq "$reader: error_during_execution → error"            "error"     "$(r "$TMPDIR/s-exec.log")"
     assert_eq "$reader: error_max_turns → max_turns"               "max_turns" "$(r "$TMPDIR/s-turns.log")"

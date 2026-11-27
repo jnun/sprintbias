@@ -193,7 +193,7 @@ guide build.md '- Builds.
   Check: `true`
 '
 out="$(run_exec)"
-assert_contains "All pass: one line" "$out" "✓ Checks: 1 passed"
+assert_contains "All pass: one line" "$out" "✓ Checks: pass — 1 passed"
 assert_true "All pass: lands in review/" test -f "$SANDBOX/docs/tasks/review/100-work.md"
 assert_eq "All pass: one AI call" "$(calls)" "1"
 
@@ -206,7 +206,7 @@ out="$(STUB_FIX=1 run_exec)"
 assert_contains "Fail: resumes the worker" "$out" "repair round 1 of 2"
 assert_contains "Repair prompt names the command" "$(cat "$SANDBOX/docs/tmp/stub-prompt.txt")" '`test -f fixed.txt`'
 assert_contains "Repair prompt keeps the Check: line fixed" "$(cat "$SANDBOX/docs/tmp/stub-prompt.txt")" "Never change"
-assert_contains "Repaired: passes" "$out" "✓ Checks: 1 passed"
+assert_contains "Repaired: passes" "$out" "✓ Checks: pass — 1 passed"
 assert_eq "Repaired: two AI calls" "$(calls)" "2"
 assert_missing "Repaired: no failing line" "$(cat "$SANDBOX/docs/tasks/review/100-work.md")" "**Checks:**"
 
@@ -254,28 +254,28 @@ assert_contains "Timeout: filed as a failure" "$(cat "$SANDBOX/docs/tasks/review
 setup; add_task 100
 printf -- '- Fixed file exists.\r\n  Check: `test -f fixed.txt`\r\n' > "$SANDBOX/docs/sprintbias/guides/build.md"
 out="$(STUB_MOVE=1 STUB_FIX=1 run_exec)"
-assert_contains "Moved by worker: checked there" "$out" "✓ Checks: 1 passed"
+assert_contains "Moved by worker: checked there" "$out" "✓ Checks: pass — 1 passed"
 assert_contains "Moved by worker: repair prompt read the review/ file" "$(cat "$SANDBOX/docs/tmp/stub-prompt.txt")" "docs/tasks/review/100-work.md"
 assert_true "Moved by worker: still in review/" test -f "$SANDBOX/docs/tasks/review/100-work.md"
 
 # No checks: no output, no extra call.
 setup; add_task 100
 out="$(run_exec)"
-assert_missing "No checks: no Checks line" "$out" "Checks:"
+assert_contains "No checks: the step says why it skipped" "$out" "· Checks: skipped — no Check: lines in the policy docs"
 assert_eq "No checks: one AI call" "$(calls)" "1"
 
 echo "Test 4: work (emit) lists the checks only when there are some"
 setup; add_task 100
 emit() { (cd "$SANDBOX" && SPRINTBIAS_MODE=emit SPRINTBIAS_PROVIDER="$1" NO_COLOR=1 bash "$WORK" 2>&1 || true); }
 for p in claude-code generic; do
-    assert_missing "$p emit, no checks: no step" "$(emit $p)" "Checks (after the breaker"
+    assert_missing "$p emit, no checks: no step" "$(emit $p)" "Checks (before the breaker"
 done
 guide build.md '- Builds.
   Check: `make lint`
 '
 for p in claude-code generic; do
     out="$(emit $p)"
-    assert_contains "$p emit: the step" "$out" "Checks (after the breaker"
+    assert_contains "$p emit: the step" "$out" "Checks (before the breaker"
     assert_contains "$p emit: lists the check" "$out" '- Builds. (docs/sprintbias/guides/build.md): `make lint`'
     assert_contains "$p emit: files the fix task" "$out" './sprint.sh newtask "Fix check: <rule>"'
 done

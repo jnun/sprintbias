@@ -15,8 +15,8 @@
 #   2. `work N` end to end for the two paths that resolve before any AI: a doing/
 #      task resumes when its run is over and is refused while a live run holds
 #      it, and a next/ task with an open prereq is held.
-#   3. loop holds a task that stops short twice in one loop run (task 382):
-#      incomplete twice stays in doing/ and the loop goes on; failed twice stops.
+#   3. work holds a task that stops short twice in one run (task 382):
+#      incomplete twice stays in doing/ and the run goes on; a second crash stops it.
 #
 # Discovered by run-all.sh (test-*.sh). Pure shell.
 
@@ -35,6 +35,7 @@ trap 'rm -rf "$BOARD"' EXIT
 bash "$SEED" "$BOARD" >/dev/null 2>&1
 # shellcheck source=/dev/null
 source "$REPO/docs/sprintbias/lib.sh"
+eval "$(sed -n '/^sprintbias_held_fixes() {/,/^}/p' "$REPO/docs/sprintbias/scripts/promote.sh")"
 
 # Pull one function verbatim from a script: its `name() {` line to the first
 # column-0 `}`. Keeps the assert bound to the real source instead of a paste —
@@ -279,11 +280,11 @@ assert_contains "…and the hold line says in review, unproven" "$out" "9021 (in
 assert_contains "…with one note: promote it or add a proof line" "$out" "./sprint.sh promote <id>"
 assert_eq "…and the note prints once" "1" "$(printf '%s\n' "$out" | grep -c 'Note: review/')"
 
-# ── loop: a run that stops short twice is held in doing/ (task 382) ────
+# ── work: a run that stops short twice is held in doing/ (task 382) ────
 # Its own sandbox (the framework + a stub CLI), not the glitch matrix. The stub
 # finishes a task only when STUB_<id>=done; silent ends clean without
-# ## Completed; crash exits 3.
-echo "loop holds a task that stops short twice in one loop run"
+# ## Completed; crash exits 3. work (pipeline.sh) looks again after each round.
+echo "work holds a task that stops short twice in one run"
 LOOPBOX=$(mktemp -d)
 trap 'rm -rf "$BOARD" "$LOOPBOX"' EXIT
 loop_setup() {
@@ -314,32 +315,30 @@ STUBEOF
 }
 run_loopbox() {
     (cd "$LOOPBOX" && SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$LOOPBOX/stub-cli" NO_COLOR=1 \
-        SPRINTBIAS_PROGRESS_SECS=0 bash docs/sprintbias/scripts/loop.sh --no-break 2>&1) || true
+        SPRINTBIAS_PROGRESS_SECS=0 bash docs/sprintbias/scripts/pipeline.sh --no-break 2>&1) || true
 }
 
 loop_setup 100 101
 out="$(STUB_100=silent run_loopbox)"
-assert_contains "incomplete once: left in doing/ for the next pass" "$out" "100-item.md stopped short (incomplete) — left in doing/; the next pass resumes it"
-assert_contains "incomplete twice: held in doing/" "$out" "100-item.md stopped short twice (incomplete) — left in doing/ for you"
-assert_contains "…with its resume command" "$out" "Resume: ./sprint.sh work 100"
-assert_contains "…and its log" "$out" "Log: docs/tmp/log-work-100-item-"
+assert_contains "incomplete once: the next round resumes it" "$out" "Look again (round 2 of 4)"
+assert_contains "incomplete twice: held in doing/ for the person" "$out" "#100 stopped short twice (incomplete)"
+assert_contains "…with its resume command" "$out" "./sprint.sh work 100"
 assert_eq "held task stays in doing/" "1" "$(ls "$LOOPBOX"/docs/tasks/doing/100-*.md 2>/dev/null | wc -l | tr -d ' ')"
 assert_eq "never swept to blocked/" "0" "$(ls "$LOOPBOX"/docs/tasks/blocked/*.md 2>/dev/null | wc -l | tr -d ' ')"
 assert_contains "stamped incomplete" "$(cat "$LOOPBOX"/docs/tasks/doing/100-item.md)" "**Result**: incomplete"
 assert_eq "worked twice, each with one nudge (4 calls), then left alone" "4" "$(grep -c '^100$' "$LOOPBOX/docs/tmp/stub-calls")"
-if grep -qF "Stopping: a task crashed twice" <<<"$out"; then
-    echo "  FAIL: an incomplete repeat does not stop the loop"; FAIL=$((FAIL + 1))
+if grep -qF "crashed twice" <<<"$out"; then
+    echo "  FAIL: an incomplete repeat does not stop the run"; FAIL=$((FAIL + 1))
 else
-    echo "  PASS: an incomplete repeat does not stop the loop"; PASS=$((PASS + 1))
+    echo "  PASS: an incomplete repeat does not stop the run"; PASS=$((PASS + 1))
 fi
 assert_eq "the rest of next/ still drains" "1" "$(ls "$LOOPBOX"/docs/tasks/review/101-*.md 2>/dev/null | wc -l | tr -d ' ')"
-assert_contains "the summary lists the held task" "$out" "▸ Held in doing/ (stopped short twice this loop run):"
+assert_contains "the sign-off list names the held task" "$out" "Needs you:"
 
 loop_setup 100 101
 out="$(STUB_100=crash run_loopbox)"
-assert_contains "failed twice: held in doing/" "$out" "100-item.md stopped short twice (failed) — left in doing/ for you"
-assert_contains "…and the loop stops" "$out" "Stopping: a task crashed twice"
-assert_contains "…naming the resume command" "$(printf '%s\n' "$out" | tail -1)" "Next: ./sprint.sh work 100"
+assert_contains "a second crash stops the run" "$out" "stopped: the AI CLI crashed twice"
+assert_contains "…naming the command to carry on" "$(printf '%s\n' "$out" | tail -1)" "Next: ./sprint.sh work"
 assert_eq "failed task stays in doing/" "1" "$(ls "$LOOPBOX"/docs/tasks/doing/100-*.md 2>/dev/null | wc -l | tr -d ' ')"
 
 # ── Launch order: longest chain first (task 589) ──────────────────────
@@ -467,9 +466,8 @@ assert_eq "12 done by an earlier run: 13 (one behind it) leads" "13 10 11 14" "$
 chain_queue; run_order 14 >/dev/null
 assert_eq "work 14 runs 12, 13, then 14" "12 13 14" "$(order_of)"
 
-# BREAK=plan end to end (task 587): a plan chain runs no breaker, and the
-# dependent launches on the poll its prerequisite lands, before that
-# prerequisite's audit is done.
+# BREAK=plan end to end (task 587, 668): a plan chain runs no breaker and no
+# audit, and the dependent launches on the poll its prerequisite lands.
 echo "BREAK=plan: a plan member lands on proof and its dependent launches at once"
 order_setup; otask 20; otask 21 20
 mkdir -p "$ORDERBOX/docs/plans"
@@ -482,10 +480,10 @@ out="$( (cd "$ORDERBOX" && SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$ORDERBOX/stub-c
     SPRINTBIAS_PROGRESS_SECS=0 SPRINTBIAS_RETRIES=0 SPRINTBIAS_ATTEMPT_TIMEOUT=0 \
     env -u SPRINTBIAS_FAST -u SPRINTBIAS_BREAK bash docs/sprintbias/scripts/work.sh --jobs 2 </dev/null 2>&1) || true)"
 lno() { printf '%s\n' "$out" | grep -nF -- "$1" | head -1 | cut -d: -f1; }
-assert_eq "no breaker runs on either plan member" "0" "$(printf '%s\n' "$out" | grep -c 'Breaker:' || true)"
-assert_eq "20 lands, then its audit starts, then 21 launches on that same poll" "yes" \
-    "$([ -n "$(lno 'Launched 2/2: 21-item.md')" ] && [ "$(lno 'Complete → docs/tasks/review/20-item.md')" -lt "$(lno 'Audit: #20 runs in the background')" ] \
-       && [ "$(lno 'Audit: #20 runs in the background')" -lt "$(lno 'Launched 2/2: 21-item.md')" ] && echo yes || echo no)"
+assert_eq "no breaker runs on either plan member" "0" "$(printf '%s\n' "$out" | grep -c 'Breaker: running' || true)"
+assert_eq "no AI audit on a plan member" "0" "$(printf '%s\n' "$out" | grep -c 'Audit: running\|Read-only audit' || true)"
+assert_eq "20 lands, then 21 launches" "yes" \
+    "$([ -n "$(lno 'Launched 2/2: 21-item.md')" ] && [ "$(lno 'Complete → docs/tasks/review/20-item.md')" -lt "$(lno 'Launched 2/2: 21-item.md')" ] && echo yes || echo no)"
 assert_eq "both land in review/" "2" "$(ls "$ORDERBOX/docs/tasks/review" | grep -c '^2[01]-item' || true)"
 
 echo ""

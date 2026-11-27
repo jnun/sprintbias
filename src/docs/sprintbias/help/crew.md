@@ -58,7 +58,9 @@ How do I:
                           and the orcha's ### Orcha notes. The orcha rewrites it
                           as work lands
   hand off the orcha      at half its context window (CREW_HANDOFF_TOKENS,
-                          config, 100000; 0 turns the count off) the orcha
+                          config; empty = half the crew model's window,
+                          the mark for every session; 0 turns the count
+                          off) the orcha
                           rewrites its ### Orcha notes, tells the crew a new
                           orcha is coming and sets **Handoff:** ready in
                           ## Crew. In tmux, crew opens the new orcha in a new

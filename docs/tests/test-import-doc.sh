@@ -160,6 +160,27 @@ has ".html entity"      "$h" "## Section & more"
 lacks ".html no script" "$h" "alert"
 lacks ".html no title"  "$h" "Ignore me"
 
+# loose lists (task 624): Markdown renderers, Notion and Confluence put blocks in <li>
+html_md() {
+    python3 - "$ROOT/docs/sprintbias/scripts/import-doc.py" "$1" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("import_doc", sys.argv[1])
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+print(m.convert_html("x.html", sys.argv[2].encode()))
+PY
+}
+is ".html loose bullets one list" "$(html_md '<ul><li><p>Loose one</p></li><li><p>Loose two</p></li></ul>')" \
+    "$(printf -- '- Loose one\n- Loose two')"
+is ".html div in numbered item" "$(html_md '<ol><li><div>Div step</div></li></ol>')" "1. Div step"
+is ".html two blocks one item" "$(html_md '<ul><li><p>A</p><p>B</p></li></ul>')" "- A B"
+is ".html nested loose list" "$(html_md '<ul><li><p>Top</p><ul><li><p>Child</p></li></ul></li></ul>')" \
+    "$(printf -- '- Top\n  - Child')"
+is ".html empty loose item, paragraph after list" \
+    "$(html_md '<ul><li><p>Kept</p></li><li><p></p></li></ul><p>After.</p>')" \
+    "$(printf -- '- Kept\n\nAfter.')"
+is ".html tight list unchanged" "$(html_md '<ul><li>Apples</li><li>Pears</li></ul>')" \
+    "$(printf -- '- Apples\n- Pears')"
+
 r="$(cat "$S/memo.rtf.md")"
 has ".rtf heading"     "$r" "# Big Heading"
 has ".rtf paragraph"   "$r" "Plain paragraph with café."
@@ -214,6 +235,67 @@ if command -v textutil >/dev/null 2>&1; then
 else
     echo "round trip: textutil not found, skipped (macOS only)"
 fi
+
+# ── .html: the head ends without </head> ────────────────────────────
+echo "html head: implied close"
+printf '<html><head><meta charset="utf-8"><body><h1>No head close</h1><p>Body text</p>' > "$F/nohead-close.html"
+printf '<head><title>T</title><h1>Bare</h1><p>Text</p>' > "$F/nobody.html"
+printf '<h1>Only</h1><p>Para</p>' > "$F/bare.html"
+printf '<html><head><title>Hidden title</title><style>p{color:red}</style><script>secret()</script><body><p>Shown.</p>' > "$F/open-head.html"
+out_h="$(run --into "$TMP/hh" "$F/nohead-close.html" "$F/nobody.html" "$F/bare.html" "$F/open-head.html")"
+has "head pages all came in" "$out_h" "4 of 4 came in."
+c="$(cat "$TMP/hh/nohead-close.html.md")"
+has "no </head>: heading kept"   "$c" "# No head close"
+has "no </head>: body kept"      "$c" "Body text"
+c="$(cat "$TMP/hh/nobody.html.md")"
+has "no <body>: heading kept"    "$c" "# Bare"
+has "no <body>: text kept"       "$c" "Text"
+is  "no <body>: title dropped"   "$(grep -cx 'T' <<<"$c" || true)" "0"
+c="$(cat "$TMP/hh/bare.html.md")"
+has "no <head>: heading kept"    "$c" "# Only"
+has "no <head>: para kept"       "$c" "Para"
+c="$(cat "$TMP/hh/open-head.html.md")"
+has "open head: body kept"       "$c" "Shown."
+lacks "open head: no title"      "$c" "Hidden title"
+lacks "open head: no style"      "$c" "color:red"
+lacks "open head: no script"     "$c" "secret"
+
+# ── .docx: a text box (mc:Choice + mc:Fallback copy) reads once ─────
+echo "docx text boxes: one copy each"
+python3 - "$F" <<'PY'
+import sys, zipfile, os
+NS = ('xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+      'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" '
+      'xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" '
+      'xmlns:v="urn:schemas-microsoft-com:vml"')
+def box(text):
+    return '<w:txbxContent><w:p><w:r><w:t>%s</w:t></w:r></w:p></w:txbxContent>' % text
+def alt(text, choice=True):
+    c = '<mc:Choice Requires="wps"><w:drawing><wps:txbx>%s</wps:txbx></w:drawing></mc:Choice>' % box(text)
+    f = '<mc:Fallback><w:pict><v:textbox>%s</v:textbox></w:pict></mc:Fallback>' % box(text)
+    return '<w:r><mc:AlternateContent>%s%s</mc:AlternateContent></w:r>' % (c if choice else "", f)
+def run(t): return '<w:r><w:t xml:space="preserve">%s</w:t></w:r>' % t
+body = ('<w:p>' + run("Before ") + alt("Box text") + run(" after") + '</w:p>'
+        '<w:p>' + alt("First box") + run(" and ") + alt("Second box") + '</w:p>'
+        '<w:p>' + alt("Old box", choice=False) + '</w:p>'
+        '<w:sdt><w:sdtContent><w:p>' + alt("Control box") + '</w:p></w:sdtContent></w:sdt>'
+        '<w:tbl><w:tr><w:tc><w:p>' + alt("Cell box") + '</w:p></w:tc><w:tc><w:p>' + run("Plain cell") + '</w:p></w:tc></w:tr></w:tbl>')
+with zipfile.ZipFile(os.path.join(sys.argv[1], "boxes.docx"), "w") as z:
+    z.writestr("word/document.xml", '<w:document %s><w:body>%s</w:body></w:document>' % (NS, body))
+PY
+out_b="$(run --into "$TMP/bx" "$F/boxes.docx")"
+has "text-box file came in" "$out_b" "1 of 1 came in."
+c="$(cat "$TMP/bx/boxes.docx.md")"
+once() { is "$1" "$(grep -oF -- "$2" <<<"$c" | wc -l | tr -d ' ')" "1"; }
+once "Choice+Fallback box reads once" "Box text"
+has  "box stays inline with its paragraph" "$c" "Before Box text after"
+once "first of two boxes once"  "First box"
+once "second of two boxes once" "Second box"
+has  "two boxes in document order" "$c" "First box and Second box"
+once "Fallback-only box reads once" "Old box"
+once "box in a content control once" "Control box"
+once "box in a table cell once" "Cell box"
+has  "table cell keeps the row" "$c" "| Cell box | Plain cell |"
 
 # ── again: --into the same folder never overwrites ──────────────────
 echo "again: --into the same folder"

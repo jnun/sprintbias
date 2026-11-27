@@ -1,18 +1,11 @@
-Post-work quality pass. The argument shape selects the mode:
+Post-work fixing pass: the full suite, one fixing run per area, the suite
+again. `work` runs it once the work has landed; run it by hand on a target:
 
-  Sweep (bare)     polish [limit] [--rounds N] [--parallel|--fast|--steady|--jobs N]
-                   Judge every finished task in review/. When a second
-                   execution pass would close a real gap, rewrite that same
-                   task with concrete improvements and reopen it to next/.
-                   Each task is judged independently, so a long queue can fan
-                   out concurrently (same flags as work).
-                   Protocol: docs/sprintbias/ai/refine.md
-
-  Deep-judge       polish <id|file|task.md>
-                   Judge ONE finished piece against a higher bar than "it
-                   runs." Target it by task id or by path. Never edits product
-                   code — enhancements are filed as backlog tasks via newtask.
-                   Protocol: docs/sprintbias/ai/audit-excellence.md
+  Polish           polish [plan N | id] [--safe] [--jobs N|--fast|--steady]
+                   Bare: every plan whose members all landed (and that polish
+                   has not passed on this code), and every landed task in no
+                   plan that polish has not seen. plan N: that plan. id: that
+                   one landed task (review/ or done/).
 
   Code audit       polish --code <id|file|task.md> [passes]
                    Fixer/verifier loop over a finished task's code diff.
@@ -23,71 +16,46 @@ Post-work quality pass. The argument shape selects the mode:
                    fresh agent writes tests designed to fail, starting from
                    real use, then edge cases; fixes, re-decides or files what
                    breaks. plan:N runs each landed member not yet checked
-                   (not the human test) in parallel lanes: tasks that
-                   changed a common code file run in turn (--jobs N, 4 in
-                   fast mode). Re-run a checked task by its id. No rework,
-                   no gate. (work runs it by default.)
+                   (not the human test) in parallel lanes. No rework, no gate.
 
-A bare number that names a task (any folder) targets that task — the deep
-judge, or the code audit under `--code`. A number with no task behind it is a
-sweep limit. Under `--break` a plan is `plan N` or `plan:N`. A bare path is the
-deep judge; with `--code`, the code audit. `--rounds` is sweep-only.
+A bare number is always a task; a plan is `plan N` or `plan:N`. With no task N
+but a plan N, polish stops: `No task N. Did you mean: ./sprint.sh polish plan:N?`
 
-── Sweep ──────────────────────────────────────────────────────────────
+── The polish pass ────────────────────────────────────────────────────
 
-The sweep reopens the SAME task for another pass (deep-judge files separate
-tasks instead). Each task is judged in a fresh context.
+Polish runs once no worker is live on the scope (a live run holds it; nothing
+runs). For each scope:
 
-The judge first checks the task is current: its plan still lists it, and no
-later task rewrote its code or reversed its decisions (later tasks are read
-from their `### Files changed` and `- Decided:` lines, committed or not). Only current work is
-graded.
+  1. The full suite once (config TEST_SUITE; reruns per PROOF_RERUNS, and a
+     pass on rerun files a flaky-test bug and counts green).
+  2. One fixing run per area: tasks that changed a common code file share an
+     area and run in turn; areas run side by side (2 at a time, 4 in fast
+     mode, --jobs N, --steady one). Each run audits the change against the
+     policy rules it touches, tries to break it (when the breaker is on and a
+     task has no **Breaker** line yet), and fixes the suite failure whose files
+     it owns. It fixes each real defect in place, re-runs the touched tests and
+     writes a report.
+  3. The shell settles each finding: a fix re-runs its test and becomes
+     `- Decided: fixed <what>, because <why>` under its task's ### Decided. A
+     finding still open gets up to 2 repair rounds; one still failing is
+     reverted to how the code stood when polish began and filed as ONE task. A
+     step only a person can take (access, credentials, hardware, a call on the
+     goal) is filed as the person's task (**Owner**: human).
+  4. The suite again when the runs changed code. Still red: 2 repair rounds,
+     then one task for the whole failure, never one per member.
 
-Verdicts (last line of each task's report):
-  OVERWRITTEN — later work replaced it; '**Overwritten**:' is stamped and it
-                stays in review/, where promote closes it to done/
-  PASS        — meets the bar; stays in review/
-  REOPEN      — a '## Rework (round N)' section is appended (an **Improve:**
-                list, one line per outcome to verify); the task re-enters next/
-                through the workability gate
-  BLOCKER     — cannot be worked as written (misses its goal, no bounded
-                rework closes it); the judge's question goes under ## Questions
-                (stamped BLOCKED) and the task moves to blocked/
-  (none)      — the judge did not finish; '**Repolish**:' names why and the
-                command to re-run it, and the task stays in review/
+Each task gets `**Polished**: <date> · N fixed · N filed`; a plan gets a
+`## Polish` section, one line per area. A green pass with nothing filed stamps
+docs/tmp/polish-plan-N.pass with the code's fingerprint: `promote plan:N`
+signs off only on that stamp, so any later code change asks for polish again.
 
-Correctness is presumed only when a `polish --code` has passed; otherwise a
-defect the judge finds is a REOPEN item, so `work` fixes it. The sweep never
-edits product code.
+--safe: analyze and report, change no code. Every finding is filed as one task
+and the code stays as it is.
 
-Round cap: each task gets --rounds reopens (default 1), counted by the
-'**Reworked**:' header that only polish bumps. A capped task is skipped;
---force overrides the cap for one run.
-
-Parallel (sweep only): --parallel (2 judges), --fast (4), --jobs N, --steady
-(one). Fast mode fans out at 4 with no flag. Only the judging overlaps; the
-verdicts, counters and gate run one at a time. Deep-judge and --code are
-single-target and ignore these flags.
-
-── Deep-judge ─────────────────────────────────────────────────────────
-
-Judges engineering quality against a "could this be better?" bar: every
-dimension in the excellence protocol (effectiveness, efficiency, design fit,
-operability, robustness, antifragility). Verdicts:
-  EXCELLENT  — meets the bar, nothing filed            (exit 0)
-  FILED — n (x → next/, y → backlog/) — n enhancement tasks filed (exit 0)
-  BLOCKER  — work fails its own task's goal            (exit 1)
-
-Filed tasks go to `backlog/`; at most 2 act-now findings go to `next/`
-through the workability gate.
-
-A '## Excellence' section is appended to the task file (date, verdict,
-correctness, tasks filed, routing, files reviewed, context source, code state,
-summary). `correctness:` is `audited` (a passed `polish --code` is on file),
-`unverified` (none ran), or `failed` (one ran and did not clear the work).
-`code state:` hashes the audited files. A re-run skips a task while its files
-still match that hash, and re-judges in place once they change; `--force`
-always re-judges. `plan polish` uses the same guard.
+Fixing runs use the breaker's limits: BREAK_MAX_TURNS (50), BREAK_TIMEOUT
+(2400 s), BUDGET_BREAK when set, MODEL_BREAK. In emit mode polish prints each
+area's instruction for the agent; run polish again once the reports are
+written, and it records them.
 
 ── Code audit ─────────────────────────────────────────────────────────
 
@@ -114,19 +82,15 @@ verifier's log, and every patch banked this run. Re-run `polish --code` to
 continue; raise SPRINTBIAS_AUDIT_MAX_TURNS if it keeps stalling.
 
 Usage:
-  ./sprint.sh polish                 # sweep all of review/
-  ./sprint.sh polish 874             # deep-judge task 874 (any folder)
-  ./sprint.sh polish 3               # sweep at most 3 tasks (if no task 3)
-  ./sprint.sh polish --rounds 2      # allow up to 2 reopens per task
-  ./sprint.sh polish --parallel      # sweep review/ with 2 concurrent judges
-  ./sprint.sh polish --fast          # --parallel with 4 judges, fast mode on for this run
-  ./sprint.sh polish --steady        # fast mode off for this run (see: help fast)
-  ./sprint.sh polish --jobs N        # sweep with N concurrent judges
-  ./sprint.sh polish --force         # sweep: ignore the round cap this run
-  ./sprint.sh polish --force 874     # deep-judge: re-judge an already-judged task
+  ./sprint.sh polish                 # every landed plan and task polish has not passed
+  ./sprint.sh polish plan 9          # polish plan 9 (every member landed)
+  ./sprint.sh polish 874             # polish landed task 874
+  ./sprint.sh polish --safe          # report and file; change no code
+  ./sprint.sh polish --fast          # 4 areas at a time, fast mode on for this run
+  ./sprint.sh polish --steady        # one area at a time (see: help fast)
+  ./sprint.sh polish --jobs N        # N areas at a time
+  ./sprint.sh polish --parallel      # accepted for work's flags: areas already run side by side
   ./sprint.sh polish --max           # clear the budget cap (where one applies)
-  ./sprint.sh polish <task.md>       # deep-judge one finished piece
-  ./sprint.sh polish file1.py file2  # deep-judge explicit files
   ./sprint.sh polish --code 874      # code-audit task 874
   ./sprint.sh polish --code <task.md> [max-passes]
   ./sprint.sh polish --code f1 f2 -- 3
@@ -140,11 +104,10 @@ Provider for this run only (leading flags; does not rewrite config):
 
 Model for this run only: add --model <id> (e.g. ./sprint.sh polish --model opus)
 to pin every mode's model without editing config. Precedence, highest first:
-  --model flag / matching SPRINTBIAS_MODEL_* env (POLISH / EXCELLENCE / CODE_AUDIT)
+  --model flag / matching SPRINTBIAS_MODEL_* env (BREAK / CODE_AUDIT)
     → config MODEL_<ROLE> → config MODEL_DEFAULT → tier default → CLI default
 See and set persistent pins with ./sprint.sh model (help model).
 
-Full loop:
-  ./sprint.sh work                   # execute the sprint → review/
-  ./sprint.sh polish                 # raise the bar; reopen what falls short
-  ./sprint.sh work                   # re-execute the reopened tasks
+Full flow:
+  ./sprint.sh work                   # build, polish, then the sign-off list
+  ./sprint.sh promote plan:N         # your sign-off once polish left it green

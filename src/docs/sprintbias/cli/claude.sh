@@ -25,38 +25,67 @@
 # Wedged-stream recovery: the retry loop above only fires once the CLI call
 # RETURNS a failure — it cannot rescue a request whose streaming response
 # stalls mid-flight and never closes the socket. That failure mode has hung a
-# single request for hours (one accepted request, zero events, no teardown)
-# while the retry logic sat idle waiting for a failure that never came. To cap
-# it, each attempt is wrapped in a wall-clock timeout: if the CLI produces no
-# result within SPRINTBIAS_ATTEMPT_TIMEOUT seconds (default 1800 = 30 min, 0 =
-# off) it is killed, and the kill is treated as a transient failure so the
-# normal wait-and-resume path takes over. Requires `timeout` or `gtimeout`
-# (coreutils) on PATH; if neither is present the wrapper is a no-op and a
-# hung request can still hang — install coreutils to get the cap.
+# single request for hours (one accepted request, zero events, no teardown).
+# So every attempt runs under a silence watchdog: each stream event resets its
+# clock, and an attempt that sends no event for SPRINTBIAS_ATTEMPT_TIMEOUT
+# seconds (default 1800 = 30 min, 0 = off) is stopped with everything under it
+# and returns 124, which the retry loop treats as transient and resumes. The
+# limit is silence, not wall clock: a healthy worker running one long command
+# keeps sending tool_progress heartbeats and is never stopped (#647). Bash +
+# python3 only; without python3 the attempt runs unwatched.
 
-# Reads stream-json events on stdin; narrates tool activity to stderr and
-# emits only the final result event (identical shape to --output-format
-# json) on stdout. No single quotes in this code — it is embedded in one.
-_SPRINTBIAS_STREAM_FILTER="$(cat <<'PYEOF'
-import json, sys
-result_line = None
-for line in sys.stdin:
-    line = line.strip()
-    if not line:
-        continue
+# The watchdog: python3 -c "$_SPRINTBIAS_WATCH_PY" LIMIT MODE NARRATE ERRFILE CMD…
+# Runs CMD with its stderr appended to ERRFILE and relays its stdout:
+#   MODE raw    — every byte as it arrives (a caller that asked for stream-json)
+#   MODE result — only the final type=="result" line, the shape of
+#                 --output-format json; the whole stream when it has none, so a
+#                 stopped attempt still shows its session id
+# NARRATE 1 prints each tool call on stderr as it happens (live progress).
+# Any output from CMD resets the clock; LIMIT seconds of silence (LIMIT > 0)
+# stops CMD and its tree (TERM, SPRINTBIAS_KILL_GRACE seconds, KILL) and exits
+# 124. Otherwise exits with CMD's status (128+N for a signal). INT, TERM and
+# HUP are passed on to CMD. A CMD that ends while something it started still
+# holds its stdout open ends the relay at once.
+# No single quotes in this code — it is embedded in one.
+_SPRINTBIAS_WATCH_PY="$(cat <<'PYEOF'
+import json, os, select, signal, subprocess, sys, time
+limit = int(sys.argv[1]); mode = sys.argv[2]; narrate = sys.argv[3] == "1"
+err = open(sys.argv[4], "ab")
+child = subprocess.Popen(sys.argv[5:], stdout=subprocess.PIPE, stderr=err)
+err.close()
+
+def pass_on(sig, frame):
+    try:
+        child.send_signal(sig)
+    except OSError:
+        pass
+for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    if signal.getsignal(s) != signal.SIG_IGN:
+        signal.signal(s, pass_on)
+
+out = sys.stdout.buffer
+def write(b):
+    global out
+    if out is None:
+        return
+    try:
+        out.write(b); out.flush()
+    except (BrokenPipeError, OSError):
+        out = None
+
+def tell(line):
     try:
         ev = json.loads(line)
     except ValueError:
-        continue
+        return
+    if not isinstance(ev, dict):
+        return
     t = ev.get("type")
-    if t == "system" and ev.get("subtype") == "init":
-        model = ev.get("model", "")
-        if model:
-            print("  . session started (%s)" % model, file=sys.stderr, flush=True)
+    if t == "system" and ev.get("subtype") == "init" and ev.get("model"):
+        print("  . session started (%s)" % ev["model"], file=sys.stderr, flush=True)
     elif t == "assistant":
         for blk in (ev.get("message") or {}).get("content") or []:
-            if blk.get("type") == "tool_use":
-                name = blk.get("name", "?")
+            if isinstance(blk, dict) and blk.get("type") == "tool_use":
                 inp = blk.get("input") or {}
                 detail = (inp.get("file_path") or inp.get("path")
                           or inp.get("pattern") or inp.get("command")
@@ -64,12 +93,102 @@ for line in sys.stdin:
                 detail = " ".join(str(detail).split())
                 if len(detail) > 100:
                     detail = detail[:97] + "..."
-                msg = "  . %s: %s" % (name, detail) if detail else "  . %s" % name
-                print(msg, file=sys.stderr, flush=True)
-    elif t == "result":
-        result_line = line
-if result_line:
-    print(result_line)
+                name = blk.get("name", "?")
+                print("  . %s: %s" % (name, detail) if detail else "  . %s" % name,
+                      file=sys.stderr, flush=True)
+
+raw = bytearray(); part = b""; result = None
+def take(data):
+    global part, result
+    if mode == "raw":
+        write(data)
+        if not narrate:
+            return
+    else:
+        raw.extend(data)
+    lines = (part + data).split(b"\n")
+    part = lines.pop()
+    for ln in lines:
+        ln = ln.strip()
+        if not ln:
+            continue
+        if narrate:
+            tell(ln.decode("utf-8", "replace"))
+        if mode == "result" and b"result" in ln:
+            try:
+                ev = json.loads(ln)
+            except ValueError:
+                continue
+            if isinstance(ev, dict) and ev.get("type") == "result":
+                result = ln
+
+def tree(root):
+    try:
+        ps = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True).stdout
+    except OSError:
+        return [root]
+    kids = {}
+    for row in ps.split("\n"):
+        f = row.split()
+        if len(f) == 2 and f[0].isdigit() and f[1].isdigit():
+            kids.setdefault(int(f[1]), []).append(int(f[0]))
+    found, todo = [], [root]
+    while todo:
+        p = todo.pop()
+        found.append(p)
+        todo.extend(kids.get(p, []))
+    return found[::-1]
+
+def stop():
+    pids = tree(child.pid)
+    for p in pids:
+        try:
+            os.kill(p, signal.SIGTERM)
+        except OSError:
+            pass
+    try:
+        grace = int(os.environ.get("SPRINTBIAS_KILL_GRACE", "2"))
+    except ValueError:
+        grace = 2
+    end = time.monotonic() + grace
+    while time.monotonic() < end and child.poll() is None:
+        time.sleep(0.1)
+    for p in pids:
+        try:
+            os.kill(p, signal.SIGKILL)
+        except OSError:
+            pass
+    child.wait()
+
+fd = child.stdout.fileno()
+last = time.monotonic(); silent = False
+while True:
+    wait = 1.0
+    if limit > 0:
+        wait = max(0.0, min(wait, last + limit - time.monotonic()))
+    r = select.select([fd], [], [], wait)[0]
+    if r:
+        data = os.read(fd, 65536)
+        if not data:
+            break
+        last = time.monotonic()
+        take(data)
+        continue
+    if child.poll() is not None:
+        break
+    if limit > 0 and time.monotonic() - last >= limit:
+        silent = True
+        stop()
+        break
+
+if part:
+    take(b"\n")
+if mode == "result":
+    write(result + b"\n" if result is not None else bytes(raw))
+if silent:
+    sys.exit(124)
+rc = child.wait()
+sys.exit(128 - rc if rc < 0 else rc)
 PYEOF
 )"
 
@@ -137,50 +256,6 @@ _SPRINTBIAS_FATAL_RE='invalid.{0,12}(api.?key|token)|authentication_error|unauth
 # step); this text pattern covers a run that died with no result object.
 _SPRINTBIAS_NONRETRY_RE='max.?turns (reached|exceeded|limit)|reached.{0,8}max.?turns|max.?budget|maximum budget|budget (cap|limit|exceeded)|cost limit|[Uu]nknown (option|argument|flag)|[Uu]nrecognized (option|argument)|^[Uu]sage:'
 
-# OS family — used to tailor the "install a timeout tool" hint below, since the
-# package and binary differ per platform (macOS ships none; Linux has it in
-# coreutils; Windows' own timeout.exe is an unrelated pause utility).
-case "${OSTYPE:-$(uname -s 2>/dev/null)}" in
-  darwin*|Darwin*)                   _SPRINTBIAS_OS=macos ;;
-  linux*|Linux*)                     _SPRINTBIAS_OS=linux ;;
-  msys*|cygwin*|win32|MINGW*|MSYS*)  _SPRINTBIAS_OS=windows ;;
-  *)                                 _SPRINTBIAS_OS=unknown ;;
-esac
-
-# Per-attempt wall-clock timeout binary. We require GNU coreutils specifically,
-# because the guard uses `-k` (kill-after) which busybox's timeout lacks and
-# Windows' timeout.exe (a "wait N seconds" prompt tool, NOT a command wrapper)
-# does not understand. Verifying via --version rejects both impostors so a
-# false positive can't make the guard silently malfunction. Prefer `gtimeout`
-# (macOS/Homebrew name) then `timeout` (Linux). Empty when neither qualifies →
-# the wrapper below is skipped and a one-time note is printed. GNU timeout
-# exits 124 on expiry, or 128+signal (137 = SIGKILL from -k) if TERM is ignored.
-_SPRINTBIAS_TIMEOUT_BIN=""
-for _sprintbias_cand in gtimeout timeout; do
-  if command -v "$_sprintbias_cand" >/dev/null 2>&1 \
-     && "$_sprintbias_cand" --version 2>/dev/null | grep -qi coreutils; then
-    _SPRINTBIAS_TIMEOUT_BIN="$_sprintbias_cand"; break
-  fi
-done
-unset _sprintbias_cand
-
-# Print, once per shell session, why the wall-clock cap is inactive and how to
-# fix it for this OS. Called at task kickoff (first exec) when no usable
-# timeout binary was found. Silent when the user disabled the cap themselves.
-_sprintbias_warn_no_timeout() {
-  [ -n "${_SPRINTBIAS_TIMEOUT_WARNED:-}" ] && return 0
-  _SPRINTBIAS_TIMEOUT_WARNED=1
-  local fix
-  case "$_SPRINTBIAS_OS" in
-    macos)   fix="install coreutils for gtimeout — run: brew install coreutils" ;;
-    linux)   fix="install GNU coreutils (e.g. 'apt install coreutils' or 'dnf install coreutils')" ;;
-    windows) fix="the Windows timeout.exe cannot wrap commands — install GNU coreutils in MSYS2/Git Bash (e.g. 'pacman -S coreutils')" ;;
-    *)       fix="install GNU coreutils so 'timeout' (or 'gtimeout') is on PATH" ;;
-  esac
-  printf 'SprintBias: ⚠ timeout will not work until we %s.\n' "$fix" >&2
-  printf '          Until then a wedged/unresponsive API request can hang instead of being capped (set SPRINTBIAS_ATTEMPT_TIMEOUT=0 to silence this).\n' >&2
-}
-
 sprintbias_provider_exec() {
   # ── Parse provider-neutral arguments ──────────────────────────────
   local prompt="" model="" max_turns="" tools="" permissions=""
@@ -216,11 +291,22 @@ sprintbias_provider_exec() {
 
   # ── Decide on live streaming ──────────────────────────────────────
   # SPRINTBIAS_STREAM: 0 = never, 1 = always, unset/other = auto (stderr TTY).
-  # Auto-upgrade only from buffered json → stream-json (live progress). Callers
-  # that already request stream-json (work.sh) keep the raw NDJSON path; this
-  # profile still adds --verbose below (required for Claude stream-json + -p).
-  local stream=0
-  if [ "$output_format" = "json" ] && command -v python3 >/dev/null 2>&1; then
+  # With python3, buffered json reads stream-json under the hood, so the silence
+  # watchdog sees each event; the watchdog hands back the one result line json
+  # would have given, narrating tool calls on stderr when streaming is on.
+  # Callers that already request stream-json (work.sh) keep the raw NDJSON path;
+  # this profile still adds --verbose below (required for Claude stream-json + -p).
+  local stream=0 have_py=0 watch_mode=raw
+  # A python3 that exists but cannot run (macOS's xcode-select stub exits 1)
+  # counts as none: the attempt runs unwatched rather than through a relay
+  # that drops every byte. Probed once per process.
+  if [ -z "${_SPRINTBIAS_PY_OK:-}" ]; then
+    _SPRINTBIAS_PY_OK=0
+    python3 -c 'import sys' >/dev/null 2>&1 && _SPRINTBIAS_PY_OK=1
+  fi
+  have_py="$_SPRINTBIAS_PY_OK"
+  if [ "$output_format" = "json" ] && [ "$have_py" -eq 1 ]; then
+    watch_mode=result
     case "${SPRINTBIAS_STREAM:-auto}" in
       0) stream=0 ;;
       1) stream=1 ;;
@@ -228,7 +314,7 @@ sprintbias_provider_exec() {
     esac
   fi
   local effective_format="$output_format"
-  [ "$stream" -eq 1 ] && effective_format="stream-json"
+  [ "$watch_mode" = result ] && effective_format="stream-json"
 
   # ── Retry policy ──────────────────────────────────────────────────
   # Resume only makes sense for non-interactive prompt runs.
@@ -246,21 +332,11 @@ sprintbias_provider_exec() {
   # text classification is allowed to see (built each attempt by the parser).
   errtext="$(mktemp)" || { rm -f "$out" "$errf"; return 1; }
 
-  # ── Wall-clock guard (built once; applies to every attempt) ───────
-  # Prefix the CLI call with `timeout` so a wedged stream that never returns
-  # is killed and surfaced as a (transient) failure instead of hanging for
-  # hours. `-k 10` follows an ignored TERM with a KILL 10s later. When no
-  # GNU timeout binary is available, warn the user once at kickoff and run
-  # uncapped rather than failing. SPRINTBIAS_ATTEMPT_TIMEOUT=0 disables entirely.
+  # ── Silence watchdog (every attempt) ──────────────────────────────
+  # Seconds with no stream event before an attempt is stopped and resumed;
+  # 0 = off. A malformed value reads 1800.
   local attempt_timeout="${SPRINTBIAS_ATTEMPT_TIMEOUT:-1800}"
-  local -a tmo=()
-  if [ "$attempt_timeout" -gt 0 ] 2>/dev/null; then
-    if [ -n "$_SPRINTBIAS_TIMEOUT_BIN" ]; then
-      tmo=("$_SPRINTBIAS_TIMEOUT_BIN" -k 10 "$attempt_timeout")
-    else
-      _sprintbias_warn_no_timeout
-    fi
-  fi
+  case "$attempt_timeout" in ''|*[!0-9]*) attempt_timeout=1800 ;; esac
 
   while :; do
     attempt=$((attempt + 1))
@@ -300,38 +376,32 @@ sprintbias_provider_exec() {
     fi
 
     # ── Execute ─────────────────────────────────────────────────────
-    # CLI stderr is captured for the transient check and replayed at the
-    # end; the stream filter's progress lines still reach stderr live.
+    # The watchdog runs the CLI with its stderr in $errf (captured for the
+    # transient check and replayed at the end). A caller that asked for raw
+    # stream-json (work, plan think, breaker) gets each event as it happens, so
+    # its log grows during the run and its filter shows each step; $out keeps
+    # this attempt's copy for the result parse and the retry probe. Otherwise
+    # $out holds the result line, replayed once the attempt is final. Dots tick
+    # on the TTY unless the caller claimed the line (_SPRINTBIAS_HEARTBEAT_ON=1)
+    # or narration shows progress itself.
     : > "$out"; : > "$errf"
-    if [ "$stream" -eq 1 ]; then
-      local -a _ps
-      ${tmo[@]+"${tmo[@]}"} "${cmd[@]}" 2>"$errf" | python3 -c "$_SPRINTBIAS_STREAM_FILTER" > "$out" \
-        && _ps=("${PIPESTATUS[@]}") || _ps=("${PIPESTATUS[@]}")
-      rc="${_ps[0]}"
-    elif [ "$effective_format" = "stream-json" ]; then
-      # A caller that asked for raw stream-json (work, plan think, breaker)
-      # gets each event as it happens, so its log grows during the run and its
-      # filter shows each step. $out keeps this attempt's copy for the result
-      # parse and the retry probe; a retry's stream follows on stdout.
-      # Dots still tick unless the caller claimed the line
-      # (_SPRINTBIAS_HEARTBEAT_ON=1) because it shows progress itself.
+    local -a _ps watch=()
+    [ "$have_py" -eq 1 ] && watch=(python3 -c "$_SPRINTBIAS_WATCH_PY" "$attempt_timeout" "$watch_mode" "$stream" "$errf")
+    [ "$stream" -eq 1 ] || _sprintbias_heartbeat_start
+    if [ "$output_format" = "stream-json" ]; then
       live=1
-      local -a _ls
-      _sprintbias_heartbeat_start
-      ${tmo[@]+"${tmo[@]}"} "${cmd[@]}" 2>"$errf" | tee "$out" \
-        && _ls=("${PIPESTATUS[@]}") || _ls=("${PIPESTATUS[@]}")
-      _sprintbias_heartbeat_stop
-      rc="${_ls[0]}"
+      if [ "$have_py" -eq 1 ]; then
+        "${watch[@]}" "${cmd[@]}" | tee "$out" && _ps=("${PIPESTATUS[@]}") || _ps=("${PIPESTATUS[@]}")
+      else
+        "${cmd[@]}" 2>"$errf" | tee "$out" && _ps=("${PIPESTATUS[@]}") || _ps=("${PIPESTATUS[@]}")
+      fi
+      rc="${_ps[0]}"
+    elif [ "$have_py" -eq 1 ]; then
+      "${watch[@]}" "${cmd[@]}" > "$out" && rc=0 || rc=$?
     else
-      # Both streams are captured to temp files, so the terminal goes dark for
-      # the whole run — tick dots on the TTY so it never looks hung. Dots go to
-      # /dev/tty, so they still show even when a caller captures stdout via
-      # $(...); no-op only when no terminal is attached (piped/CI) or a
-      # heartbeat already owns the line.
-      _sprintbias_heartbeat_start
-      ${tmo[@]+"${tmo[@]}"} "${cmd[@]}" > "$out" 2>"$errf" && rc=0 || rc=$?
-      _sprintbias_heartbeat_stop
+      "${cmd[@]}" > "$out" 2>"$errf" && rc=0 || rc=$?
     fi
+    [ "$stream" -eq 1 ] || _sprintbias_heartbeat_stop
 
     # ── Evaluate: success, hard failure, or transient? ──────────────
     # Parse the terminal result event ONCE: exit status says whether it errored,
@@ -350,7 +420,7 @@ $_SPRINTBIAS_RESULT_PARSE_PY" "$out" > "$errtext" 2>/dev/null; then
 
     local failed=0
     if [ "$rc" -ne 0 ]; then
-      # Non-zero exit: the CLI/timeout itself failed. Its diagnostics are in
+      # Non-zero exit: the CLI itself failed or the watchdog stopped it. Its diagnostics are in
       # $errf; a terminal result may or may not exist.
       failed=1
     elif [ "$result_errored" -eq 0 ]; then
@@ -376,10 +446,10 @@ $_SPRINTBIAS_RESULT_PARSE_PY" "$out" > "$errtext" 2>/dev/null; then
         # Checked FIRST so an "API Error: 401 …" prefix can't be mistaken for
         # a transient blip and silently retried. Leave transient=0 → surface.
         :
-      elif [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
-        # Our own wall-clock guard fired (or KILL'd a TERM-ignoring process):
-        # a wedged/stalled request. Always retryable, and note it explicitly
-        # since the killed CLI may have printed nothing to match the regex.
+      elif [ "$rc" -eq 124 ]; then
+        # The silence watchdog stopped a wedged/stalled stream. Always
+        # retryable, and note it explicitly since the stopped CLI may have
+        # printed nothing to match the regex.
         transient=1; timed_out=1
       elif [ -n "$subtype" ]; then
         # The result says what stopped it. A turn or budget cap is the same
@@ -431,7 +501,7 @@ $_SPRINTBIAS_RESULT_PARSE_PY" "$out" > "$errtext" 2>/dev/null; then
     [ -n "$found" ] && session="$found"
 
     local cause="Transient API failure"
-    [ "$timed_out" -eq 1 ] && cause="Attempt exceeded ${attempt_timeout}s wall-clock cap (wedged stream)"
+    [ "$timed_out" -eq 1 ] && cause="Attempt stopped: no stream event for ${attempt_timeout}s (wedged stream)"
     if [ -n "$session" ]; then
       echo "⚠ ${cause} (attempt $attempt/$((max_retries + 1))) — waiting ${wait_s}s, then resuming session ${session:0:8}…" >&2
     else

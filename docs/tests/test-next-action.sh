@@ -8,7 +8,7 @@
 #     line names ./sprint.sh promote plan:<id>; the last line is Next: work
 #   - promote ends each run on a ./sprint.sh line (empty review/, all green,
 #     dry run, held) and its audit summary names a command for each outcome
-#   - polish's summaries and BLOCKER lines name a command (static: the judge
+#   - polish's summaries name a command (static: the pass
 #     needs a live AI)
 #   - the gate's conflict print ends with a newtask line; promote_summary's
 #     BLOCKED line names ./sprint.sh chat <id>
@@ -135,15 +135,13 @@ lacks "work: no conditional close prose" "$WK" "promote when **Tests** is set"
 # ── polish (static: the judge needs a live AI) ───────────────────────
 echo "polish"
 PO="$(cat "$SB/scripts/polish.sh")"
-has   "polish: summary always names a next command" "$PO" "Next: ./sprint.sh promote   # close what passed"
-has   "polish: BLOCKER names chat <id>"       "$PO" 'Redefine it:  ./sprint.sh chat ${TASK_NAME%%-*}'
+has   "polish: a green pass names promote"    "$PO" "next: ./sprint.sh promote   # sign off"
+has   "polish: filed work names work"         "$PO" "next: ./sprint.sh work   # build what polish filed"
 has   "polish --code PASS names promote"      "$PO" 'Next: ./sprint.sh promote${_pid:+ $_pid}'
 has   "polish --code warnings name a command" "$PO" 'push the work forward:  $_code_cmd'
 has   "polish --code re-run is a real command" "$PO" '_code_cmd="./sprint.sh polish --code"'
 lacks "polish --code: no <files> placeholder"  "$PO" '<files>}'
-has   "polish sweep summary: blocker names chat" "$PO" 'blocked, redefine it → ./sprint.sh chat $_bid'
-lacks "polish sweep: no path re-judge (that is deep-judge)" "$PO" 're-judge:  ./sprint.sh polish $TASK_FILE'
-has   "polish: empty review/ names work"      "$PO" "nothing to polish. Build some:  ./sprint.sh work"
+has   "polish: nothing to polish names status" "$PO" "next: ./sprint.sh status"
 lacks "polish: no needs-a-human dead end"     "$PO" "needs a human, not a re-run"
 lacks "polish: no needs human intervention"   "$PO" "needs human intervention"
 

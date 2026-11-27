@@ -245,6 +245,21 @@ else
     PASS=$((PASS + 1))
 fi
 
+# Test 18: started from sh (bash in POSIX mode on macOS) or another shell,
+# the launcher runs itself again under bash; with no bash, it says how to run it.
+echo "Test 18: sh and POSIX-mode bash start the launcher under bash"
+setup
+for how in "sh" "env POSIXLY_CORRECT=1 bash"; do
+    rc=0
+    output=$(cd "$TMPDIR" && $how ./sprint.sh status 2>&1) || rc=$?
+    assert_exit_code "$how: status exits 0" "0" "$rc"
+    assert_contains "$how: status runs" "$output" "Tasks:"
+done
+rc=0
+output=$(cd "$TMPDIR" && PATH=/nonexistent /bin/sh ./sprint.sh status 2>&1) || rc=$?
+assert_exit_code "no bash on PATH: exits 1" "1" "$rc"
+assert_contains "no bash on PATH: says how to run it" "$output" "Run it as:  ./sprint.sh"
+
 # --- Summary ---
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

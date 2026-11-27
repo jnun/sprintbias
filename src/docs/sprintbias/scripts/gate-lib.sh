@@ -545,3 +545,378 @@ sprintbias_promote_summary() {
     *)        echo "? gate ${SPRINTBIAS_GATE_VERDICT:-unknown}: $name" ;;
   esac
 }
+
+# sprintbias_fast_parallel [STEADY] — settle the caller's PARALLEL / MAX_JOBS
+# for work and polish. STEADY=1 (a --steady flag) runs sequentially; with no
+# parallel flag and fast on, run in parallel at 4 jobs; otherwise the flags
+# stand (--jobs N keeps its count).
+sprintbias_fast_parallel() {
+    if [ "${1:-0}" -eq 1 ]; then
+        PARALLEL=0
+    elif [ "${PARALLEL:-0}" -eq 0 ] && sprintbias_fast_on; then
+        PARALLEL=1; MAX_JOBS=4
+    fi
+}
+
+# The grounding contract: before a task is worked, its file names the sources
+# it relies on, copies the terms it uses, and settles its conflicts. Shared by
+# the gate (writes it) and work (fills what is missing) so both say it once.
+sprintbias_grounding_rule() {
+    cat <<'EOF'
+Grounding (before any other work): the task file carries a ## Grounding
+section after ## References. Write it, or add what is missing, as build.md
+## Grounding says.
+
+## Grounding
+
+**Sources:** `path` (what it governs), comma-separated: the map entries this task touches.
+**Standards:** `path` → section, the rule for each design call; 'None — no design calls.' when none.
+**Terms:**
+- **term** — definition copied word for word from the glossary; 'None.' when it has none.
+**Conflicts:**
+- <what disagrees with what> → <how the work proceeds>
+('None found.' when there are none.)
+
+A conflict that changes scope is decided like any call. A decision that goes against a policy rule is rewritten in place as
+- Consequence: <what changes for people>, was <what it replaces, or none>, because <why; it departs from "<the rule>" in `<its doc>`>
+EOF
+}
+
+# sprintbias_grounding_missing FILE — the ## Grounding lines FILE lacks, on
+# one line, comma-separated (**Sources:**, **Standards:**, **Terms:**,
+# **Conflicts:**), or "## Grounding" when the section is missing. Nothing when
+# all four are there. Reads CRLF files; a line under another ## heading does
+# not count, nor does a fenced example. The gate resumes once on a gap, then warns.
+sprintbias_grounding_missing() {
+    [ -f "$1" ] || return 0
+    awk "$SPRINTBIAS_AWK_FENCE"'
+        { sub(/\r$/, "") }
+        sb_fence($0, fence) { fence = !fence; next }
+        fence { next }
+        /^## / { in_g = ($0 ~ /^## Grounding[[:space:]]*$/); if (in_g) seen = 1; next }
+        in_g && match($0, /^\*\*(Sources|Standards|Terms|Conflicts):\*\*/) { have[substr($0, 3, RLENGTH - 5)] = 1 }
+        END {
+            if (!seen) { print "## Grounding"; exit }
+            n = split("Sources Standards Terms Conflicts", k, " "); out = ""
+            for (i = 1; i <= n; i++) if (!(k[i] in have)) out = out (out == "" ? "" : ", ") "**" k[i] ":**"
+            if (out != "") print out
+        }
+    ' "$1"
+}
+
+# Print the conflict bullets recorded under ## Grounding → **Conflicts:** in
+# FILE (one per line, leading "- " kept). Nothing when absent or "None found."
+# Fenced examples are skipped.
+sprintbias_grounding_conflicts() {
+    local f="$1"
+    [ -f "$f" ] || return 0
+    awk "$SPRINTBIAS_AWK_FENCE"'
+        sb_fence($0, fence) { fence = !fence; next }
+        fence { next }
+        /^## / { in_g = ($0 ~ /^## Grounding[[:space:]]*$/); in_c = 0; next }
+        in_g && /^\*\*Conflicts:\*\*/ { in_c = 1; next }
+        in_g && /^\*\*[A-Za-z ]+:\*\*/ { in_c = 0; next }
+        in_c && /^- / { if ($0 !~ /^- *None/) print }
+    ' "$f"
+}
+
+# sprintbias_done_when_testable FILE -> exit 0 when the automated done-when
+# names at least one test or command, written in backticks
+# (`bash docs/tests/test-x.sh`, `npm test`). A backticked heading such as
+# `## Problem` does not count. The gate keeps a task out of next/ until this holds.
+sprintbias_done_when_testable() {
+    sprintbias_done_when "$1" | grep -qE '`[^`#[:space:]][^`]*`'
+}
+
+# sprintbias_set_review_status FILE STATUS
+# Rewrite **Status: …** in the LAST ## Questions section as its one stamp line
+# (creates it if the section exists without one; drops any later stamp line).
+# STATUS is READY | BLOCKED | COMPLETE.
+sprintbias_set_review_status() {
+    local file="$1" status="$2"
+    [ -f "$file" ] || return 1
+    case "$status" in
+        READY|BLOCKED|COMPLETE) ;;
+        *) return 1 ;;
+    esac
+    python3 - "$file" "$status" <<'PY' || return 1
+import re, sys
+path, status = sys.argv[1], sys.argv[2]
+text = open(path, encoding="utf-8").read()
+parts = re.split(r"(?m)^(?=## Questions\s*$)", text)
+if len(parts) < 2:
+    sys.exit(1)
+head, last = "".join(parts[:-1]), parts[-1]
+stamp = f"**Status: {status}**"
+# A stamp is a line of its own; prose that quotes one stays as written.
+line = re.compile(r"(?m)^\*\*Status: (READY|BLOCKED|COMPLETE|DONE)\*\*[ \t]*$")
+m = line.search(last)
+if m:
+    # Rewrite at the match, then drop any later stamp line (a resume that stamped again).
+    rest = re.sub(r"(?m)^\*\*Status: (READY|BLOCKED|COMPLETE|DONE)\*\*[ \t]*(\n|\Z)", "", last[m.end():])
+    last = last[:m.start()] + stamp + rest
+else:
+    # Insert stamp right after the ## Questions heading.
+    last = re.sub(
+        r"(?m)^(## Questions\s*\n)",
+        r"\1\n" + stamp + "\n",
+        last,
+        count=1,
+    )
+open(path, "w", encoding="utf-8").write(head + last)
+PY
+}
+
+# sprintbias_accept_suggestions FILE
+# For each still-open question that carries (Suggestion: …), fold the suggestion
+# into ## Notes as a "- Decided:" line and delete the question. Questions
+# without a suggestion stay. When the list is empty, write
+# "None — task is fully defined." under ### Questions for the developer.
+# Prints: settled=N remaining=M
+# Exit 0 always when file exists (even if nothing settled).
+sprintbias_accept_suggestions() {
+    local file="$1"
+    [ -f "$file" ] || return 1
+    python3 - "$file" <<'PY'
+import re, sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+
+q_heads = list(re.finditer(r"(?m)^## Questions\s*$", text))
+if not q_heads:
+    print("settled=0 remaining=0")
+    sys.exit(0)
+qh_start = q_heads[-1].start()
+# From last ## Questions to EOF (or keep rest of file after we splice)
+tail = text[qh_start:]
+dev = re.search(r"(?m)^### Questions for the developer\s*\n", tail)
+if not dev:
+    print("settled=0 remaining=0")
+    sys.exit(0)
+dev_body_rel = dev.end()
+# End of developer-questions body: next ## / ### heading after the dev heading
+rest_after_dev = tail[dev_body_rel:]
+end_m = re.search(r"(?m)^(?:## |### )", rest_after_dev)
+if end_m:
+    body = rest_after_dev[: end_m.start()]
+    after_body = rest_after_dev[end_m.start() :]
+else:
+    body = rest_after_dev
+    after_body = ""
+
+# Parse list items; join continuation lines (indented or non-marker non-blank).
+raw_lines = body.splitlines()
+items = []  # full multi-line strings without trailing newline
+cur = None
+for line in raw_lines:
+    if re.match(r"^([-*]|[0-9]+\.)\s", line):
+        if cur is not None:
+            items.append(cur)
+        cur = line
+    elif cur is not None and line.strip() and not re.match(r"^(## |### )", line):
+        cur += " " + line.strip()
+    else:
+        if cur is not None:
+            items.append(cur)
+            cur = None
+if cur is not None:
+    items.append(cur)
+
+sug_re = re.compile(r"\(\s*Suggestion\s*:\s*(.+?)\)\s*$", re.IGNORECASE | re.DOTALL)
+sug_re_any = re.compile(r"\(\s*Suggestion\s*:\s*(.+?)\)", re.IGNORECASE | re.DOTALL)
+
+def is_sentinel(plain: str) -> bool:
+    if re.match(r"(?i)^(resolved|answered|decided|settled|none)\b", plain):
+        return True
+    if re.search(r"(?i)(?:—|–|\-)\s*(resolved|answered|decided|settled)\b", plain):
+        return True
+    if re.search(r"(?i)\((resolved|answered|decided|settled)\)", plain):
+        return True
+    return False
+
+settled = []
+keep = []
+for chunk in items:
+    plain = re.sub(r"^([-*]|[0-9]+\.)\s*", "", chunk.strip())
+    plain = re.sub(r"\*\*", "", plain)
+    plain = re.sub(r"\s+", " ", plain).strip()
+    if is_sentinel(plain):
+        continue
+    m = sug_re.search(chunk) or sug_re_any.search(chunk)
+    if m:
+        suggestion = re.sub(r"\s+", " ", m.group(1).strip())
+        topic = sug_re_any.sub("", plain)
+        topic = re.sub(r"\s+", " ", topic).strip(" ?.")
+        if len(topic) > 120:
+            topic = topic[:117] + "..."
+        settled.append((topic, suggestion))
+    else:
+        keep.append(chunk.strip())
+
+if keep:
+    renum = []
+    n = 1
+    for k in keep:
+        if re.match(r"^\d+\.\s", k):
+            renum.append(re.sub(r"^\d+\.\s", f"{n}. ", k, count=1))
+            n += 1
+        else:
+            renum.append(k)
+    new_body = "\n".join(renum) + "\n"
+else:
+    new_body = "None — task is fully defined.\n"
+
+new_tail = tail[:dev_body_rel] + new_body + after_body
+text = text[:qh_start] + new_tail
+
+if settled:
+    notes_lines = []
+    for topic, sug in settled:
+        sug = sug.rstrip(" .")
+        call = f"{topic}: {sug}" if topic else sug
+        notes_lines.append(f"- Decided: {call}, because it was the suggested answer")
+    block = "\n".join(notes_lines) + "\n"
+    nm = re.search(r"(?m)^## Notes\s*$", text)
+    if nm:
+        # Insert block at end of ## Notes (before next ## heading)
+        notes_start = nm.end()
+        rest = text[notes_start:]
+        nxt = re.search(r"(?m)^## ", rest)
+        if nxt:
+            insert_at = notes_start + nxt.start()
+            text = text[:insert_at].rstrip() + "\n\n" + block + "\n" + text[insert_at:]
+        else:
+            text = text.rstrip() + "\n\n" + block + "\n"
+    else:
+        q_heads = list(re.finditer(r"(?m)^## Questions\s*$", text))
+        at = q_heads[-1].start() if q_heads else len(text)
+        text = text[:at] + "## Notes\n\n" + block + "\n" + text[at:]
+
+open(path, "w", encoding="utf-8").write(text)
+print(f"settled={len(settled)} remaining={len(keep)}")
+PY
+}
+
+# sprintbias_demote_open_questions FILE [BLOCKED_DIR]
+# Invariant enforcer: first takes each (Suggestion: …) as its answer; a
+# question with none left keeps READY/COMPLETE out of next/. Rewrites stamp to BLOCKED, ensures a ## BLOCKED section, moves the
+# file into BLOCKED_DIR (default docs/tasks/blocked). Loud report on stderr.
+# Exit 0 if demoted, 1 if not applicable (no open Qs, every Q settled by its
+# suggestion, or already blocked path without READY/COMPLETE stamp needing fix).
+sprintbias_demote_open_questions() {
+    local file="$1"
+    local blocked_dir="${2:-docs/tasks/blocked}"
+    local name id qs verdict dest
+    [ -f "$file" ] || return 1
+    sprintbias_has_open_questions "$file" || return 1
+    # Speed first: a question with a (Suggestion: …) is answered by it.
+    sprintbias_accept_suggestions "$file" >/dev/null 2>&1 || true
+    if ! sprintbias_has_open_questions "$file"; then
+        printf '▸ %s: took the suggested answer to each open question (## Notes)\n' "$(basename "$file" | cut -d- -f1)" >&2
+        return 1
+    fi
+    verdict="$(sprintbias_review_verdict "$file")"
+    name="$(basename "$file")"
+    id="${name%%-*}"
+    qs="$(sprintbias_open_questions "$file")"
+
+    # Always fix stamp when open questions remain under READY/COMPLETE, or when
+    # the file still lives under next/ with open questions (integrity bug).
+    case "$verdict" in
+        READY|COMPLETE|"")
+            sprintbias_set_review_status "$file" "BLOCKED" || true
+            ;;
+    esac
+
+    mkdir -p "$blocked_dir"
+    dest="$blocked_dir/$name"
+    # If already in blocked/, still rewrite stamp + ensure section; no move.
+    if [ ! "$file" -ef "$dest" ] 2>/dev/null; then
+        case "$file" in
+            */next/*|*/doing/*)
+                move_file "$file" "$dest"
+                file="$dest"
+                ;;
+        esac
+    fi
+
+    # Ensure ## BLOCKED section (reuse gate helper if loaded; else local).
+    if declare -F _sprintbias_gate_ensure_blocked_section >/dev/null 2>&1; then
+        _sprintbias_gate_ensure_blocked_section "$file"
+    elif ! grep -q '^## BLOCKED' "$file" 2>/dev/null; then
+        {
+            echo ""
+            echo "## BLOCKED"
+            echo ""
+            echo "A question below has no reasonable answer yet, so the task cannot start."
+            echo "Give it one (write the answer into the body and delete the question):"
+            echo "./sprint.sh chat $id — then run it: ./sprint.sh work $id"
+            echo ""
+            echo "$qs" | sed 's/^/- /'
+        } >> "$file"
+    fi
+
+    printf '⊘ %s: READY/COMPLETE + open questions — demoted to blocked/\n' "$id" >&2
+    printf '  Open questions still pending:\n' >&2
+    printf '%s\n' "$qs" | sed 's/^/    • /' >&2
+    printf '  File: %s\n' "$file" >&2
+    printf '  Answer it:  ./sprint.sh chat %s   # turn the answer into body instruction\n' "$id" >&2
+    printf '  Then run:   ./sprint.sh work %s   # gates it back into next/ and works it\n' "$id" >&2
+    return 0
+}
+
+# sprintbias_sweep_ready_open_questions [NEXT_DIR] [BLOCKED_DIR]
+# Scan next/ for READY/COMPLETE (or any) tasks that still have open questions;
+# demote each. Prints a banner when any move. Exit 0. Sets
+# SPRINTBIAS_SWEEP_DEMOTED to the count.
+sprintbias_sweep_ready_open_questions() {
+    local next_dir="${1:-docs/tasks/next}"
+    local blocked_dir="${2:-docs/tasks/blocked}"
+    local f n=0
+    SPRINTBIAS_SWEEP_DEMOTED=0
+    [ -d "$next_dir" ] || return 0
+    for f in "$next_dir"/*.md; do
+        [ -f "$f" ] || continue
+        sprintbias_is_task_name "${f##*/}" || continue
+        if sprintbias_has_open_questions "$f"; then
+            if sprintbias_demote_open_questions "$f" "$blocked_dir"; then
+                n=$((n + 1))
+            fi
+        fi
+    done
+    SPRINTBIAS_SWEEP_DEMOTED=$n
+    if [ "$n" -gt 0 ]; then
+        printf '\n▸ Integrity sweep: demoted %s next/ task(s) with open questions → blocked/\n' "$n" >&2
+        printf '  A READY stamp with open questions is invalid — work will not run them.\n' >&2
+        printf '  Answer each listed task:  ./sprint.sh chat <id>, then ./sprint.sh work <id>\n\n' >&2
+    fi
+    return 0
+}
+
+# sprintbias_human_close FILE -> the command that closes an **Owner**: human
+# task: promote plan:N for a plan's human test, promote --accept <id> otherwise
+# (a deferred human test too: it closes on its own).
+sprintbias_human_close() {
+    local id plan
+    id=$(basename "$1" | grep -oE '^[0-9]+' || true)
+    if sprintbias_is_plan_human_test "$1" && ! sprintbias_is_deferred_human_test "$1"; then
+        plan=$(sprintbias_meta_value "$1" "Plan" | tr -dc '0-9')
+        printf './sprint.sh promote plan:%s' "${plan:-N}"
+    else
+        printf './sprint.sh promote --accept %s' "$id"
+    fi
+}
+
+# One-line parallel dispatch instruction for gate-lib and similar fan-outs.
+# $1 = role for the Grok subagent_type; default gate — its only current caller.
+sprintbias_subagent_parallel_dispatch() {
+    local role="${1:-gate}"
+    case "$(sprintbias_ai_tier)" in
+        grok-build)
+            printf 'Dispatch ONE subagent per task file below, ALL IN PARALLEL (issue every spawn_subagent call in a single message; subagent_type: %s).' "$(sprintbias_subagent_type_for "$role")"
+            ;;
+        *)
+            printf 'Dispatch ONE subagent per task file below, ALL IN PARALLEL (issue every Task tool call in a single message).'
+            ;;
+    esac
+}

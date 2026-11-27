@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Test: sprintbias_scrub_template_scaffold (lib.sh).
+# Test: sprintbias_scrub_template_scaffold (work.sh).
 #
 # The task template ships each section with a <!-- … --> guidance comment, an
 # after-work "## Completed" how-to block, and an "AI:" footer. work.sh strips
@@ -21,6 +21,7 @@ FAIL=0
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 # shellcheck source=/dev/null
 source "$REPO/docs/sprintbias/lib.sh"
+eval "$(sed -n '/^sprintbias_scrub_template_scaffold() {/,/^}/p' "$REPO/docs/sprintbias/scripts/work.sh")"
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT

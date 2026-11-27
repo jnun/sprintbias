@@ -34,18 +34,6 @@ unset _arg
 list_plans() { sprintbias_list_plans; }
 find_plan() { sprintbias_pick_plan "$1"; }
 
-# Where does a member live? Prints the stage name (backlog/next/.../done) or
-# empty if no task file exists anywhere.
-member_stage() {
-  local id="$1" stage dir match
-  for stage in backlog next doing blocked review done; do
-    dir="docs/tasks/$stage"
-    match=$(find "$dir" -maxdepth 1 -name "${id}-*.md" 2>/dev/null | head -1) || true
-    [ -n "$match" ] && { printf '%s' "$stage"; return 0; }
-  done
-  return 1
-}
-
 # plan_section FILE HEADING — body of "## HEADING" with HTML comments stripped,
 # outer blank lines trimmed and inner blank runs squeezed. Empty when absent.
 plan_section() {
@@ -77,7 +65,7 @@ plan_section() {
 # write_record PLAN_FILE RECORD — build the history record in a temp file
 # beside RECORD, then rename it into place, so a record is whole or absent.
 write_record() {
-  local plan="$1" rec="$2" tmp id f title summ stage goal why decided fu_lines=""
+  local plan="$1" rec="$2" tmp id f title summ stage goal why decided fu_lines="" dht_lines=""
   mkdir -p "$HISTORY_DIR" 2>/dev/null || return 1
   tmp=$(mktemp "$HISTORY_DIR/.record.XXXXXX" 2>/dev/null) || return 1
 
@@ -90,6 +78,10 @@ write_record() {
       id=$(basename "$f" | grep -oE '^[0-9]+' || true)
       [ -n "$id" ] || continue
       grep -qx "$id" <<<"$MEMBER_IDS" && continue
+      # A human test set aside to run later is its own line, no follow-up.
+      if sprintbias_is_plan_human_test "$f"; then
+        dht_lines+="- #$id — $(task_title "$f" | tr -d '\r') ($f)"$'\n'; continue
+      fi
       fu_lines+="- #$id — $(task_title "$f" | tr -d '\r') ($f)"$'\n'
     done
   done
@@ -115,6 +107,7 @@ write_record() {
         printf -- '- #%s — %s (%s)\n' "$id" "$title" "$f"
       fi
     done
+    if [ -n "$dht_lines" ]; then printf '\n## Human test (run later)\n\n%s' "$dht_lines"; fi
     if [ -n "$fu_lines" ]; then printf '\n## Follow-ups\n\n%s' "$fu_lines"; fi
   } > "$tmp" && mv -f "$tmp" "$rec" || { rm -f "$tmp"; return 1; }
 }
@@ -174,7 +167,7 @@ for id in $MEMBER_IDS; do
   if [ -n "$(find "$DONE_DIR" -maxdepth 1 -name "${id}-*.md" 2>/dev/null | head -1)" ]; then
     continue
   fi
-  if stage="$(member_stage "$id")"; then
+  if stage="$(sprintbias_task_stage "$id")"; then
     NOT_DONE+=("#$id — in $stage/ (needs done/)")
   else
     NOT_DONE+=("#$id — no task file found")

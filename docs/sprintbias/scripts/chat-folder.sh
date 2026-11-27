@@ -35,6 +35,48 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib.sh"
 # Promote into next/ only via the shared gate (never raw mv).
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/gate-lib.sh"
 
+# sprintbias_run_bounded_dots SECS CMD [ARGS…] — sprintbias_run_bounded with a
+# fresh mark and a progress ticker, so a long headless AI call never looks
+# hung. Dots go to /dev/tty (or stderr) so they stay visible under
+# out=$(sprintbias_run_bounded_dots …). CMD's stdout is captured (in PF_DIR,
+# the sweep's temp folder, when set) and replayed on this call's stdout when
+# it finishes, so callers parse the real result; its stderr is dropped. The ticker is a loop in this call, so the dots pace
+# with the watched run.
+sprintbias_run_bounded_dots() {
+    local secs="$1"; shift
+    local tmp pid ret n=0 out
+    # This call owns the ticker: a provider heartbeat nested in "$@" skips.
+    local _SPRINTBIAS_HEARTBEAT_ON=1
+    tmp=$(mktemp "${PF_DIR:-${TMPDIR:-/tmp}}/sprintbias-wait.XXXXXX") || return 1
+    sprintbias_run_bounded "$secs" - "$@" >"$tmp" 2>/dev/null &
+    pid=$!
+    out=/dev/tty
+    { true >"$out"; } 2>/dev/null || out=/dev/stderr
+    while kill -0 "$pid" 2>/dev/null; do
+        printf '.' >"$out" 2>/dev/null || true
+        n=$((n + 1))
+        [ $((n % 48)) -eq 0 ] && { printf '\n' >"$out" 2>/dev/null || true; }
+        sleep 1
+    done
+    wait "$pid" 2>/dev/null
+    ret=$?
+    [ "$n" -gt 0 ] && { printf '\n' >"$out" 2>/dev/null || true; }
+    cat "$tmp"
+    rm -f "$tmp"
+    return "$ret"
+}
+
+# sprintbias_has_orcha -> true when a member file in docs/crew/ is the orcha.
+sprintbias_has_orcha() {
+    local f
+    for f in docs/crew/*.md; do
+        [ -f "$f" ] || continue
+        case "${f##*/}" in .TEMPLATE-*|TEMPLATE-*) continue ;; esac
+        sprintbias_is_orcha "$f" && return 0
+    done
+    return 1
+}
+
 STAGE="${1:-}"
 case "$STAGE" in
   blocked|next|backlog) : ;;
@@ -67,26 +109,23 @@ pf_pid=""
 pf_file=""
 pf_sum=""
 
-# _pf_tree PID -> PID and every descendant, children first, so none is
-# re-parented (and lost to pgrep -P) before it is killed.
-_pf_tree() {
-  local c
-  for c in $(pgrep -P "$1" 2>/dev/null); do _pf_tree "$c"; done
-  printf '%s\n' "$1"
-}
-
 stop_prefetch() {
   if [ -n "$pf_pid" ]; then
-    # shellcheck disable=SC2046
-    { kill $(_pf_tree "$pf_pid") 2>/dev/null; wait "$pf_pid" 2>/dev/null; } 2>/dev/null || true
+    { sprintbias_kill_tree "$pf_pid"; wait "$pf_pid" 2>/dev/null; } 2>/dev/null || true
   fi
   pf_pid=""; pf_file=""; pf_sum=""
   [ -n "$PF_DIR" ] && rm -f "$PF_DIR/verdict" "$PF_DIR/rc" 2>/dev/null
   return 0
 }
 
-trap 'stop_prefetch; [ -n "$PF_DIR" ] && rm -rf "$PF_DIR"' EXIT
+# The cleanup ignores further signals: a lost terminal can send HUP twice.
+# It writes nowhere, and drains what a write to a lost terminal left in the
+# shell's output buffer (echo -n to /dev/null), because bash 3.2 replays that
+# text into every later $(echo …) and stop_prefetch's process walk never ends.
+trap 'trap "" HUP INT TERM; exec >/dev/null 2>&1; echo -n; stop_prefetch; [ -n "$PF_DIR" ] && rm -rf "$PF_DIR"' EXIT
 trap 'echo ""; echo "Sweep interrupted."; exit 130' INT TERM
+# A lost terminal (window closed) sends HUP: exit through the EXIT cleanup.
+trap 'exit 129' HUP
 
 # ── Collect tasks in this folder, numerically ─────────────────────────
 all_files=()
@@ -386,22 +425,28 @@ Rules:
 - Do not output anything else"
 }
 
+# sweep_dir -> make PF_DIR, the sweep's temp folder, once. Every temp file the
+# sweep writes lives in it, so the EXIT cleanup removes them all, even when a
+# closed window kills a verdict fetch mid-run.
+sweep_dir() {
+  [ -n "$PF_DIR" ] && return 0
+  PF_DIR="$(mktemp -d "${TMPDIR:-/tmp}/sprintbias-sweep.XXXXXX")" || { PF_DIR=""; return 1; }
+}
+
 # start_prefetch FILE -> fetch FILE's verdict in the background into PF_DIR,
 # silently: no dots, no banner, stdin and output off the terminal (a nested
-# [d] session may own it). run_with_timeout, not _dots, which writes the tty.
+# [d] session may own it). sprintbias_run_bounded, not _dots, which writes the tty.
 start_prefetch() {
   stop_prefetch
   [ -f "$1" ] || return 0
-  if [ -z "$PF_DIR" ]; then
-    PF_DIR="$(mktemp -d "${TMPDIR:-/tmp}/sprintbias-sweep.XXXXXX")" || { PF_DIR=""; return 0; }
-  fi
+  sweep_dir || return 0
   pf_file="$1"
   pf_sum="$(cksum <"$1")"
   (
     _SPRINTBIAS_HEARTBEAT_ON=1
     _SPRINTBIAS_PROVIDER_ANNOUNCED=1
     rc=0
-    run_with_timeout "$timeout_sec" sprintbias_run -p "$(verdict_prompt "$pf_file")" \
+    sprintbias_run_bounded "$timeout_sec" - sprintbias_run -p "$(verdict_prompt "$pf_file")" \
       ${_model_args[@]+"${_model_args[@]}"} --max-turns "$MAX_TURNS" --skip-permissions \
       >"$PF_DIR/verdict" 2>/dev/null || rc=$?
     echo "$rc" >"$PF_DIR/rc"
@@ -477,7 +522,8 @@ for i in "${!all_files[@]}"; do
     # Headless one-shot can take a while with no CLI output until it returns.
     echo ""
     echo -e "${DIM}[$idx/$total] $taskname — thinking, wait just a minute…${NC}"
-    verdict=$(run_with_timeout_dots "$timeout_sec" sprintbias_run -p "$(verdict_prompt "$file")" \
+    sweep_dir || true
+    verdict=$(sprintbias_run_bounded_dots "$timeout_sec" sprintbias_run -p "$(verdict_prompt "$file")" \
       ${_model_args[@]+"${_model_args[@]}"} --max-turns "$MAX_TURNS" --skip-permissions) || true
   fi
 
@@ -585,7 +631,14 @@ for i in "${!all_files[@]}"; do
   done
   echo -e "$_row"
   printf "  > "
-  read -r choice </dev/tty 2>/dev/null || choice="s"
+  # End of input (Ctrl-D, a closed terminal) ends the sweep as [q] does: no
+  # one is left to answer. A partial line before EOF still counts as its key.
+  choice=""
+  if ! read -r choice </dev/tty 2>/dev/null && [ -z "$choice" ]; then
+    echo ""
+    echo -e "  ${DIM}-> Input closed, ending the sweep${NC}"
+    break
+  fi
 
   # ── Act ────────────────────────────────────────────────────────────
   case "$choice" in

@@ -1,0 +1,241 @@
+#!/usr/bin/env bash
+# pipeline.sh — ./sprint.sh work: run everything forward until only the
+# person's sign-off is left. See: ./sprint.sh help work
+#
+#   1. resume doing/  2. start every READY plan (plan start: gate → next/)
+#   3. work all of next/ (work.sh)  4. look again: work what became workable
+#   (at most 3 more rounds)  5. polish what landed (polish.sh)  6. the
+#   sign-off list: what is ready, what needs the person and why, the commands.
+# `work N` and `work plan N` run the same stages on that scope. Bounds: 3
+# look-again rounds, a second CLI crash stops the run, --hours N caps the wall
+# clock (checked between stages). --safe: polish reports and files, changes no
+# code. --no-break skips the breaker and the polish pass. --dry-run, `count N`
+# and emit mode go straight to work.sh.
+
+# Bash reads a script as it runs; the braces make it parse the whole script first.
+{
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/../lib.sh"
+source "$SCRIPT_DIR/gate-lib.sh"
+source "$SCRIPT_DIR/polish-lib.sh"
+
+# ── Arguments ───────────────────────────────────────────────────────
+sprintbias_plan_args --bare --cmd work "$@"
+set -- ${SPRINTBIAS_ARGS[@]+"${SPRINTBIAS_ARGS[@]}"}
+HOURS=0; SAFE=0; DIRECT=0; NOBREAK=0; SCOPE_PLAN=""; SCOPE_TASK=""
+PASS=(); POLISH_ARGS=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --hours)
+      [[ "${2:-}" =~ ^[0-9]+$ ]] || { echo "✗ --hours needs a whole number: ./sprint.sh work --hours 4" >&2; exit 1; }
+      HOURS="$2"; shift 2; continue ;;
+    --safe) SAFE=1; POLISH_ARGS+=(--safe); shift; continue ;;
+    --dry-run|count) DIRECT=1 ;;
+    # --no-break: no breaker, so no polish pass either (it breaks and audits).
+    --no-break) NOBREAK=1 ;;
+    plan:[0-9]*) SCOPE_PLAN="${1#plan:}" ;;
+    [0-9]*) SCOPE_TASK="$1" ;;
+    --fast|--steady) POLISH_ARGS+=("$1") ;;
+    --jobs|--model) [ $# -ge 2 ] && { POLISH_ARGS+=("$1" "$2"); PASS+=("$1" "$2"); shift 2; continue; } ;;
+  esac
+  PASS+=("$1"); shift
+done
+# work.sh checks the flags once, with its own messages, before any stage runs.
+_SPRINTBIAS_ARGS_ONLY=1 bash "$SCRIPT_DIR/work.sh" ${PASS[@]+"${PASS[@]}"} < /dev/null > /dev/null || exit 1
+if [ "$DIRECT" -eq 1 ] || [ "$(sprintbias_ai_mode)" = emit ]; then
+  exec bash "$SCRIPT_DIR/work.sh" ${PASS[@]+"${PASS[@]}"}
+fi
+
+NEXT_DIR="docs/tasks/next"; DOING_DIR="docs/tasks/doing"; BLOCKED_DIR="docs/tasks/blocked"
+REVIEW_DIR="docs/tasks/review"
+START=$SECONDS
+mkdir -p docs/tmp
+# Polish names each task it files here, for the sign-off list.
+export SPRINTBIAS_POLISH_FILED_LIST="docs/tmp/work-filed-$$.list"
+: > "$SPRINTBIAS_POLISH_FILED_LIST"
+trap 'rm -f "$SPRINTBIAS_POLISH_FILED_LIST"' EXIT
+
+# ── Scope ───────────────────────────────────────────────────────────
+# _in_scope NAME -> 0 when the task file NAME belongs to this run's scope.
+_SCOPE_IDS=""
+if [ -n "$SCOPE_PLAN" ]; then
+  _pf="$(sprintbias_find_plan "$SCOPE_PLAN")" || { echo "✗ No plan $SCOPE_PLAN in $SPRINTBIAS_PLANS_DIR/" >&2; exit 1; }
+  _SCOPE_IDS=" $(sprintbias_plan_member_ids "$_pf" | tr '\n' ' ') "
+elif [ -n "$SCOPE_TASK" ]; then
+  _SCOPE_IDS=" $((10#$SCOPE_TASK)) "
+fi
+_in_scope() {
+  local id; id="$(task_id "$1")"
+  [ -z "$_SCOPE_IDS" ] && return 0
+  case "$_SCOPE_IDS" in *" $((10#$id)) "*) return 0 ;; esac
+  return 1
+}
+
+time_up() { [ "$HOURS" -gt 0 ] && [ $((SECONDS - START)) -ge $((HOURS * 3600)) ]; }
+
+# _ready_plans -> each plan file whose **Status:** latch is READY (plan start's
+# record that it has not started), lowest id first.
+_ready_plans() {
+  local f
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    _sprintbias_plan_read "$f"
+    [ "$_sb_latch" = READY ] && printf '%s\n' "$f"
+  done <<EOF
+$(sprintbias_plan_files 2>/dev/null)
+EOF
+}
+
+# _workable -> how many tasks a work run would take now: in scope, agent work,
+# in next/ with every prerequisite landed, or in doing/ with no live run and
+# not held by this run; plus each READY plan (bare scope).
+_HOLD=""
+_workable() {
+  local f n=0
+  for f in "$NEXT_DIR"/*.md "$DOING_DIR"/*.md; do
+    [ -f "$f" ] && sprintbias_is_task_name "${f##*/}" && _in_scope "${f##*/}" || continue
+    sprintbias_is_human_task "$f" && continue
+    case "$f" in
+      "$NEXT_DIR"/*) [ -z "$(sprintbias_unmet_deps "$f")" ] || continue ;;
+      *) case " $_HOLD " in *" ${f##*/} "*) continue ;; esac
+         sprintbias_task_held_live "$f" && continue ;;
+    esac
+    n=$((n + 1))
+  done
+  [ -z "$_SCOPE_IDS" ] && n=$((n + $(_ready_plans | grep -c . || true)))
+  printf '%s' "$n"
+}
+
+# _jval LINE KEY -> a string value from one journal line.
+_jval() { printf '%s' "$1" | sed -n "s/.*\"$2\":\"\([^\"]*\)\".*/\1/p"; }
+
+echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo "▸ Work: ${SCOPE_PLAN:+plan $SCOPE_PLAN}${SCOPE_TASK:+task #$SCOPE_TASK}$([ -n "$_SCOPE_IDS" ] || echo everything) → sign-off$([ "$HOURS" -gt 0 ] && echo " (at most ${HOURS}h)")"
+echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo ""
+
+# ── Stages 1–4: start, work, look again ─────────────────────────────
+ROUND=0; CRASHES=0; STOP=""; _STRIKES=""; HELD_LINES=()
+while :; do
+  ROUND=$((ROUND + 1))
+  if time_up; then STOP="time limit reached (${HOURS}h)"; break; fi
+  if [ -z "$_SCOPE_IDS" ]; then
+    while IFS= read -r _rp; do
+      [ -n "$_rp" ] || continue
+      echo "▸ Starting plan $(sprintbias_plan_file_id "$_rp") (READY): ${_rp##*/}"
+      bash "$SCRIPT_DIR/plan-start.sh" "$(sprintbias_plan_file_id "$_rp")" < /dev/null \
+        || echo "  ⚠ plan start $(sprintbias_plan_file_id "$_rp") did not finish; its members stay where they are"
+      echo ""
+    done <<EOF
+$(_ready_plans)
+EOF
+  fi
+  [ "$ROUND" -eq 1 ] || echo "▸ Look again (round $ROUND of 4): $(_workable) task(s) became workable"
+  _journal="docs/tmp/run-work-$(date +%Y%m%d-%H%M%S)-pipeline$$-$ROUND.jsonl"
+  _SPRINTBIAS_RUN_JOURNAL="$_journal" _SPRINTBIAS_RUN_HOLD="$_HOLD" _SPRINTBIAS_PIPELINE=1 \
+    bash "$SCRIPT_DIR/work.sh" ${PASS[@]+"${PASS[@]}"} || true
+  echo ""
+  # Score the round: a crash counts toward the stop; a task that stopped
+  # short twice is held in doing/ for the person.
+  _ran=0
+  while IFS= read -r _line; do
+    _name="$(_jval "$_line" task)"; _strike=""
+    case "$(_jval "$_line" event)" in
+      task_started) _ran=$((_ran + 1)) ;;
+      crashed) CRASHES=$((CRASHES + 1)); _strike=failed ;;
+      routed) [ "$(_jval "$_line" dest)" = doing ] && _strike=incomplete ;;
+    esac
+    [ -n "$_strike" ] && [ -f "$DOING_DIR/$_name" ] || continue
+    case " $_STRIKES " in
+      *" $_name "*)
+        _HOLD="$_HOLD $_name"
+        HELD_LINES+=("#$(task_id "$_name") stopped short twice ($_strike) — read its log, then: ./sprint.sh work $(task_id "$_name")") ;;
+      *) _STRIKES="$_STRIKES $_name" ;;
+    esac
+  done < <(cat "$_journal" 2>/dev/null || true)
+  if [ "$CRASHES" -ge 2 ]; then STOP="the AI CLI crashed twice (is it installed, signed in and online?)"; break; fi
+  [ "$_ran" -gt 0 ] || break
+  [ "$(_workable)" -gt 0 ] || break
+  if [ "$ROUND" -ge 4 ]; then
+    echo "▸ Still workable after 3 look-again rounds; the next ./sprint.sh work carries on."
+    break
+  fi
+done
+
+# ── Stage 5: polish what landed ─────────────────────────────────────
+if [ -z "$STOP" ] && time_up; then STOP="time limit reached (${HOURS}h)"; fi
+_target=""
+if [ -n "$SCOPE_PLAN" ]; then _target="plan:$SCOPE_PLAN"
+elif [ -n "$SCOPE_TASK" ]; then
+  _tp="$(sprintbias_task_path "$SCOPE_TASK" 2>/dev/null || true)"
+  _p="$( { sprintbias_meta_value "$_tp" Plan 2>/dev/null || true; } | tr -dc '0-9')"
+  if [ -n "$_p" ] && sprintbias_in_open_plan "$_tp"; then _target="plan:$_p"
+  else case "$_tp" in "$REVIEW_DIR"/*) _target="$SCOPE_TASK" ;; *) _target="-" ;; esac; fi
+fi
+if [ -z "$STOP" ] && [ "$_target" != "-" ] && [ "$NOBREAK" -eq 0 ]; then
+  bash "$SCRIPT_DIR/polish.sh" ${_target:+"$_target"} ${POLISH_ARGS[@]+"${POLISH_ARGS[@]}"} < /dev/null || true
+  echo ""
+fi
+
+# ── Stage 6: the sign-off list ──────────────────────────────────────
+READY=(); NEEDS=()
+while IFS= read -r _pf; do
+  [ -n "$_pf" ] || continue
+  _pid="$(sprintbias_plan_file_id "$_pf")"
+  [ -z "$SCOPE_PLAN" ] || [ "$_pid" = "$SCOPE_PLAN" ] || continue
+  [ -z "$SCOPE_TASK" ] || [ "plan:$_pid" = "${_target:-}" ] || continue
+  [ "$(sprintbias_plan_state "$_pf")" = review ] || continue
+  if sprintbias_polish_fresh "plan-$_pid"; then
+    _ht="$(sprintbias_plan_ensure_human_test "$_pf" 2>/dev/null || true)"
+    READY+=("plan $_pid: polished, suite green${_ht:+ — run the human test $_ht} → ./sprint.sh promote plan:$_pid")
+  else
+    NEEDS+=("plan $_pid: polish left work open (read its ## Polish) → ./sprint.sh work plan $_pid")
+  fi
+done <<EOF
+$(sprintbias_plan_files 2>/dev/null)
+EOF
+for _f in "$REVIEW_DIR"/*.md; do
+  [ -f "$_f" ] && sprintbias_is_task_name "${_f##*/}" && _in_scope "${_f##*/}" || continue
+  sprintbias_in_open_plan "$_f" && continue
+  if sprintbias_is_human_task "$_f"; then
+    NEEDS+=("#$(task_id "$_f") is a person's step: $(task_title "$_f") → $(sprintbias_human_close "$_f")")
+  elif sprintbias_has_proof "$_f"; then
+    READY+=("#$(task_id "$_f") $(task_title "$_f") → ./sprint.sh promote $(task_id "$_f")")
+  fi
+done
+for _f in "$NEXT_DIR"/*.md "$BLOCKED_DIR"/*.md; do
+  [ -f "$_f" ] && sprintbias_is_task_name "${_f##*/}" && _in_scope "${_f##*/}" || continue
+  if sprintbias_is_human_task "$_f"; then
+    NEEDS+=("#$(task_id "$_f") is a person's step: $(task_title "$_f") → $(sprintbias_human_close "$_f")")
+  elif [ "${_f#"$BLOCKED_DIR"/}" != "$_f" ]; then
+    NEEDS+=("#$(task_id "$_f") is blocked: it needs an answer (its ## Questions) → ./sprint.sh chat $(task_id "$_f")")
+  fi
+done
+for _h in ${HELD_LINES[@]+"${HELD_LINES[@]}"}; do NEEDS+=("$_h"); done
+while IFS= read -r _f; do
+  [ -n "$_f" ] && [ -f "$_f" ] || continue
+  if sprintbias_is_human_task "$_f"; then
+    NEEDS+=("#$(task_id "$_f") filed by polish, a person's step: $(task_title "$_f") → $(sprintbias_human_close "$_f")")
+  else
+    NEEDS+=("#$(task_id "$_f") filed by polish, still failing after 2 repair rounds (reverted): $(task_title "$_f") → ./sprint.sh work $(task_id "$_f")")
+  fi
+done < "$SPRINTBIAS_POLISH_FILED_LIST"
+
+echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+_el=$((SECONDS - START))
+echo "▸ Sign-off${STOP:+ (stopped: $STOP)} — $((_el / 60))m $((_el % 60))s, $ROUND work round(s)"
+echo "  Ready for you:"
+[ ${#READY[@]} -gt 0 ] || echo "    (nothing yet)"
+for _l in ${READY[@]+"${READY[@]}"}; do echo "    $_l"; done
+echo "  Needs you:"
+[ ${#NEEDS[@]} -gt 0 ] || echo "    (nothing)"
+for _l in ${NEEDS[@]+"${NEEDS[@]}"}; do echo "    $_l"; done
+if [ -n "$STOP" ]; then _next="./sprint.sh work${SCOPE_PLAN:+ plan $SCOPE_PLAN}${SCOPE_TASK:+ $SCOPE_TASK}   # carry on"
+elif [ ${#READY[@]} -gt 0 ]; then _next="${READY[0]##*→ }"
+elif [ ${#NEEDS[@]} -gt 0 ]; then _next="${NEEDS[0]##*→ }"
+else _next="./sprint.sh status"; fi
+echo "Next: $_next"
+exit 0
+}

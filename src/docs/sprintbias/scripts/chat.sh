@@ -26,6 +26,20 @@ unset _args
 # ── Config ───────────────────────────────────────────────────────────
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib.sh"
 
+# Prompt line naming a session's decision checklist. With open items left from an
+# earlier session it says resume there first; otherwise it names the file to
+# list into when two or more decisions come up.
+sprintbias_checklist_line() {
+    local f n
+    f="$(sprintbias_discuss_file "$1")"
+    n="$(sprintbias_discuss_open_count "$f")"
+    if [ "$n" -gt 0 ]; then
+        printf '\nDECISION CHECKLIST: %s holds %s unchecked item(s) from an earlier session. Say so in one line, then run the work loop from the first unchecked line before anything else.' "$f" "$n"
+    else
+        printf '\nDECISION CHECKLIST: %s — when you hold two or more decisions for the user, write them here as a checklist and run the work loop (Conversation Method → Many decisions).' "$f"
+    fi
+}
+
 # ── Args ─────────────────────────────────────────────────────────────
 
 TASK_ID="${1:-}"
@@ -424,11 +438,33 @@ if [ "$_sibling_count" -gt 0 ]; then
 - sibling tasks in ${STAGE}/ ($_sibling_label — scan titles for overlap):${_SIBLING_LIST}"
 fi
 
+# Project features and ideas: name + H1 title, first 20 per folder, so a stub
+# can be drafted from them and the stress-test can check goal fit. Dotfiles
+# (.TEMPLATE-*.md) are scaffolding and stay out; a missing or empty folder
+# adds no line.
+_folder_line() {  # _folder_line DIR LABEL → one CONTEXT line, or nothing
+  local dir="$1" label="$2" f t n=0 list=""
+  for f in "$dir"/*.md; do
+    [ -f "$f" ] || continue
+    n=$((n + 1))
+    [ "$n" -le 20 ] || continue
+    t=$({ grep -m1 '^# ' "$f" 2>/dev/null || true; } | tr -d '\r' | sed 's/^#[[:space:]]*//')
+    list="${list}
+  - ${f##*/}${t:+: $t}"
+  done
+  [ "$n" -gt 0 ] || return 0
+  local count="$n"
+  [ "$n" -gt 20 ] && count="first 20 of $n"
+  printf '\n- project %s in %s/ (%s — open the ones this task touches):%s' "$label" "$dir" "$count" "$list"
+}
+_FEATURES_LINE="$(_folder_line docs/features features)"
+_IDEAS_LINE="$(_folder_line docs/ideas ideas)"
+
 _CONTEXT_BLOCK=""
-if [ -n "${_SPRINT_LINE}${_SIBLING_LINE}" ]; then
+if [ -n "${_SPRINT_LINE}${_SIBLING_LINE}${_FEATURES_LINE}${_IDEAS_LINE}" ]; then
   _CONTEXT_BLOCK="
 
-CONTEXT — also read these if present; they inform the size-up and especially the stress-test:${_SPRINT_LINE}${_SIBLING_LINE}"
+CONTEXT — also read these if present; they inform the size-up and especially the stress-test:${_SPRINT_LINE}${_SIBLING_LINE}${_FEATURES_LINE}${_IDEAS_LINE}"
 fi
 
 # Shared Conversation Method (probe → ground → recommend → open floor). Loaded
@@ -471,7 +507,13 @@ Then the two-part call:
 Treat this as an opening frame you can revise as facts warrant: switch modes mid-session when they do (hollow criterion → FILL-IN; multi-job stub → SPLIT; now-clean task → STRESS-TEST). Say so when you switch. Borderline → ask the user. Already clear → confirm and stop; the fastest good outcome is the goal. Prefer promoting existing clarity into Problem/Done when over re-interrogating from zero.
 
 ═══ MODE: FILL-IN — undefined stub ═══
-Build the durable brief via the REFINE loop. Open: what is the problem, and what does done look like? Then scope, dependencies, optional hints — one question at a time, edit as each lands. If the file already has useful material only under title, Notes, or ## Questions Remaining work, promote that into Problem and Done when (automated) first, then refine. Drop any \"This task is not defined yet\" marker once content is real. Aim for \"WHAT A FINISHED TASK LOOKS LIKE.\" Describe the outcome at user-story altitude — the problem, what done looks like, and the technical requirements — and leave how to build it to the implementer.
+The person wrote the stub to hand the work off; act as a partner to a product owner. DRAFT FIRST: read the title, any body text, the linked Feature / Plan / Parent, the project map, the features and ideas in CONTEXT, and - Decided: lines in review/ and done/ tasks on the same area. Open with a proposed Problem and Done when (automated), never an open question.
+SIZE IT — pick one and say which:
+  - small: the Problem is enough; Done when points at the project's own standards and tests. One confirm, then finish.
+  - one job: fill only the gaps the context leaves, via the REFINE loop.
+  - bigger: switch to SPLIT, or propose ./sprint.sh newplan when the pieces form a plan.
+ASK ONLY what the context cannot settle, one question at a time, as numbered options with one marked (suggested) plus a free-answer line, at product-owner altitude (outcome, user, scope; never how to build it). When the context settles everything, write the draft and ask one confirm.
+If the file already has useful material only under title, Notes, or ## Questions Remaining work, promote that into Problem and Done when (automated) first, then refine. Drop any \"This task is not defined yet\" marker once content is real. Aim for \"WHAT A FINISHED TASK LOOKS LIKE.\" Describe the outcome at user-story altitude — the problem, what done looks like, and the technical requirements — and leave how to build it to the implementer.
 
 ═══ MODE: SPLIT — several pieces ═══
 1. PROPOSE breakdown first: 3–10 atomic, independently completable sub-tasks, dependencies first. Confirm with the user.
@@ -573,6 +615,7 @@ fi
 
 sprintbias_run_interactive \
   --append-system-prompt "$APPEND_PROMPT" \
+  --handoff "$(sprintbias_handoff_steps chat "$TASK_FILE" "./sprint.sh chat $(task_id "$TASK_FILE")")" \
   ${_model_args[@]+"${_model_args[@]}"} \
   --tools "Read,Edit,Write,Bash,Grep,Glob" \
   --permissions "auto" \

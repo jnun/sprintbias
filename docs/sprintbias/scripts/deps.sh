@@ -75,7 +75,7 @@ emit_block() {
       return 0
     fi
     local out
-    out="$( cd "$dir" && run_with_timeout "$DEPS_TIMEOUT" "$@" 2>&1 )" || true
+    out="$( cd "$dir" && sprintbias_run_bounded "$DEPS_TIMEOUT" - "$@" 2>&1 )" || true
     [ -n "$out" ] || out="(no output — nothing reported)"
     # Cap each block so a huge tree can't bloat the task file / prompt. Mark the
     # cut explicitly — a silently truncated list must never read as "complete".
@@ -304,8 +304,8 @@ Do not modify any file other than $TASK_FILE. Finish with a final line:
 VERDICT: FILED — <n> outdated, <m> advisories | CLEAN — nothing outdated"
 
 # ── Run ──────────────────────────────────────────────────────────────
-# Emit mode: hand the prompt to the surrounding agent (checked via AI_MODE,
-# not sprintbias_emitted — the exec path runs sprintbias_run in a command
+# Emit mode: hand the prompt to the surrounding agent (checked via AI_MODE:
+# the exec path runs sprintbias_run in a command
 # substitution where the mode flag can't propagate).
 if [ "$AI_MODE" = "emit" ]; then
   sprintbias_run -p "$PROMPT"

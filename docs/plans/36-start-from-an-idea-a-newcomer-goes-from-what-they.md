@@ -44,6 +44,7 @@ most ideas and the least time.
 - #481 — Idea and feature outlines speak owner language
 - #478 — start brings in Word, Google Docs, PDF, notes and code as project files
 - #479 — start turns scattered notes into one owner-level outline
+- #661 — Fix #479: Decided ("resuming with `--into` keeps the folder even when nothing ca
 - #480 — start ends with features and one smallest-win plan, ready to build
 - #482 — A person in any AI chat who says I have an idea gets the start flow
 - #622 — Human test for plan 36

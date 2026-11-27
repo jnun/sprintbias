@@ -56,7 +56,9 @@ check "stream-json caller still gets the whole stream" '[ "$(grep -c "\"type\":"
 
 # ── 2. Latest step from a live log ───────────────────────────────────
 echo "sprintbias_stream_last_step"
-last() { (source "$ROOT/docs/sprintbias/lib.sh"; sprintbias_stream_last_step "$1"); }
+last() { (source "$ROOT/docs/sprintbias/lib.sh"
+    eval "$(sed -n '/^sprintbias_stream_last_step() {/,/^}/p' "$ROOT/docs/sprintbias/scripts/work.sh")"
+    sprintbias_stream_last_step "$1"); }
 check "tool step reads as name + target"  '[ "$(last "$LOG")" = "Edit app/src/CheckoutForm.tsx" ]'
 printf '{"type":"assistant","message":{"content":[{"type":"text","text":"Running the  suite now."}]}}\n' > "$TMP/text.json"
 check "agent words read as the step"      '[ "$(last "$TMP/text.json")" = "Running the suite now." ]'

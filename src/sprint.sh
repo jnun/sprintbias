@@ -1,15 +1,21 @@
 #!/usr/bin/env bash
-# Guard: requires bash (arrays, [[ ]], BASH_SOURCE, etc.).
-# Running with sh/dash/zsh produces cryptic failures; refuse early.
-# Place before set -u so an unset BASH_VERSION cannot trip nounset.
-if [ -z "${BASH_VERSION:-}" ]; then
-    echo "Error: sprint.sh must be run with bash, not sh/zsh." >&2
-    echo "Run it as:  ./sprint.sh  or  bash sprint.sh" >&2
-    exit 1
-fi
+# Guard: requires full bash (arrays, [[ ]], process substitution). Started
+# from sh, dash, zsh, or bash in POSIX mode (macOS's sh), the launcher starts
+# itself again once under bash; with no bash on PATH it says how to run it.
+# Plain POSIX only up to the brace below, and before set -u.
+case "${BASH_VERSION:-}:${SHELLOPTS:-}" in
+    :*|*posix*)
+        if [ -z "${SPRINTBIAS_REEXEC:-}" ] && command -v bash >/dev/null 2>&1; then
+            SPRINTBIAS_REEXEC=1 exec env -u POSIXLY_CORRECT SPRINTBIAS_REEXEC=1 bash "$0" "$@"
+        fi
+        echo "Error: sprint.sh must be run with bash, not sh/zsh." >&2
+        echo "Run it as:  ./sprint.sh  or  bash sprint.sh" >&2
+        exit 1 ;;
+esac
+unset SPRINTBIAS_REEXEC
 
-# Bash reads a script as it runs. A `work` or `loop` run can outlive edits to
-# this file (an agent's task, or a setup.sh update), so the braces make bash
+# Bash reads a script as it runs. A `work` run can outlive edits to this
+# file (an agent's task, or a setup.sh update), so the braces make bash
 # parse the whole script before running any of it.
 {
 set -euo pipefail
@@ -36,6 +42,8 @@ else
 fi
 # Every command reads docs/ from the project root, so run from there whatever
 # folder the launcher was called from (../../sprint.sh in docs/plans works).
+# Commands that take the person's own paths (start) resolve them from here.
+export SPRINTBIAS_CALLER_DIR="$PWD"
 cd "$PROJECT_ROOT" || { echo "Cannot enter the project root: $PROJECT_ROOT" >&2; exit 1; }
 
 # Count files matching $2 (default *.md) directly under directory $1.
@@ -138,7 +146,7 @@ show_help() {
     echo -e "${BLUE}Plan:${NC}  (compose the sprint — next/ IS the sprint)"
     print_command_group plan
     echo ""
-    echo -e "${BLUE}Work:${NC}  (autonomous transform — spine: plan start → work)"
+    echo -e "${BLUE}Work:${NC}  (autonomous: work runs everything to your sign-off)"
     print_command_group work
     echo ""
     echo -e "${BLUE}Look:${NC}  (read-only)"
@@ -300,6 +308,11 @@ show_command_help() {
         echo ""
         echo -e "${BLUE}Demo:${NC}  ./sprint.sh $cmd --demo   (see how it works)"
     fi
+}
+
+cmd_start() {
+    # The front door: what you want → a first plan, in one conversation.
+    run_script "start.sh" "$@"
 }
 
 cmd_newidea() {
@@ -637,13 +650,10 @@ cmd_gate() {
     run_script "gate.sh" "$@"
 }
 
-# work: execute the READY queue.
+# work: run everything forward to the person's sign-off (pipeline.sh calls
+# plan start, work.sh and polish).
 cmd_work() {
-    run_script "work.sh" "$@"
-}
-
-cmd_loop() {
-    run_script "loop.sh" "$@"
+    run_script "pipeline.sh" "$@"
 }
 
 # crew: named AI sessions with roles (work family).
@@ -691,6 +701,10 @@ cmd_polish() {
 
 cmd_promote() {
     run_script "promote.sh" "$@"
+}
+
+cmd_proof() {
+    run_script "proof.sh" "$@"
 }
 
 cmd_validate() {
@@ -797,6 +811,7 @@ fi
 
 # Main
 case "$CMD" in
+    start)         shift; cmd_start "$@" ;;
     newidea)       shift; cmd_newidea "$@" ;;
     newtask)       shift; cmd_newtask "$@" ;;
     newfeature)    shift; cmd_newfeature "$@" ;;
@@ -812,7 +827,6 @@ case "$CMD" in
     plan)          shift; cmd_plan "$@" ;;
     gate)          shift; cmd_gate "$@" ;;
     work)          shift; cmd_work "$@" ;;
-    loop)          shift; cmd_loop "$@" ;;
     split)         shift; cmd_split "$@" ;;
     crew)          shift; cmd_crew "$@" ;;
     agents)        shift; cmd_agents "$@" ;;
@@ -823,6 +837,7 @@ case "$CMD" in
     shell)         shift; cmd_shell "$@" ;;
     polish)        shift; cmd_polish "$@" ;;
     promote)       shift; cmd_promote "$@" ;;
+    proof)         shift; cmd_proof "$@" ;;
     sync)          shift; cmd_sync "$@" ;;
     validate)      shift; cmd_validate "$@" ;;
     cleanup)       shift; cmd_cleanup "$@" ;;

@@ -60,7 +60,8 @@ plan() {   # plan ID MEMBER_IDS... (plan-level checks via $PLAN_CHECKS)
       true
     } > "$B/docs/plans/$id-walk.md"
 }
-lib() { (cd "$B" && source docs/sprintbias/lib.sh && "$@") 2>&1 || true; }
+lib() { (cd "$B" && source docs/sprintbias/lib.sh && source docs/sprintbias/scripts/gate-lib.sh \
+    && eval "$(sed -n '/^_*sprintbias_[a-z_]*() {/,/^}/p' docs/sprintbias/scripts/promote.sh)" && "$@") 2>&1 || true; }
 ensure() { lib sprintbias_plan_ensure_human_test "docs/plans/$1-walk.md"; }
 signoff() { awk '/^## Signoff \(human\)/{s=1;next} s&&/^## /{exit} s' "$B/$1"; }
 items() { lib _sprintbias_items "$1" signoff; }
@@ -283,11 +284,14 @@ landed() {  # landed ID SIGNOFF — a member in review/ with a proof line
         "$1" "$2" > "$B/docs/tasks/review/$1-m.md"
 }
 promote() { (cd "$B" && bash docs/sprintbias/scripts/promote.sh "$@" 2>&1) || true; }
+# stamp N — polish left plan N green (no git here: any stamp holds).
+stamp() { mkdir -p "$B/docs/tmp"; echo "- 2026-10-25 10:00" > "$B/docs/tmp/polish-plan-$1.pass"; }
 humans() { grep -l '^\*\*Owner\*\*: human' "$B"/docs/tasks/*/*.md 2>/dev/null | grep -c . || true; }
 landed 71 "- [ ] a works"
 plan 9 71
 ht="$(ensure 9)"
 hid="${ht##*/}"; hid="${hid%%-*}"
+stamp 9
 out="$(promote plan:9 --test-later <<< "y")"
 has "--test-later says the test is set aside" "$out" "Human test #$hid set aside for later"
 lacks "the test is off the plan's member list" "$(lib sprintbias_plan_member_ids docs/plans/9-walk.md)" "$hid"
@@ -361,6 +365,7 @@ has "--accept --dry-run says held while a fix is open" "$(promote --accept "$hid
 board
 landed 95 "- [ ] h works"
 plan 14 95
+stamp 14
 promote plan:14 --test-later <<< "y" >/dev/null
 rec="$(cat "$B"/docs/history/*14* 2>/dev/null || true)"
 lacks "the history record lists no follow-up for it" "$rec" "## Follow-ups"

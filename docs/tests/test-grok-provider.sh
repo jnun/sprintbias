@@ -97,6 +97,8 @@ unset SPRINTBIAS_FAST
 export SPRINTBIAS_CONFIG_LOCAL_FILE="$TMPDIR/docs/sprintbias/config.local"
 # shellcheck source=/dev/null
 source docs/sprintbias/lib.sh
+# shellcheck source=/dev/null
+source "$SPRINTBIAS/scripts/gate-lib.sh"
 
 echo "Test 1: tier inference CLI=grok → grok-build"
 assert_eq "tier is grok-build" "grok-build" "$(sprintbias_ai_tier)"
@@ -136,7 +138,6 @@ _SPRINTBIAS_MODE_CACHE=""
 
 echo "Test 6: orchestration helpers"
 assert_true "orchestration_capable on grok-build" sprintbias_orchestration_capable
-assert_eq "subagent tool name" "spawn_subagent" "$(sprintbias_subagent_tool_name)"
 _phrase="$(sprintbias_subagent_spawn_phrase "next-id")"
 assert_contains "spawn phrase mentions spawn_subagent" "$_phrase" "spawn_subagent"
 assert_contains "spawn phrase has general-purpose" "$_phrase" "general-purpose"
@@ -150,7 +151,6 @@ assert_contains "no-nest cites nesting depth" "$_nonest" "nesting depth is one"
 echo "Test 7: claude-code helpers still say Task tool"
 export SPRINTBIAS_PROVIDER=claude-code
 assert_true "orchestration_capable on claude-code" sprintbias_orchestration_capable
-assert_eq "claude subagent tool name" "Task tool" "$(sprintbias_subagent_tool_name)"
 assert_contains "claude own fresh Task tool" "$(sprintbias_subagent_own_fresh)" "Task tool"
 _cnonest="$(sprintbias_subagent_no_nest)"
 assert_contains "claude no-nest says Task tool" "$_cnonest" "Task tool"
@@ -232,7 +232,7 @@ echo "Test 12: every AI role resolves to grok-4.5 under grok-build (empty config
 export SPRINTBIAS_PROVIDER=grok-build
 unset SPRINTBIAS_MODEL_GATE SPRINTBIAS_MODEL_WORK SPRINTBIAS_MODEL_CHAT
 _SPRINTBIAS_MODEL_COERCE_WARNED=""
-for _role in GATE WORK CHAT SPLIT PLAN_THINK DEPS PROFILE TRIAGE DRIFT FEATURE IDEA POLISH CODE_AUDIT EXCELLENCE AUDIT; do
+for _role in GATE WORK CHAT SPLIT PLAN_THINK DEPS PROFILE TRIAGE FEATURE IDEA POLISH CODE_AUDIT EXCELLENCE AUDIT; do
   _m="$(sprintbias_tier_model "$_role" 2>/dev/null)"
   assert_eq "tier_model $_role → grok-4.5" "grok-4.5" "$_m"
 done
@@ -273,7 +273,7 @@ echo "Test 14: spine scripts use sprintbias_tier_model (not bare resolve)"
 for _pair in \
   "gate-lib.sh:sprintbias_tier_model GATE" \
   "work.sh:sprintbias_tier_model WORK" \
-  "polish.sh:sprintbias_tier_model POLISH" \
+  "polish.sh:sprintbias_tier_model CODE_AUDIT" \
   "chat.sh:sprintbias_tier_model CHAT" \
   "plan-think.sh:sprintbias_tier_model PLAN_THINK" \
   "split.sh:sprintbias_tier_model SPLIT" \

@@ -34,18 +34,6 @@ unset _arg
 list_plans() { sprintbias_list_plans; }
 find_plan() { sprintbias_pick_plan "$1"; }
 
-# Where does a member live? Prints the stage name (backlog/next/.../done) or
-# empty if no task file exists anywhere.
-member_stage() {
-  local id="$1" stage dir match
-  for stage in backlog next doing blocked review done; do
-    dir="docs/tasks/$stage"
-    match=$(find "$dir" -maxdepth 1 -name "${id}-*.md" 2>/dev/null | head -1) || true
-    [ -n "$match" ] && { printf '%s' "$stage"; return 0; }
-  done
-  return 1
-}
-
 # plan_section FILE HEADING — body of "## HEADING" with HTML comments stripped,
 # outer blank lines trimmed and inner blank runs squeezed. Empty when absent.
 plan_section() {
@@ -179,7 +167,7 @@ for id in $MEMBER_IDS; do
   if [ -n "$(find "$DONE_DIR" -maxdepth 1 -name "${id}-*.md" 2>/dev/null | head -1)" ]; then
     continue
   fi
-  if stage="$(member_stage "$id")"; then
+  if stage="$(sprintbias_task_stage "$id")"; then
     NOT_DONE+=("#$id — in $stage/ (needs done/)")
   else
     NOT_DONE+=("#$id — no task file found")

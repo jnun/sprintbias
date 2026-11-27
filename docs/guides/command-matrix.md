@@ -33,8 +33,8 @@ chat  →  plan start  →  work  →  polish
 ```
 
 Human judgment injects at **chat**. Logic and automation carry **plan**,
-**work**, and **polish**. `loop` is the same spine on autopilot
-(`plan start` refill + `work` drain). Everything else is mint, look, or keep.
+**work**, and **polish**. Bare `work` runs the spine from plan start through
+polish to the person's sign-off. Everything else is mint, look, or keep.
 
 ---
 
@@ -65,8 +65,8 @@ keep	Housekeeping			Integrity, config, sync, deps
   When members are pre-bound, fast-lane next step is `plan start` → `work`
   without full `chat plan` ceremony. Otherwise author with **`chat plan`**, then
   decisive plan verbs: `plan think` (optional critique), `plan start` (gate +
-  commit to `next/`; `--commit-only` skips the AI gate), `plan polish`
-  (excellence-judge the plan's finished members in `review/` + `done/`).
+  commit to `next/`; `--commit-only` skips the AI gate). `work` then builds and
+  polishes the plan; `promote plan:N` signs it off.
 - There is no bare conversational `plan`. Authoring lives in `chat` so one
   engine owns every human-in-the-loop walk.
 - The unit of work stays a **task** (file under `docs/tasks/`, created by
@@ -113,7 +113,6 @@ Command						Does
 plan think [id] [--model]	Automated critique of a plan, product first (laid out, solves the big problem, best ways in), then each member (elegant, efficient to build, provable, more antifragile); decides and applies each finding (each call in the file it governs), holds only goal questions in docs/tmp/plan-<id>_discuss.md and hands off to chat plan <id>
 plan start [id] [--model]	Gate every workable member and commit into `next/` (deps must be in sprint or co-promoted; no hard size cap; warn over 10; latches STARTED; `--model` pins the gate model); gathers every Signoff (human) item into one human test (`**Owner**: human`, review/)
 plan check [id]				Passive health report (reads files, changes none, no AI) — computed plan state in the folder words (the word and note bare `plan check` prints: backlog / next / doing / blocked / review / done), open · landed · signed off counts, flags for review/ without proof and open fix tasks, member lifecycle rollup, and per-member definition state (undefined / defined / in process / abandoned). A Shape block (lib.sh sprintbias_plan_shape, advice only) gives member count, critical path, widest set, overlap groups and `split` / `sweep` flags for oversized unlanded members; plan start prints the same flags as warnings. A Blocked section prints each cause record (lib.sh sprintbias_plan_causes: failed, stalled, sent-back, blocked, missing, unproven) with the command that clears it; a Why section names each other unlanded member's reason from its files. Bare: one line per plan from lib.sh sprintbias_plan_summary, `plan N  <word>  <title>  (note)` in the folder words (backlog / next / doing / blocked / review / done), the same line status prints, and a Next ranked blocked, doing (paused), review, next, backlog. Ends with a result line and Next: ./sprint.sh …. Exit 0 clean · 1 misuse · 3 a plan reads blocked (failed run, stalled claim, sent back 2+, blocked/, missing file, review/ without proof). No moves, no AI (`plan-check.sh`)
-plan polish [id] [--model]	Excellence-judge the plan's finished members (`review/` + `done/`) — routes each through the shared deep-judge (`polish-judge.sh`), files enhancements to `backlog/`, skips already-judged members unless `--force`
 plan done [id]				Retire — write the plan's history record to `docs/history/` and remove the plan file once every member is in `done/`; prints a changelog line
 
 `next/` **is** the sprint. A plan file never moves; only member tasks do. A plan
@@ -129,40 +128,39 @@ Implements only. Never `git commit`, never `./ship.sh` / version bump / mirror �
 those stay with the developer (even when a task file names them).
 
 Command							Does
-work							Execute all READY tasks in next/ → review/
+work							Run everything forward to the person's sign-off (`pipeline.sh`): resume doing/, start every READY plan, work next/ (`work.sh`), look again at most 3 more rounds, polish what landed (`polish.sh`), then the sign-off list (ready / needs you / commands). Bounds: a second CLI crash stops the run; `--hours N` caps it; `--safe` makes polish report and file. `count N`, `--dry-run` and emit mode run only the queue
 work \<id\>						Work ONE task by number (a bare number is always a task; with no task N but a plan N it exits 1 with `Did you mean: ./sprint.sh work plan N?`); auto-gate into next/ if out of frame, else re-run; unfinished prerequisites (backlog/, next/, doing/) are gated in and worked first, held only on review/-unproven, blocked/, person-only or a cycle
 work count N					Execute at most N READY tasks (replaces the old bare-number cap)
-work --dry-run					List what this run would work and the person-only (`**Owner**: human`) tasks it leaves for you; moves nothing. Every work/loop run skips person-only tasks and lists each with `promote --accept <id>`
-work plan N						Work only plan N's tasks (runs plan start first for backlog/ members); the rest of next/ waits
-work --no-break					Skip the breaker and the plan-mode audit for this run. BREAK=plan (default) runs a plan in four stages: build (a plan task lands on proof), audit (a read-only `polish --code` beside its dependents, filing fails as fix tasks with Plan N, Fixes id), finish the plan (longest chain first), break pass (one breaker per area at `promote plan:N`, the owner's one sign-off). A task in no plan gets the breaker when it lands. BREAK=on: the breaker after every task, with dependents waiting; BREAK=off: neither
-work --model \<id\>				Pin the model for this run only (also chat / gate / polish / plan think|start|polish / loop)
-loop [--model \<id\>]			Autopilot: plan start refill + work drain (`--model` pins every AI leg — refill gate, retry gate, work drain)
+work --dry-run					List what this run would work and the person-only (`**Owner**: human`) tasks it leaves for you; moves nothing. Every work run skips person-only tasks and lists each with `promote --accept <id>`
+work plan N						The same stages on plan N only (runs plan start first for backlog/ members); the rest of next/ waits
+work --no-break					Skip the breaker and the polish pass for this run. A finished task goes through one landing path: proof, checks, breaker, audit (`--audit`), each printing one `✓ pass` / `⚠ findings` / `· skipped` line under one time limit (BREAK_TIMEOUT). BREAK=plan (default): a plan task lands on proof and checks, and polish breaks the whole plan once every member lands; a task in no plan gets the breaker when it lands. BREAK=on: the breaker after every task, with dependents waiting; BREAK=off: none
+work --model \<id\>				Pin the model for this run only (also chat / gate / polish / plan think|start)
 gate [folder]					READY-gate next/ (default), or quality report on another folder
 split \<path\>					One-shot: one large task → atomic children (no conversation)
 crew [name [id / plan:N]]		Named interactive sessions with roles (docs/crew/); bare = list who holds what (no AI); `setup` = guided build; `add <name> "<role>" [--orcha]` (`--lead` is an alias); `<name> <id>` with no task id but a plan prints `Did you mean: ./sprint.sh crew <name> plan:<id>?`; `up plan:N` = the orcha (`crew <orcha> plan:N`) in tmux session `plan-N`, a capped wait (`CREW_UP_WAIT`, 600s) for the board's `Active:` line, then one window per member it names (`crew <name>`); running windows are left alone, so a re-run starts only new members and restarts ended ones (a window tmux kept with remain-on-exit restarts in place); when another project's crew holds `plan-N` the session is `<folder>-plan-N`; without tmux or inside an AI session it warns (suggesting tmux when missing) and runs the orcha here, which runs the members as subagents; with tmux it ends with `Next: tmux attach -t plan-N`
 agents [label]					Live view of every running AI session, here and on AGENT_HOSTS over ssh (no AI); `label` titles each terminal / tmux window with the session name. Reads Claude Code's ~/.claude/sessions registry + transcripts
-polish …						Post-work quality: sweep review/, deep-judge a task (id/file), or --code
+polish [plan N / id] [--safe]	The polish pass (`polish-lib.sh`): full suite, one fixing run per area (audit, breaker, suite failures), suite again; each fix re-runs its test and is a `- Decided: fixed …` line in its task; a finding still failing after 2 repair rounds is reverted and filed once; a person's step is filed as an `**Owner**: human` task; green stamps docs/tmp/polish-plan-N.pass. Bare: every unpolished plan that reads review + landed tasks in no plan. --safe: report and file, change no code
+polish --code \<id/file\>		Fixer/verifier code audit of one task
 polish --break \<id/plan:N\>	The breaker alone on landed work (review/ or done/; plan:N = each landed member but the human test); prints each **Breaker** line and the next command
-								(sweep takes work's --parallel/--fast/--jobs N to fan judges out)
-proof \<id\> ["\<cmd\>" …]		Run the commands (none given: the task's **Tests** checks) from the project root on a task in doing/ or review/; all pass → one `**Proof**: YYYY-MM-DD · <cmds> · pass` last in ## Completed (replacing any earlier); a failure removes every Proof line, logs command, exit code and last 20 output lines to ## Test log, exits with its code; 2 = could not run; --dry-run prints commands and line, runs nothing; never moves the file (`proof.sh`)
+								(the pass takes --fast/--steady/--jobs N for areas at once)
+proof \<id\> ["\<cmd\>" …]		Run the commands (none given: the task's **Tests** checks) from the project root on a task in doing/ or review/; all pass → one `**Proof**: YYYY-MM-DD · <cmds> · pass` last in ## Completed (replacing any earlier); a failure removes every Proof line, logs command, exit code and the failure lines (first 30 FAIL/✗/not ok/Error lines plus the last line; else the last 20 lines) to ## Test log, exits with its code; 2 = could not run; --dry-run prints commands and line, runs nothing; never moves the file (`proof.sh`)
 promote [id]					Test-gated close: the breaker once per task in no plan (every task under BREAK=on) without a **Breaker** line (parallel; --steady/--jobs N; --no-break skips; a crash never blocks), then each review/ task's **Tests**, all green → done/
 promote plan N					Same as plan:N. A bare N is always task N; with no task N but a plan N it exits 1 with `Did you mean: ./sprint.sh promote plan:N?` (one plan-target reader: work, promote, polish --break, crew)
 promote --accept \<id\>			Your sign-off for one task with no **Tests** → done/ (named Tests still run; holds apply)
 								--audit: AI acceptance judge (Done when (automated) → DONE/NOT-DONE); --move closes DONE → done/
 								--reject <id> "what is wrong": file a linked fix task (**Fixes**), hold the original (**Held**), trace its dependents; on a done/ task (found broken later) the fix is linked and nothing is held
-								plan:N: sign off a plan that reads review — files a fix task per `- fail:` line in the human test's ## Results first; full suite (config TEST_SUITE) once; failure files fix tasks; then the break pass (one breaker per area over the whole plan, BREAK=plan; a defect it cannot fix files a fix task); pass shows the human test, one y → every member and the human test done/; a green run on an unchanged tree is reused (--fresh re-runs)
+								plan:N: sign off a plan that reads review and that polish left green on this code (its stamp) — files a fix task per `- fail:` line in the human test's ## Results first; runs no suite and no breaker; shows the human test, one y → every member and the human test done/
 								plan:N --test-later: set the human test aside (off the member list, **Plan**: none, **From plan**: N, review/), then sign off without it; promote --accept <id> closes it later, filing its `- fail:` lines first
 
-Happy path: `plan start` → `work`. `plan start` already gates on commit, so
-`gate` is off-spine — re-gate after edits, or report on backlog/doing/blocked.
-`loop --refill` starts the next READY plan when next/ empties; no separate
-gate step on that spine.
+Happy path: mark a plan READY → `work` → `promote plan:N`. `work` runs
+`plan start`, which gates on commit, so `gate` is off-spine — re-gate after
+edits, or report on backlog/doing/blocked.
 
 `crew` is the one interactive member of this family: it starts named sessions a
-human steers, while `work`/`loop` stay the headless path. Its claim is the task's
+human steers, while `work` stays the headless path. Its claim is the task's
 **Crew** field plus the `doing/` folder — no lock files, no new stage.
 
-`polish` is the one post-work quality surface (sweep / deep-judge / code fix).
+`polish` is the one post-work quality surface (the fixing pass, code audit, breaker).
 Argument shape selects the mode; do not re-split it into sibling commands. A
 bare number is read id-first (a number that names an existing task targets that
 task, uniform with `work`/`chat`); only a number matching no task is a sweep
@@ -200,13 +198,10 @@ a re-check line to the ## Test log of every landed or signed-off dependent.
 A held original releases its dependents once the fix lands, and `promote`
 closes it once the fix is in `done/`.
 
-`promote plan:N` is the plan-close batch: on a plan that reads review it runs the
-project's full suite (`TEST_SUITE` in config) once, routes failures to fix
-tasks for the members whose files failed (one unattributed fix on the plan,
-`**Fixes**: none`, when none match), and on a pass asks once for the
-plan's combined `## Signoff (human)` checklist before moving every member to
-`done/`. A green run leaves a pass stamp in `docs/tmp/`; the next `plan:N` on an
-unchanged working tree reuses it, and `--fresh` forces a re-run.
+`promote plan:N` is the plan-close batch: on a plan that reads review and that
+polish left green on this code, it asks once for the plan's combined
+`## Signoff (human)` checklist before moving every member to `done/`. It runs
+no suite and no breaker; a missing or stale polish stamp names `polish plan:N`.
 
 When a plan's every member reaches `done/`, `promote` names it for retirement
 via `plan done` (which retires the plan into a history record). See
@@ -268,7 +263,7 @@ Flag				Does
 ```bash
 ./sprint.sh -g work              # Grok Build this run
 ./sprint.sh -c chat 12           # Claude Code this run
-./sprint.sh --grok loop --refill
+./sprint.sh --grok work plan 7
 ./sprint.sh --fast chat 12       # fast mode this run
 sprint -g work                   # same, with the shell alias
 ```
@@ -377,6 +372,12 @@ audit			gate						task-quality is the gate
 excellence		polish						post-work quality unifies in polish
 review-code		polish --code				code-diff mode of polish
 settle			work \<id\> · chat \<id\>	gate and work take every (Suggestion: …) themselves
+work --drift	gate · the worker			the gate and the worker already read the code before work starts
+work --assist	work --fast · --steady		a menu over flags you can type
+work --verbose	docs/tmp/log-work-*.json	it printed task files, not event detail; the log holds the detail
+loop			work						work now runs everything to sign-off; a second autopilot verb was overlap
+plan polish		polish plan:N				one polish, and it fixes instead of filing
+work --excellence	polish					the deep judge filed enhancements; polish fixes in place
 
 A retired name never returns as a command.
 

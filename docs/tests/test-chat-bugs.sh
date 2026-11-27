@@ -19,6 +19,7 @@ lacks() { if grep -qF -- "$3" <<<"$2"; then bad "$1 (found: $3)"; else ok "$1"; 
 if ! command -v script >/dev/null 2>&1; then echo "  SKIP: no script(1)"; echo "Results: 0 passed, 0 failed"; exit 0; fi
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+source "$ROOT/docs/tests/lib-pty.sh"
 export NO_COLOR=1
 BUG=docs/bugs/3-buttons-on-dashboard-are-odd.md
 
@@ -55,11 +56,7 @@ chmod +x "$TMP/stub"
 sweep() {  # sweep BOARD ANSWER [ENV...] → the sweep's output, answering one prompt
     local b="$1" choice="$2"; shift 2
     local cmd="cd '$b' && env -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID -u AI_AGENT -u SPRINTBIAS_IN_AGENT SPRINTBIAS_MODE=exec SPRINTBIAS_CLI='$TMP/stub' $* bash docs/sprintbias/scripts/chat-bugs.sh"
-    if script -q /dev/null true </dev/null >/dev/null 2>&1; then
-        { sleep 4; printf '%s\n' "$choice"; sleep 2; } | script -q /dev/null bash -c "$cmd" 2>&1
-    else
-        { sleep 4; printf '%s\n' "$choice"; sleep 2; } | script -q -c "$cmd" /dev/null 2>&1
-    fi
+    pty_run "$cmd" "sleep 4; printf '%s\\n' '$choice'; sleep 2"
 }
 
 echo "Test 1: TASK copies, gleans, deletes — no menu"
@@ -118,5 +115,6 @@ ids="$(ls "$B"/docs/tasks/backlog/*-fix-*.md 2>/dev/null | xargs -n1 basename | 
 has "several: all-ids line" "$out" "./sprint.sh chat $ids    # all of them, in order"
 
 echo ""
+pty_tally
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

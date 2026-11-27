@@ -15,6 +15,7 @@ SPRINTBIAS_SRC="$(cd "$(dirname "$0")/../sprintbias" && pwd)"
 DOCS_SRC="$(cd "$(dirname "$0")/.." && pwd)"
 # A test run inside tmux would switch the orcha to overlap handoff; 6f2 sets it.
 unset TMUX TMUX_PANE
+source "$DOCS_SRC/tests/lib-pty.sh"
 
 setup() {
     TMPDIR=$(mktemp -d)
@@ -555,11 +556,7 @@ STUB
     chmod +x "$stub/claude"
     printf '# Plan 5: handoff\n\n**Status:** STARTED\n\n## Member tasks\n\n## Crew\n\n**Handoff:** online (0)\n' > "$TMPDIR/docs/plans/5-handoff.md"
     run="cd '$TMPDIR' && PATH='$stub':\$PATH STUB_COUNT='$stub/count' SPRINTBIAS_CLI=claude SPRINTBIAS_MODE=exec CREW_HANDOFF_GRACE=1 CREW_HANDOFF_MIN=0 bash docs/sprintbias/scripts/crew.sh orcha plan:5"
-    if script -qc true /dev/null >/dev/null 2>&1; then
-        auto="$(script -qc "$run" /dev/null </dev/null 2>&1 | tr -d '\r')"
-    else
-        auto="$(script -q /dev/null bash -c "$run" </dev/null 2>&1 | tr -d '\r')"
-    fi
+    auto="$(pty_run "$run" | tr -d '\r')"
     assert_contains "Watcher ends an orcha that handed off" "$auto" "lead 1 ended"
     assert_contains "A fresh orcha starts by itself" "$auto" "Handoff 2: starting a fresh orcha for plan:5"
     assert_contains "Third orcha runs" "$auto" "stub lead 3"
@@ -602,11 +599,7 @@ STUB
     chmod +x "$stub/claude" "$stub/tmux"
     printf '# Plan 5: handoff\n\n**Status:** STARTED\n\n## Member tasks\n\n## Crew\n\n**Handoff:** online (0)\n' > "$TMPDIR/docs/plans/5-handoff.md"
     run="cd '$TMPDIR' && PATH='$stub':\$PATH TMUX=/tmp/fake,1,0 TMUX_PANE=%1 SPRINTBIAS_CLI=claude SPRINTBIAS_MODE=exec CREW_HANDOFF_TOKENS=0 CREW_HANDOFF_POLL=0.3 CREW_HANDOFF_GRACE=1 CREW_HANDOFF_MIN=0 bash docs/sprintbias/scripts/crew.sh orcha plan:5"
-    if script -qc true /dev/null >/dev/null 2>&1; then
-        ov="$(script -qc "$run" /dev/null </dev/null 2>&1 | tr -d '\r')"
-    else
-        ov="$(script -q /dev/null bash -c "$run" </dev/null 2>&1 | tr -d '\r')"
-    fi
+    ov="$(pty_run "$run" | tr -d '\r')"
     tl="$(cat "$stub/tmux.log" 2>/dev/null)"; args="$(cat "$stub/args" 2>/dev/null)"
     assert_contains "The successor opens in a new tmux window" "$tl" "-t \$1: -n orcha"
     assert_contains "The successor runs the same orcha on the plan" "$tl" "crew orcha plan:5"
@@ -652,11 +645,7 @@ STUB
         chmod +x "$stub/claude" "$stub/tmux"
         printf '# Plan 5: handoff\n\n**Status:** STARTED\n\n## Crew\n\n**Handoff:** online (0)\n' > "$TMPDIR/docs/plans/5-handoff.md"
         run="cd '$TMPDIR' && PATH='$stub':\$PATH TMUX=/tmp/fake,1,0 TMUX_PANE=%1 SPRINTBIAS_CLI=claude SPRINTBIAS_MODE=exec CREW_HANDOFF_TOKENS=0 CREW_HANDOFF_POLL=0.3 CREW_HANDOFF_GRACE=1 CREW_HANDOFF_MIN=0 CREW_HANDOFF_ONLINE=1 bash docs/sprintbias/scripts/crew.sh orcha plan:5"
-        if script -qc true /dev/null >/dev/null 2>&1; then
-            ov="$(script -qc "$run" /dev/null </dev/null 2>&1 | tr -d '\r')"
-        else
-            ov="$(script -q /dev/null bash -c "$run" </dev/null 2>&1 | tr -d '\r')"
-        fi
+        ov="$(pty_run "$run" | tr -d '\r')"
         tl="$(cat "$stub/tmux.log" 2>/dev/null)"
         assert_contains "$mode: the outgoing orcha is ended" "$ov" "lead 1 ended"
         assert_contains "$mode: this terminal restarts the orcha" "$ov" "Handoff 1: starting a fresh orcha"
@@ -713,11 +702,7 @@ STUB
     chmod +x "$stub/claude"
     ptyrun() {
         local run="cd '$TMPDIR' && PATH='$stub':${PTY_PATH:-\$PATH} CLAUDE_CONFIG_DIR='$cfg' STUB_ARGS='$stub/args' $1 SPRINTBIAS_CLI=claude SPRINTBIAS_MODE=exec CREW_CONTEXT_POLL=1 bash docs/sprintbias/scripts/crew.sh dill 7"
-        if script -qc true /dev/null >/dev/null 2>&1; then
-            script -qc "$run" /dev/null </dev/null 2>&1 | tr -d '\r'
-        else
-            script -q /dev/null bash -c "$run" </dev/null 2>&1 | tr -d '\r'
-        fi
+        pty_run "$run" | tr -d '\r'
     }
     above="$(ptyrun "STUB_TOKENS=150000 STUB_WAIT=40 CREW_HANDOFF_TOKENS=120000")"
     assert_contains "Past the mark the watcher writes the note" "$above" "flag: Crew context handoff: this session carries 150000 tokens"
@@ -844,7 +829,12 @@ SCRIPTS_DIR="$w/scripts" CREW_CONTEXT_POLL=0.2 /bin/bash -c "$fns"'
 watch_context dill "$1/flag" 100000 no $$ </dev/null >/dev/null 2>&1 & echo $! > "$1/wc"
 watch_handoff "$1/plan.md" "**Handoff:** online" $$ </dev/null >/dev/null 2>&1 & echo $! > "$1/wh"
 wait' _ "$w" & fake=$!
-sleep 1; kill -9 "$fake" 2>/dev/null || true; wait "$fake" 2>/dev/null || true; sleep 6
+sleep 1; kill -9 "$fake" 2>/dev/null || true; wait "$fake" 2>/dev/null || true
+# Each watcher polls for its crew.sh; wait until both are gone (8 s at most).
+for _ in $(seq 1 80); do
+    kill -0 "$(cat "$w/wc" 2>/dev/null || echo 0)" 2>/dev/null || kill -0 "$(cat "$w/wh" 2>/dev/null || echo 0)" 2>/dev/null || break
+    sleep 0.1
+done
 for which in wc wh; do
     wpid="$(cat "$w/$which" 2>/dev/null || echo 0)"
     if kill -0 "$wpid" 2>/dev/null; then
@@ -867,25 +857,23 @@ STUB
     for sig in INT TERM; do
         rm -f "$stub/crew" "$stub/watchers"
         run="cd '$TMPDIR' && PATH='$stub':\$PATH STUB_DIR='$stub' CLAUDE_CONFIG_DIR='$stub/cfg' SPRINTBIAS_CLI=claude SPRINTBIAS_MODE=exec bash docs/sprintbias/scripts/crew.sh orcha plan:6"
-        # A & job starts with SIGINT ignored; dfl restores it, as a terminal has it.
-        dfl='import os,signal,sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp(sys.argv[1], sys.argv[1:])'
-        if script -qc true /dev/null >/dev/null 2>&1; then
-            python3 -c "$dfl" script -qc "$run" /dev/null </dev/null >/dev/null 2>&1 & sp=$!
-        else
-            python3 -c "$dfl" script -q /dev/null bash -c "$run" </dev/null >/dev/null 2>&1 & sp=$!
-        fi
+        # pty_run starts script(1) with SIGINT at its default, as a terminal has it.
+        pty_run "$run" >/dev/null 2>&1 & sp=$!
         for _ in $(seq 1 40); do [ -s "$stub/watchers" ] && break; sleep 0.25; done
         cpid="$(cat "$stub/crew" 2>/dev/null || echo 0)"; cli="$(cat "$stub/cli" 2>/dev/null || echo 0)"
         wl="$(cat "$stub/watchers" 2>/dev/null || true)"
         # Ctrl-C reaches crew.sh and the CLI alike; a kill reaches crew.sh,
         # which acts once the CLI it waits on ends.
         kill -"$sig" "$cpid" "$cli" 2>/dev/null || true
-        sleep 2
-        left=""; for p in $wl; do kill -0 "$p" 2>/dev/null && left="$left $p"; done
+        # Wait until the watchers are gone (4 s at most).
+        for _ in $(seq 1 40); do
+            left=""; for p in $wl; do kill -0 "$p" 2>/dev/null && left="$left $p"; done
+            [ -z "$left" ] && break; sleep 0.1
+        done
         assert_contains "crew.sh started two watchers ($sig)" "n=$(printf '%s\n' $wl | grep -c .)" "n=2"
         assert_contains "$sig on crew.sh ends both watchers" "[${left}]" "[]"
         pkill -P "$cpid" 2>/dev/null || true; pkill -P "$cli" 2>/dev/null || true
-        kill "$sp" 2>/dev/null || true; wait "$sp" 2>/dev/null || true
+        sprintbias_kill_tree "$sp"; wait "$sp" 2>/dev/null || true
     done
     assert_not_contains "The flag is cleared after a signal" "$(ls -A "$TMPDIR/docs/tmp" 2>/dev/null)" "crew-orcha-"
     rm -rf "$stub" "$TMPDIR/docs/plans/6-sig.md"
@@ -939,5 +927,6 @@ assert_not_contains "A hand-capitalized Crew is the same orcha" "$(crew flagfirs
 rm -f "$TMPDIR"/docs/plans/1[34]-*.md* "$TMPDIR/docs/tasks/next/77-edge.md" "$TMPDIR"/docs/crew/{winbox,plainrole,flagfirst}.md
 
 echo ""
+pty_tally
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

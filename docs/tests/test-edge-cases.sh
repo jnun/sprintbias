@@ -21,6 +21,9 @@ REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 SRC="$REPO/docs/sprintbias"
 # shellcheck source=/dev/null
 source "$SRC/lib.sh"
+for _fn in sprintbias_lift_edges sprintbias_add_known_edge sprintbias_edge_text; do
+    _p="/^$_fn() {/,/^}/p"; eval "$(sed -n "$_p" "$SRC/scripts/promote.sh")"
+done
 
 ok()  { echo "  PASS: $1"; PASS=$((PASS + 1)); }
 bad() { echo "  FAIL: $1"; FAIL=$((FAIL + 1)); }
@@ -154,7 +157,7 @@ is  "exec: breaker prompt carries no fragment" "$(count_of "$BP" "$FRAG_HEAD")" 
 is  "exec: breaker prompt carries the test policy line once" "$(count_of "$BP" 'We test by `docs/sprintbias/guides/test.md`')" "1"
 has "exec: breaker draws from Break: lines first" "$BP" "first each Break: line of the policy rules the change"
 lacks "exec: breaker prompt has no class text" "$BP" "Round trips: every form"
-has "exec: says the breaker ran" "$out" "Breaker done — 4 cases tried · 1 fixed · 0 filed"
+has "exec: says the breaker ran" "$out" "✓ Breaker: pass — 4 cases tried · 1 fixed · 0 filed"
 has "exec: lands in review/" "$(ls "$SANDBOX/docs/tasks/review/")" "100-import.md"
 lacks "exec: proven task has no unproven note" "$out" "No **Proof**: line"
 setup
@@ -168,7 +171,8 @@ is  "BREAK=off (config): only the worker runs" "$(count_of "$(prompts)" "=====")
 setup
 out="$(run_exec --no-break)"
 is  "--no-break: only the worker runs" "$(count_of "$(prompts)" "=====")" "1"
-lacks "--no-break: no breaker line" "$out" "Breaker"
+has "--no-break: the breaker reads skipped" "$out" "· Breaker: skipped — off (--no-break or BREAK=off)"
+lacks "--no-break: no breaker runs" "$out" "▸ Breaker: running"
 setup
 out="$(cd "$SANDBOX" && STUB_BREAK=unfixed SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$STUB" NO_COLOR=1 \
     bash docs/sprintbias/scripts/work.sh 2>&1 || true)"
@@ -180,7 +184,7 @@ setup
 out="$(cd "$SANDBOX" && STUB_MOVE=1 SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$STUB" NO_COLOR=1 \
     bash docs/sprintbias/scripts/work.sh 2>&1 || true)"
 has "self-landed: breaker prompt sent for review/ path" "$(prompts)" "Task file: docs/tasks/review/100-import.md"
-has "self-landed: says the breaker ran" "$out" "Breaker done — 4 cases tried"
+has "self-landed: says the breaker ran" "$out" "✓ Breaker: pass — 4 cases tried"
 has "self-landed: Breaker line in the task" "$(cat "$SANDBOX/docs/tasks/review/100-import.md")" "**Breaker**: 4 cases tried"
 has "self-landed: counted complete" "$out" "moved there during the run"
 setup
@@ -190,10 +194,10 @@ has "self-landed, unfixed: reported unproven" "$out" "No **Proof**: line"
 setup
 out="$(cd "$SANDBOX" && STUB_MOVE=1 SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$STUB" NO_COLOR=1 \
     bash docs/sprintbias/scripts/work.sh --audit --no-break 2>&1 || true)"
-has "self-landed: --audit runs" "$out" "Running code audit"
+has "self-landed: --audit runs" "$out" "▸ Audit: running"
 setup
 out="$(run_exec --audit --no-break)"
-has "doing/ path: --audit runs" "$out" "Running code audit"
+has "doing/ path: --audit runs" "$out" "▸ Audit: running"
 
 echo "Test 2c: an out-of-scope call with no filed task is listed as an unfiled gap"
 setup
@@ -407,7 +411,7 @@ out="$(prom --jobs 2 || true)"
 is  "batch: both checked in one run" "$(count_of "$(prompts)" "You are the breaker")" "2"
 has "batch: both signed off" "$(ls "$SANDBOX/docs/tasks/done/")" "408-two-b.md"
 
-echo "Test 7: promote plan:N checks members, skips the human test (BREAK=on; BREAK=plan's pass is test-promote.sh Test 24)"
+echo "Test 7: promote plan:N is sign-off only: no breaker even under BREAK=on (polish breaks the plan)"
 export SPRINTBIAS_BREAK=on
 setup
 rm -f "$SANDBOX/docs/tasks/next/100-import.md"
@@ -417,9 +421,14 @@ printf '# Task 421: Human test for plan 12\n\n**Owner**: human\n**Plan**: 12\n\n
 printf '# Plan 12: Input\n\n**Status:** STARTED\n\n## Member tasks\n\n- #420 — member\n- #421 — human test\n' > "$SANDBOX/docs/plans/12-input.md"
 printf '\n## Results\n\n<!-- sb:hint\n       - fail: an example inside a comment\n     -->\n' >> "$SANDBOX/docs/tasks/review/421-human-test.md"
 out="$(prom plan:12 --dry-run || true)"
-has "plan dry-run: lists the check" "$out" "#420  would be checked"
-has "plan dry-run: ends with the sign-off command" "$out" "(dry-run) Nothing ran and nothing moved. Sign off:  ./sprint.sh promote plan:12"
-is  "plan dry-run: no AI" "$(prompts)" ""
+has "unpolished: sign-off waits for polish" "$out" "./sprint.sh polish plan:12"
+is  "unpolished: no AI" "$(prompts)" ""
+(cd "$SANDBOX" && bash -c 'source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/polish-lib.sh
+  fp=$(sprintbias_tree_fingerprint "$(sprintbias_suite_cmd)" code); mkdir -p docs/tmp
+  printf "%s %s\n" "${fp:--}" "2026-11-27 10:00" > docs/tmp/polish-plan-12.pass')
+out="$(prom plan:12 --dry-run || true)"
+has "plan dry-run: ends with the sign-off command" "$out" "(dry-run) Nothing moved. Sign off:  ./sprint.sh promote plan:12"
+lacks "plan dry-run: lists no breaker check" "$out" "would be checked"
 has "plan dry-run: nothing moved" "$(ls "$SANDBOX/docs/tasks/review/")" "420-member.md"
 printf -- '- fail: the export button does nothing\n' >> "$SANDBOX/docs/tasks/review/421-human-test.md"
 out="$(prom plan:12 --dry-run || true)"
@@ -427,8 +436,7 @@ has "plan dry-run: counts real failures only" "$out" "(dry-run) 1 failure(s) und
 lacks "plan dry-run: files no fix task" "$(ls "$SANDBOX/docs/tasks/backlog/" "$SANDBOX/docs/tasks/next/" 2>/dev/null)" "fix"
 sed -i.bak '/^- fail: the export button/d' "$SANDBOX/docs/tasks/review/421-human-test.md" && rm -f "$SANDBOX/docs/tasks/review/421-human-test.md.bak"
 out="$(prom plan:12 || true)"
-has "plan: member checked" "$out" "#420  **Breaker**: 4 cases tried"
-lacks "plan: human test not checked" "$(prompts)" "421-human-test.md"
+is  "plan: no breaker runs" "$(count_of "$(prompts)" "You are the breaker")" "0"
 has "plan: goes on to the approval" "$out" "Close plan 12:"
 
 unset SPRINTBIAS_BREAK
@@ -455,11 +463,11 @@ lacks "promote 100 (both): no plan hint" "$(prom 100 || true)" "plan 100"
 has "polish --break plan 31: plan target" "$(pol plan 31 || true)" "Plan 31 has no landed members"
 out="$(pol 31)" && rc=0 || rc=$?
 is  "polish --break 31 (no task): exits 1" "$rc" "1"
-is  "polish --break 31: Did you mean" "$out" "No task 31. Did you mean: ./sprint.sh polish --break plan:31?"
+is  "polish --break 31: Did you mean" "$out" "No task 31. Did you mean: ./sprint.sh polish plan:31?"
 mkdir -p "$SANDBOX/docs/crew"; printf '# Crew member: lea\n\n**Role**: lead\n' > "$SANDBOX/docs/crew/lea.md"
 has "crew plan 31: plan target" "$(cd "$SANDBOX" && SPRINTBIAS_MODE=emit bash docs/sprintbias/scripts/crew.sh lea plan 31 2>&1 || true)" "Your work is plan 31"
 has "crew 31 (no task): Did you mean, with the member's name" "$(cd "$SANDBOX" && SPRINTBIAS_MODE=emit bash docs/sprintbias/scripts/crew.sh lea 31 2>&1 || true)" "No task 31. Did you mean: ./sprint.sh crew lea plan:31?"
-has "polish sweep limit untouched (no --break)" "$(cd "$SANDBOX" && SPRINTBIAS_MODE=emit bash docs/sprintbias/scripts/polish.sh 31 2>&1 || true)" "No tasks"
+has "polish 31 (no task): Did you mean" "$(cd "$SANDBOX" && SPRINTBIAS_MODE=emit bash docs/sprintbias/scripts/polish.sh 31 2>&1 || true)" "No task 31. Did you mean: ./sprint.sh polish plan:31?"
 
 echo "Test 9: breaker caps from config, cost on the Breaker line, status --edges"
 setup

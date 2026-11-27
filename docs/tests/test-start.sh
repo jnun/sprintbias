@@ -31,6 +31,8 @@ mkdir -p "$TMP/bin"
 cat > "$TMP/bin/claude" <<'STUB'
 #!/usr/bin/env bash
 { printf '%s\n' "$@"; echo "=== end of run ==="; } >> docs/tmp/start-log
+# STUB_PLANS="7 9" writes those plans, as a session that planned a win would.
+for n in ${STUB_PLANS:-}; do printf '# Plan %s: Win\n\n**Status:** DRAFT\n\n## Member tasks\n\n' "$n" > "docs/plans/$n-win.md"; done
 exit 0
 STUB
 chmod +x "$TMP/bin/claude"
@@ -51,6 +53,7 @@ has "prompt names the project map" "$OUT" "Project map: none yet"
 has "prompt carries the consequence rule" "$OUT" "A call is a Consequence when it adds, renames or changes"
 lacks "protocol is not copied inline" "$OUT" "Take in what they have."
 lacks "emit is not the one pass" "$OUT" "ONE PASS"
+has "emit names the chat section" "$OUT" "Follow ## Already in a chat in docs/sprintbias/ai/start.md"
 
 echo "Test: no TTY with a CLI runs one pass that drafts and ends with Next:"
 rm -f "$B/docs/tmp/start-log"
@@ -58,6 +61,7 @@ run exec "a booking page for my salon"
 [ "$RC" -eq 0 ] && ok "one pass exits 0" || bad "one pass exits 0 (got $RC)"
 has "says it runs one pass" "$OUT" "Drafting everything in one pass"
 LOG="$(cat "$B/docs/tmp/start-log" 2>/dev/null || true)"
+lacks "a new session is not told it is in a chat" "$LOG" "IN THIS CHAT"
 has "stub got the protocol pointer" "$LOG" "Read docs/sprintbias/ai/start.md"
 has "stub got the consequence rule" "$LOG" "- Consequence: <what changes for people>, was"
 has "one pass records Decided:" "$LOG" "record it as - Decided:"
@@ -78,6 +82,46 @@ printf '# Project map\n' > "$B/docs/project.md"
 run emit
 has "prompt names docs/project.md" "$OUT" "Project map: docs/project.md"
 rm -f "$B/docs/project.md"
+
+echo "Test: one pass that made a plan prints Next: work plan, no question"
+rm -f "$B/docs/plans/"[0-9]*.md
+RC=0; OUT="$(cd "$B" && $ENVS SPRINTBIAS_MODE=exec STUB_PLANS="7" bash sprint.sh start "a salon page" <&- 2>&1)" || RC=$?
+[ "$RC" -eq 0 ] && ok "stdin closed: exits 0" || bad "stdin closed: exits 0 (got $RC)"
+lacks "stdin closed: no question" "$OUT" "Build it now?"
+has "stdin closed: Next names the plan" "$OUT" "Next: ./sprint.sh work plan 7"
+lacks "stdin closed: nothing built" "$OUT" "Working plan 7"
+run exec "a salon page"
+lacks "no new plan: no question" "$OUT" "Build it now?"
+has "no new plan: one Next line" "$OUT" "No plan yet. Next: ./sprint.sh status"
+lacks "no new plan: old plan not offered" "$OUT" "work plan 7"
+run emit
+lacks "emit: the terminal does not ask" "$OUT" "Build it now?"
+lacks "emit: prompt keeps step 4" "$OUT" "THE TERMINAL ASKS"
+rm -f "$B/docs/plans/"[0-9]*.md
+
+echo "Test: in a terminal, Build it now? runs work plan on yes and stops on no"
+# shellcheck source=lib-pty.sh
+. "$ROOT/docs/tests/lib-pty.sh"
+pstart() {  # pstart PLANS KEYS → OUT from start under a terminal, KEYS typed at the question
+    rm -f "$B/docs/plans/"[0-9]*.md "$B/docs/tmp/start-log"
+    OUT="$(PTY_TIMEOUT=60 pty_run "cd '$B' && $ENVS SPRINTBIAS_MODE=exec STUB_PLANS='$1' bash sprint.sh start 'a salon page'" \
+        "pty_wait 'Build it now?' >/dev/null; printf '$2'" 2>&1)"
+}
+pstart "7" 'y\r'
+has "yes: asks" "$OUT" "Build it now? [Y/n]"
+has "yes: runs work plan" "$OUT" "Working plan 7"
+has "terminal: prompt says the terminal asks" "$(cat "$B/docs/tmp/start-log")" "THE TERMINAL ASKS"
+pstart "7" '\r'
+has "enter (default yes): runs work plan" "$OUT" "Working plan 7"
+pstart "7" 'n\r'
+has "no: asks" "$OUT" "Build it now? [Y/n]"
+lacks "no: builds nothing" "$OUT" "Working plan 7"
+has "no: prints Next" "$OUT" "Next: ./sprint.sh work plan 7"
+pstart "7 9" 'y\r'
+has "two plans: offers the highest" "$OUT" "Working plan 9"
+lacks "two plans: not the lower" "$OUT" "Working plan 7"
+pty_tally
+rm -f "$B/docs/plans/"[0-9]*.md
 
 echo "Test: start --help shows its page and names plan start"
 RC=0; OUT="$(cd "$B" && bash sprint.sh start --help 2>&1)" || RC=$?
@@ -100,6 +144,180 @@ has "multiple choice with (suggested)" "$P" "multiple choice with one pick marke
 has "records Decided:" "$P" "- Decided: X, because Y"
 has "records Consequence:" "$P" "- Consequence:"
 has "has the one pass" "$P" "## One pass"
+
+echo "Test: ai/start.md turns the material into one tagged outline"
+has "reads the sources folder" "$P" "Every file in their sources folder"
+has "and what was said" "$P" "plus everything they said in this session"
+has "creates the idea with a name" "$P" "\`./sprint.sh newidea \"<name>\"\`; always pass the name"
+has "taken name: continue or a new name" "$P" "That idea already exists. a. Continue that one (suggested)"
+has "fills the Sources line" "$P" "\`**Sources:**\` line to the sources folder"
+has "tag: from a file" "$P" "\`(from: brief.docx)\`"
+has "tag: from a PDF" "$P" "\`(from: brief.pdf)\`"
+has "tag: from you" "$P" "\`(from: you)\`"
+has "tag: assumed" "$P" "\`(assumed)\`"
+has "names conflicts" "$P" "\`## Conflicts\`"
+has "conflicts carry a suggested fix" "$P" "\`(suggested)\` resolution"
+has "answered points turn from: you" "$P" "the point turns \`(from: you)\`"
+has "closes with ## Decided" "$P" "\`## Decided\` section"
+has "keeps feynman's checks" "$P" "real people with a real"
+has "full draft first" "$P" "**Show the full draft** first"
+has "gaps one at a time, most important first" "$P" "one question at a time, most important first"
+has "two to four lettered options" "$P" "two to four lettered"
+has "stops at who, what, why, first version" "$P" "who it's for, what it is, why it"
+has "your call takes the suggested picks" "$P" "\"your call\""
+has "has the resume section" "$P" "## Coming back to an idea"
+
+echo "Test: start docs/ideas/<name>.md resumes the idea instead of starting over"
+I="$B/docs/ideas"
+mkdir -p "$I/sources/2026-01-01-0900" "$TMP/inbox"
+printf '# Idea: Salon\n\n**Sources:** `docs/ideas/sources/2026-01-01-0900/`\n' > "$I/salon.md"
+printf '# Idea: Shop\n\n**Sources:** what you said\n' > "$I/shop.md"
+printf 'old notes\n' > "$I/sources/2026-01-01-0900/notes.md"
+printf 'new notes\n' > "$TMP/inbox/extra.txt"
+srcdirs() { find "$I/sources" -mindepth 1 -maxdepth 1 -type d | sort; }
+before="$(srcdirs)"
+for form in docs/ideas/salon.md ./docs/ideas/salon.md "$I/salon.md"; do
+    rm -f "$B/docs/tmp/start-log"
+    run exec "$form"
+    LOG="$(cat "$B/docs/tmp/start-log" 2>/dev/null || true)"
+    has "$form: prompt names the idea" "$LOG" "THEIR IDEA: they are coming back to docs/ideas/salon.md"
+    has "$form: prompt names its sources folder" "$LOG" "its sources folder docs/ideas/sources/2026-01-01-0900/"
+    has "$form: opening continues it" "$LOG" "The person is back to continue docs/ideas/salon.md"
+    lacks "$form: intake does not copy it" "$OUT" "Bringing in your files"
+done
+[ "$(srcdirs)" = "$before" ] && ok "resume makes no new sources folder" || bad "resume makes no new sources folder"
+
+echo "Test: a missing idea path goes to intake, which names it missing"
+rm -f "$B/docs/tmp/start-log"
+run exec docs/ideas/nope.md
+LOG="$(cat "$B/docs/tmp/start-log" 2>/dev/null || true)"
+lacks "missing: not resumed" "$LOG" "THEIR IDEA"
+has "missing: intake names it" "$OUT" "docs/ideas/nope.md: no such file or folder"
+
+echo "Test: the template and a sources file are sources, never resumed"
+for form in docs/ideas/.TEMPLATE-idea.md docs/ideas/sources/2026-01-01-0900/notes.md; do
+    [ -f "$B/$form" ] || cp "$ROOT/docs/ideas/.TEMPLATE-idea.md" "$B/$form"
+    rm -f "$B/docs/tmp/start-log"
+    run exec "$form"
+    LOG="$(cat "$B/docs/tmp/start-log" 2>/dev/null || true)"
+    lacks "$form: not resumed" "$LOG" "THEIR IDEA"
+    has "$form: brought in" "$OUT" "Bringing in your files"
+    has "$form: lands in a sources folder" "$LOG" "THEIR FILES: what the person brought came in to docs/ideas/sources/"
+done
+find "$I/sources" -mindepth 1 -maxdepth 1 -type d ! -name 2026-01-01-0900 -exec rm -rf {} +
+
+echo "Test: an idea plus a file imports it into the idea's sources folder"
+rm -f "$B/docs/tmp/start-log"
+run exec docs/ideas/salon.md "$TMP/inbox/extra.txt"
+LOG="$(cat "$B/docs/tmp/start-log" 2>/dev/null || true)"
+has "idea+file: resumes the idea" "$LOG" "THEIR IDEA: they are coming back to docs/ideas/salon.md"
+has "idea+file: files land in its folder" "$LOG" "came in to docs/ideas/sources/2026-01-01-0900/"
+[ -f "$I/sources/2026-01-01-0900/extra.txt.md" ] && ok "idea+file: readable copy in its folder" || bad "idea+file: readable copy in its folder"
+[ "$(srcdirs)" = "$before" ] && ok "idea+file: no new folder" || bad "idea+file: no new folder"
+
+# Resume with files that never came in: the idea's folder stays, and the AI hears
+# that none came in (#661). Once through the converter, once through the copy
+# start.sh makes when python3 fails (a stub that exits 1).
+mkdir -p "$TMP/badpy"
+printf '#!/bin/sh\nexit 1\n' > "$TMP/badpy/python3"; chmod +x "$TMP/badpy/python3"
+for how in converter fallback; do
+    _envs="$ENVS"
+    [ "$how" = fallback ] && ENVS="$ENVS PATH=$TMP/badpy:$TMP/bin:$PATH"
+    echo "Test ($how): an idea plus only missing paths says none came in"
+    rm -f "$B/docs/tmp/start-log"
+    run exec docs/ideas/salon.md ./gone.txt
+    LOG="$(cat "$B/docs/tmp/start-log" 2>/dev/null || true)"
+    [ -d "$I/sources/2026-01-01-0900" ] && ok "$how all-missing: idea's folder kept" || bad "$how all-missing: idea's folder kept"
+    has "$how all-missing: says no files came in" "$OUT" "No files came in"
+    has "$how all-missing: AI told none came in" "$LOG" "THEIR FILES: none came in"
+    lacks "$how all-missing: AI not told files arrived" "$LOG" "came in to docs/ideas/sources/"
+    has "$how all-missing: still reads the idea's folder" "$LOG" "its sources folder docs/ideas/sources/2026-01-01-0900/"
+
+    echo "Test ($how): an idea plus one good and one missing path reports the good one"
+    printf 'more notes\n' > "$TMP/inbox/more.txt"
+    rm -f "$B/docs/tmp/start-log"
+    run exec docs/ideas/salon.md "$TMP/inbox/more.txt" ./gone.txt
+    LOG="$(cat "$B/docs/tmp/start-log" 2>/dev/null || true)"
+    has "$how one-of-two: lands in the idea's folder" "$LOG" "came in to docs/ideas/sources/2026-01-01-0900/"
+    lacks "$how one-of-two: not told none came in" "$LOG" "THEIR FILES: none came in"
+    [ "$how" = fallback ] && has "fallback one-of-two: copied as-is" "$OUT" "Kept 1 of 2 as-is"
+    [ "$(srcdirs)" = "$before" ] && ok "$how one-of-two: no new folder" || bad "$how one-of-two: no new folder"
+    rm -f "$I/sources/2026-01-01-0900"/more*
+    ENVS="$_envs"
+done
+
+echo "Test: an idea whose Sources folder is gone gets a new folder"
+rm -f "$B/docs/tmp/start-log"
+run exec docs/ideas/shop.md "$TMP/inbox/extra.txt"
+LOG="$(cat "$B/docs/tmp/start-log" 2>/dev/null || true)"
+has "no folder: resumes the idea" "$LOG" "THEIR IDEA: they are coming back to docs/ideas/shop.md"
+lacks "no folder: names no old folder" "$LOG" "its sources folder"
+[ "$(srcdirs | wc -l | tr -d ' ')" = 2 ] && ok "no folder: one new folder" || bad "no folder: one new folder"
+find "$I/sources" -mindepth 1 -maxdepth 1 -type d ! -name 2026-01-01-0900 -exec rm -rf {} +
+
+echo "Test: two ideas resume the first and bring the second in"
+rm -f "$B/docs/tmp/start-log"
+run exec docs/ideas/salon.md docs/ideas/shop.md
+LOG="$(cat "$B/docs/tmp/start-log" 2>/dev/null || true)"
+has "two ideas: resumes the first" "$LOG" "THEIR IDEA: they are coming back to docs/ideas/salon.md"
+lacks "two ideas: second is not resumed" "$LOG" "coming back to docs/ideas/shop.md"
+[ -f "$I/sources/2026-01-01-0900/shop.md" ] && ok "two ideas: second copied as a source" || bad "two ideas: second copied as a source"
+rm -rf "$I/salon.md" "$I/shop.md" "$I/sources"
+
+echo "Test: ai/start.md plans features and one smallest-win plan"
+has "one feature per piece" "$P" "One feature per big piece of the outline"
+has "newfeature call" "$P" "\`./sprint.sh newfeature \"<name>\"\`"
+has "feature links the idea" "$P" "From the idea: docs/ideas/<name>.md"
+has "taken feature name" "$P" "link the existing"
+has "taken feature: distinct name" "$P" "pick a distinct name"
+has "names the smallest win" "$P" "least work that gives them something to see"
+has "tasks under the feature" "$P" "\`./sprint.sh newtask \"<what>\" <feature>\`"
+has "tested Done when" "$P" "Done when as checks a test proves"
+has "READY left to the gate" "$P" "Leave READY to the gate"
+has "groups with newplan" "$P" "\`./sprint.sh newplan \"<name>\" <ids>\`"
+has "rest goes to backlog" "$P" "Everything else becomes backlog tasks"
+has "three-task cap" "$P" "The first plan holds at most three tasks."
+has "cut until it fits" "$P" "Cut"
+has "cuts recorded as Decided" "$P" "record each cut as"
+has "plan gets ## Decided" "$P" "\`## Decided\` section you add to the"
+has "picks the stack with no code and no map" "$P" "no code and no \`docs/project.md\`, pick a"
+has "stack recorded as Decided" "$P" "\`- Decided: X, because Y\` in plain words"
+has "never asks for a framework" "$P" "Never ask them to choose a"
+has "summary: what you'll get" "$P" "**What you'll get:**"
+has "summary: in what order" "$P" "**In what order:**"
+has "summary: what you'll check" "$P" "**What you'll be asked to check:** the plan's Signoff (human)"
+has "chat: asks Build it now?" "$P" "Build it now? a. Yes (suggested) b. Not yet"
+has "chat: first work plan run" "$P" "run
+   \`./sprint.sh work plan <plan id>\`; it starts the plan"
+has "chat: gate then second run" "$P" "follow that prompt, then run \`./sprint.sh work plan <plan id>\` again"
+has "one pass ends with work plan" "$(sed -n '/^## One pass/,$p' "$SB/ai/start.md")" "Next: ./sprint.sh work plan <plan id>"
+lacks "no plan start <plan id>" "$P" "plan start <plan id>"
+has "terminal hand-off named" "$P" "\`THE TERMINAL ASKS\`"
+
+echo "Test: an agent already in a chat runs the flow in place"
+CHAT="$(sed -n '/^## Already in a chat/,/^## /p' "$SB/ai/start.md")"
+has "chat section exists" "$CHAT" "## Already in a chat"
+has "chat: no nested session" "$CHAT" "no new session and no
+\`./sprint.sh start\`"
+has "chat: imports files with import-doc.py" "$CHAT" "\`import-doc.py\`"
+has "chat: writes with the create commands" "$CHAT" "\`newidea\`, \`newfeature\`, \`newtask\`, \`newplan\`"
+has "chat: asks Build it now? itself" "$CHAT" "ask \"Build it now?\" yourself"
+M="$ROOT/DOCUMENTATION.md"
+trig="$(sed -n '/^## Rules for AI agents/,/^1\. /p' "$M")"
+has "manual: trigger near the top of the rules" "$trig" "follow \`docs/sprintbias/ai/start.md\` in this chat"
+has "manual: trigger covers notes and files" "$trig" "hands over notes or files"
+n="$(grep -n 'follow `docs/sprintbias/ai/start.md` in this chat' "$M" | cut -d: -f1)"
+[ -n "$n" ] && sed -n "$((n - 1))p" "$M" | grep -qF "When a person describes what they want built" \
+    && ok "manual: trigger is two lines" || bad "manual: trigger is two lines"
+G="$ROOT/GETSTARTED.md"
+first_h2="$(grep -m1 '^## ' "$G")"
+[ "$first_h2" = "## New to this?" ] && ok "GETSTARTED opens with New to this?" || bad "GETSTARTED opens with New to this? (got $first_h2)"
+NEW="$(sed -n '/^## New to this?/,/^## What you need/p' "$G")"
+has "GETSTARTED: open Claude in your project folder" "$NEW" "in your project folder"
+has "GETSTARTED: tell it what you want" "$NEW" "Tell it what you want"
+has "GETSTARTED: attach or point at files" "$NEW" "Attach your notes or documents, or point at where they are"
+has "GETSTARTED: start is the terminal route" "$NEW" "In a terminal,
+\`./sprint.sh start\` does the same"
 
 echo "Test: every surface names start"
 REG="$(grep -vE '^#|^$' "$SB/help/_registry")"

@@ -5,10 +5,10 @@ SprintBias — teamwork, part 3: the plan closes with one sign-off.
 A pretend, cinematic run that picks up where `learn team-landing` left off:
 every task in plan 14 (the API and iOS logout race) has landed in review/ with
 a proof line, including the fix for the task you rejected. The orcha checks the
-plan, sees it read review, and runs the full suite once with `promote plan:14
-</dev/null`, which moves nothing. Your `promote plan:14` reuses that green run
-(nothing changed since; `--fresh` re-runs it), shows every human check in one
-list, and asks for one approval. Then you read the diffs, commit, and ship.
+plan, sees it read review, and runs `polish plan:14`: the full suite, one
+fixing run per area, the suite again, green. Your `promote plan:14` reads that
+green pass (nothing changed since), shows every human check in one list, and
+asks for one approval. Then you read the diffs, commit, and ship.
 Part 3 of 3. Before: `learn teamwork`, `learn team-landing`.
 Pure theater: it touches nothing in your project — no files written, no
 sessions started, no network.
@@ -176,7 +176,7 @@ def batch_head():
     print()
 
 def act1():
-    act("ACT 1  ·  the orcha runs the full suite once",
+    act("ACT 1  ·  the orcha polishes the plan",
         "plan state is read from the folders: every member landed reads review.")
     tool("orcha", "Bash ./sprint.sh plan check 14")
     real("▸ Plan 14 health — Plan 14: iOS logout race")
@@ -185,24 +185,23 @@ def act1():
     real("Plan 14 reads review: every member landed. To close it:")
     real("  1. Run the human test #92, top to bottom.  2. Approve:  ./sprint.sh promote plan:14")
     real(f"Next: {CYAN}./sprint.sh promote plan:14")
-    beat("With no answer, promote runs the suite and moves nothing. The approval stays yours.")
-    tool("orcha", "Bash ./sprint.sh promote plan:14 </dev/null")
-    batch_head()
-    real("  Running the full suite once:  make test")
+    beat("Polish runs the suite and fixes what it finds. The approval stays yours.")
+    tool("orcha", "Bash ./sprint.sh polish plan:14 </dev/null")
+    real("▸ Polish plan 14: 4 task(s)")
+    real("  Suite: make test")
     nap(1.0)
-    real(f"  {GREEN}✓{RESET}{GREY} Full suite passed. Output: docs/tmp/promote-plan-14-suite.log")
-    real("  …the human checklist and the [y/N] prompt, left unanswered…", DIM)
-    real("  Not closed — nothing moved. Re-run and answer y to close it:")
-    says("orcha", "Plan 14 reads review and the suite is green. One sign-off for you: ./sprint.sh promote plan:14")
-    beat("A red suite would file a fix task for the member whose files it names, and nothing would move.")
+    real(f"  {GREEN}✓{RESET}{GREY} Suite green")
+    real("  Polish plan 14: 0 fixed · 0 filed · suite green")
+    says("orcha", "Plan 14 reads review, polished and green. One sign-off for you: ./sprint.sh promote plan:14")
+    beat("A red suite gets fixed in place; only a fix that still fails after 2 repair rounds is filed.")
 
 def act2():
     act("ACT 2  ·  one sign-off for the whole plan",
-        "the green run is reused; you check, then approve once.")
+        "polish left it green; you check, then approve once.")
     prompt_and_type("./sprint.sh promote plan:14", where="you")
     batch_head()
-    real(f"  {GREEN}✓{RESET}{GREY} Full suite reused: it passed at {DATE} 14:04 and nothing changed since (--fresh re-runs it).")
-    beat("Nothing changed since the orcha's run, so yours is free. #91 comes before #89: a fix closes first.")
+    real(f"  {GREEN}✓{RESET}{GREY} Polished {DATE} 14:04: suite green, nothing left to fix.")
+    beat("Promote runs no suite: it reads polish's green pass. #91 comes before #89: a fix closes first.")
     real("  Human test #92 — run these, then approve once:", WHITE)
     print()
     real("    - [ ] Use the app on a train for ten minutes: never logged out", WHITE)

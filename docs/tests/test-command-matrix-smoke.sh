@@ -162,7 +162,7 @@ A rough idea waiting in the backlog.
 - [ ] Someday
 EOF
 
-    # A task in review/ — `polish` (sweep) and `polish <file>` (deep-judge) target.
+    # A task in review/ — the `polish <file>` target.
     cat > "$TMPDIR/docs/tasks/review/61-review-beta.md" << 'EOF'
 # Task 61: Review beta
 
@@ -322,19 +322,16 @@ expect_ai "work count <N> (cap)" work count 1
 expect_ai "gate (default next/)" gate
 expect_ai "gate <folder>"        gate backlog
 expect_ai "split <path>"         split docs/tasks/next/60-ready-alpha.md
-expect_ai "loop"                 loop
 # Intentional short-circuit: promote is pure shell (NO AI). Fixture 61 has no
 # **Tests** field → skipped, stays in review/, exit 0 — no provider banner.
 expect_noai "promote"            promote
 
-# ── polish — post-work quality, all three argument shapes ──
+# ── polish — post-work quality, each argument shape ──
 echo "Polish modes:"
-expect_ai "polish (sweep review/)"     polish
-expect_ai "polish --parallel (sweep)"  polish --parallel
-expect_ai "polish --fast (sweep)"      polish --fast
-expect_ai "polish --jobs N (sweep)"    polish --jobs 3
+# Bare polish: nothing landed with a proof line, so nothing to polish (no AI).
+expect_noai "polish (nothing landed)"  polish
 expect_ai "polish --code <file>"       polish --code app.js
-expect_ai "polish <file> (deep-judge)" polish docs/tasks/review/61-review-beta.md
+expect_ai "polish <task> (the pass)"   polish docs/tasks/review/61-review-beta.md
 
 # ── look — read, don't mutate (non-AI) ──
 echo "Look family — read-only, no AI banner:"

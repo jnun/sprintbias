@@ -10,17 +10,20 @@
 #   3. Liveness: a task whose run is live (journal pid alive, a work.sh, no
 #      run_end) is left alone and named as in flight; one whose run has
 #      run_end, a gone pid, or a pid reused by another program is resumed.
-#   4. loop no longer moves doing/ tasks: no startup re-queue to next/, and a
-#      task that stops short stays in doing/ after the iteration, never blocked/.
+#   4. work (the whole run) leaves doing/ to work.sh: no startup re-queue to
+#      next/, and a task that stops short stays in doing/, never blocked/.
 #   5. Mid-run (task 586): a doing/ task that stalls while the run goes is
 #      resumed once (sequential and parallel); one that stalls again is
 #      stamped failed "stalled twice"; a crew claim is named, not resumed; a
-#      task outside the scope, a person task, a loop hold, a fresh file and a
+#      task outside the scope, a person task, a run hold, a fresh file and a
 #      task this run is running are left alone; STALL_MIN comes from config
 #      (default 15, a malformed value reads 15); the check waits a minute; a
 #      hand claim moved in mid-run reads fresh (#602: the claim clock).
 #
-# Sandboxed in a temp dir with a stub CLI (the default profile); no live AI.
+# Run cleanup, WORK_TIMEOUT, the landing path and the attempt limit
+# (Tests 6–9) live in test-work-landing.sh.
+#
+# Sandboxed in a temp dir with a stub CLI; no live AI.
 # Discovered by run-all.sh.
 
 set -euo pipefail
@@ -29,7 +32,7 @@ PASS=0
 FAIL=0
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 WORK="$REPO/docs/sprintbias/scripts/work.sh"
-LOOP="$REPO/docs/sprintbias/scripts/loop.sh"
+PIPE="$REPO/docs/sprintbias/scripts/pipeline.sh"
 
 ok()  { echo "  PASS: $1"; PASS=$((PASS + 1)); }
 bad() { echo "  FAIL: $1"; FAIL=$((FAIL + 1)); }
@@ -38,6 +41,7 @@ lacks() { if grep -qF -- "$3" <<<"$2"; then bad "$1 (found: $3)"; else ok "$1"; 
 is()    { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (expected '$3', got '$2')"; fi; }
 
 SANDBOX=""
+LIVE=""
 LIVE=""
 cleanup() {
     [ -n "$LIVE" ] && kill "$LIVE" 2>/dev/null || true
@@ -72,6 +76,10 @@ case "$(eval "printf '%s' \"\${STUB_$id:-done}\"")" in
   crash)  exit 3 ;;
   slow)   touch -t 202601010000 "$f"; sleep 3; printf '\n## Completed\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n' >> "$f" ;;
   silent) ;;
+  # wrote:N — ## Completed with a proof line, then exit N; bare:N — ## Completed
+  # with no proof line (work's proof runs its **Tests**), then exit N.
+  wrote:*) printf '\n## Completed\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n' >> "$f"; exit "${STUB_200#*:}" ;;
+  bare:*)  printf '\n## Completed\n\n**Summary**: built it.\n' >> "$f"; exit "${STUB_200#*:}" ;;
 esac
 # STUB_AFTER="ID:CMD" runs CMD once task ID's run is done (mid-run scenery).
 if [ -n "${STUB_AFTER:-}" ] && [ "$id" = "${STUB_AFTER%%:*}" ]; then eval "${STUB_AFTER#*:}"; fi
@@ -94,11 +102,11 @@ journal() {
 }
 run_work() {
     (cd "$SANDBOX" && SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$SANDBOX/stub-cli" NO_COLOR=1 \
-        SPRINTBIAS_BREAK=off bash "$WORK" "$@" 2>&1) || true
+        SPRINTBIAS_BREAK="${T_BREAK:-off}" bash "$WORK" "$@" 2>&1) || true
 }
-run_loop() {
+run_pipe() {
     (cd "$SANDBOX" && SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$SANDBOX/stub-cli" NO_COLOR=1 \
-        SPRINTBIAS_PROGRESS_SECS=0 bash "$LOOP" --no-break "$@" 2>&1) || true
+        SPRINTBIAS_PROGRESS_SECS=0 bash "$PIPE" --no-break "$@" 2>&1) || true
 }
 calls() { cat "$SANDBOX/docs/tmp/stub-calls" 2>/dev/null || true; }
 ncalls() { grep -c "^$1 " "$SANDBOX/docs/tmp/stub-calls" 2>/dev/null || true; }
@@ -168,6 +176,81 @@ is  "failed: stays in doing/" "$(where 200)" "doing"
 has "failed: stamped" "$(cat "$SANDBOX/docs/tasks/doing/200-item.md")" "**Result**: failed"
 is  "failed: the queue stops before next/" "$(where 100)" "next"
 
+echo "Test 2b: a session that ends early after writing ## Completed lands (#630)"
+for c in "3|crashed (exit 3)" "124|timed out (WORK_TIMEOUT 7200s)" "137|stopped (signal)" "143|stopped (signal)"; do
+    rc="${c%%|*}" kind="${c#*|}"
+    setup
+    task next 200
+    task next 300
+    out="$(STUB_200="wrote:$rc" run_work)"
+    f="$SANDBOX/docs/tasks/review/200-item.md"
+    is  "exit $rc: lands in review/" "$(where 200)" "review"
+    has "exit $rc: counted completed" "$out" "▸ Done: 2 completed, 0 failed"
+    has "exit $rc: Outcome names how it ended" "$(cat "$f" 2>/dev/null)" "**Reason**: session ended $kind"
+    has "exit $rc: Outcome reads review" "$(cat "$f" 2>/dev/null)" "**Result**: review"
+    is  "exit $rc: one Outcome" "$(grep -c '^## Outcome' "$f" 2>/dev/null)" "1"
+    lacks "exit $rc: no resume hint" "$out" "./sprint.sh work 200"
+    is  "exit $rc: the queue goes on" "$(where 300)" "review"
+done
+mktests() {  # a passing and a failing test script under the sandbox test root
+    mkdir -p "$SANDBOX/docs/tests"
+    printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/docs/tests/t-pass.sh"
+    printf '#!/usr/bin/env bash\necho "boom: case 2 broke"\nexit 1\n' > "$SANDBOX/docs/tests/t-fail.sh"
+}
+setup; mktests
+task next 200
+printf '\n**Tests**: docs/tests/t-pass.sh\n' >> "$SANDBOX/docs/tasks/next/200-item.md"
+out="$(STUB_200="bare:124" SPRINTBIAS_WORK_TIMEOUT=60 run_work)"
+is  "no worker proof, Tests pass: lands" "$(where 200)" "review"
+has "…work wrote the proof line" "$(cat "$SANDBOX/docs/tasks/review/200-item.md")" "**Proof**: "
+has "…the time limit is named" "$(cat "$SANDBOX/docs/tasks/review/200-item.md")" "session ended timed out (WORK_TIMEOUT 60s)"
+
+echo "Test 2c: an early end whose **Tests** fail stays in doing/, failed (#630)"
+setup; mktests
+task next 200
+printf '\n**Tests**: docs/tests/t-fail.sh\n' >> "$SANDBOX/docs/tasks/next/200-item.md"
+task next 300
+out="$(STUB_200="bare:3" SPRINTBIAS_PROOF_RERUNS=0 run_work)"
+f="$SANDBOX/docs/tasks/doing/200-item.md"
+is  "stays in doing/" "$(where 200)" "doing"
+has "stamped failed" "$(cat "$f")" "**Result**: failed"
+has "names the failing script and the end" "$(cat "$f")" "session ended crashed (exit 3); its **Tests** failed: bash docs/tests/t-fail.sh"
+has "counted failed" "$out" "0 completed, 1 failed"
+has "next step resumes it" "$out" "Next: ./sprint.sh work 200"
+is  "the queue stops" "$(where 300)" "next"
+# Again-and-after: the next run resumes it (never sweeps it to review/), and a
+# clean finish with passing Tests lands it with the failed stamp gone.
+printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/docs/tests/t-fail.sh"
+out="$(STUB_200=silent run_work)"
+lacks "resume: not swept as already complete" "$out" "200-item.md already has ## Completed"
+is  "resume: the worker runs again" "$(ncalls 200)" "2"
+is  "resume: lands" "$(where 200)" "review"
+lacks "resume: failed stamp gone" "$(cat "$SANDBOX/docs/tasks/review/200-item.md")" "**Result**: failed"
+
+echo "Test 2d: an early end with no ## Completed stays failed, with the resume hint"
+setup
+task next 200
+out="$(STUB_200=crash run_work)"
+is  "stays in doing/" "$(where 200)" "doing"
+has "stamped failed" "$(cat "$SANDBOX/docs/tasks/doing/200-item.md")" "**Result**: failed"
+has "resume hint" "$out" "Resume: ./sprint.sh work 200"
+
+echo "Test 2e: the parallel pool lands an early end the same way (#630)"
+setup; mktests
+task next 200
+task next 201
+printf '\n**Tests**: docs/tests/t-pass.sh\n' >> "$SANDBOX/docs/tasks/next/200-item.md"
+out="$(STUB_200="bare:137" run_work --jobs 2)"
+is  "pool: lands" "$(where 200)" "review"
+has "pool: note" "$(cat "$SANDBOX/docs/tasks/review/200-item.md")" "session ended stopped (signal)"
+setup; mktests
+task next 200
+printf '\n**Tests**: docs/tests/t-fail.sh\n' >> "$SANDBOX/docs/tasks/next/200-item.md"
+task next 201
+out="$(STUB_200="bare:3" SPRINTBIAS_PROOF_RERUNS=0 run_work --jobs 2)"
+is  "pool, Tests fail: stays in doing/" "$(where 200)" "doing"
+has "pool, Tests fail: names the script" "$(cat "$SANDBOX/docs/tasks/doing/200-item.md")" "its **Tests** failed: bash docs/tests/t-fail.sh"
+
 echo "Test 3: a live run's task is left alone; a dead run's task resumes"
 setup
 task doing 200
@@ -207,19 +290,19 @@ out="$(run_work 200)"
 has "work <id> on a dead run needs no --force" "$out" "its last run is over — resuming it in place"
 is  "…and lands it" "$(where 200)" "review"
 
-echo "Test 4: loop leaves doing/ to work"
+echo "Test 4: work (the whole run) leaves doing/ to work.sh"
 setup
 task doing 200 failed
 task next 100
-out="$(run_loop)"
+out="$(run_pipe)"
 lacks "no startup re-queue to next/" "$out" "re-queue interrupted work"
-has "banner counts the resume" "$out" "Resume:     1 left in doing/"
+has "work.sh resumes it first" "$out" "Resuming 1 task(s) left in docs/tasks/doing/"
 is  "resumed task lands" "$(where 200)" "review"
 is  "next/ task lands" "$(where 100)" "review"
 setup
 task next 100
-out="$(STUB_100=silent run_loop --max 1)"
-is  "stopped short: still in doing/ after the iteration" "$(where 100)" "doing"
+out="$(STUB_100=silent run_pipe)"
+is  "stopped short: still in doing/ after the run" "$(where 100)" "doing"
 lacks "never swept to blocked/" "$out" "→ blocked/"
 is  "blocked/ is empty" "$(ls "$SANDBOX"/docs/tasks/blocked/ | wc -l | tr -d ' ')" "0"
 
@@ -298,7 +381,7 @@ is  "crew line once" "$(grep -c '#300 stalled (crew' <<<"$out")" "1"
 is  "never run" "$(ncalls 300)" "0"
 is  "left in doing/" "$(where 300)" "doing"
 
-echo "Test 5e: left alone — out of scope, person task, loop hold, fresh file, empty"
+echo "Test 5e: left alone — out of scope, person task, run hold, fresh file, empty"
 setup; mkstall_lib
 task next 100; task next 101
 : > "$SANDBOX/docs/tasks/doing/README.md"
@@ -315,8 +398,8 @@ out="$(STUB_AFTER="$(mid "stall 300 '' '**Owner**: human'")" run_work)"
 is  "person task left" "$(ncalls 300)" "0"
 setup; mkstall_lib
 task next 100; task next 101
-out="$(STUB_AFTER="$(mid 'stall 300')" _SPRINTBIAS_LOOP_HOLD="300-item.md" run_work)"
-is  "loop hold left" "$(ncalls 300)" "0"
+out="$(STUB_AFTER="$(mid 'stall 300')" _SPRINTBIAS_RUN_HOLD="300-item.md" run_work)"
+is  "run hold left" "$(ncalls 300)" "0"
 setup; mkstall_lib
 task next 100; task next 101
 out="$(STUB_AFTER="$(mid 'stall 300 5')" run_work)"
@@ -388,7 +471,6 @@ lacks "…and never reads stalled" "$out" "#300 stalled"
 is  "…left in doing/ for its claimer" "$(where 300)" "doing"
 unset _SPRINTBIAS_CLAIM_MTIME
 unset _SPRINTBIAS_STALL_EVERY
-
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

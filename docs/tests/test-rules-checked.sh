@@ -31,7 +31,8 @@ cp -R "$SB" "$B/docs/sprintbias"
 rm -f "$B/docs/sprintbias/config.local"
 git -C "$B" init -q
 printf '#!/usr/bin/env bash\nexit 0\n' > "$B/docs/tests/green.sh"
-lib() { (cd "$B" && bash -c 'source docs/sprintbias/lib.sh; "$@"' _ "$@"); }
+lib() { (cd "$B" && bash -c 'source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/gate-lib.sh
+    p="/^sprintbias_held_fixes() {/,/^}/p"; eval "$(sed -n "$p" docs/sprintbias/scripts/promote.sh)"; "$@"' _ "$@"); }
 rc_of() { (cd "$B" && bash -c 'source docs/sprintbias/lib.sh; "$@" >/dev/null' _ "$@") && echo 0 || echo $?; }
 pr() { (cd "$B" && bash docs/sprintbias/scripts/promote.sh "$@" </dev/null 2>&1) || true; }
 CONTRACT_LINE='- <rule, short> — fail → #N'
@@ -198,7 +199,7 @@ eq "fail → 12 with no # reads as #12 (breaker)" "$(nc '- Logs — fail → 12'
 eq "fail → #12, #13 keeps both ids (breaker)" "$(nc '- Logs — fail → #12, #13')" "Logs${T}fail${T}#12 #13"
 eq "fail → #12 (a.sh:4) keeps one id (breaker)" "$(nc '- Logs — fail → #12 (a.sh:4)')" "Logs${T}fail${T}#12"
 # Breaker (#564): runs of spaces or a tab after the dash keep the verdict and
-# its hold; the rule name is trimmed, so judged_fails matches it on text.
+# its hold; the rule name is trimmed.
 eq "two spaces after the dash read (breaker #564)" "$(nc '- Logs —  fail → #12')" "Logs${T}fail${T}#12"
 eq "a space and tab after the dash read (breaker #564)" "$(nc $'- Logs — \tfail → #12')" "Logs${T}fail${T}#12"
 eq "two spaces in a loose verdict read (breaker #564)" "$(nc '- Logs —  fail - #12')" "Logs${T}fail${T}#12"
@@ -289,110 +290,6 @@ has "plan check names the held task" "$out" "#20"
 
 echo "promote's help names the rules-fail hold"
 has "promote.md names it" "$(cat "$SB/help/promote.md")" "fail → #N"
-
-echo "A judged rule failing twice: the breaker lists earlier fails (task 546)"
-J="$TMP/j"
-mkdir -p "$J/docs/tasks"/{backlog,next,doing,review,done,blocked} "$J/docs/guides"
-cp -R "$SB" "$J/docs/sprintbias"
-rm -f "$J/docs/sprintbias/config.local"
-jlib() { (cd "$J" && bash -c 'source docs/sprintbias/lib.sh; "$@"' _ "$@"); }
-# The prompt as it reads with the earlier-fails splice turned off.
-jbase() { (cd "$J" && bash -c 'source docs/sprintbias/lib.sh; sprintbias_judged_fails_rule() { :; }; sprintbias_break_rule "$1"' _ "$1"); }
-printf '# Task 60: now\n\n## Done when (automated)\n\n- [ ] x\n' > "$J/docs/tasks/review/60-now.md"
-NOW=docs/tasks/review/60-now.md
-INSTR='Write the check for rule: <the rule as listed>'
-
-brk="$(jlib sprintbias_break_rule "$NOW")"
-eq "no earlier fails: prompt unchanged" "$brk" "$(jbase "$NOW")"
-if grep -qF "$INSTR" <<<"$brk"; then bad "no earlier fails: no file-once line"; else ok "no earlier fails: no file-once line"; fi
-
-printf '# Task 61: a\n\n## Completed\n\n### Rules checked\n- Money is integer cents — fail → #70\n- Logs stay clean — pass (a.sh:1)\n' > "$J/docs/tasks/done/61-a.md"
-brk="$(jlib sprintbias_break_rule "$NOW")"
-once "one earlier fail: file-once line" "$brk" "$INSTR"
-once "one earlier fail: listed once with its task" "$brk" "- Money is integer cents (#61)"
-if grep -qF "Logs stay clean" <<<"$brk"; then bad "a pass is not listed"; else ok "a pass is not listed"; fi
-eq "same prompt built twice, same text" "$(jlib sprintbias_break_rule "$NOW")" "$brk"
-
-# The task under review is not its own earlier fail.
-printf '# Task 60: now\n\n## Completed\n\n### Rules checked\n- Ids are UUIDs — fail, fixed (a.sh:2)\n' > "$J/$NOW"
-brk="$(jlib sprintbias_break_rule "$NOW")"
-if grep -qF "Ids are UUIDs" <<<"$brk"; then bad "the task's own fail is not listed"; else ok "the task's own fail is not listed"; fi
-# The same rule failed in a second earlier task: one line, both ids; a fixed fail counts.
-printf '# Task 62: b\n\n## Completed\n\n### Rules checked\n- money is integer cents — fail, fixed (b.sh:3)\n' > "$J/docs/tasks/review/62-b.md"
-once "same rule in two tasks: one line, both ids" "$(jlib sprintbias_judged_fails "$NOW")" "Money is integer cents${T}#61,#62"
-
-# The rule now has a Check: line in a policy doc: not listed.
-printf '# Project Profile\n\n## Policy\n**Build:** `docs/guides/build.md`\n\n**Checked:** 2026-11-12\n' > "$J/docs/project.md"
-printf '# Build\n\n- Money is integer cents.\n  Check: `true`\n' > "$J/docs/guides/build.md"
-brk="$(jlib sprintbias_break_rule "$NOW")"
-if grep -qF "Money is integer cents" <<<"$brk"; then bad "a rule with a Check: line is not listed"; else ok "a rule with a Check: line is not listed"; fi
-eq "every earlier fail checked: prompt unchanged" "$brk" "$(jbase "$NOW")"
-rm -f "$J/docs/project.md"
-
-# An open check task already filed for the rule: not listed; a done one is not open.
-printf '# Task 63: Write the check for rule: Money is integer cents\n' > "$J/docs/tasks/backlog/63-w.md"
-brk="$(jlib sprintbias_break_rule "$NOW")"
-if grep -qF "Money is integer cents" <<<"$brk"; then bad "an open check task hides the rule"; else ok "an open check task hides the rule"; fi
-# Breaker (#546): the check task sits behind another open task file (sed line
-# numbers run across files, so only the first file's title was read).
-printf '# Task 59: earlier\n\nbody\n' > "$J/docs/tasks/backlog/59-e.md"
-printf '# Task 64: other\n' > "$J/docs/tasks/next/64-o.md"
-brk="$(jlib sprintbias_break_rule "$NOW")"
-if grep -qF "Money is integer cents" <<<"$brk"; then bad "an open check task behind other tasks hides the rule"; else ok "an open check task behind other tasks hides the rule"; fi
-mv "$J/docs/tasks/backlog/63-w.md" "$J/docs/tasks/review/63-w.md"
-brk="$(jlib sprintbias_break_rule "$NOW")"
-if grep -qF "Money is integer cents" <<<"$brk"; then bad "an open check task in review/ hides the rule"; else ok "an open check task in review/ hides the rule"; fi
-rm -f "$J/docs/tasks/backlog/59-e.md" "$J/docs/tasks/next/64-o.md"
-mv "$J/docs/tasks/review/63-w.md" "$J/docs/tasks/done/63-w.md"
-once "a done check task is not open: listed again" "$(jlib sprintbias_break_rule "$NOW")" "- Money is integer cents (#61,#62)"
-
-echo "Parallel breakers file one check task per rule (task 580)"
-cp "$ROOT/docs/tasks/.TEMPLATE-task.md" "$J/docs/tasks/.TEMPLATE-task.md"
-nt() { (cd "$J" && bash docs/sprintbias/scripts/create-task.sh "$@" </dev/null 2>&1); }
-count_rule() { awk 'FNR == 1' "$J"/docs/tasks/{backlog,next,doing,blocked,review}/*.md 2>/dev/null | grep -ciF "Write the check for rule: $1" || true; }
-# Eight breakers file the same rule at once (as polish --break plan:N runs them).
-for i in 1 2 3 4 5 6 7 8; do nt "Write the check for rule: Logs stay clean" >"$TMP/nt.$i" & done
-wait
-eq "eight parallel newtasks, one rule: one open task" "$(count_rule "Logs stay clean")" 1
-has "a later filer is told which task is open" "$(cat "$TMP"/nt.*)" "Already open: docs/tasks/backlog/"
-# The same rule in other words: case, a longer or shorter wording, quotes.
-out="$(nt 'write the check for rule: "logs stay clean"')"
-has "case and quotes: points at the open task" "$out" "Already open:"
-out="$(nt "Write the check for rule: Edge cases: Logs stay clean")"
-has "a wording that holds the rule: points at the open task" "$out" "Already open:"
-eq "still one open task for the rule" "$(count_rule "Logs stay clean")" 1
-# Breaker (#587): the breaker's short form of a rule drops words the open
-# task's title keeps ("read the same data" vs "read or write the same data");
-# its words in order still name the same rule. Two shared words are too few.
-nt "Write the check for rule: Edge cases: neighbors that read or write the same data" >/dev/null
-out="$(nt "Write the check for rule: Edge cases: neighbors that read the same data")"
-has "a shorter wording, same words in order: points at the open task" "$out" "Already open:"
-out="$(nt "Write the check for rule: Logs clean")"
-has "two words in order are not the same rule" "$out" "Created task:"
-for f in "$J"/docs/tasks/backlog/*.md; do head -1 "$f" | grep -qx '# Task [0-9]*: Write the check for rule: Edge cases: neighbors that read the same data' && rm -f "$f"; done
-printf '# Task 65: c\n\n## Completed\n\n### Rules checked\n- Edge cases: neighbors that read the same data — fail, fixed (c.sh:1)\n' > "$J/docs/tasks/done/65-c.md"
-if grep -qF "neighbors that read the same data" <<<"$(jlib sprintbias_judged_fails "$NOW")"; then
-  bad "an open check task in longer words hides the short form"; else ok "an open check task in longer words hides the short form"; fi
-rm -f "$J/docs/tasks/done/65-c.md"
-# A different rule files its own task; a plain task is never folded.
-out="$(nt "Write the check for rule: Ids are UUIDs")"
-has "a different rule files its own task" "$out" "Created task:"
-out="$(nt "Logs stay clean")"
-has "a plain task title is never folded" "$out" "Created task:"
-# A done check task is not open: the rule files again.
-for f in "$J"/docs/tasks/backlog/*-write-the-check-for-rule-logs-stay-clean.md; do mv "$f" "$J/docs/tasks/done/"; done
-out="$(nt "Write the check for rule: Logs stay clean")"
-has "a done check task: the rule files again" "$out" "Created task:"
-# Fix #581: the FIRST filing in other case still holds the rule's one task.
-out="$(nt "WRITE THE CHECK FOR RULE: Docs build clean")"
-has "an uppercase first filing creates the task (#581)" "$out" "Created task:"
-out="$(nt "Write the check for rule: docs build clean")"
-has "a later filing points at the uppercase task (#581)" "$out" "Already open:"
-out="$(nt "  write the check for rule:   Docs build clean")"
-has "leading and extra spaces point at it too (#581)" "$out" "Already open:"
-eq "one open task for the uppercase-filed rule (#581)" "$(count_rule "Docs build clean")" 1
-ids="$(ls "$J"/docs/tasks/*/ | grep -oE '^[0-9]+' | sort -n | uniq -d)"
-eq "no two task files share an id" "$ids" ""
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

@@ -14,15 +14,17 @@ folder, by id, on a task in `doing/` or `review/`, and never moves the file.
       **Proof**: YYYY-MM-DD · <cmd>; <cmd> · pass
 
 - **Fail** — every Proof line goes, so the task reads unproven. `## Test log`
-  gets the command, its exit code and the last 20 lines of output. It exits
-  with the command's code.
+  gets the command, its exit code and the lines that explain the failure
+  (`FAIL`, `✗`, `not ok`, `Error`: the first 30, with a count of any left
+  out) plus the output's last line; output with no such line logs its last
+  20 lines. It exits with the command's code.
 - **Rerun** — a failing command runs again, up to config `PROOF_RERUNS` more
   times (default 2, 0 = off). A pass on a rerun is a flaky test: the line
   ends `pass (flaky: <failed> of <runs> runs failed)`, `## Test log` names the
   flake, and a `Flaky test: <cmd> (#<id>)` bug is filed with the failing run's
-  exit code and last 20 lines. The same command flaking again, on any task,
+  exit code and the same failure lines. The same command flaking again, on any task,
   adds a dated line to that bug's `## Notes` instead. With several commands,
-  each reruns on its own. The full suite at `promote plan:N` follows the same
+  each reruns on its own. The full suite in polish follows the same
   rule.
 - **`--dry-run`** — runs nothing and changes no file: prints the commands, the
   rerun count, and the line a pass would write.

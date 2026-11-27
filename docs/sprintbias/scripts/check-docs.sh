@@ -102,7 +102,7 @@ help_flags() {
 # Union of every flag any script in the suite parses. A flag a help file
 # documents that this command's script doesn't parse is only genuinely stale
 # if NO script parses it — otherwise it is a flag forwarded to a downstream
-# command (e.g. `loop` forwards --audit/--fast to tasks), which is legitimate.
+# command (e.g. `work` forwards --audit/--fast to work.sh), which is legitimate.
 ALL_FLAGS=$(
     for s in "$SCRIPTS_DIR"/*.sh; do
         [ -f "$s" ] && script_flags "$s"

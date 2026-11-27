@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # smoke-live-dual-provider.sh — opt-in LIVE dual-provider smoke runner (task 301)
 #
-# The automation wrapper for the manual dual-provider ritual in
-# docs/guides/dual-provider-smoke.md (#297) and the exec-shape assertions in
-# docs/tests/smoke-grok-spine.sh (#296). Those prove shape offline; THIS runner
+# The live half of the dual-provider check; docs/tests/smoke-grok-spine.sh (#296)
+# proves the exec shape offline. THIS runner
 # actually launches `claude` and `grok` headlessly to catch what only a real CLI
 # call reveals: auth, streaming/JSON, headless flags, and the live banner.
 #
-# It mirrors those checklists — it does not invent a third protocol. Per step it
-# records PASS / FAIL / SKIP to stdout (and, with --log, a file under docs/tmp/).
+# Per provider it checks emit detection, the banner, a headless one-shot, and a
+# real `work` run on one throwaway task in a scratch project (it must land in
+# review/ with a Proof line). Per step it records PASS / FAIL / SKIP to stdout
+# (and, with --log, a file under docs/tmp/). This runner is the whole
+# dual-provider check; docs/guides/dual-provider-smoke.md only says how to run it.
 #
 # OPT-IN BY DESIGN. It touches the network and needs a logged-in CLI, so it is
 # OFF unless you ask for it. With neither `--live` nor LIVE_SMOKE=1 it prints one
@@ -69,7 +71,8 @@ AUTHNET_RE='unauthorized|not logged in|log ?in|please authenticate|api[ _-]?key|
 
 # Optional wall-clock guard so a wedged CLI never hangs the runner.
 TMO=()
-command -v timeout >/dev/null 2>&1 && TMO=(timeout 120)
+TMO_WORK=()
+command -v timeout >/dev/null 2>&1 && { TMO=(timeout 120); TMO_WORK=(timeout 900); }
 
 # Run a real headless one-shot for a provider, capturing stdout and stderr to
 # the caller-named temp files. Clears the FULL agent-detection env set so mode
@@ -153,11 +156,68 @@ provider_suite() {
   else
     skip "interactive chat: no TTY here — live TUI open is a documented manual step"
   fi
+
+  # 5. Real work: one throwaway task, end to end, in a scratch copy of the
+  # framework. Proves the provider moves a task next/ → review/ with a Proof
+  # line, which the one-shot above cannot show.
+  work_leg "$label" "$cli" "$provider"
+}
+
+# work_leg LABEL CLI PROVIDER — `./sprint.sh work` one tiny task under CLI in a
+# scratch project (never this repo's board), then check where it landed.
+work_leg() {
+  local label="$1" cli="$2" provider="$3" box rc=0 wlog
+  box="$(mktemp -d)"; wlog="$box/work.log"
+  cp "$ROOT/sprint.sh" "$ROOT/DOCUMENTATION.md" "$box/"
+  mkdir -p "$box/docs/tasks"/{backlog,next,doing,review,done,blocked} "$box/docs/tests" "$box/docs/plans"
+  cp -R "$SPRINTBIAS" "$box/docs/sprintbias"
+  cp "$ROOT/docs/tasks/.TEMPLATE-task.md" "$box/docs/tasks/" 2>/dev/null || true
+  printf '#!/usr/bin/env bash\ngrep -qx "smoke ok" hello.txt\n' > "$box/docs/tests/test-hello.sh"
+  cat > "$box/docs/tasks/next/1-hello.md" <<'TASK'
+# Task 1: hello.txt says smoke ok
+
+**Plan**: none
+**Depends on**: none
+**Tests**: docs/tests/test-hello.sh
+
+## Problem
+
+The project needs a file hello.txt whose only line is: smoke ok
+
+## Done when (automated)
+
+- [ ] hello.txt holds exactly the line `smoke ok` (`bash docs/tests/test-hello.sh`)
+
+## Questions
+
+**Status: READY**
+
+### Questions for the developer
+None — task is fully defined.
+TASK
+  ( cd "$box" && git init -q && git add -A && git -c user.name=smoke -c user.email=smoke@localhost commit -qm smoke ) >/dev/null 2>&1
+  say "  running live work on a throwaway task (a few minutes)…"
+  ( cd "$box" && "${TMO_WORK[@]}" env \
+      SPRINTBIAS_CLI="$cli" SPRINTBIAS_PROVIDER="$provider" SPRINTBIAS_MODE=exec \
+      GROK_AGENT= CLAUDECODE= CLAUDE_CODE_SESSION_ID= CURSOR_TRACE_ID= \
+      CURSOR_SESSION_ID= AI_AGENT= SPRINTBIAS_IN_AGENT= \
+      SPRINTBIAS_CONFIG_LOCAL_FILE="$box/no-config.local" \
+      ./sprint.sh work 1 --no-break </dev/null ) >"$wlog" 2>&1 || rc=$?
+  local landed; landed="$(ls "$box/docs/tasks/review/1-hello.md" "$box/docs/tasks/done/1-hello.md" 2>/dev/null | head -1)"
+  if [ -n "$landed" ] && grep -q '^\*\*Proof\*\*' "$landed" && (cd "$box" && bash docs/tests/test-hello.sh); then
+    pass "work: the task landed in $(basename "$(dirname "$landed")")/ with a Proof line, and its test passes"
+  elif grep -qiE "$AUTHNET_RE" "$wlog" 2>/dev/null; then
+    skip "work: auth/network (not a product bug) — log in / check connectivity"
+  else
+    fail "work: the task did not land with a Proof line (rc=$rc) — log kept at $wlog"
+    say "    log tail: $(tail -n 5 "$wlog" 2>/dev/null | tr '\n' '|')"
+    return 0
+  fi
+  rm -rf "$box"
 }
 
 say "=== smoke-live-dual-provider.sh (LIVE) ==="
 [ -n "$LOG" ] && say "log: $LOG"
-say "Mirrors docs/guides/dual-provider-smoke.md + docs/tests/smoke-grok-spine.sh."
 
 provider_suite "Claude leg" claude claude-code CLAUDECODE
 provider_suite "Grok leg"   grok   grok-build  GROK_AGENT

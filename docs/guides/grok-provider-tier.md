@@ -171,7 +171,7 @@ profiles.
 
 | Path | Role |
 |------|------|
-| `docs/guides/dual-provider-smoke.md` | Pre-release smoke ritual for both hosts |
+| `docs/guides/dual-provider-smoke.md` | Live smoke for both hosts (one command) |
 | `docs/guides/claude-provider-tier.md` | As-built peer tier |
 | `docs/guides/command-matrix.md` | Live command names |
 | `docs/plans/5-grok-build-first-class-provider.md` | Plan + member tasks |

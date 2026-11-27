@@ -3,27 +3,48 @@ Decisive plan verbs — critique, commit, and retire. Authoring is `chat plan`.
 with fast on it can run `plan start` and `work` and build a missing piece
 itself (see `help chat`).
 
-**plan think [id] [--model <id>]** — think a plan into alignment. Two
-collaborating leaders (Platform Architect + Experience Officer) shape the plan
-by the five steps in `docs/sprintbias/guides/build.md`. First it **reality-checks
+**plan think [id] [--model <id>]** — think a plan into alignment, product
+first, by the five steps in `docs/sprintbias/guides/build.md`. As **Product
+Owner** it names the big problem, sketches from the code how it would solve
+it, and holds the plan against that sketch: is it well
+laid out, does it really solve the problem, and does it take the best ways to
+change the code to solve it (a stronger member replaces a weaker one, a gap
+gets a new member). As **Chief Platform Architect** it then **reality-checks
 each unstarted member against the code**: is the problem real, already solved,
 on Goal? Each gets a verdict — KEEP, TRIM (scope creep cut in place), or DONE
 ALREADY / NOT REAL / OFF GOAL (taken out of the plan with file:line evidence;
-the task file stays). It then **applies** the improved plan (Goal, Why,
-members, order) and **rewrites the Problem/Done when of each unstarted member**
-(backlog/next) to fit, with a ## Plan Think note per member. A finished member
+the task file stays). Each KEEP or TRIM member then answers four questions,
+and is changed until each is yes: is the approach the most elegant, is the
+task the most efficient to build, can its tests prove it was built that way,
+and is the outcome more antifragile than before. Each one names the files it
+will edit on a **Touching:** line, so `plan check` shows real overlaps and
+`work` keeps two tasks off one file from the start. It **applies** the result to
+the plan (Goal, Why, members, order) and rewrites the Problem/Done when of each
+unstarted member (backlog/next) where they no longer fit; a file that still
+holds is left as it is, so a second pass over a sound plan changes nothing. A finished member
 (doing/review/done) is never reopened; when the plan needs more from it, a new
 delta task is filed with `newtask` and added to the plan.
+It reads the plan's Shape block (the one `plan check` prints) as facts: each
+unstarted member flagged `split` becomes tasks that each fit one worker
+session, wired with **Depends on** (the original keeps the last part, so what
+waits on it waits for all of it), and each `sweep` moves into its own task
+after the change, every one a `- Decided:` line. A flagged member in
+blocked/doing/review/done stays as it is. Members that share files keep their
+order to `work`'s shared-file rule; plan think adds no waves.
 
-Analysis lands in docs/tmp/plan-think-<id>.md. At the end it prints a
+Analysis lands in docs/tmp/plan-think-<id>.md. The script checks it: an
+unstarted member with no reality check, a kept member with no four answers,
+or a bare "yes" with no evidence sends one follow-up pass to fill just those,
+and anything still open is listed at the end. At the end it prints a
 **Changes** list (every file created, edited, moved or deleted, with `+N −M`
 and one line each; also kept in docs/tmp/plan-think-<id>-changes.md), then a
 **Deleted** list: each member, part, step or requirement it removed, and why. Every
-call is decided, applied and listed under `## Decided` in the plan file
-(`- Decided: X, because Y`; change one with `./sprint.sh newtask "<the change
-you want>"`). A call that changes a word people read, a stored or public name,
-or what a person can do is a `- Consequence: X, was Y, because Z` line, listed
-first in the report. Only a question that changes the plan's goal is held, in
+call is decided, applied and written once, in the file it governs: a member's
+call in that task's `## Notes`, a call about the whole plan (Goal, members,
+order) under `## Decided` in the plan file (`- Decided: X, because Y`; change
+one with `./sprint.sh newtask "<the change you want>"`). A call that changes a
+word people read, a stored or public name, or what a person can do is a
+`- Consequence: X, was Y, because Z` line, listed first in the report. Only a question that changes the plan's goal is held, in
 docs/tmp/plan-<id>_discuss.md; the pass then opens `chat plan <id>` (on a
 terminal; otherwise it prints that command) to raise them one at a time.
 `plan think` moves no task files; commitment stays with `plan start`. Bare
@@ -76,10 +97,10 @@ stamps on each member:
                          no prompt)
   **Status:** DRAFT/…  → interactive: auto-mark READY (explicit start is the
                          confirm), then gate members; non-interactive (e.g.
-                         loop --refill) requires **Status:** READY
+                         work) requires **Status:** READY
 
 A successful start sets the plan file to `**Status:** STARTED`, once ("members
-committed", not "members in `next/`"); `loop --refill` picks READY plans only.
+committed", not "members in `next/`"); `work` starts READY plans only.
 
 The run ends with ready / blocked / done counts and `Next: ./sprint.sh work`.
 When the plan or any member lists `## Signoff (human)` items, the start also
@@ -114,11 +135,37 @@ none, and calls no AI:
     questions, or already worked) · `in process` (a live `doing/` claim) ·
     `abandoned` (a stale `doing/` claim with a failure stamp, which `work`
     reclaims).
+  - **Shape** — the plan before its members, read in shell: member count,
+    the critical path (the longest **Depends on** chain inside the plan, in
+    tasks, and the chain itself), the widest set (the most members that can
+    run at once), a **Depends on** loop (named once, left out of the path),
+    missing task files, and the overlap groups: members that edit the same
+    file (a **Touching:** or `### Files changed` path; a file a task only
+    reads, under `## References`, holds nothing apart), one line per set with
+    the paths they share (the changelog never groups). A dependency
+    outside the plan and an **Owner**: human task add no link.
+    Each member still in `backlog/`, `next/` or `blocked/` that is too big
+    for one session gets a flag line with its reason, and `plan start`
+    prints the same lines as warnings and starts anyway. The rule:
+    - `split` — it spans 3 or more kinds, has more than 8 Done when items,
+      or lists more than 15 Touching paths. Kinds are read from its title,
+      `## Problem` and `## Done when` (whole words; backticked code is
+      skipped): a migration (migration, migrate, schema, column, table,
+      backfill), a rule change (rule, permission, policy, validation, sign-in,
+      auth, behavior), a UI change (screen, page, form, button, UI, view), a
+      suite update (a line that updates, rewrites or adjusts suites or tests).
+    - `sweep` — one Done when item updates existing suites en masse: 10 or
+      more suites, or all/every suite.
+
+    `plan think` acts on each flag (splits the task, moves the sweep to its
+    own task); a member in `blocked/` waits until it leaves `blocked/`. The
+    Shape block is advice: it changes no exit code and no Next line.
 
   - **Blocked** — one line per cause, `#ID  cause: evidence`, with the
     command that clears it. The causes: `failed` (its last run crashed; the
     why is in its log), `stalled` (a `doing/` claim no run or session holds,
-    with no stamp, untouched for an hour: `SPRINTBIAS_STALL_MIN`, 60),
+    with no stamp, untouched for `STALL_MIN` minutes, 15; `work` resumes it
+    once),
     `sent-back` (sent back twice or more), `blocked` (in `blocked/`; a budget
     stop reads doing, paused, instead), `missing` (no task file), `unproven`
     (in `review/` with no proof).
@@ -142,15 +189,19 @@ Once it reads review, the report lists the steps that close the plan:
          Write each failure as '- fail: <what you saw>' under its ## Results.
       2. Do the step(s) only you can do; approving closes them with the plan:
            #561  Publish the store listing
-      3. Read the 2 call(s) that change the product (each - Consequence: line);
-         change one with ./sprint.sh newtask "<the change you want>".
+      3. Read what changes for people (each task's ### Decided says what it
+         replaces and why):
+           #558    the store listing names the shell, not the installer
+           plan 27 one setup script installs on every shell
+         Change one: ./sprint.sh newtask "<the change you want>"
       4. Approve:  ./sprint.sh promote plan:27
          It runs the full suite once, asks once, and on y closes every member
          to done/ and retires the plan into docs/history/.
       Can't test yet? ./sprint.sh promote plan:27 --test-later closes it now and keeps the test.
 
 A step shows only when it applies; with nothing for you to do, the list is
-the approval alone.
+the approval alone. Each change is the part of a `- Consequence:` line before
+`, was`, one line per call; a built task lists its ### Decided calls alone.
 
 Bare `plan check` prints one line per plan, the same line `status` prints,
 `plan N  <word>  <title>  (note)`, in the lifecycle folder words:
@@ -179,13 +230,6 @@ in `blocked/` (not a budget stop), a member with no task file, or one in
 Bare `plan check` exits 3 when any plan reads blocked. A script that runs it
 under `set -e` reads 3 as a finding, not a crash: `plan check 4 || rc=$?`.
 
-**plan polish [id] [--force] [--model <id>]** — excellence-judge the plan's
-finished work: the same deep-judge as `polish <id>`, over every member in
-`review/` or `done/`. It appends a `## Excellence` section to each and files
-enhancements as new `backlog/` tasks; it never edits product code or reopens a
-task. Unfinished members are skipped, and so is a member already judged
-(`--force` re-judges). Bare `plan polish` picks a plan.
-
 **plan done [id]** — retire a finished plan. `promote plan:N` runs this on
 its `y`; run it yourself for a plan whose members reached `done/` another way.
 When every member task is in `docs/tasks/done/`, retires the plan into a history record: it writes
@@ -203,7 +247,6 @@ Usage:
   ./sprint.sh plan start  [id] [--commit-only] [--model <id>]
   ./sprint.sh plan check                    # one line per plan: backlog / next / doing / blocked / review / done
   ./sprint.sh plan check  [id]              # passive report: each blocked cause, why each member is stuck
-  ./sprint.sh plan polish [id] [--force] [--model <id>]
   ./sprint.sh plan done   [id]
   ./sprint.sh plan              # prints this usage (no auto-planner)
 
@@ -215,7 +258,7 @@ Model for this run only: add --model <id> (e.g. ./sprint.sh plan start 23 --mode
 Precedence (same as work/chat/gate/polish):
   --model flag / SPRINTBIAS_MODEL_<ROLE> env
     → config MODEL_<ROLE> → config MODEL_DEFAULT → tier default → CLI default
-Roles: plan think → PLAN_THINK · plan start → GATE · plan polish → EXCELLENCE.
+Roles: plan think → PLAN_THINK · plan start → GATE.
 Persist a pin with: ./sprint.sh model set gate claude-opus-5-5
 (or `model set default …`). The short alias `opus` follows Claude's latest;
 pin a full id when you want a specific generation.
@@ -226,11 +269,14 @@ Family order:
   3. ./sprint.sh plan think [id]    # optional: improve plan + align its tasks
   4. ./sprint.sh plan start [id]    # gate members, commit READY → next/ (latches STARTED)
      ./sprint.sh plan start [id] --commit-only   # pure backlog→next, no AI gate
-  5. ./sprint.sh work · loop        # members land in review/ with a proof line
-  6. ./sprint.sh plan polish [id]    # optional: excellence-judge finished members (review/ + done/)
-  7. ./sprint.sh plan check [id]     # reads review → the steps that close it (human test, your steps, calls)
-  8. ./sprint.sh promote plan:[id]   # full suite once, one approval → done/, plan retired to docs/history/
+  5. ./sprint.sh work               # starts READY plans, builds them, polishes each that landed
+                                    #   (suite, one fixing run per area, suite), then the sign-off list
+  6. ./sprint.sh plan check [id]     # reads review → the steps that close it (human test, your steps, calls)
+  7. ./sprint.sh promote plan:[id]   # your one sign-off once polish left it green:
+                                     #   one approval → done/, plan retired to docs/history/
 
   Anytime: ./sprint.sh plan check [id]   # passive "where does this stand, and why?" — no moves, no AI
 
-`loop --refill` runs `plan start` on the next READY plan (lowest id).
+Step 5 runs everything up to your sign-off (`help work`, `help polish`);
+step 7 is yours (`help promote`). `work` runs `plan start` on every READY
+plan, lowest id first.

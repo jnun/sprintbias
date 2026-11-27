@@ -49,10 +49,9 @@ Notes:
     stamp, before it reads stalled: work resumes it once and plan check names
     it. env SPRINTBIAS_STALL_MIN overrides it for one run.
   - BREAK picks when the breaker runs: `plan` (default) lands each plan task
-    on its proof, runs a read-only code audit beside its dependents, and runs
-    the breaker once over the plan at `promote plan:N`, while a task in no plan
-    keeps the per-task breaker; `on` runs the breaker after every task, and its
-    dependents wait for it; `off` runs neither. env SPRINTBIAS_BREAK overrides
+    on its proof and checks, and polish breaks the whole plan once every member
+    lands, while a task in no plan keeps the per-task breaker; `on` runs the
+    breaker after every task, and its dependents wait for it; `off` runs none. env SPRINTBIAS_BREAK overrides
     it for one run, and `work --no-break` or `promote --no-break` turns it off.
   - CREW_HANDOFF_TOKENS is the context mark where a Claude Code session
     SprintBias starts is told to hand off. Empty (the default) follows the

@@ -1,10 +1,14 @@
 Discuss a task with an AI to turn it into a well-defined, workable task.
 It sizes the task up first, then routes to the right depth:
 
-  - Blank stub → fills the durable brief (## Problem + ## Done when (automated)
-    + ## Signoff (human))
-    from scratch, one question at a time; optional ## Notes / ## References
-    as helpful hints and paths (how to implement stays the developer's call)
+  - Blank stub → drafts the durable brief (## Problem + ## Done when
+    (automated) + ## Signoff (human)) from what the project already holds:
+    the title, linked feature, plan or parent, the project map, features,
+    ideas and past decisions. It opens with that draft and says the size:
+    small (one confirm and done), one job (fills the gaps), or bigger
+    (proposes a split or a plan). It asks only what the context cannot
+    settle, one numbered choice at a time with a (suggested) pick; how to
+    implement stays the developer's call
   - Several jobs bundled together → proposes a breakdown, and on your OK
     creates the sub-tasks with `./sprint.sh newtask` (real IDs, standard
     template, **Parent** linked back so `newplan "…" parent:N` gathers
@@ -109,6 +113,8 @@ the dependent stays on hold; the prerequisite is the blocked one.
                     again before the sweep moves on
   - [k] kill it   — delete after confirming
   - [s] skip / [q] quit
+                    (end of input, Ctrl-D or a closed window, ends the
+                    sweep like [q] and prints the summary)
 
 The sweep files tasks into plans but never starts one or edits its
 **Status:**. Its summary lists each plan it touched, once, with its member count

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """
-SprintBias — capture a half-formed idea and walk it through eight phases.
+SprintBias — capture a half-formed idea and shape it into features.
 
 A pretend, cinematic run: a fuzzy "what if" lands as a named scaffold in one
-line, then bare `newidea` walks the same spark through eight phases — Spark →
-Problem → Landscape → Brainstorm → Bet → Stress Test → Scope → Handoff — and
-writes the idea file at the end. Pure theater: it touches nothing in your
+line, then bare `newidea` walks the same idea through each section — who it's
+for, the problem today, what exists, ways we could do it, what we'll try first,
+what could go wrong, first version, pieces to build — and writes the idea file
+at the end. Pure theater: it touches nothing in your
 project — no files written, no tasks moved, no network.
 
 No dependencies. Just:  python3 newidea.py
@@ -131,9 +132,9 @@ def card(path, path_color, rows):
 # ── the show ──────────────────────────────────────────────────────────────────
 def banner():
     print()
-    line(f"   {BOLD}{WHITE}Sprint{BLUE}Bias{RESET}   {DIM}a spark becomes a bet{RESET}", delay=0)
+    line(f"   {BOLD}{WHITE}Sprint{BLUE}Bias{RESET}   {DIM}a hunch becomes a plan you can build{RESET}", delay=0)
     print()
-    line(f"   {DIM}a pretend run — a half-formed idea walks eight phases into a file{RESET}")
+    line(f"   {DIM}a pretend run — a half-formed idea becomes a file, section by section{RESET}")
     if not FAST:
         line(f"   {DIM}(run with --fast to skip the pauses){RESET}")
     print()
@@ -151,90 +152,91 @@ def act1():
          "backoff? Don't lose it — name it in one line.")
     prompt_and_type('./sprint.sh newidea "Webhook auto-retry"')
     ok(f"Created idea: {BLUE}docs/ideas/webhook-auto-retry.md{RESET}")
-    nextstep("Work through the eight phases — diverge first, converge second.")
+    nextstep("Fill the sections top to bottom — open the idea up first, then close it down.")
     nap(0.4)
-    beat("That's the fast path: a titled file with empty phases. Useful when you "
+    beat("That's the fast path: a titled file with empty sections. Useful when you "
          "want the slot now and the thinking later. The deeper path is bare "
-         "`newidea` — a guided walk that fills every phase before it writes.")
+         "`newidea` — a guided walk that fills every section before it writes.")
     nap(0.7)
 
 def act2():
-    act("ACT 2  ·  bare newidea — eight phases",
-        "no title yet. talk the spark open, then close it into a bet and a handoff.")
+    act("ACT 2  ·  bare newidea — section by section",
+        "no title yet. talk the idea open, then close it into a pick and a first version.")
 
-    beat("Same spark, live this time. Bare `newidea` opens a session: diverge "
-         "first (Spark → Problem → Landscape → Brainstorm), then converge "
-         "(Bet → Stress Test → Scope → Handoff).")
+    beat("Same idea, live this time. Bare `newidea` opens a session: open it up "
+         "first (who it's for, the problem today, what exists, ways we could do "
+         "it), then close it down (what we'll try first, what could go wrong, "
+         "first version, pieces to build).")
     prompt_and_type("./sprint.sh newidea")
     note("Starting idea refinement session…")
     print()
 
-    # Phase 1–2: show a few real exchanges
-    line(f"  {DIM}{GREY}Phase 1 · The Spark{RESET}", delay=0.1)
+    # First sections: show a few real exchanges
+    line(f"  {DIM}{GREY}What it is{RESET}", delay=0.1)
     claude("What's the idea? What triggered it — a frustration, a hunch, "
            "something you saw?")
     you("failed webhooks just die. what if they auto-retried with backoff?")
     nap(0.25)
 
-    line(f"  {DIM}{GREY}Phase 2 · The Problem{RESET}", delay=0.1)
+    line(f"  {DIM}{GREY}Who it's for · The problem today{RESET}", delay=0.1)
     claude("That's a solution shape. Who hits this — and what does a silent "
            "drop cost them today?")
     you("ops oncalls. a missed billing webhook means a customer is paid and "
         "we never provision. hours of chase.")
     nap(0.25)
 
-    # Spinner through the middle phases
-    spinner("Phase 3 · Landscape", ticks=6, done="existing queues, manual re-fire, vendors")
-    spinner("Phase 4 · Brainstorm", ticks=6, done="3 approaches on the table")
+    # Spinner through the middle sections
+    spinner("What already exists", ticks=6, done="existing queues, manual re-fire, vendors")
+    spinner("Ways we could do it", ticks=6, done="3 approaches on the table")
     nap(0.2)
 
-    line(f"  {DIM}{GREY}Phase 5 · The Bet{RESET}", delay=0.1)
-    claude("Pick a direction as a bet: we believe [approach] will [solve] for "
-           "[people] because [insight].")
-    you("we believe exponential backoff with a dead-letter after 5 tries will "
+    line(f"  {DIM}{GREY}What we'll try first, and why{RESET}", delay=0.1)
+    claude("Pick one way and say why: we think [way] will [fix the problem] for "
+           "[people] because [reason].")
+    you("we think exponential backoff with a dead-letter after 5 tries will "
         "stop silent drops for ops, because most failures are transient.")
     nap(0.25)
 
-    spinner("Phase 6 · Stress Test", ticks=5, done="poison payloads named")
-    spinner("Phase 7 · Scope", ticks=5, done="v1 = one endpoint, 5 retries")
-    spinner("Phase 8 · Handoff", ticks=6, done="features listed against the bet")
+    spinner("What could go wrong", ticks=5, done="poison payloads named")
+    spinner("First version / Later", ticks=5, done="first version = one endpoint, 5 retries")
+    spinner("Pieces to build", ticks=6, done="features listed against the pick")
     nap(0.4)
 
-    beat("Eight phases done. The session asks for a name, writes the file, and "
-         "flags which graduation gates are met.")
+    beat("Every section done. The session asks for a name, writes the file, and "
+         "flags which ready-to-build checks are met.")
     spinner("writing idea file", ticks=8, done="docs/ideas/webhook-auto-retry.md")
     print()
     ok(f"Created idea: {BLUE}docs/ideas/webhook-auto-retry.md{RESET}")
-    nextstep("Work through the eight phases — diverge first, converge second.")
+    nextstep("Fill the sections top to bottom — open the idea up first, then close it down.")
     nap(0.3)
     card("docs/ideas/webhook-auto-retry.md", PURPLE, [
-        ("Spark   ", "failed webhooks die silently — auto-retry with backoff?"),
-        ("Problem ", "ops oncalls chase missed billing provision for hours"),
-        ("Bet     ", "exp. backoff + dead-letter after 5 → stop silent drops"),
-        ("Scope   ", "v1: one endpoint, 5 retries, dead-letter queue"),
-        ("Handoff ", "retry worker · dead-letter UI · metrics on drop rate"),
+        ("What it is      ", "failed webhooks die silently — auto-retry with backoff?"),
+        ("The problem     ", "ops oncalls chase missed billing provision for hours"),
+        ("Try first       ", "exp. backoff + dead-letter after 5 → stop silent drops"),
+        ("First version   ", "one endpoint, 5 retries, dead-letter queue"),
+        ("Pieces to build ", "retry worker · dead-letter UI · metrics on drop rate"),
     ])
     nap(0.5)
     beat("A named scaffold is a sticky note. Bare `newidea` is the thinking that "
-         "makes the note worth building from — problem, bet, small scope, features "
-         "that serve the bet.")
+         "makes the note worth building from — problem, pick, small first version, "
+         "features that serve the pick.")
     nap(0.7)
 
 def outro():
     print()
     rule("═")
-    line(f"{BOLD}{GREEN}  done — a spark became a bet you can hand off.{RESET}")
+    line(f"{BOLD}{GREEN}  done — a hunch became features you can build.{RESET}")
     print()
     line(f"  {DIM}the through-line:{RESET}")
     line(f"    {PURPLE}•{RESET} {WHITE}name it when you know{RESET}   "
          f"{GREY}newidea \"Title\" stamps the scaffold now{RESET}")
     line(f"    {PURPLE}•{RESET} {WHITE}talk it when you don't{RESET}  "
-         f"{GREY}bare newidea walks eight phases, then writes{RESET}")
-    line(f"    {PURPLE}•{RESET} {WHITE}diverge, then converge{RESET}  "
-         f"{GREY}open up before you bet, cut, and hand off{RESET}")
+         f"{GREY}bare newidea walks each section, then writes{RESET}")
+    line(f"    {PURPLE}•{RESET} {WHITE}open up, then narrow{RESET}    "
+         f"{GREY}options first, then pick, cut, and build{RESET}")
     print()
     line(f"  {DIM}what you just watched:{RESET} "
-         f"{CYAN}newidea \"…\"  ·  newidea (8 phases) → docs/ideas/…{RESET}")
+         f"{CYAN}newidea \"…\"  ·  newidea (Q&A) → docs/ideas/…{RESET}")
     print()
     rule("═")
     print()

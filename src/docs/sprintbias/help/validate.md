@@ -2,7 +2,7 @@ Integrity checks for task files (IDs + dependency references).
 
 Usage:
   ./sprint.sh validate              # integrity check all tasks, report issues
-  ./sprint.sh validate --fix        # auto-fix safe issues (title ID + Plan reverse index)
+  ./sprint.sh validate --fix        # auto-fix safe issues (title ID, review/ structure, Plan reverse index)
   ./sprint.sh validate --fix --dry-run  # show what --fix would change
   ./sprint.sh validate --docs       # check help/*.md for flag drift vs scripts
   ./sprint.sh validate --commands   # check every command is fully surfaced
@@ -29,9 +29,13 @@ lists A under **Dependents**. It is graph metadata, not the `blocked/` folder.
 **Tests** path is reported here with its task id but never changes the exit
 code. Template sections and dependency cycles are not checked.
 
---fix rewrites two safe classes only: a mismatched or missing `# Task N:`
-title line (to match the filename ID), and a drifted **Plan** field (to the
-primary plan that lists the task, or `none`). It does not invent Depends on /
+--fix rewrites three safe classes only: a mismatched or missing `# Task N:`
+title line (to match the filename ID), a drifted **Plan** field (to the
+primary plan that lists the task, or `none`), and a review/ task's structure:
+a second `## Completed` merges into the first, and a `##` section caught
+inside `## Completed` moves after it, every line kept, one `Repaired:` line
+each. Plain validate reports the structure issue; a doing/ task is left to its
+worker. It does not invent Depends on /
 Dependents values or sections.
 
 --docs compares the flags each command's script parses with the flags its

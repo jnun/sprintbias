@@ -1,14 +1,55 @@
 # User testing
 
 Manual checks that prove SprintBias does what the README and `DOCUMENTATION.md`
-promise. Run them in a fresh install, never in this repo:
+promise, on a real project. Never run them in this repo.
 
-```bash
-mkdir /tmp/sb-try && ./setup.sh /tmp/sb-try && cd /tmp/sb-try && git init
-```
+Copy this file, check each line that works, and add one `- fail: <step>: <what
+happened>` line under Results for each one that does not. Hand that list to an
+agent: each fail line is fixed and recorded, and becomes a task only when it
+needs you.
 
-Each line is an action and what you should see. A failure becomes
-`./sprint.sh newbug "…"` in this repo with the step and what happened.
+## Sign-off: one real project, top to bottom
+
+Use a project you actually work on, with its framework current
+(`./ship.sh`, then `./setup.sh <project>`). Commit it first so `git diff` shows
+exactly what the run changed. Each step sets up the next.
+
+**1. Start**
+- [ ] `sh ./sprint.sh status`, `./sprint.sh status` and `../sprint.sh status` from a subfolder all print the board, and the last line says what to run next.
+
+**2. Create and define**
+- [ ] `./sprint.sh newtask "<a small real change you want>"` → `docs/tasks/backlog/<id>-….md`, with the ID assigned.
+- [ ] `./sprint.sh chat <id>` drafts the brief from what the project holds, asks only what it can't settle (one question at a time, each with a `(suggested)` answer), and ends cleanly on `/exit` or Ctrl-D.
+- [ ] A second small task, and `./sprint.sh newplan "<name>" <id1> <id2>` → a plan with Status READY.
+
+**3. One command runs it to sign-off**
+- [ ] `./sprint.sh work` (it runs every READY plan; to run only this one, `./sprint.sh work plan <id>`) → it starts the plan, builds both tasks, polishes them, and ends with a sign-off list: what is ready, what needs you and why, and the exact commands.
+- [ ] While it runs you can tell what it is doing and how far along it is; nothing sits silent for minutes.
+- [ ] Both tasks are in `review/`, each with `## Completed`, a `**Proof**:` line and its `- Decided:` calls.
+- [ ] `git diff` holds the change you asked for, and it works when you try it yourself.
+- [ ] Nothing filed a task you didn't need: anything polish fixed is a `- Decided: fixed …` line, and a new task exists only for a step that needs you.
+- [ ] Afterwards `./sprint.sh agents` shows no SprintBias session still running.
+
+**4. Interruptions**
+- [ ] A third task: press Ctrl-C once the AI session starts → the run stops at once, says how to pick it up again, and `./sprint.sh agents` shows nothing left running.
+- [ ] `./sprint.sh work` again → it resumes that task from `doing/` and lands it.
+- [ ] `./sprint.sh chat backlog` in a new terminal window, then close the window on the first card → `ps -ef | grep chat-folder` in another window shows no sweep left.
+
+**5. Sign off**
+- [ ] `./sprint.sh promote plan:<id>` → shows the plan's human test, takes your one approval, and moves the members to `done/`. If it refuses, it says why and what to run.
+- [ ] `./sprint.sh plan done <id>` → the plan is in `docs/history/`, and `./sprint.sh status` is clean.
+
+**6. The other provider** (if you use both)
+- [ ] `./sprint.sh -g work <id>` on one small task → it lands on Grok Build exactly as on Claude Code.
+
+## Results
+
+- (one `- fail:` line per step that did not work)
+
+## Everything else
+
+The rest of the product, one line per promise. Run any section after a change
+to that area. Each line is an action and what you should see.
 
 ## Install and onboarding
 
@@ -59,7 +100,7 @@ Each line is an action and what you should see. A failure becomes
 - `plan start <id>` → gates members into `next/`, Status becomes STARTED; an underdefined member stays in `blocked/` with its `chat <id>` line.
 - `plan check <id>` → STARTED / LANDED / SIGNED OFF and each member's standing; moves nothing.
 - `work plan <id>` → starts the plan if needed and works only its tasks; other `next/` tasks wait.
-- `promote plan:<id>` → runs `TEST_SUITE` once, files a fix task per failure, asks you for one approval, moves the whole plan to `done/`.
+- `promote plan:<id>` → signs off a plan polish left green: one approval moves its members to `done/`; it refuses, with the reason, until polish has run.
 - `plan done <id>` → retires the plan into `docs/history/`.
 - `history` lists it; `history --since <date>` prints release notes.
 
@@ -69,23 +110,20 @@ Each line is an action and what you should see. A failure becomes
 - A task the AI cannot start → lands in `blocked/` with `## Outcome` and a reason; never left half-done.
 - Kill the AI CLI mid-task → task stays in `doing/` stamped `failed`, with a resume command; it does not go to `blocked/`.
 - Every run ends listing its `- Decided:` calls; `newtask "<the change you want>"` is offered to change one.
-- Breaker runs after each landing and writes its result in the task; `work --no-break` skips it.
+- The breaker runs after each landing and the polish pass after the plan lands; `work --no-break` skips both. `work --safe` makes polish report and file instead of fixing.
 - `polish` sweeps `review/`; `polish <id>` deep-judges one task; `polish --code` audits code.
 - `promote --reject <id> "class: case"` → files a linked fix task, holds the original, adds a line to `## Known edges`.
 - `status --edges` → defects the agents caught vs defects you found.
 - `gate next` re-gates `next/`; `split <path>` splits a large task into subtasks.
 
-## Parallel work and autopilot
+## Parallel work
 
 - `work --fast` with four independent tasks → up to four run at once; progress line per task every 30 seconds.
 - Two tasks whose `**Touching:**` lines name the same file → never run at the same time; tasks touching only `CHANGELOG.md` still run together.
 - One task's breaker running → other tasks keep launching and landing; that task's dependents wait.
-- `loop` → drains `next/` one task at a time with no pause between tasks.
-- `loop --fast` → each pass runs a parallel batch; status line counts completed, failed and crashed.
-- `loop --refill --retry` → when `next/` empties, starts the next READY plan and retries this run's blocked tasks once.
-- A task that crashes twice in `loop` → retried once, then left in `doing/` with a resume command, and the loop stops.
-- `loop --hours 1 --fast` → stops starting new work after an hour.
-- Ctrl-C during any run → no AI processes left running (`./sprint.sh agents` shows none); tasks are in `doing/` or `next/`, none lost.
+- A task filed during the run (a new plan member, an unblocked task) → the same `work` picks it up, at most 3 more rounds; no second run needed.
+- A task whose AI CLI crashes twice → left in `doing/` with a resume command, and the run stops.
+- `work --hours 1` → stops starting new stages after an hour.
 
 ## Crew
 

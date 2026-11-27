@@ -8,7 +8,8 @@
 # task's **Tests** checks, built as promote builds them). All pass: one
 # '**Proof**: YYYY-MM-DD · <cmds> · pass' line goes last in ## Completed,
 # replacing any earlier one. One fails: every Proof line goes, ## Test log gets
-# the command, its exit code and the last 20 output lines. The file never moves.
+# the command, its exit code and its failure lines (sprintbias_tail_block). The
+# file never moves.
 # A failing command reruns up to PROOF_RERUNS more times (default 2); a pass
 # on a rerun is a flaky test: the line ends 'pass (flaky: F of M runs
 # failed)', ## Test log names the flake, and a flaky-test bug is filed (or the
@@ -136,7 +137,7 @@ for c in "${CMDS[@]}"; do
   fi
   RUNS=$((RUNS + SB_RUNS)) FAILS=$((FAILS + SB_FAILS))
   if [ "$SB_FAILS" -gt 0 ]; then
-    sprintbias_flaky_bug "$c" "#$ID"
+    sprintbias_flaky_bug "$c" "#$ID" "$SB_FAIL_TAIL"
     if [ -z "$SB_FLAKY_BUG" ]; then BUG="no bug filed (see the warning)"
     elif [ "$SB_FLAKY_NEW" -eq 1 ]; then BUG="filed $SB_FLAKY_BUG"
     else BUG="noted on $SB_FLAKY_BUG"; fi

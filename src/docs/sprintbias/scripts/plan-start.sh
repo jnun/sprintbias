@@ -30,7 +30,7 @@
 # plan (sprintbias_plan_ensure_human_test). Only a plan with such items gets one.
 #
 # Plan-file Status: interactive DRAFT auto-marks READY; **Status:** STARTED re-runs
-# without a prompt; non-interactive requires READY (loop --refill). Moves use move_file
+# without a prompt; non-interactive requires READY (as work runs it). Moves use move_file
 # (git mv || mv); developer owns commits.
 
 set -euo pipefail
@@ -151,20 +151,6 @@ plan_goal_text() {
   ' "$f" | head -5 | tr '\n' ' ' | sed 's/[[:space:]]\{1,\}/ /g; s/^ //; s/ $//'
 }
 
-# Find task file by id across all stages. Prints "path<TAB>stage" or returns 1.
-resolve_member() {
-  local id="$1" stage dir match
-  for stage in backlog next doing blocked review done; do
-    dir="docs/tasks/$stage"
-    match=$(find "$dir" -maxdepth 1 -name "${id}-*.md" 2>/dev/null | head -1) || true
-    if [ -n "$match" ]; then
-      printf '%s\t%s' "$match" "$stage"
-      return 0
-    fi
-  done
-  return 1
-}
-
 # ── Pick / resolve plan ──────────────────────────────────────────────
 
 if [ -z "$PLAN_ID" ]; then
@@ -212,12 +198,12 @@ echo "  Status: $STATUS"
 sprintbias_profile_check >&2 || true
 echo ""
 
-# Plan-file **Status:** READY is the autonomy latch for loop --refill.
+# Plan-file **Status:** READY is the autonomy latch: work starts READY plans.
 # Explicit plan start always means "commit this plan":
 #   **Status:** STARTED  → re-run is safe (heal misplaced next/, gate remaining backlog)
 #   READY    → proceed
 #   DRAFT/…  → interactive: auto-mark READY (start *is* the confirm);
-#              non-interactive: refuse (loop only starts READY plans)
+#              non-interactive: refuse (work only starts READY plans)
 case "$STATUS" in
   READY) ;;
   STARTED)
@@ -233,7 +219,7 @@ case "$STATUS" in
     else
       echo "⚠ Plan is not marked READY (status: $STATUS)."
       echo "  Author/refine with: ./sprint.sh chat plan $PLAN_ID"
-      echo "  Non-interactive start requires **Status:** READY (loop --refill only starts READY plans)."
+      echo "  Non-interactive start requires **Status:** READY (work only starts READY plans)."
       exit 1
     fi
     ;;
@@ -260,6 +246,15 @@ if [ "$MEMBER_COUNT" -gt "$PLAN_SIZE_WARN" ]; then
   echo ""
 fi
 
+# Oversized members (lib.sh sprintbias_plan_shape, the rule plan check uses):
+# a warning only; the plan starts anyway.
+_shape_flags="$(sprintbias_plan_shape "$PLAN_FILE" flags)"
+if [ -n "$_shape_flags" ]; then
+  printf '%s\n' "$_shape_flags"
+  echo "  Starting anyway; ./sprint.sh plan think $PLAN_ID splits them."
+  echo ""
+fi
+
 mkdir -p "$BACKLOG_DIR" "$NEXT_DIR"
 
 # Preflight: classify every member before any promote.
@@ -272,12 +267,11 @@ declare -a BLOCKED_IDS=() MISSING_IDS=()
 DEMOTED=0
 
 for id in $MEMBER_IDS; do
-  if ! hit=$(resolve_member "$id"); then
+  if ! fpath=$(sprintbias_task_path "$id"); then
     MISSING_IDS+=("$id")
     continue
   fi
-  fpath="${hit%%$'\t'*}"
-  stage="${hit##*$'\t'}"
+  stage="${fpath#docs/tasks/}"; stage="${stage%%/*}"
   name=$(basename "$fpath")
   # The plan's human test is the person's; it never enters the sprint. Nor
   # does person-only work (Owner: human): it stays where it is for the person.
@@ -622,7 +616,7 @@ if [ -n "$GOAL" ]; then
   echo "  Goal: $GOAL"
 fi
 
-# Export for parent (loop) and any child process in this shell tree.
+# Export for the parent (work) and any child process in this shell tree.
 # shellcheck disable=SC2034
 export SPRINTBIAS_ACTIVE_PLAN_ID="$PLAN_ID"
 export SPRINTBIAS_ACTIVE_PLAN_FILE="$PLAN_FILE"

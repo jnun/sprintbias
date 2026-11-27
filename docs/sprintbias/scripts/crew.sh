@@ -26,6 +26,85 @@ set -euo pipefail
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$(cd "$SCRIPTS_DIR/.." && pwd)/lib.sh"
 
+# The standards loop for crew sessions, builders and passes alike. A task the
+# gate grounded carries it on its **Standards:** line; a task filed mid-plan
+# (a fix, a pass finding) reaches a member ungated, so the member carries it.
+sprintbias_standards_rule() {
+    cat <<'EOF'
+Standards: every design call follows, improves or writes a written rule, as
+build.md ## Grounding says. Building, name the rule on the task's ## Grounding
+**Standards:** line. Reviewing, check the work against the rule, and where the
+review finds the rule unclear or silent, write or improve it before you file the fix.
+EOF
+}
+
+# sprintbias_plan_waves PLAN_FILE -> the plan's open members laid out in waves
+# for parallel work: wave 1 has no open in-plan prerequisite, wave N waits only
+# on earlier waves. Each line names the task, its stage, its **Crew** holder,
+# and what it waits on. Finished members (review/, done/) are left out. A
+# dependency cycle is listed as Unordered rather than looping. bash 3.2: plain
+# space-padded strings, no associative arrays. Always returns 0.
+sprintbias_plan_waves() {
+    local plan="$1" id path stage open=" " deps=" " remaining wave=0 ready line
+    local d crew after outside
+    for id in $(sprintbias_plan_member_ids "$plan"); do
+        stage="$(sprintbias_task_stage "$id" 2>/dev/null || true)"
+        case "$stage" in backlog|next|doing|blocked) open="$open$id " ;; esac
+    done
+    [ "$open" = " " ] && { echo "Every member is finished (review/ or done/)."; return 0; }
+    # deps: "id:dep,dep;" pairs, in-plan open prerequisites only.
+    for id in $open; do
+        path="$(sprintbias_task_path "$id" 2>/dev/null || true)"
+        d=""
+        while read -r kind tok; do
+            [ "$kind" = id ] && case "$open" in *" $tok "*) d="$d$tok," ;; esac
+        done <<EOF
+$(sprintbias_iter_id_list "$(sprintbias_meta_value "$path" "Depends on")")
+EOF
+        deps="$deps$id:$d; "
+    done
+    remaining="$open"
+    while [ -n "${remaining// /}" ]; do
+        ready=""
+        for id in $remaining; do
+            d="${deps#* $id:}"; d="${d%%;*}"
+            local blocked=0 x
+            for x in ${d//,/ }; do
+                case "$remaining" in *" $x "*) blocked=1 ;; esac
+            done
+            [ "$blocked" -eq 0 ] && ready="$ready$id "
+        done
+        if [ -z "$ready" ]; then
+            echo "Unordered (a dependency cycle holds these; settle it first):"
+            for id in $remaining; do echo "- #$id"; done
+            break
+        fi
+        wave=$((wave + 1))
+        if [ "$wave" -eq 1 ]; then
+            echo "Wave 1 (start together):"
+        else
+            echo "Wave $wave (each starts when its own prerequisites land in review/ with proof):"
+        fi
+        for id in $ready; do
+            path="$(sprintbias_task_path "$id" 2>/dev/null || true)"
+            stage="$(sprintbias_task_stage "$id" 2>/dev/null || true)"
+            line="- #$id $(task_title "$path") [$stage/]"
+            crew="$(sprintbias_meta_value "$path" Crew)"
+            case "$crew" in ''|[Nn]one) ;; *) line="$line crew: $crew" ;; esac
+            d="${deps#* $id:}"; d="${d%%;*}"; d="${d%,}"
+            [ -n "$d" ] && line="$line, after #${d//,/, #}"
+            outside=""
+            for x in $(sprintbias_unmet_deps "$path"); do
+                case "$open" in *" $x "*) ;; *) outside="$outside #$x" ;; esac
+            done
+            [ -n "$outside" ] && line="$line, waits outside the plan on$outside"
+            echo "$line"
+            remaining="${remaining/ $id / }"
+        done
+    done
+    return 0
+}
+
 CREW_DIR="docs/crew"
 TEMPLATE="$CREW_DIR/.TEMPLATE-crew.md"
 
@@ -524,7 +603,7 @@ crew_secs() {
 # this watcher is skipped). Ends with SHELL_PID.
 watch_handoff() {
   local file="$1" start="$2" shell="$3" overlap="${4:-0}" next="${5:-}" name="${6:-}" target="${7:-}"
-  local line="" self pid poll grace win cap online now since
+  local line="" self poll grace win cap online now since
   poll="$(crew_secs "${CREW_HANDOFF_POLL:-}" 5)"
   grace="$(crew_secs "${CREW_HANDOFF_GRACE:-}" 20)"
   cap="$(crew_secs "${CREW_HANDOFF_OVERLAP:-$(sprintbias_cfg CREW_HANDOFF_OVERLAP)}" 1800 int)"
@@ -555,9 +634,8 @@ watch_handoff() {
   fi
   sleep "$grace"
   kill -0 "$shell" 2>/dev/null || return 0
-  for pid in $(pgrep -P "$shell" 2>/dev/null); do
-    [ "$pid" = "$self" ] || kill -TERM "$pid" 2>/dev/null || true
-  done
+  # shellcheck disable=SC2046
+  sprintbias_kill_tree $(pgrep -P "$shell" 2>/dev/null | grep -vx "$self")
 }
 
 # open_successor NAME TARGET -> the new window's id: open a fresh orcha in a

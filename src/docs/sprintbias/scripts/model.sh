@@ -28,7 +28,7 @@ source "$(cd "$SCRIPTS_DIR/.." && pwd)/lib.sh"
 # The known role suffixes — one per MODEL_<ROLE> key in docs/sprintbias/config.
 # `set` refuses any key outside this set (plus DEFAULT) so a typo can never
 # invent a dead config key that no script reads.
-KNOWN_ROLES="WORK CHAT GATE FEATURE IDEA SPLIT PROFILE CODE_AUDIT BREAK EXCELLENCE POLISH ACCEPT AUDIT DEPS TRIAGE PLAN_THINK DRIFT"
+KNOWN_ROLES="WORK CHAT GATE FEATURE IDEA SPLIT PROFILE CODE_AUDIT BREAK EXCELLENCE POLISH ACCEPT AUDIT DEPS TRIAGE PLAN_THINK"
 
 usage() {
   cat <<'EOF'

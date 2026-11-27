@@ -161,7 +161,7 @@ Rules:
 - Only output the verdict line and reason line, nothing else
 - READ-ONLY: do not edit, move, or delete any files"
 
-    verdict=$(run_with_timeout "$timeout_sec" sprintbias_run -p "$_report_prompt" \
+    verdict=$(sprintbias_run_bounded "$timeout_sec" - sprintbias_run -p "$_report_prompt" \
       ${_model_args[@]+"${_model_args[@]}"} --max-turns "$MAX_TURNS" --skip-permissions 2>/dev/null) || true
 
     action=$(echo "$verdict" | grep -oE '^(COMPLETE|DONE|OUTDATED|UNDEFINED|KEEP)' | head -1 || true)

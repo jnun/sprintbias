@@ -159,7 +159,7 @@ WHAT THE PLAN FILE MUST HOLD
     - #ID — short title
   Order = execution order (dependencies first). Checkboxes optional.
 - ## Signoff (human) — optional: what only a person can check across the whole plan. Every member is agent work that lands on assumptions; person-only checks (real hardware, look and feel) live in a member's or the plan's Signoff (human), and plan start gathers them into one human test run at the end. When a candidate member's whole job is a person testing, fold its checks into this section and leave the task out. No member waits on a person: the sprint finishes first, then the person tests and does their steps at plan close. A person-only task (**Owner**: human) holds a dependent only with a **Safety hold**: <why> line, for a security or safety risk (live secrets, production data, money, real users).
-- Parallelism notes (optional, under Goal/Why or Notes): record independence found during the walk, e.g. '231 ∥ 234, disjoint files; 237 after 234'. V1 execution stays sequential — capture the intelligence, do not schedule parallel runs."
+- Order and parallelism live in the members themselves: each member's **Depends on** line and the files it names. plan check computes the shape from them and work runs independent members side by side, so write no order or parallelism notes; a wrong shape is fixed in the member."
 
 APPEND_PROMPT="$APPEND_PROMPT
 
@@ -180,7 +180,7 @@ HOW TO AUTHOR
 1. SIZE UP: read the plan file and skim backlog titles. In 1–2 sentences, say what this plan currently is (empty scaffold / partial draft / looks READY).
 2. GOAL first if thin: probe what the user wants this clump to achieve; ground in project profile and existing features; recommend a crisp Goal and write it.
 3. MEMBERS: propose an ordered set of backlog tasks that serve the goal. Prefer existing backlog items over inventing work. Name trade-offs (scope too wide, missing prereq, conflict). On agreement, write the member list by ID + title. Re-read task files when titles alone are not enough.
-4. ORDER + CONFLICTS: walk dependency edges between members; put prerequisites first. Flag file-overlap / independence as parallelism annotations (recorded only).
+4. ORDER + CONFLICTS: walk dependency edges between members; put prerequisites first and record each real one on the member's **Depends on** line. Members that share a file need no edge: work holds one until the other lands.
 5. STATUS: keep DRAFT until the user confirms the plan is ready to start; then set **Status:** READY exactly (same READY word tasks use). Never invent other status values.
 6. STOP when READY and the member list is ordered and non-conflicting — show the final plan state, recap what was decided, and end with the next command: './sprint.sh plan start $PLAN_ID' (optional first: './sprint.sh plan think $PLAN_ID'). The plan file itself never moves.
 

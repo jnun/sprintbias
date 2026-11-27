@@ -8,8 +8,8 @@ A held dependent starts the moment its prerequisite lands. The run ends with
 your checklist: every call the agents made, one line to change it, and one line
 to close each task. Two dials narrow it —
 `work N` for a single task, `count N` to cap the drain. Then the finish:
-`plan check` reads review, `promote plan:N` runs the full suite once and asks
-for one sign-off. Pure theater: it touches nothing in your project — no files
+polish runs the full suite and fixes what it finds, `plan check` reads review,
+and `promote plan:N` asks for one sign-off. Pure theater: it touches nothing in your project — no files
 written, no tasks moved, no network.
 
 Where does a READY queue come from? Watch  ./sprint.sh learn session
@@ -245,7 +245,7 @@ def checklist():
 
 def act3():
     act("ACT 3  ·  the plan finishes: one sign-off",
-        "every member landed — the full suite runs once, you approve once.")
+        "every member landed — polish left it green, you approve once.")
 
     beat("Back to plan 12. Every task is in review/ with proof. plan check says so.")
     prompt_and_type("./sprint.sh plan check 12")
@@ -255,16 +255,15 @@ def act3():
     line(f"  {GREY}  1. Run the human test #84, top to bottom.  2. Approve:{RESET} {CYAN}./sprint.sh promote plan:12{RESET}")
     line(f"  {GREY}Next:{RESET} {CYAN}./sprint.sh promote plan:12{RESET}")
     print()
-    beat("Now the full suite (TEST_SUITE in your config), once for the whole plan. "
-         "Then one checklist and one answer.")
+    beat("work already polished the plan: the full suite (TEST_SUITE in your config), "
+         "one fixing run per area, the suite again. Now one checklist and one answer.")
     prompt_and_type("./sprint.sh promote plan:12")
     line(f"  {GREY}Plan 12 reads review. 5 task(s) to sign off, in dependency order:{RESET}")
     for tid, title, _, _ in QUEUE + [HELD]:
         line(f"    {BLUE}#{tid}{RESET}  {GREY}{slug(title)}{RESET}", delay=0.04)
     line(f"    {BLUE}#84{RESET}  {GREY}Human test for plan 12{RESET}", delay=0.04)
-    line(f"  {GREY}Running the full suite once:{RESET}  {WHITE}npm test{RESET}")
-    nap(1.0)
-    ok(f"Full suite passed. Output: {GREY}docs/tmp/promote-plan-12-suite.log{RESET}")
+    nap(0.6)
+    ok(f"Polished: suite green, nothing left to fix.")
     print()
     beat("Every person-only check in the plan sits in one task: the human test. "
          "The agents never waited on it.")
@@ -297,7 +296,7 @@ def outro():
         ("targeted tests, a proof line", "landed = review/ + proof"),
         ("landing releases dependents", "83 started the moment 80 landed"),
         ("your checklist at the end", "every call, one line to change or close each"),
-        ("one sign-off per plan", "full suite once, then you approve"),
+        ("one sign-off per plan", "polish left it green, then you approve"),
     ):
         line(f"    {PURPLE}•{RESET} {WHITE}{head:<30}{RESET}{GREY}{why}{RESET}")
     print()

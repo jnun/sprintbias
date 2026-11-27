@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Test: plan check's Shape block (task 591) — member count, critical path,
 # widest set, overlap groups and oversized-member flags, from lib.sh's
-# sprintbias_plan_shape / sprintbias_task_shape. Sandboxed project, no AI.
+# sprintbias_plan_shape. Sandboxed project, no AI.
 
 set -euo pipefail
 
@@ -37,7 +37,6 @@ task() {
 }
 
 check() { (cd "$TMPDIR" && bash docs/sprintbias/scripts/plan.sh check "$1" 2>&1) || true; }
-shape_of() { (cd "$TMPDIR" && bash -c 'source docs/sprintbias/lib.sh; sprintbias_task_shape "$1"' _ "$1"); }
 
 # ── 1. Field task: split and sweep; a one-file fix: no flag ──────────
 echo "Test 1: the field-shaped task is flagged split and sweep; a one-file fix is not"
@@ -69,11 +68,6 @@ has "field task flagged split and sweep" "$out" "#10    split, sweep:"
 has "the reason names each kind in plain words" "$out" "migration + rule change + UI + suite sweep (88 suites)"
 has "the flag points at plan think, not the split command" "$out" "plan think splits it and moves the sweep out"
 hasnt "the one-file fix is not flagged" "$out" "#11    s"
-row="$(shape_of docs/tasks/backlog/11-member.md)"
-eq "task_shape: one-file fix has no flag" "" "$(printf '%s' "$row" | cut -d$'\037' -f6)"
-row="$(shape_of docs/tasks/backlog/10-member.md)"
-eq "task_shape: field kinds" "migration,rule,ui,suites" "$(printf '%s' "$row" | cut -d$'\037' -f2)"
-eq "task_shape: field size score (4 done + 3 touching + 12 + 5)" "24" "$(printf '%s' "$row" | cut -d$'\037' -f5)"
 
 # ── 2. The count rules ───────────────────────────────────────────────
 echo "Test 2: more than 8 Done when items or 15 Touching paths splits; a two-suite edit is no sweep"
@@ -201,8 +195,6 @@ plan 80 80 81 82
 out="$(check 80)"
 has "the field-shaped member keeps its flag" "$out" "#82    split, sweep:"
 hasnt "the empty member is not flagged" "$out" "#81    s"
-row="$(cd "$TMPDIR" && bash -c 'source docs/sprintbias/lib.sh; sprintbias_task_shape "$@"' _ docs/tasks/next/81-member.md docs/tasks/next/82-member.md | sed -n 2p)"
-eq "task_shape: the row after an empty file is its own" "docs/tasks/next/82-member.md" "$(printf '%s' "$row" | cut -d$'\037' -f1)"
 
 echo "Test 9: a member between two loops is no part of either"
 task 90 next 92 "b0.sh"; task 91 next 90 "b1.sh"; task 92 next 91 "b2.sh"

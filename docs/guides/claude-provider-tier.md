@@ -62,7 +62,7 @@ These live in cli/claude.sh. Other tiers do not get them for free.
 Extra				What it does
 Stream filter		When JSON + stderr is a TTY, upgrade to stream-json and narrate tool steps on stderr
 Transient retry		Resume the same session after connection drops (SPRINTBIAS_RETRIES, SPRINTBIAS_RETRY_WAIT)
-Wall-clock cap		Kill a wedged attempt after SPRINTBIAS_ATTEMPT_TIMEOUT (needs gtimeout/timeout)
+Silence watchdog	Stop and resume an attempt that sends no stream event for SPRINTBIAS_ATTEMPT_TIMEOUT seconds
 Interactive gate	SPRINTBIAS_PROVIDER_INTERACTIVE=1 so chat can host a live REPL
 
 ## Orchestration (why Claude is fast)
@@ -117,7 +117,7 @@ Step	Action
 ## Related
 
 Path											Role
-docs/guides/dual-provider-smoke.md				Pre-release smoke ritual for both hosts
+docs/guides/dual-provider-smoke.md				Live smoke for both hosts (one command)
 docs/sprintbias/cli/claude.sh						Profile implementation
 docs/sprintbias/lib.sh							Mode, tier, run helpers
 docs/sprintbias/ai/provider-capabilities.md		Matrix source of truth

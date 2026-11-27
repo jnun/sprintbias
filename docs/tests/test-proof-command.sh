@@ -4,8 +4,8 @@
 #   Pass writes one Proof line last in ## Completed (replacing any earlier one,
 #   opening the section when missing); no command runs the **Tests** checks;
 #   several commands all must pass and join with '; '; a failure removes every
-#   Proof line (also one below a later ## Test log), logs the tail and passes
-#   the exit code through; usage errors exit 2; --dry-run changes nothing;
+#   Proof line (also one below a later ## Test log), logs the tail (failure lines and
+#   summary first, task 655) and passes the exit code through; usage errors exit 2; --dry-run changes nothing;
 #   sprintbias_has_proof and status <id> agree with what was written.
 #
 # Sandboxed install-shaped board; no AI. Discovered by run-all.sh.
@@ -123,6 +123,36 @@ proof 18 "true" >/dev/null
 proven "$(f review 18)" && ok "pass after a failure reads proven" || bad "pass after a failure reads proven"
 [ -f "$(f review 18)" ] && ok "never moved" || bad "never moved"
 
+echo "▸ #655 failure lines: kept in order however early, plus the summary line"
+printf '#!/usr/bin/env bash\necho start\necho "  FAIL: early one"\nprintf "\\x60\\x60\\x60 ✗ fenced\\r\\n"\necho "not ok 3 - third"\necho "Error: fourth"\necho "failover and error-free prose"\nfor i in $(seq 1 40); do echo pad$i; done\necho "Results: 1 passed, 4 failed"\necho\nexit 1\n' > "$B/docs/tests/early.sh"
+task doing 19 none
+proof 19 "bash docs/tests/early.sh" >/dev/null; rc=$?
+eq "exit 1 passed through" "$rc" 1
+lg="$(sed -n '/^## Test log/,$p' "$(f doing 19)")"
+has "FAIL line kept" "$lg" "        FAIL: early one"
+has "not ok line kept" "$lg" "      not ok 3 - third"
+has "Error line kept" "$lg" "      Error: fourth"
+has "summary line kept" "$lg" "      Results: 1 passed, 4 failed"
+eq "in output order" "$(grep -o 'early one\|fenced\|third\|fourth\|Results' <<<"$lg" | tr '\n' ' ')" "early one fenced third fourth Results "
+has "fence on a failure line escaped" "$lg" '      \``` ✗ fenced'
+lacks "CR stripped" "$lg" $'\r'
+lacks "padding left out" "$lg" "pad40"
+lacks "lowercase prose not a failure" "$lg" "failover"
+eq "the code fence count is even" "$(( $(grep -c '^ *```' "$(f doing 19)") % 2 ))" 0
+
+echo "▸ #655 100 FAIL lines: bounded at 40, one line counts the cut"
+printf '#!/usr/bin/env bash\nfor i in $(seq 1 100); do echo "FAIL: case$i"; done\necho "Results: 0 passed, 100 failed"\nexit 1\n' > "$B/docs/tests/many.sh"
+task doing 20 none
+proof 20 "bash docs/tests/many.sh" >/dev/null
+blk="$(sed -n '/^## Test log/,$p' "$(f doing 20)" | grep '^      ')"
+n="$(grep -c . <<<"$blk")"
+[ "$n" -le 40 ] && ok "at most 40 lines ($n)" || bad "at most 40 lines ($n)"
+has "first failure kept" "$blk" "      FAIL: case1"
+has "30th failure kept" "$blk" "      FAIL: case30"
+lacks "31st left out" "$blk" "case31"
+eq "one cut line" "$(grep -c '… 70 more failure lines' <<<"$blk")" 1
+eq "summary last" "$(tail -1 <<<"$blk")" "      Results: 0 passed, 100 failed"
+
 echo "▸ wrong folder or no such id: exit 2, one line naming where"
 task next 30 none
 out="$(proof 30 "true")"; rc=$?
@@ -190,6 +220,8 @@ has "Problem: exit code" "$bp" "exited 4"
 has "Problem: last line of the failing run" "$bp" "      flake25"
 has "Problem: 20 lines kept" "$bp" "      flake6"
 eq "Problem: older lines trimmed" "$(grep -cx '      flake5' <<<"$bp")" 0
+has "Problem: block lead-in" "$bp" "Its failing output:"
+lacks "Problem: no last-20 wording" "$bp" "Its last 20 lines"
 lacks "template comments gone" "$(cat "$BUG")" "<!--"
 has "Notes carries the dated line" "$(sed -n '/^## Notes/,$p' "$BUG")" "- $TODAY · #60 · 1 of 2 runs failed"
 eq "one Test log line" "$(grep -c 'flaky:' <(sed -n '/^## Test log/,/^## Completed/p' "$(f doing 60)"))" 1

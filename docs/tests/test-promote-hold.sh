@@ -117,9 +117,8 @@ _cb=$(grep -n '^sprintbias_break_signoff ' "$SB/scripts/promote.sh" | cut -d: -f
 _cc=$(grep -n '^promote_checks ' "$SB/scripts/promote.sh" | cut -d: -f1 || true)
 is_n "help: breaker bullet above the Checks bullet" "$([ -n "$_hb" ] && [ -n "$_hc" ] && [ "$_hb" -lt "$_hc" ] && echo 1 || echo 0)" 1
 is_n "promote.sh: breaker runs before the checks" "$([ -n "$_cb" ] && [ -n "$_cc" ] && [ "$_cb" -lt "$_cc" ] && echo 1 || echo 0)" 1
-_pb=$(grep -n 'sprintbias_break_signoff "\$BREAK_JOBS"' "$SB/scripts/promote.sh" | head -1 | cut -d: -f1 || true)
-_pc=$(grep -n 'promote_checks "\${CHECK_FILES' "$SB/scripts/promote.sh" | head -1 | cut -d: -f1 || true)
-is_n "promote.sh plan:N: breaker runs before the checks" "$([ -n "$_pb" ] && [ -n "$_pc" ] && [ "$_pb" -lt "$_pc" ] && echo 1 || echo 0)" 1
+# plan:N is sign-off only: one breaker call (task sign-off), none in the plan batch.
+is_n "promote.sh plan:N runs no breaker (polish breaks the plan)" "$(grep -c 'sprintbias_break_signoff "\$BREAK_JOBS"' "$SB/scripts/promote.sh" || true)" 1
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

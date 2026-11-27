@@ -48,7 +48,7 @@ for s in '**Checks:** failing — ' 'Fix check: '; do
     has "work.sh writes '$s'" "$work" "$s"
 done
 has "plan names two repair rounds" "$line" "two repair rounds"
-has "work.sh runs two repair rounds" "$work" "up to two repair rounds"
+has "work.sh runs two repair rounds" "$work" 'repair round $round of 2' 
 has "plan names '**Checks:** pass'" "$line" '**Checks:** pass'
 has "promote.sh rewrites to pass" "$promote" '**Checks:** pass'
 has "plan names the hold" "$line" "promote moves nothing"

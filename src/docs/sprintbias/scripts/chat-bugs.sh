@@ -248,7 +248,7 @@ $_BUG_STANDARDS"
 # actionable one. A helper step: on failure or timeout the shell copy stands.
 glean_bug() {
   local file="$1" taskfile="$2"
-  run_with_timeout "$GLEAN_TIMEOUT" sprintbias_run -p "$(sprintbias_orient)
+  sprintbias_run_bounded "$GLEAN_TIMEOUT" - sprintbias_run -p "$(sprintbias_orient)
 Bug report: $file
 Task file:  $taskfile (already holds a copy of the report)
 
@@ -338,7 +338,7 @@ sprintbias_announce_provider ${_verdict_model_args[@]+"${_verdict_model_args[@]}
 # ── 1. Verdicts, in parallel — cheap TRIAGE model, single shot ────────
 verdict_one() {
   local file="${all_files[$1]}"
-  run_with_timeout "$timeout_sec" sprintbias_run -p "You are sorting a BUG REPORT (not a task) from $BUGS_DIR/.
+  sprintbias_run_bounded "$timeout_sec" - sprintbias_run -p "You are sorting a BUG REPORT (not a task) from $BUGS_DIR/.
 
 $(sprintbias_orient)
 Read the bug file at: $file

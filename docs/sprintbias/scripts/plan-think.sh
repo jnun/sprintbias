@@ -21,6 +21,110 @@ set -euo pipefail
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib.sh"
 
+# sprintbias_change_snapshot take SNAP [ROOT…]  -> record ROOTs into dir SNAP.
+# sprintbias_change_snapshot diff SNAP          -> what changed since `take`.
+# A before/after view of the working tree that a script takes itself, so it can
+# report what an agent pass touched without trusting the agent's say-so and
+# without git (new files are untracked; already-dirty files would show old
+# edits). ROOTs default to docs/tasks docs/plans. `take` writes SNAP/index
+# (hash<TAB>path per file: one batched git hash-object, sprintbias_hash_stdin
+# per file as the fallback), SNAP/roots, and
+# a copy of each file under SNAP/tree/ for the line counts. `diff` re-hashes the
+# same roots and prints one TSV line per changed file, sorted by path:
+#   STATUS<TAB>PATH<TAB>FROM<TAB>ADDED<TAB>REMOVED
+# STATUS is new | edited | moved | deleted. FROM is the old path for moved
+# (a path gone and a path new with the same basename pair up as one move),
+# "-" otherwise (a placeholder `read` will not collapse). ADDED/REMOVED are
+# diff line counts. A file already dirty before `take` appears only if it
+# changed again. Always returns 0.
+sprintbias_change_snapshot() {
+    local mode="${1:-}" snap="${2:-}" root f
+    [ -n "$snap" ] || return 0
+    _snap_index() {  # _snap_index ROOT… -> hash<TAB>path per file, sorted by path
+        local list hashes
+        list="$(for root in "$@"; do
+                    [ -d "$root" ] && find "$root" -type f ! -name '.DS_Store' 2>/dev/null
+                done | LC_ALL=C sort)"
+        [ -n "$list" ] || return 0
+        # One git process for every file; sprintbias_hash_stdin per file if not.
+        hashes="$(printf '%s\n' "$list" | git hash-object --stdin-paths 2>/dev/null || true)"
+        if [ "$(printf '%s\n' "$hashes" | grep -c .)" = "$(printf '%s\n' "$list" | grep -c .)" ]; then
+            paste <(printf '%s\n' "$hashes" | cut -c1-16) <(printf '%s\n' "$list")
+        else
+            printf '%s\n' "$list" | while IFS= read -r f; do
+                printf '%s\t%s\n' "$(sprintbias_hash_stdin < "$f")" "$f"
+            done
+        fi
+    }
+    _snap_count() {  # ADDED<TAB>REMOVED between two files (either may be absent)
+        local a="${1:-/dev/null}" b="${2:-/dev/null}" out
+        [ -f "$a" ] || a=/dev/null
+        [ -f "$b" ] || b=/dev/null
+        out="$(diff "$a" "$b" 2>/dev/null || true)"
+        printf '%s\t%s' \
+            "$(printf '%s\n' "$out" | grep -c '^>' || true)" \
+            "$(printf '%s\n' "$out" | grep -c '^<' || true)"
+    }
+    case "$mode" in
+        take)
+            shift 2
+            [ "$#" -gt 0 ] || set -- docs/tasks docs/plans
+            mkdir -p "$snap/tree"
+            printf '%s\n' "$@" > "$snap/roots"
+            _snap_index "$@" > "$snap/index"
+            [ -s "$snap/index" ] && cut -f2 "$snap/index" | tar -cf - -T - 2>/dev/null \
+                | tar -xf - -C "$snap/tree" 2>/dev/null || true
+            ;;
+        diff)
+            [ -f "$snap/index" ] || return 0
+            local now edited gone added paired="" path from base roots=()
+            while IFS= read -r root; do [ -n "$root" ] && roots+=("$root"); done < "$snap/roots"
+            now="$(_snap_index ${roots[@]+"${roots[@]}"})"
+            # One join: E<TAB>path (hash moved), G<TAB>path (gone), A<TAB>path (added).
+            local joined
+            joined="$(awk -F'\t' '
+                NR == FNR { old[$2] = $1; next }
+                $2 == "" { next }
+                ($2 in old) { if (old[$2] != $1) print "E\t" $2; seen[$2] = 1; next }
+                { print "A\t" $2 }
+                END { for (p in old) if (!(p in seen)) print "G\t" p }
+            ' "$snap/index" <(printf '%s\n' "$now") | LC_ALL=C sort)"
+            edited="$(printf '%s\n' "$joined" | sed -n 's/^E\t//p')"
+            gone="$(printf '%s\n' "$joined" | sed -n 's/^G\t//p')"
+            added="$(printf '%s\n' "$joined" | sed -n 's/^A\t//p')"
+            {
+                while IFS= read -r path; do
+                    [ -n "$path" ] || continue
+                    printf 'edited\t%s\t-\t%s\n' "$path" "$(_snap_count "$snap/tree/$path" "$path")"
+                done <<< "$edited"
+                while IFS= read -r path; do
+                    [ -n "$path" ] || continue
+                    base="${path##*/}" from=""
+                    while IFS= read -r f; do
+                        [ -n "$f" ] || continue
+                        [ "${f##*/}" = "$base" ] || continue
+                        case $'\n'"$paired"$'\n' in *$'\n'"$f"$'\n'*) continue ;; esac
+                        from="$f"; break
+                    done <<< "$gone"
+                    if [ -n "$from" ]; then
+                        paired="${paired}${from}"$'\n'
+                        printf 'moved\t%s\t%s\t%s\n' "$path" "$from" "$(_snap_count "$snap/tree/$from" "$path")"
+                    else
+                        printf 'new\t%s\t-\t%s\n' "$path" "$(_snap_count "" "$path")"
+                    fi
+                done <<< "$added"
+                while IFS= read -r f; do
+                    [ -n "$f" ] || continue
+                    case $'\n'"$paired"$'\n' in *$'\n'"$f"$'\n'*) continue ;; esac
+                    printf 'deleted\t%s\t-\t%s\n' "$f" "$(_snap_count "$snap/tree/$f" "")"
+                done <<< "$gone"
+            } | LC_ALL=C sort -t$'\t' -k2,2
+            ;;
+    esac
+    unset -f _snap_index _snap_count
+    return 0
+}
+
 PLANS_DIR="docs/plans"
 # ── Args: plan id + optional --model <id> ────────────────────────────
 # --model pins PLAN_THINK for this run (SPRINTBIAS_MODEL_DEFAULT). Parse
