@@ -550,7 +550,7 @@ sprintbias_resolve_model() {
 # Empty stays empty (caller / CLI may pick their own default). Claude-only
 # aliases (opus, sonnet, haiku, claude-*) on grok-build → grok-4.5; Grok
 # aliases (grok-*) on claude-code → opus. Warns once per process when a
-# remap happens so the operator can clear stale MODEL_* pins in config.
+# remap happens: a pin for the other provider is normal on a per-run -c/-g.
 sprintbias_coerce_model() {
     local model="$1" tier coerced=""
     if [ -z "$model" ]; then
@@ -576,9 +576,9 @@ sprintbias_coerce_model() {
     esac
     if [ -n "$coerced" ]; then
         if [ -z "${_SPRINTBIAS_MODEL_COERCE_WARNED:-}" ]; then
-            printf 'SprintBias: model %s is not valid for %s — using %s\n' \
+            printf 'SprintBias: model %s is not a %s model — this run uses %s.\n' \
                 "$model" "$tier" "$coerced" >&2
-            printf '  Clear stale MODEL_* pins in docs/sprintbias/config (or re-run setup).\n' >&2
+            printf '  Fine for a one-run -c/-g switch. To switch for good: ./sprint.sh config\n' >&2
             _SPRINTBIAS_MODEL_COERCE_WARNED=1
         fi
         printf '%s' "$coerced"

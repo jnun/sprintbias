@@ -9,6 +9,8 @@ renames that section to the new version and date on each bump.
 
 ## Unreleased
 
+## 0.0.157 — 2026-11-27
+
 ### Fixed
 
 - Running one command on the other provider (`./sprint.sh -g work`, `-c`) no longer tells you to clear your model pins. It now says which model this run uses, that a pin for the other provider is fine, and that `./sprint.sh config` switches for good.
