@@ -144,7 +144,7 @@ expect "duplicate ### Fixed with closing hashes fails" fail "$TMP/dup-closing.md
 printf '## Unreleased\n\n### Fixed\n\n* One.\n\n### Added\n\n+ Two.\n' > "$TMP/star-bullets.md"
 expect "* and + bullets count as bullets" pass "$TMP/star-bullets.md"
 
-# Neighbor: ship.sh's roll opens a fresh, empty Unreleased above the release;
+# Neighbor: release.sh's roll opens a fresh, empty Unreleased above the release;
 # the rolled file still passes.
 awk '/^## +Unreleased[[:space:]]*$/ && !done { print "## Unreleased"; print ""; print "## 9.9.9 — 2026-01-01"; done=1; next } {print}' \
     "$ROOT/CHANGELOG.md" > "$TMP/rolled.md"

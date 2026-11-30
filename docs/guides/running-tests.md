@@ -34,7 +34,7 @@ Leave none	When no script proves it yet
 Run from the repo root, cheapest first. Stop and fix at the first red tier.
 
 Tier		Cost		What it proves								Command
-0 Integrity	seconds		Task graph and command surfaces agree		./sprint.sh validate --commands
+0 Integrity	seconds		Task graph and command surfaces agree		./sprint.sh validate && bash docs/tests/test-commands.sh
 1 Unit		about 2½ min	Every test-*.sh, offline, in parallel					bash docs/tests/run-all.sh
 2 Emit		+1 min		Unit plus the emit and Grok spine smokes	bash docs/tests/run-all.sh --emit
 3 Live		a few min	Real work under Claude and Grok			LIVE_SMOKE=1 bash docs/tests/smoke-live-dual-provider.sh
@@ -44,8 +44,8 @@ through 2, and tier 3 when the change touches providers, setup or the spine.
 
 ```bash
 ./sprint.sh validate              # task IDs, Depends on / Dependents tokens, duplicates
-./sprint.sh validate --commands   # registry, dispatch, help pages and manual agree
-./sprint.sh validate --docs       # help pages match script flags
+bash docs/tests/test-commands.sh  # registry, dispatch, help pages and manual agree
+bash docs/tests/test-docs.sh      # help pages match script flags
 bash docs/tests/run-all.sh        # tier 1
 bash docs/tests/run-all.sh --emit # tier 2
 bash docs/tests/test-sprint.sh    # one script
@@ -92,9 +92,12 @@ validate test as the starting shape. Long protocols go in `docs/guides/`.
 
 ## Linux Before a Release
 
-macOS bash 3.2 forgives what bash 5 rejects under `set -u`. Run the suite in a
-Debian container on a copy of the repo; a check that needs a missing shell
-(zsh) skips itself.
+macOS bash 3.2 forgives what bash 5 rejects under `set -u`. Debian's default
+C/POSIX locale matches bytes, so a character class of multibyte marks
+(`[✓⚠·]`) eats one byte and misses the line; write an alternation
+(`(✓|⚠|·)`) or one strip per mark instead. Run the suite in a Debian
+container on a copy of the repo; a check that needs a missing shell (zsh)
+skips itself.
 
 ```bash
 docker run --rm -v "$PWD":/src:ro debian:bookworm-slim bash -c '
@@ -105,7 +108,7 @@ docker run --rm -v "$PWD":/src:ro debian:bookworm-slim bash -c '
 
 ## Fresh Install
 
-`setup.sh` installs from `src/`, which only `./ship.sh` fills. Running `ship.sh`
+`setup.sh` installs from `src/`, which only `./release.sh` fills. Running `release.sh`
 is the maintainer's step; an agent stops after tier 2 and reports. A broken
 install blocks the release.
 
@@ -116,7 +119,7 @@ rm -rf /tmp/test-sprint
 ```
 
 To test unshipped `docs/` work in an install, the maintainer runs
-`./ship.sh --dry-run`, then `./ship.sh`, then the commands above. Tier 3 is one
+`./release.sh --dry-run`, then `./release.sh`, then the commands above. Tier 3 is one
 command, described in [dual-provider-smoke.md](./dual-provider-smoke.md); it
 needs real `claude` and `grok` on PATH, signed in.
 
@@ -155,13 +158,13 @@ Paste this when asked to "test everything".
 
 ```text
 [ ] 1. Repo root; git status read (commit only when asked)
-[ ] 2. ./sprint.sh validate, validate --commands, validate --docs
+[ ] 2. ./sprint.sh validate, bash docs/tests/test-commands.sh, bash docs/tests/test-docs.sh
 [ ] 3. bash docs/tests/run-all.sh
 [ ] 4. bash docs/tests/run-all.sh --emit
 [ ] 5. Deps, work or graph touched: dep-glitch-matrix check-inventory.sh
 [ ] 6. Run each changed command here: ./sprint.sh help <cmd>, ./sprint.sh <cmd>
 [ ] 7. Setup, provider or ship path touched: ask the maintainer to run
-       ./ship.sh and the fresh-install check
+       ./release.sh and the fresh-install check
 [ ] 8. Report the tiers run, failures, and what was skipped and why
 ```
 

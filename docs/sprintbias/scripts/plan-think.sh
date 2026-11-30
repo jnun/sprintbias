@@ -127,19 +127,12 @@ sprintbias_change_snapshot() {
 
 PLANS_DIR="docs/plans"
 # ── Args: plan id + optional --model <id> ────────────────────────────
-# --model pins PLAN_THINK for this run (SPRINTBIAS_MODEL_DEFAULT). Parse
-# before sprintbias_tier_model so the pin wins. See ./sprint.sh model.
+# --model pins PLAN_THINK for this run; read before sprintbias_tier_model so
+# the pin wins (sprintbias_plan_args).
 PLAN_ID=""
-_next_is_model=0
-for _arg in "$@"; do
-  if [ "$_next_is_model" -eq 1 ]; then
-    [ -n "$_arg" ] || { echo "✗ --model needs a model id" >&2; exit 1; }
-    export SPRINTBIAS_MODEL_DEFAULT="$_arg"
-    _next_is_model=0
-    continue
-  fi
+sprintbias_plan_args --model-only "$@"
+for _arg in ${SPRINTBIAS_ARGS[@]+"${SPRINTBIAS_ARGS[@]}"}; do
   case "$_arg" in
-    --model) _next_is_model=1 ;;
     -*)
       echo "✗ Unknown flag: $_arg" >&2
       echo "Usage: ./sprint.sh plan think [id] [--model <id>]" >&2
@@ -156,8 +149,7 @@ for _arg in "$@"; do
       ;;
   esac
 done
-[ "$_next_is_model" -eq 1 ] && { echo "✗ --model needs a model id" >&2; exit 1; }
-unset _arg _next_is_model
+unset _arg
 
 # REVIEW_FILE is keyed per plan below, once PLAN_ID is resolved — a fixed shared
 # path let one plan's stale analysis survive and satisfy another plan's run.
@@ -180,7 +172,6 @@ fi
 # ── Plan resolve / picker ────────────────────────────────────────────
 
 list_plans() { sprintbias_list_plans; }
-find_plan() { sprintbias_pick_plan "$1"; }
 
 if [ -z "$PLAN_ID" ]; then
   echo "▸ plan think — pick a plan to think through"
@@ -210,7 +201,7 @@ if ! [[ "$PLAN_ID" =~ ^[0-9]+$ ]]; then
   exit 1
 fi
 
-if ! PLAN_FILE="$(find_plan "$PLAN_ID")"; then
+if ! PLAN_FILE="$(sprintbias_pick_plan "$PLAN_ID")"; then
   echo "Error: No plan found with ID $PLAN_ID in $PLANS_DIR/"
   echo "Existing plans:"
   list_plans
@@ -240,7 +231,7 @@ MEMBER_LIST=""
 for id in $MEMBER_IDS; do
   if hit=$(sprintbias_find_task "$id" \
             docs/tasks/backlog docs/tasks/next docs/tasks/doing \
-            docs/tasks/blocked docs/tasks/review docs/tasks/done 2>/dev/null); then
+            docs/tasks/review docs/tasks/done 2>/dev/null); then
     fpath="${hit%%$'\t'*}"
     stage=$(basename "$(dirname "$fpath")")
     MEMBER_LIST="${MEMBER_LIST}
@@ -257,10 +248,10 @@ done
 SHAPE_SECTION=""
 if _shape="$(sprintbias_plan_shape "$PLAN_FILE" 2>/dev/null)" && [ -n "$_shape" ]; then
   SHAPE_SECTION="
-PLAN SHAPE (facts from the rule plan check uses; read them, do not re-derive them):
+PLAN SHAPE (facts from the rule plan check uses; read them as given):
 $_shape
 
-**Shape rule (part of Pass 2: efficient to build).** Each Flags line marks an oversized member with its reason. A \`split\` member in **(backlog/)** or **(next/)**: split it into tasks that each fit one worker session (for example a migration, a rule change, a screen). File each earlier part with ./sprint.sh newtask \"<title>\", add it to the member list, wire the parts in order with **Depends on**, and keep the last part in the original task, which **Depends on** the part before it, so every task that waits on the original still waits for the whole change. A \`sweep\` member in **(backlog/)** or **(next/)**: move the suite-wide update out of its Done when into its own task that **Depends on** the change. Record each split and each sweep as a - Decided: line. A flagged member in **(blocked/)**, **(doing/)**, **(review/)** or **(done/)** stays as it is; its flag is advice. The Overlap lines name members that share files: leave their order to work's shared-file rule (it holds a task whose files overlap a running one until that one lands), and add no waves and no **Depends on** for overlap alone.
+**Shape rule (part of Pass 2: efficient to build).** Each Flags line marks an oversized member with its reason. A \`split\` member in **(backlog/)** or **(next/)**: split it into tasks that each fit one worker session (for example a migration, a rule change, a screen). File each earlier part with ./sprint.sh newtask \"<title>\", add it to the member list, wire the parts in order with **Depends on**, and keep the last part in the original task, which **Depends on** the part before it, so every task that waits on the original still waits for the whole change. A \`sweep\` member in **(backlog/)** or **(next/)**: move the suite-wide update out of its Done when into its own task that **Depends on** the change. Record each split and each sweep as a - Decided: line. A flagged member in **(doing/)**, **(review/)** or **(done/)** stays as it is; its flag is advice. The Overlap lines name members that share files: leave their order to work's shared-file rule (it holds a task whose files overlap a running one until that one lands), and add no waves and no **Depends on** for overlap alone.
 "
 fi
 unset _shape
@@ -273,7 +264,7 @@ echo ""
 
 # ── Prompt (dual persona, plan-scoped) ───────────────────────────────
 
-PROMPT="You think a PLAN through before it becomes the sprint, in two roles, product first:
+PROMPT="You think a PLAN through before its members enter next/, in two roles, product first:
 
 - **Product Owner** — owns the big problem the Goal names and judges the plan by what a person gets once it lands.
 - **Chief Platform Architect** — owns how the code gets there: elegant, efficient to build, proven by tests, antifragile.
@@ -292,7 +283,7 @@ $(sprintbias_assume_rule)
 **Edit only what changes.** A file whose content still holds stays exactly as it is: no refreshed summaries, no reworded lines, no notes about the pass. Three clean-ups always count as changes. A repeated call (above). A ## Plan Think section left by an earlier pass: delete it from the plan and every member. A note the files already hold: an order or parallelism note restates what plan check computes from **Depends on** and **Touching:**, and a line about what a past pass found, folded or deleted is history git keeps; delete both. A pass over a plan that is still true, with none of these, edits nothing and says so.
 
 PROJECT CONTEXT:
-$(sprintbias_orient)
+$(sprintbias_orient session)
 
 PLAN FILE: $PLAN_FILE
 Read it fully.
@@ -325,10 +316,10 @@ Apply the answers to $PLAN_FILE: Goal, Why, member list and order. A conflict wi
   3. **Provable?** Its Done when (automated) names the test that proves the behavior, and that test fails on a wrong or sloppy build; where elegance or speed is the point, a check proves it too (one shared helper, a time or size budget).
   4. **More antifragile than before?** Each way it can fail (bad input, a missing tool, a crash midway, a re-run) ends in a plain line and a safe state, a test covers that path, and the code is harder to break after the change than before it.
   Write each approach call as a - Decided: line in the member's ## Notes, and rewrite its **Problem**, **Done when (automated)** and **Signoff (human)** where they no longer fit: a sharp Problem and a testable Done when, true to the task's intent with no invented scope. An older ## Success criteria becomes ## Done when (automated).
-- **(doing/)**, **(review/)** or **(done/)**: finished as defined, so never rewrite it. When the plan genuinely needs more from it (a real blocker, not drift), file a delta task:
+- **(doing/)**, **(review/)** or **(done/)**: finished as defined, so it stays as written. When the plan genuinely needs more from it (a real blocker, not drift), file a delta task:
         ./sprint.sh newtask \"<short description of the delta the plan now needs>\" --from-plan $PLAN_ID
   then write its **Problem**, **Done when (automated)**, **Signoff (human)** and **Why** in the new file under docs/tasks/backlog/, starting from the code as it stands, adding only the new fix and naming \"builds on #<member id>\", and add its id to $PLAN_FILE's member list.
-Keep each member's Notes. Change a **Depends on** line only to match the real build order, and keep each **Dependents** line in step with it. A member id with no file on disk is noted in the review, never invented.
+Keep each member's Notes. Change a **Depends on** line only to match the real build order, and keep each **Dependents** line in step with it. A member id with no file on disk is noted in the review as missing.
 
 **Pass 3 — Record.**
 Held goal questions go to $DISCUSS_FILE as a checklist (docs/sprintbias/ai/conversation.md → Many decisions). If it already exists from an earlier session, read it first: apply any checked \`- [x]\` item that this pass has not yet carried out, keep checked lines as they are, and carry unchecked lines forward unless this pass settles them. Write it in this shape (omit it entirely when nothing is held):
@@ -441,7 +432,7 @@ print_change_report() {
   for id in $members; do
     hit=$(sprintbias_find_task "$id" \
             docs/tasks/backlog docs/tasks/next docs/tasks/doing \
-            docs/tasks/blocked docs/tasks/review docs/tasks/done 2>/dev/null) || continue
+            docs/tasks/review docs/tasks/done 2>/dev/null) || continue
     cfiles+=("${hit%%$'\t'*}")
   done
   conseq="$(sprintbias_consequence_list "${cfiles[@]}")"
@@ -475,7 +466,7 @@ print_change_report() {
     for id in $members; do
       hit=$(sprintbias_find_task "$id" \
               docs/tasks/backlog docs/tasks/next docs/tasks/doing \
-              docs/tasks/blocked docs/tasks/review docs/tasks/done 2>/dev/null) || continue
+              docs/tasks/review docs/tasks/done 2>/dev/null) || continue
       fpath="${hit%%$'\t'*}"
       grep -qxF "$fpath" <<< "$(cut -f2 <<< "$changes")" && continue
       unchanged="${unchanged:+$unchanged, }#$id"
@@ -638,7 +629,7 @@ Fill only these. Check each against the code; where an answer is no, change the 
       echo ""
       _CHAT_PLAN="$(dirname "${BASH_SOURCE[0]}")/chat-plan.sh"
       rm -rf "$SNAP_DIR"  # exec skips the EXIT trap
-      if [ -x "$_CHAT_PLAN" ]; then exec "$_CHAT_PLAN" "$PLAN_ID"; else exec bash "$_CHAT_PLAN" "$PLAN_ID"; fi
+      exec bash "$_CHAT_PLAN" "$PLAN_ID"
     fi
   fi
 

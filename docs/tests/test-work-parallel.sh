@@ -39,6 +39,12 @@
 #  13. (#590) Each pool job runs with SPRINTBIAS_SLOT, the lowest free from 1
 #      to --jobs (pool slots: section 8); its proof run sees the same number; sequential work and promote run with it unset.
 #  14. One run owns the checkout; a task moved out of next/ mid-run is skipped.
+#  15. (#686) Small tasks (**Size**: small) that share a **Touching:** file run
+#      in one worker session, sequential and --jobs; each lands with its own
+#      Proof line and shares one journal batch key. A failing member stays in
+#      doing/ with its resume line while the others land. Edges: no small task,
+#      one, six (4 then 2), Size blank or another word, a member that depends
+#      on another, and a small task resumed from doing/.
 #
 # Discovered by run-all.sh (test-*.sh). Stub CLI, no live AI.
 
@@ -296,9 +302,10 @@ s8() {
     out="$(work --jobs 4 --no-break)"
     check "6 tasks on one file print one wait line each (5), not one per blocker" \
         '[ "$(printf "%s\n" "$out" | grep -c " waits: shares src/app.sh")" -eq 5 ]'
-    check "a run ends with the result line, then Next" \
-        '[ "$(printf "%s\n" "$out" | tail -2 | head -1 | cut -d, -f1)" = "▸ Done: 6 completed" ] \
-         && [ "$(printf "%s\n" "$out" | tail -1)" = "Next: ./sprint.sh promote   # sign off what landed, after the checklist above" ]'
+    check "a run ends with the result line, the cost line, then Next" \
+        '[ "$(printf "%s\n" "$out" | tail -3 | head -1 | cut -d, -f1)" = "▸ Done: 6 completed" ] \
+         && [[ "$(printf "%s\n" "$out" | tail -2 | head -1)" == "▸ Cost: "* ]] \
+         && [ "$(printf "%s\n" "$out" | tail -1)" = "Next: ./sprint.sh ship   # sign off what is in review, after the checklist above" ]'
     rm -f "$B"/docs/tasks/*/[0-9]*.md
     out="$(work)"
     check "an empty queue says so, then Next: status" \
@@ -405,8 +412,23 @@ s11() {
     rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
     plantask 371; plan 371
     out="$(SPRINTBIAS_BREAK=off STUB_SPLIT_371="375:5:backlog" STUB_UNREADY=1 work plan 5 ${jobs[@]+"${jobs[@]}"})"
-    check "$mode: a follow-on without READY prints and stays in backlog/" \
-        '[[ "$out" == *"↳ #371 continued as #375 (not READY"* ]] && [ -f "$B/docs/tasks/backlog/375-rest-375.md" ] && [ -z "$(at work-start 375)" ]'
+    check "$mode: a follow-on without READY is gated and joins this run" \
+        '[[ "$out" == *"↳ #371 continued as #375 — gating it to join this run"* ]] && [ -n "$(at gate 375-rest-375.md)" ] && [ -f "$B/docs/tasks/review/375-rest-375.md" ] && [ "$(at work-start 375)" -ge "$(at work-end 371)" ]'
+    check "$mode: …the plan lists it" 'grep -q "^- #375 " "$B/docs/plans/5-probe.md"'
+
+    rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
+    plantask 391; plan 391
+    out="$(SPRINTBIAS_BREAK=off STUB_SPLIT_391="395:5:backlog" STUB_UNREADY=1 STUB_GATE=BLOCKED work plan 5 ${jobs[@]+"${jobs[@]}"})"
+    # A follow-on the gate stops stays in backlog/ and
+    # never starts this run.
+    check "$mode: a follow-on the gate stops stays out of the run" \
+        '[ -f "$B/docs/tasks/backlog/395-rest-395.md" ] && [ -z "$(at work-start 395)" ]'
+
+    rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
+    plantask 396; plan 396
+    out="$(SPRINTBIAS_BREAK=off STUB_SPLIT_396="397:5:backlog" STUB_UNREADY=1 STUB_OWNER_HUMAN=1 work plan 5 ${jobs[@]+"${jobs[@]}"})"
+    check "$mode: a person's-step follow-on is not gated and stays in backlog/" \
+        '[[ "$out" == *"↳ #396 continued as #397 (a person'"'"'s step"* ]] && [ -z "$(at gate 397-rest-397.md)" ] && [ -f "$B/docs/tasks/backlog/397-rest-397.md" ]'
 
     rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
     plantask 381; plan 381
@@ -480,7 +502,7 @@ s13() {
     printf '#!/usr/bin/env bash\necho "promote-test 531 $(date +%%s) ${SPRINTBIAS_SLOT:-}" >> "%s"\n' "$STUB_EVENTS" > "$B/docs/tests/slot-promote.sh"
     r="$B/docs/tasks/review/531-thing-531.md"
     awk 'NR == 2 { print ""; print "**Tests**: docs/tests/slot-promote.sh" } { print }' "$r" > "$r.t" && mv "$r.t" "$r"
-    (cd "$B" && SPRINTBIAS_SLOT=3 SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$STUB" bash docs/sprintbias/scripts/promote.sh 531 </dev/null >/dev/null 2>&1 || true)
+    (cd "$B" && SPRINTBIAS_SLOT=3 SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$STUB" bash docs/sprintbias/scripts/ship.sh 531 </dev/null >/dev/null 2>&1 || true)
     check "promote runs a task's Tests with SPRINTBIAS_SLOT unset" \
         '[ -n "$(at promote-test 531)" ] && [ -z "$(slot_at promote-test 531)" ]'
     rm -f "$B"/docs/tasks/*/[0-9]*.md "$B/docs/tests/slot-"*.sh
@@ -505,6 +527,7 @@ s14() {
     task 542
     out="$(work --no-break)"
     check "a dead holder's lock is taken over" '[ -f "$B/docs/tasks/review/542-thing-542.md" ]'
+    check "a finished run removes its own lock" '[ ! -f "$B/docs/tmp/run.lock" ]'
     rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
     for mode in "--jobs 2" ""; do
         task 551; task 552 551
@@ -516,6 +539,67 @@ s14() {
             '[[ "$out" == *"#552 left the queue (now in docs/tasks/backlog/); skipped"* ]] && [ -z "$(at work-start 552)" ] && [ -f "$B/docs/tasks/backlog/552-thing-552.md" ]'
         rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
     done
+}
+# ── 15. Small tasks that share a file run in one session ─────────────
+# small ID [DEPENDS] [TOUCHING] [SIZE] -> task() with **Size**: SIZE (small)
+small() { task "$1" "${2:-none}" "${3:-src/one.sh}"; f="$B/docs/tasks/next/$1-thing-$1.md"
+    awk -v s="${4-small}" 'NR == 2 { print ""; print "**Size**: " s } { print }' "$f" > "$f.t" && mv "$f.t" "$f"; }
+# sessions -> each worker session's task ids (sorted), in run order, |-joined
+sessions() { grep '^session ' "$STUB_EVENTS" | while read -r _ ids; do printf '%s\n' $ids | sort | paste -sd' ' -; done | paste -sd'|' -; }
+landed() { local i; for i; do [ -f "$B/docs/tasks/review/$i-thing-$i.md" ] && grep -q '^\*\*Proof\*\*:' "$B/docs/tasks/review/$i-thing-$i.md" || return 1; done; }
+bkeys() { cat "$B"/docs/tmp/run-work-*.jsonl | grep '"event":"task_started"' | sed -n 's/.*"batch":"\([^"]*\)".*/\1/p' | while read -r k; do printf '%s\n' "$k" | tr + '\n' | sort | paste -sd+ -; done | sort | uniq -c | awk '{print $1 "x" $2}' | paste -sd' ' -; }
+clean() { rm -f "$B"/docs/tasks/*/[0-9]*.md "$B"/docs/tmp/run-*.jsonl; : > "$STUB_EVENTS"; }
+s15() {
+    echo "Small tasks that share a file run in one session"
+    for mode in "" "--jobs 2"; do
+        m="${mode:-sequential}"; clean
+        small 601; small 602; small 603 none "\`src/one.sh\` (the loop), docs/x.md"
+        out="$(work --no-break $mode)"
+        check "$m: three small tasks on one file run in one session" '[ "$(sessions)" = "601 602 603" ]'
+        check "$m: each lands in review/ with its own Proof line" 'landed 601 602 603'
+        check "$m: every member's task_started carries one batch key" '[ "$(bkeys)" = "3x601+602+603" ]'
+        check "$m: the journal holds one session for the batch" \
+            '[ "$(cat "$B"/docs/tmp/run-work-*.jsonl | grep -c "\"event\":\"session_started\"")" = 1 ]'
+        check "$m: the run says it" '[[ "$out" == *"in one session (small, sharing files)"* ]] && [[ "$out" == *"▸ Done: 3 completed, 0 failed, 0 incomplete"* ]]'
+        check "$m: no batch scratch files left" '[ -z "$(ls -A "$B/docs/tmp" | grep -E "^\.(batch|post-land)" || true)" ]'
+        clean
+        small 611; small 612; small 613
+        out="$(STUB_FAIL_612=1 work --no-break $mode)"
+        check "$m: a failing member does not hold back the others" 'landed 611 613'
+        check "$m: it stays in doing/ with its resume line" \
+            '[ -f "$B/docs/tasks/doing/612-thing-612.md" ] && [[ "$out" == *"Resume: ./sprint.sh work 612"* ]]'
+        clean
+        small 621; small 622
+        out="$(STUB_SKIP_622=1 work --no-break $mode)"
+        check "$m: a member left without ## Completed resumes once, alone" '[ "$(sessions)" = "621 622|622" ] && landed 621'
+        check "$m: …then stays in doing/ with its resume line" \
+            '[ -f "$B/docs/tasks/doing/622-thing-622.md" ] && [[ "$out" == *"Resume: ./sprint.sh work 622"* ]]'
+    done
+}
+s15b() {
+    echo "Batch edges: empty, one, many, malformed, dependent, again"
+    clean; task 631 none src/one.sh; task 632 none src/one.sh
+    work --no-break >/dev/null
+    check "empty: no small task runs one session per task" '[ "$(sessions)" = "631|632" ] && landed 631 632'
+    clean; small 641
+    work --no-break >/dev/null
+    check "one: a lone small task runs a normal session" '[ "$(sessions)" = "641" ] && [ -z "$(bkeys)" ] && landed 641'
+    clean; for i in 651 652 653 654 655 656; do small $i; done
+    work --no-break --jobs 2 >/dev/null
+    check "many: six small tasks on one file run as a batch of 4, then 2" '[ "$(sessions)" = "651 652 653 654|655 656" ] && landed 651 652 653 654 655 656'
+    clean; small 661; small 662 none src/one.sh ""; small 663 none src/one.sh medium; small 664 none src/one.sh " Small "
+    work --no-break >/dev/null
+    check "malformed: Size blank or another word is not small; ' Small ' is" '[ "$(sessions)" = "661 664|662|663" ]'
+    clean; small 671; small 672 671; small 673
+    work --no-break >/dev/null
+    check "a member that depends on another waits for a later session" '[ "$(sessions)" = "671 673|672" ] && landed 671 672 673'
+    clean; small 681; small 682
+    mv "$B/docs/tasks/next/681-thing-681.md" "$B/docs/tasks/doing/"
+    work --no-break >/dev/null
+    check "again: a batch member left in doing/ resumes alone" '[ "$(sessions)" = "681|682" ] && landed 681 682'
+    clean; small 691; small 692; small 693 none src/other.sh
+    work --no-break >/dev/null
+    check "a small task on another file is not batched" '[ "$(sessions)" = "691 692|693" ]'
 }
 # ── Runner: each group on its own board, all at once ──────────────────
 # Groups are balanced so none runs much past the others. Sections 9-14 set
@@ -533,6 +617,8 @@ GROUPS_RUN=(
     "plan s11_parallel"
     "plan s12"
     "plan s13 s14"
+    "plan s15"
+    "plan s15b"
 )
 n=0
 for g in "${GROUPS_RUN[@]}"; do

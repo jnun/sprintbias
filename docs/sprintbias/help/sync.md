@@ -13,7 +13,7 @@ Requirements:
   - The gh CLI (github.com/cli/cli) for --all only
 
 --all is checked for gh up front: if gh is missing the run stops before
-committing, so it never half-succeeds (push done, resync not triggered).
+committing, so a run either completes or changes nothing.
 
 Exit codes:
   0   success, or nothing to sync

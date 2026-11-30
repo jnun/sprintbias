@@ -1,7 +1,7 @@
 # Crew: Providers
 
 **Role**: Owns how the harness starts Claude Code and Grok Build, and proves what each one does
-**Orcha**: no
+**Lead**: no
 
 ## Job
 
@@ -15,11 +15,11 @@ provider becomes a recorded proof in provider-reality.md, never a guess.
 docs/project.md
 The task's own file, its ## Grounding first
 docs/guides/provider-reality.md
-docs/sprintbias/ai/provider-capabilities.md
+docs/sprintbias/guides/provider-capabilities.md
 
 ## May touch
 
-- docs/sprintbias/cli/, docs/sprintbias/ai/provider-capabilities.md
+- docs/sprintbias/cli/, docs/sprintbias/guides/provider-capabilities.md
 - docs/guides/provider-reality.md, claude-provider-tier.md,
   grok-provider-tier.md, dual-provider-smoke.md
 - Provider tests: test-grok-provider.sh, smoke-*.sh, and new ones its task names
@@ -29,8 +29,8 @@ docs/sprintbias/ai/provider-capabilities.md
 ## Reports
 
 Fills its task's ## Completed with the proof line, moves the task to review/,
-then tells the orcha in one line: the task id and its proof. When stuck, tells
-the orcha what it needs and takes its next task.
+then tells the lead in one line: the task id and its proof. When stuck, tells
+the lead what it needs and takes its next task.
 
 <!-- sb:hint
 AI: Crew rules are in DOCUMENTATION.md → Crew. Keep it plain text.

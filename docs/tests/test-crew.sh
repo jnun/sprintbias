@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # Test: crew.sh
 # Covers crew add, list (with held tasks), name checks, and the prompt a
-# member and the orcha start with (emit mode, so no AI CLI runs).
+# member and the lead start with (emit mode, so no AI CLI runs).
+# Also covers crew up plan:N (tmux and the AI CLI are stubs; no session
+# starts): the lead first, then each member the plan's Active: line names,
+# re-runs that leave running windows alone, the fallback without tmux or inside
+# an AI session (the lead runs here), and the error cases.
 
 set -euo pipefail
 # A run's mode (a --fast session, or a --fast work run proving this task)
@@ -13,7 +17,7 @@ FAIL=0
 SCRIPT_UNDER_TEST="$(cd "$(dirname "$0")/../sprintbias/scripts" && pwd)/crew.sh"
 SPRINTBIAS_SRC="$(cd "$(dirname "$0")/../sprintbias" && pwd)"
 DOCS_SRC="$(cd "$(dirname "$0")/.." && pwd)"
-# A test run inside tmux would switch the orcha to overlap handoff; 6f2 sets it.
+# A test run inside tmux would switch the lead to overlap handoff; 6f2 sets it.
 unset TMUX TMUX_PANE
 source "$DOCS_SRC/tests/lib-pty.sh"
 
@@ -22,10 +26,10 @@ setup() {
     trap 'rm -rf "$TMPDIR"' EXIT
 
     mkdir -p "$TMPDIR/docs/sprintbias/scripts" "$TMPDIR/docs/crew" "$TMPDIR/docs/plans"
-    for s in backlog next doing blocked review "done"; do mkdir -p "$TMPDIR/docs/tasks/$s"; done
+    for s in backlog next doing review "done"; do mkdir -p "$TMPDIR/docs/tasks/$s"; done
 
     cp "$SCRIPT_UNDER_TEST" "$TMPDIR/docs/sprintbias/scripts/crew.sh"
-    cp "$(dirname "$SCRIPT_UNDER_TEST")/agents.py" "$TMPDIR/docs/sprintbias/scripts/agents.py"
+    cp "$(dirname "$SCRIPT_UNDER_TEST")/handoff.py" "$TMPDIR/docs/sprintbias/scripts/handoff.py"
     cp "$SPRINTBIAS_SRC/lib.sh" "$TMPDIR/docs/sprintbias/lib.sh"
     cp -R "$SPRINTBIAS_SRC/cli" "$TMPDIR/docs/sprintbias/cli"
     mkdir -p "$TMPDIR/docs/sprintbias/ai"
@@ -77,7 +81,7 @@ setup
 
 echo "Test 1: empty crew explains how to start"
 out="$(crew)"
-assert_contains "Empty list hints at crew add" "$out" "crew add orcha"
+assert_contains "Empty list hints at crew add" "$out" "crew add lead"
 assert_contains "Empty list ends with a Next line" "$out" "Next: ./sprint.sh crew setup"
 assert_contains "Empty list says setup builds the crew" "$out" "builds the crew"
 assert_not_contains "Empty list drops the propose wording" "$out" "proposes a crew"
@@ -86,46 +90,54 @@ assert_contains "Usage says setup builds the crew" "$out" "AI builds the crew fr
 assert_not_contains "Usage drops the guided-build wording" "$out" "guided build"
 assert_not_contains "Template hint drops the propose wording" "$(cat "$TMPDIR/docs/crew/.TEMPLATE-crew.md")" "proposes one"
 
-echo "Test 2: add writes name, role and orcha flag"
-out="$(crew add orcha "Keeps everyone rowing & routes tasks / plans" --orcha)"
-assert_contains "add ends with the start command" "$out" "Next: ./sprint.sh crew orcha plan:N"
+echo "Test 2: add writes name, role and lead flag"
+out="$(crew add lead "Keeps everyone rowing & routes tasks / plans" --lead)"
+assert_contains "add ends with the start command" "$out" "Next: ./sprint.sh crew lead plan:N"
 out="$(crew add dill "Finds and fixes bugs")"
 assert_contains "member add ends with the start command" "$out" "Next: ./sprint.sh crew dill"
-f="$TMPDIR/docs/crew/orcha.md"
-assert_contains "Title uses the display name" "$(cat "$f")" "# Crew: Orcha"
+f="$TMPDIR/docs/crew/lead.md"
+assert_contains "Title uses the display name" "$(cat "$f")" "# Crew: Lead"
 assert_contains "Role keeps & and / literally" "$(cat "$f")" "**Role**: Keeps everyone rowing & routes tasks / plans"
-assert_contains "Orcha flag set" "$(cat "$f")" "**Orcha**: yes"
-assert_contains "Member flag" "$(cat "$TMPDIR/docs/crew/dill.md")" "**Orcha**: no"
+assert_contains "Lead flag set" "$(cat "$f")" "**Lead**: yes"
+assert_contains "Member flag" "$(cat "$TMPDIR/docs/crew/dill.md")" "**Lead**: no"
 
-echo "Test 2a: --lead and **Lead**: yes still mark the orcha (aliases)"
-crew add olda "Old style" --lead >/dev/null
-assert_contains "--lead writes the orcha flag" "$(cat "$TMPDIR/docs/crew/olda.md")" "**Orcha**: yes"
-assert_contains "--lead fills the orcha Job" "$(cat "$TMPDIR/docs/crew/olda.md")" "Keeps the crew rowing in time"
-printf '# Crew: Oldb\n\n**Role**: Old file\n**Lead**: yes\n' > "$TMPDIR/docs/crew/oldb.md"
-assert_contains "A **Lead**: yes file lists as the orcha" "$(crew | grep oldb)" "(orcha)"
+echo "Test 2a: the old orcha forms still read as the lead for one release (aliases)"
+crew add olda "Old style" --orcha >/dev/null
+assert_contains "--orcha writes the lead flag" "$(cat "$TMPDIR/docs/crew/olda.md")" "**Lead**: yes"
+assert_contains "--orcha fills the lead Job" "$(cat "$TMPDIR/docs/crew/olda.md")" "Keeps the crew rowing in time"
+assert_not_contains "--orcha writes no Orcha field" "$(cat "$TMPDIR/docs/crew/olda.md")" "**Orcha**"
+reads_lead() { (cd "$TMPDIR" && source docs/sprintbias/lib.sh && sprintbias_is_lead "docs/crew/$1.md") && echo yes || echo no; }
+[ "$(reads_lead lead)" = yes ] && { echo "  PASS: A --lead member reads as lead (sprintbias_is_lead)"; PASS=$((PASS + 1)); } \
+  || { echo "  FAIL: A --lead member reads as lead (sprintbias_is_lead)"; FAIL=$((FAIL + 1)); }
+[ "$(reads_lead olda)" = yes ] && { echo "  PASS: An --orcha member reads as lead (sprintbias_is_lead)"; PASS=$((PASS + 1)); } \
+  || { echo "  FAIL: An --orcha member reads as lead (sprintbias_is_lead)"; FAIL=$((FAIL + 1)); }
+[ "$(reads_lead dill)" = no ] && { echo "  PASS: A plain member is not the lead"; PASS=$((PASS + 1)); } \
+  || { echo "  FAIL: A plain member is not the lead"; FAIL=$((FAIL + 1)); }
+printf '# Crew: Oldb\n\n**Role**: Old file\n**Orcha**: yes\n' > "$TMPDIR/docs/crew/oldb.md"
+assert_contains "An **Orcha**: yes file lists as the lead" "$(crew | grep oldb)" "(lead)"
 printf '# Plan 4: Alias\n\n**Status:** STARTED\n' > "$TMPDIR/docs/plans/4-alias.md"
-assert_contains "A **Lead**: yes file gets the orcha rules" "$(crew oldb plan:4)" "You are this crew's orchestrator (orcha)"
-oldt="$(mktemp)"; sed 's/sb:orcha/sb:lead/g; s/^\*\*Orcha\*\*:/**Lead**:/' "$TMPDIR/docs/crew/.TEMPLATE-crew.md" > "$oldt"
+assert_contains "An **Orcha**: yes file starts as the lead" "$(crew oldb plan:4)" "You are this crew's lead"
+oldt="$(mktemp)"; sed 's/sb:lead/sb:orcha/g; s/^\*\*Lead\*\*:/**Orcha**:/' "$TMPDIR/docs/crew/.TEMPLATE-crew.md" > "$oldt"
 cp "$TMPDIR/docs/crew/.TEMPLATE-crew.md" "$oldt.keep"; cp "$oldt" "$TMPDIR/docs/crew/.TEMPLATE-crew.md"
-crew add oldc "Old template" --orcha >/dev/null
+crew add oldc "Old template" --lead >/dev/null
 cp "$oldt.keep" "$TMPDIR/docs/crew/.TEMPLATE-crew.md"; rm -f "$oldt" "$oldt.keep"
-assert_contains "An older template (sb:lead) still fills the orcha" "$(cat "$TMPDIR/docs/crew/oldc.md")" "Keeps the crew rowing in time"
-assert_contains "An older template writes the new field" "$(cat "$TMPDIR/docs/crew/oldc.md")" "**Orcha**: yes"
-assert_not_contains "An older template leaves no markers" "$(cat "$TMPDIR/docs/crew/oldc.md")" "sb:lead"
+assert_contains "An older template (sb:orcha) still fills the lead" "$(cat "$TMPDIR/docs/crew/oldc.md")" "Keeps the crew rowing in time"
+assert_contains "An older template writes the new field" "$(cat "$TMPDIR/docs/crew/oldc.md")" "**Lead**: yes"
+assert_not_contains "An older template leaves no markers" "$(cat "$TMPDIR/docs/crew/oldc.md")" "sb:orcha"
 rm -f "$TMPDIR"/docs/crew/old[abc].md "$TMPDIR/docs/plans/4-alias.md"
 
-echo "Test 2b: the orcha's file arrives filled in; a member's keeps its prompts"
-lf="$(cat "$TMPDIR/docs/crew/orcha.md")"; mf="$(cat "$TMPDIR/docs/crew/dill.md")"
-assert_contains "Orcha Job filled" "$lf" "Keeps the crew rowing in time"
-assert_contains "Orcha May touch filled" "$lf" "The plan file: its ## Crew board"
-assert_contains "Orcha widens the closest lane (Decided)" "$lf" "widen the May touch of the member whose"
-assert_contains "Orcha adds a member only for new work or a new power" "$lf" "lane is closest; add a member (./sprint.sh crew add) only for a new kind of"
-assert_contains "Orcha May touch is mode-aware (F9)" "$lf" "in fast mode (./sprint.sh fast on), a task when a lane is idle"
-assert_not_contains "Orcha has no member prompts" "$lf" "One lane per member"
-assert_not_contains "No section markers left (orcha)" "$lf" "sb:orcha"
+echo "Test 2b: the lead's file arrives filled in; a member's keeps its prompts"
+lf="$(cat "$TMPDIR/docs/crew/lead.md")"; mf="$(cat "$TMPDIR/docs/crew/dill.md")"
+assert_contains "Lead Job filled" "$lf" "Keeps the crew rowing in time"
+assert_contains "Lead May touch filled" "$lf" "The plan file: its ## Crew board"
+assert_contains "Lead widens the closest lane (Decided)" "$lf" "widen the May touch of the member whose"
+assert_contains "Lead adds a member only for new work or a new power" "$lf" "lane is closest; add a member (./sprint.sh crew add) only for a new kind of"
+assert_contains "Lead May touch is mode-aware (F9)" "$lf" "in fast mode (./sprint.sh config set FAST on), a task when a lane is idle"
+assert_not_contains "Lead has no member prompts" "$lf" "One lane per member"
+assert_not_contains "No section markers left (lead)" "$lf" "sb:lead"
 assert_contains "Member Job prompt" "$mf" "One lane per member"
-assert_contains "Member Reports filled" "$mf" "then tells the orcha in one line: the task id and its proof"
-assert_not_contains "Member has no orcha text" "$mf" "Keeps the crew rowing in time"
+assert_contains "Member Reports filled" "$mf" "then tells the lead in one line: the task id and its proof"
+assert_not_contains "Member has no lead text" "$mf" "Keeps the crew rowing in time"
 assert_not_contains "No section markers left (member)" "$mf" "sb:member"
 
 echo "Test 3: bad and duplicate names are refused"
@@ -138,16 +150,33 @@ echo "Test 4: list shows who holds what"
 printf '# Task 7: Fix the upload\n\n**Crew**: dill\n' > "$TMPDIR/docs/tasks/doing/7-fix-the-upload.md"
 printf '# Task 8: Something else\n\n**Crew**: none\n' > "$TMPDIR/docs/tasks/next/8-something-else.md"
 out="$(crew)"
-assert_contains "Orcha is marked" "$out" "orcha"
-assert_contains "Orcha label" "$out" "(orcha)"
+assert_contains "Lead is marked" "$out" "lead"
+assert_contains "Lead label" "$out" "(lead)"
 assert_contains "List ends with a result line" "$out" "member(s); 1 open task(s) routed to them."
-assert_contains "List ends with the next command" "$out" "Next: ./sprint.sh crew orcha plan:N"
+assert_contains "List ends with the next command" "$out" "Next: ./sprint.sh crew lead plan:N"
 assert_contains "Held task listed" "$out" "doing/  7  Fix the upload"
 assert_not_contains "Unrouted task not listed" "$out" "Something else"
 assert_not_contains "A member holding a task shows no holds nothing" "$(crew_block dill "$out")" "holds nothing"
-assert_contains "An orcha with no plan and no tasks holds nothing" "$(crew_block orcha "$out")" "holds nothing"
-printf '# Crew: Idle\n\n**Role**: Waits\n**Orcha**: no\n' > "$TMPDIR/docs/crew/idle.md"
+assert_contains "A lead with no plan and no tasks holds nothing" "$(crew_block lead "$out")" "holds nothing"
+printf '# Crew: Idle\n\n**Role**: Waits\n**Lead**: no\n' > "$TMPDIR/docs/crew/idle.md"
 assert_contains "A member with no tasks holds nothing" "$(crew_block idle "$(crew)")" "holds nothing"
+
+echo "Test 4b: list shows each member running or not running"
+# dill has a live Claude Code session here (this shell's pid); idle has a live
+# crew up tmux window (a stub tmux); lead has neither.
+reg="$TMPDIR/claude-home"; mkdir -p "$reg/sessions" "$TMPDIR/stubbin"
+here="$(cd "$TMPDIR" && pwd -P)"
+printf '{"pid":%s,"cwd":"%s","kind":"interactive","name":"dill","status":"busy"}\n' "$$" "$here" > "$reg/sessions/$$.json"
+printf '#!/bin/sh\n[ "$1" = list-windows ] || exit 1\nprintf "0\\t%%s\\tidle\\n1\\t%%s\\torcha\\n0\\t/elsewhere\\torcha\\n" "%s" "%s"\n' "$here" "$here" > "$TMPDIR/stubbin/tmux"
+chmod +x "$TMPDIR/stubbin/tmux"
+live="$(cd "$TMPDIR" && PATH="$TMPDIR/stubbin:$PATH" CLAUDE_CONFIG_DIR="$reg" SPRINTBIAS_MODE=emit bash docs/sprintbias/scripts/crew.sh 2>&1)"
+assert_contains "A member with a live session here reads running" "$(crew_block dill "$live" | head -1)" "— running"
+assert_contains "A member with a live crew up window reads running" "$(crew_block idle "$live" | head -1)" "— running"
+assert_contains "A dead window or another folder's reads not running" "$(crew_block lead "$live" | head -1)" "— not running"
+assert_contains "The held task still shows beside the state" "$(crew_block dill "$live")" "doing/  7  Fix the upload"
+dead="$(cd "$TMPDIR" && PATH="$TMPDIR/stubbin:$PATH" CLAUDE_CONFIG_DIR="$TMPDIR/none" SPRINTBIAS_MODE=emit bash docs/sprintbias/scripts/crew.sh 2>&1)"
+assert_contains "No session record reads not running" "$(crew_block dill "$dead" | head -1)" "— not running"
+rm -rf "$reg" "$TMPDIR/stubbin"
 rm -f "$TMPDIR/docs/crew/idle.md"
 
 echo "Test 5: a member starts with the crew rules and its target"
@@ -156,103 +185,107 @@ assert_contains "Names the member" "$out" "You are dill"
 assert_contains "Points at the member file" "$out" "docs/crew/dill.md"
 assert_contains "Names the task" "$out" "Your work is task 7"
 assert_contains "Claim rule" "$out" "set its **Crew** field to dill"
-assert_not_contains "No orcha rules for a member" "$out" "You are this crew's orchestrator"
+assert_not_contains "No lead rules for a member" "$out" "You are this crew's orchestrator"
 assert_contains "Project map is read only if it exists" "$out" "then docs/project.md if it exists"
 assert_contains "A member out of context mid-task writes state, not a landing" "$out" "otherwise write what the next worker needs under its ## Notes"
-assert_contains "A subagent member returns a handoff" "$out" "as a subagent, return Handoff: #<task id> and the orcha starts a fresh one on it"
-assert_contains "A stuck member says what it needs" "$out" "when stuck, tell the orcha and the owner what you need"
+assert_contains "A subagent member returns a handoff" "$out" "as a subagent, return Handoff: #<task id> and the lead starts a fresh one on it"
+assert_contains "A stuck member says what it needs" "$out" "when stuck, tell the lead and the owner what you need"
 assert_contains "Standards loop: points at build.md" "$out" "every design call follows, improves or writes a written rule"
 assert_contains "Standards loop: a pass improves the rule" "$out" "before you file the fix"
 assert_contains "A member keeps what lasts in files, not memory" "$out" "never only in a message or your memory notes"
 
-echo "Test 6: the orcha gets orcha rules on a plan"
+echo "Test 6: the lead gets lead rules on a plan"
 printf '# Plan 3: Upload fixes\n\n**Status:** STARTED\n' > "$TMPDIR/docs/plans/3-upload-fixes.md"
-out="$(crew orcha plan:3)"
-assert_contains "Orcha rules" "$out" "You are this crew's orchestrator (orcha)"
-assert_contains "The orcha decides and records like every agent" "$out" "Decide and record like every agent, by the finishing rule above"
-assert_contains "The orcha asks only goal questions" "$out" "Ask the human only goal questions."
-assert_contains "The orcha gets the finishing rule" "$out" "Finish the work:"
+out="$(crew lead plan:3)"
+assert_contains "Lead rules" "$out" "You are this crew's lead"
+assert_contains "The lead decides and records like every agent" "$out" "Decide and record like every agent, by the finishing rule above"
+assert_contains "The lead asks only goal questions" "$out" "Ask the human only goal questions."
+assert_contains "The lead gets the finishing rule" "$out" "Finish the work:"
 assert_contains "Plan target" "$out" "Your work is plan 3"
 out="$(crew dill plan:3)"
-assert_contains "A member on a plan takes what the orcha routes" "$out" "Take the tasks the orcha routes to you (**Crew**: dill)"
-assert_contains "A member on a plan takes only landed-ready tasks" "$out" "whose **Depends on** tasks have all landed (./sprint.sh plan check 3"
+assert_contains "A member on a plan takes what the lead routes" "$out" "Take the tasks the lead routes to you (**Crew**: dill)"
+assert_contains "A member on a plan takes only landed-ready tasks" "$out" "whose **Depends on** tasks are all in review/ or done/ (./sprint.sh plan check 3"
 assert_contains "A member on a plan stays in that plan" "$out" "lowest-id plan 3 task"
 out="$(crew dill)"
-assert_contains "A member with no target skips tasks still waiting" "$out" "whose **Depends on** tasks have all landed"
+assert_contains "A member with no target skips tasks still waiting" "$out" "whose **Depends on** tasks are all in review/ or done/"
 assert_contains "A member with no target skips a routed task" "$out" "has no **Crew** yet"
-assert_contains "The orcha keeps what lasts in files, not memory" "$out" "never only in a message or your memory notes"
+assert_contains "The lead keeps what lasts in files, not memory" "$out" "never only in a message or your memory notes"
 
-echo "Test 6a: an orcha on a plan is assigned it and gets the parallel layout"
+echo "Test 6a: a lead on a plan is assigned it and gets the parallel layout"
 mkt() { printf '# Task %s: %s\n\n**Depends on**: %s\n**Crew**: none\n' "$1" "$2" "$3" > "$TMPDIR/docs/tasks/next/$1-t.md"; }
 mkt 41 "API grace window" none; mkt 42 "iOS retry" none; mkt 43 "End-to-end test" "41, 42"
 printf '# Plan 5: iOS logout race\n\n**Created**: 2026-10-08\n**Status:** DRAFT\n\n## Member tasks\n\n- #41 — a\n- #42 — b\n- #43 — c\n' > "$TMPDIR/docs/plans/5-ios-logout-race.md"
-out="$(crew orcha plan:5)"
-assert_contains "Plan stamped with its orcha" "$(cat "$TMPDIR/docs/plans/5-ios-logout-race.md")" "**Crew**: orcha"
+out="$(crew lead plan:5)"
+assert_contains "Plan stamped with its lead" "$(cat "$TMPDIR/docs/plans/5-ios-logout-race.md")" "**Crew**: lead"
 assert_contains "Parallel build block" "$out" "Parallel build: plan 5 is assigned to you"
 assert_contains "Wave 1 holds both roots" "$out" "- #41 API grace window [next/]"
 assert_contains "Wave 2 waits on both" "$out" "- #43 End-to-end test [next/], after #41, #42"
-assert_contains "Unstarted plan says plan start" "$out" "Run ./sprint.sh plan start 5 first"
-echo "Test 6a2: the orcha prompt carries the routing rules (plan 28)"
+assert_not_contains "Members in next/: started, an old DRAFT line ignored" "$out" "Run ./sprint.sh plan start 5 first"
+mv "$TMPDIR"/docs/tasks/next/4[123]-t.md "$TMPDIR/docs/tasks/backlog/"
+assert_contains "All members in backlog/: says plan start" "$(crew lead plan:5)" "Run ./sprint.sh plan start 5 first"
+mv "$TMPDIR"/docs/tasks/backlog/4[123]-t.md "$TMPDIR/docs/tasks/next/"
+echo "Test 6a2: the lead prompt carries the routing rules (plan 28)"
 assert_contains "Split on disjoint Touching" "$out" "need disjoint **Touching:** sets"
 assert_contains "Overlap runs in order, lower id first" "$out" "run in order through **Depends on**, lower id first"
 assert_contains "Route on landing" "$out" "Route on landing: when a member reports one, check its **Proof**: line"
 assert_contains "Dependents routed the same turn" "$out" "route the tasks it releases in that same turn"
 assert_contains "No one idles" "$out" "No one idles: every member has a task now and one queued next on the board"
-assert_contains "Built on landed work is marked" "$out" '"built on #N (landed)"'
+assert_contains "Built on landed work is marked" "$out" '"built on #N (in review)"'
 assert_contains "Stuck member hands off what it needs" "$out" "hands what it needs to that lane's owner (or you) and starts its next task"
 assert_not_contains "No loose 'blocked member' wording" "$out" "blocked member"
 assert_contains "Plan close at review" "$out" "Plan close: when ./sprint.sh plan check 5 reads review, run the full suite once"
 assert_contains "Fixes go to the right member" "$out" "Route each fix to the member who built the original"
-assert_contains "One sign-off batch for the human" "$out" "ending in one sign-off: ./sprint.sh promote plan:5"
+assert_contains "One sign-off batch for the human" "$out" "ending in one sign-off: ./sprint.sh ship plan:5"
 assert_contains "Plan close arranges the human test as a walkthrough" "$out" "arrange its ## Signoff (human) as one walkthrough: rewrite **Before you start.** with the real setup"
 assert_contains "…steps in the order a person meets them" "$out" "in the order a person meets them, each setting up the next"
 assert_contains "…keeping each check's text and tag" "$out" "keep each check's exact text and its #ID tag"
-assert_contains "Orcha never answers the approval" "$out" "That approval is the human's; never answer it"
+assert_contains "Lead never answers the approval" "$out" "That approval is the human's; never answer it"
 assert_contains "Board holds task now and next" "$out" "name, task now, task next, state"
 member="$(crew dill 41)"
-assert_contains "Members report landings" "$member" "report the landing (task id and proof line) to the orcha by message"
+assert_contains "Members report landings" "$member" "report the landing (task id and proof line) to the lead by message"
 assert_contains "Board is the channel without messaging" "$member" "on the plan's ## Crew board when your CLI cannot message"
-echo "Test 6a3: the orcha runs an active set, routes unowned work to the closest lane, and feeds passes (plan 33)"
-assert_contains "Board names the active set" "$out" "an Active: line naming the members this plan needs running"
+echo "Test 6a3: the lead runs an active set, routes unowned work to the closest lane, and feeds passes (plan 33)"
+assert_contains "Board names the active set" "$out" "an Active: line naming only the members with a task they can start now"
 assert_not_contains "Unowned work does not add a member by default" "$out" "gets an owner: add one with"
 assert_contains "Lane rule: closest lane, widened" "$out" "A task no lane covers goes to the member whose lane is closest: widen that member's May touch"
 assert_contains "Lane rule: a new member only for new work or a new power" "$out" "Add a member (./sprint.sh crew add <name> \"<role>\") only for a new kind of work or a new power"
 assert_contains "Lane is defined in the prompt" "$out" "A lane is a kind of work"
-assert_contains "The orcha restarts a subagent that handed off" "$out" "A subagent that returns Handoff: #<id> ran low on context: start a fresh one on the same task"
-assert_contains "Landings reach pass members" "$out" "A member whose Job is a pass over landed work (stress, security, UI and UX) gets each landing"
-assert_contains "Orcha runs members as subagents" "$out" "Run the members yourself as subagents"
+assert_contains "The lead restarts a subagent that handed off" "$out" "A subagent that returns Handoff: #<id> ran low on context: start a fresh one on the same task"
+assert_contains "Landings reach pass members" "$out" "A member whose Job is a pass over work in review (stress, security, UI and UX) gets each landing"
+assert_contains "Lead runs members as subagents" "$out" "Run the members yourself as subagents"
 assert_contains "Members prove with the proof command" "$member" "prove the task with ./sprint.sh proof <id>"
 assert_contains "Members share a runtime resource one run at a time" "$member" "serves one test run at a time"
 assert_contains "Filed tasks carry their plan" "$out" "--from-plan <that plan's id>"
-assert_contains "Orcha serializes runs on a shared resource" "$out" "Shared runtime resources count as touched too"
+assert_contains "Lead serializes runs on a shared resource" "$out" "Shared runtime resources count as touched too"
 # Task 570: the rule lives in test.md; the member prompt points at it.
 assert_contains "Member prompt points at test.md" "$member" 'We test by `docs/sprintbias/guides/test.md`'
 assert_contains "test.md: full suite once at plan close" "$(cat "$SPRINTBIAS_SRC/guides/test.md")" "the full suite runs once, at plan close"
-assert_contains "Orcha uses the project's own agent type" "$out" "the project's own agent, such as .claude/agents/api-engineer.md"
-assert_contains "Orcha runs pass reviewers itself" "$out" "you run each pass's reviewers"
+assert_contains "Lead uses the project's own agent type" "$out" "the project's own agent, such as .claude/agents/api-engineer.md"
+assert_contains "Lead runs pass reviewers itself" "$out" "you run each pass's reviewers"
 assert_contains "Subagents return a short report" "$out" "return only the task id, its proof line"
-assert_contains "Orcha keeps its state in ## Crew" "$out" "## Crew is your whole state, so a fresh orcha catches up from it alone"
-assert_not_contains "Orcha state is not in docs/tmp" "$out" "docs/tmp/plan-5-progress.md"
+assert_contains "Lead keeps its state in ## Crew" "$out" "## Crew is your whole state, so a fresh lead catches up from it alone"
+assert_not_contains "Lead state is not in docs/tmp" "$out" "docs/tmp/plan-5-progress.md"
 assert_contains "Progress names who built what" "$out" "the member and agent type that built it"
-assert_contains "Fresh orcha reads ## Crew first" "$out" "read it first and resume from Next"
-assert_contains "Orcha hands off at half its context (no count here)" "$out" "Hand off when about half your context window is used (half still free)"
+assert_contains "Fresh lead reads ## Crew first" "$out" "read it first and resume from Next"
+assert_contains "Lead hands off at half its context (no count here)" "$out" "Hand off when about half your context window is used (half still free)"
 assert_contains "Terminal member restarts fresh at half" "$member" "Land the task if it is done; otherwise write what the next worker needs under its ## Notes"
-assert_contains "Orcha writes a brain dump" "$out" "rewrite ### Orcha notes (the last part of ## Crew)"
-assert_contains "Brain dump keeps what the next orcha needs" "$out" "Keep each line the next orcha still needs; drop what the files now show"
-assert_contains "Orcha tells the crew a new orcha is coming" "$out" "a new orcha is coming online"
-assert_contains "Orcha marks the handoff in the plan" "$out" "set its line **Handoff:** ready (YYYY-MM-DD HH:MM), first in ## Crew"
-assert_contains "Orcha names the restore command" "$out" "run ./sprint.sh crew orcha plan:5 to bring the new orcha online"
-assert_contains "Outside tmux the fresh orcha starts in this terminal" "$out" "crew starts the new orcha by itself in this terminal"
+assert_contains "Lead writes a brain dump" "$out" "rewrite ### Lead notes (the last part of ## Crew)"
+assert_contains "Brain dump keeps what the next lead needs" "$out" "Keep each line the next lead still needs; drop what the files now show"
+assert_contains "Lead tells the crew a new lead is coming" "$out" "a new lead is coming online"
+assert_contains "Lead marks the handoff in the plan" "$out" "set its line **Handoff:** ready (YYYY-MM-DD HH:MM), first in ## Crew"
+assert_contains "Lead names the restore command" "$out" "run ./sprint.sh crew lead plan:5 to bring the new lead online"
+assert_contains "Outside tmux the fresh lead starts in this terminal" "$out" "crew starts the new lead by itself in this terminal"
 assert_not_contains "Outside tmux there is no done step" "$out" "Brief and vet"
-assert_contains "The orcha vets a returned subagent's brief" "$out" "Vet the brief first: the task's ## Notes name what is done, the next step and open calls"
-assert_contains "The new orcha reads back to a live predecessor" "$out" "message it your read-back in a few lines"
-assert_contains "New orcha takes over from the plan" "$out" "when the plan's **Handoff:** line reads ready, you are the new orcha"
-assert_contains "New orcha reads older Lead notes too" "$out" "or ### Lead notes on an older board"
-assert_not_contains "Orcha planning uses Touching only (F22)" "$out" "or References, before a task has one"
-echo "Test 6a4: the trimmed orcha prompt states each orcha duty once"
+assert_contains "The lead vets a returned subagent's brief" "$out" "Vet the brief first: the task's ## Notes name what is done, the next step and open calls"
+assert_contains "The new lead reads back to a live predecessor" "$out" "message it your read-back in a few lines"
+assert_contains "New lead takes over from the plan" "$out" "when the plan's **Handoff:** line reads ready, you are the new lead"
+assert_contains "New lead reads its ### Lead notes" "$out" "its notes included (### Lead notes"
+assert_contains "New lead reads an old board's ### Orcha notes too" "$out" "or ### Orcha notes on an older board"
+assert_not_contains "Lead planning uses Touching only (F22)" "$out" "or References, before a task has one"
+echo "Test 6a4: the trimmed lead prompt states each lead duty once"
 for duty in \
     "Hold the central idea of how the plan gets solved" \
-    "an Active: line naming the members this plan needs running" \
+    "an Active: line naming only the members with a task they can start now" \
     "re-read the file right before each edit" \
     "need disjoint **Touching:** sets" \
     "Shared runtime resources count as touched too" \
@@ -262,7 +295,7 @@ for duty in \
     "Decide and record like every agent" \
     "gets each landing in its lanes before plan close" \
     "Run the members yourself as subagents" \
-    "A member with a live session (./sprint.sh agents) gets a message instead" \
+    "A member running in its own session (./sprint.sh crew) gets a message instead" \
     "you run each pass's reviewers" \
     "## Crew is your whole state" \
     "Stay light and hand off early" \
@@ -275,88 +308,88 @@ for duty in \
     "then the crew's calls (each - Decided: line" \
     "Route all of wave 1 at once" \
     "Route on landing" \
-    "built on #N (landed)" \
+    "built on #N (in review)" \
     "A stuck member (waiting on an answer, a resource or another lane) hands what it needs" \
     "The plan's human test (**Owner**: human, in review/) is the person's" \
     "A task you file while working a plan carries it" \
     "Finish the work:" \
     "Standards:"; do
-    assert_contains "Orcha duty: $duty" "$out" "$duty"
+    assert_contains "Lead duty: $duty" "$out" "$duty"
 done
-n="$(grep -c "promote plan:5 </dev/null runs it" <<<"$out" || true)"
+n="$(grep -c "ship plan:5 </dev/null runs it" <<<"$out" || true)"
 assert_contains "Plan close is stated once" "count=$n" "count=1"
 assert_not_contains "No session is sent to DOCUMENTATION.md for the rules" "$out" "Crew section of DOCUMENTATION.md"
-assert_not_contains "A steady orcha gets no builder rules" "$out" "Test loop:"
-assert_not_contains "A steady orcha gets no claim rule" "$out" "Claim a task before you work it"
+assert_not_contains "A steady lead gets no builder rules" "$out" "Test loop:"
+assert_not_contains "A steady lead gets no claim rule" "$out" "Claim a task before you work it"
 assert_contains "Subagents fetch the member rules from crew, in emit mode" "$out" "run SPRINTBIAS_MODE=emit ./sprint.sh crew <member> <task id> and follow what it prints"
-assert_contains "A steady orcha keeps the shared-checkout rule" "$out" "Changes you did not make belong to another agent: leave them, and never stash, reset, checkout, or revert them."
+assert_contains "A steady lead keeps the shared-checkout rule" "$out" "Changes you did not make belong to another agent: leave them, and never stash, reset, checkout, or revert them."
 assert_contains "The work pool names its trade-off" "$out" "It trades each member's specialist context (member file, agent type) for speed, so it suits generic tasks."
-assert_contains "A handing-off orcha lets a work run finish" "$out" "start no new subagents or work runs, and let a running work --parallel run finish"
-assert_contains "A new orcha leaves orphaned unrouted tasks for work to resume" "$out" "leave in doing/ each task there with no live session and no **Crew** field, because the next ./sprint.sh work run resumes it in place"
-assert_not_contains "A new orcha no longer requeues doing/ tasks" "$out" "requeue to next/"
-# Breaker: an orcha on the subagent path may never start another work run, so
+assert_contains "A handing-off lead lets a work run finish" "$out" "start no new subagents or work runs, and let a running work --parallel run finish"
+assert_contains "A new lead leaves orphaned unrouted tasks for work to resume" "$out" "leave in doing/ each task there with no live session and no **Crew** field, because the next ./sprint.sh work run resumes it in place"
+assert_not_contains "A new lead no longer requeues doing/ tasks" "$out" "requeue to next/"
+# Breaker: a lead on the subagent path may never start another work run, so
 # "the next work run" alone strands a dead pool task in doing/ and plan check
-# never reads review. The new orcha starts that resume itself.
-assert_contains "A new orcha resumes each orphaned doing/ task itself" "$out" "SPRINTBIAS_MODE=exec ./sprint.sh work <id> </dev/null"
-assert_contains "Orcha may drain a free wave with the work pool" "$out" "SPRINTBIAS_MODE=exec ./sprint.sh work --parallel plan:5 </dev/null"
+# never reads review. The new lead starts that resume itself.
+assert_contains "A new lead resumes each orphaned doing/ task itself" "$out" "SPRINTBIAS_MODE=exec ./sprint.sh work <id> </dev/null"
+assert_contains "Lead may drain a free wave with the work pool" "$out" "SPRINTBIAS_MODE=exec ./sprint.sh work --parallel plan:5 </dev/null"
 assert_contains "Pool and subagents never share a stretch" "$out" "start no subagent on a next/ task while it runs"
 assert_contains "Lane-only steps stay with subagents" "$out" "no lane-only step such as a migration or deploy"
-fastorcha="$(cd "$TMPDIR" && SPRINTBIAS_FAST=on SPRINTBIAS_MODE=emit bash docs/sprintbias/scripts/crew.sh orcha plan:5 2>&1)"
-assert_contains "A fast orcha builds, so it gets the builder rules" "$fastorcha" "Test loop:"
-assert_contains "A fast orcha gets the takeover rule" "$fastorcha" "add one takeover line to the plan's ## Crew board"
-assert_contains "A fast orcha decides and records too" "$fastorcha" "Decide and record like every agent"
-assert_contains "A fast orcha keeps what lasts in files, not memory" "$fastorcha" "never only in a message or your memory notes"
+fastorcha="$(cd "$TMPDIR" && SPRINTBIAS_FAST=on SPRINTBIAS_MODE=emit bash docs/sprintbias/scripts/crew.sh lead plan:5 2>&1)"
+assert_contains "A fast lead builds, so it gets the builder rules" "$fastorcha" "Test loop:"
+assert_contains "A fast lead gets the takeover rule" "$fastorcha" "add one takeover line to the plan's ## Crew board"
+assert_contains "A fast lead decides and records too" "$fastorcha" "Decide and record like every agent"
+assert_contains "A fast lead keeps what lasts in files, not memory" "$fastorcha" "never only in a message or your memory notes"
 assert_contains "A member with no task keeps what lasts in files, not memory" "$(crew dill)" "never only in a message or your memory notes"
 n="$(grep -c "Changes you did not make belong to another agent" <<<"$fastorcha" || true)"
-assert_contains "A fast orcha gets the shared-checkout rule once" "count=$n" "count=1"
+assert_contains "A fast lead gets the shared-checkout rule once" "count=$n" "count=1"
 assert_not_contains "Member prompt sends no one to DOCUMENTATION.md" "$member" "Crew section of DOCUMENTATION.md"
 assert_contains "Member without a token count judges its own context" "$member" "about half your context window is used"
 assert_contains "A member printed for a subagent names the crew note" "$member" "when a Crew context handoff note arrives after a tool call"
 p5="$TMPDIR/docs/plans/5-ios-logout-race.md"; cp "$p5" "$TMPDIR/p5.bak"
 printf '\n## Crew\n\n**Handoff:** online (2026-10-12 16:00)\nDone: #41\n' >> "$p5"
-resumed="$(crew orcha plan:5)"
-assert_contains "Fresh orcha resumes from the plan's ## Crew" "$resumed" "Resuming plan 5 from its ## Crew section"
-assert_not_contains "No leftover file, no fold line" "$resumed" "is an older orcha's state"
+resumed="$(crew lead plan:5)"
+assert_contains "Fresh lead resumes from the plan's ## Crew" "$resumed" "Resuming plan 5 from its ## Crew section"
+assert_not_contains "No leftover file, no fold line" "$resumed" "is an older lead's state"
 sed -i.bak 's/^\*\*Handoff:\*\* online.*/**Handoff:** ready (2026-10-12 17:00)/' "$p5"
-taken="$(crew orcha plan:5)"
-assert_contains "New orcha announces a takeover" "$taken" "Taking over plan 5: the last orcha handed off in docs/plans/5-ios-logout-race.md"
+taken="$(crew lead plan:5)"
+assert_contains "New lead announces a takeover" "$taken" "Taking over plan 5: the last lead handed off in docs/plans/5-ios-logout-race.md"
 mkdir -p "$TMPDIR/docs/tmp" && echo "## Done" > "$TMPDIR/docs/tmp/plan-5-progress.md"
-folded="$(crew orcha plan:5)"
-assert_contains "A leftover docs/tmp progress file is folded into the plan" "$folded" "docs/tmp/plan-5-progress.md is an older orcha's state: fold what it holds into the plan's ## Crew section, then delete it."
+folded="$(crew lead plan:5)"
+assert_contains "A leftover docs/tmp progress file is folded into the plan" "$folded" "docs/tmp/plan-5-progress.md is an older lead's state: fold what it holds into the plan's ## Crew section, then delete it."
 rm -f "$TMPDIR/docs/tmp/plan-5-progress.md" "$p5.bak"; mv "$TMPDIR/p5.bak" "$p5"
-out="$(crew orcha)"
-assert_contains "Orcha resumes its assigned plan" "$out" "Your work is plan 5"
-assert_contains "List shows the plan an orcha holds" "$(crew)" "orchestrates plan 5: iOS logout race"
-assert_not_contains "An orcha on a plan does not hold nothing" "$(crew_block orcha "$(crew)")" "holds nothing"
+out="$(crew lead)"
+assert_contains "Lead resumes its assigned plan" "$out" "Your work is plan 5"
+assert_contains "List shows the plan a lead holds" "$(crew)" "orchestrates plan 5: iOS logout race"
+assert_not_contains "A lead on a plan does not hold nothing" "$(crew_block lead "$(crew)")" "holds nothing"
 # Breaker: the negative check above passes on an empty block, so the block must
-# carry the plan line; an orcha with a plan and a task lists both; a second
-# orcha on its own plan, and a run twice, read the same.
-assert_contains "The orcha's block carries its plan line" "$(crew_block orcha "$(crew)")" "orchestrates plan 5: iOS logout race"
-printf '# Task 44: Orcha chore\n\n**Crew**: orcha\n' > "$TMPDIR/docs/tasks/doing/44-orcha-chore.md"
-blk="$(crew_block orcha "$(crew)")"
-assert_contains "An orcha with a plan and a task lists the plan" "$blk" "orchestrates plan 5"
-assert_contains "An orcha with a plan and a task lists the task" "$blk" "doing/  44  Orcha chore"
-assert_not_contains "An orcha with a plan and a task does not hold nothing" "$blk" "holds nothing"
-rm -f "$TMPDIR/docs/tasks/doing/44-orcha-chore.md"
-printf '# Crew: Second\n\n**Role**: Backup orcha\n**Orcha**: yes\n' > "$TMPDIR/docs/crew/second.md"
+# carry the plan line; a lead with a plan and a task lists both; a second
+# lead on its own plan, and a run twice, read the same.
+assert_contains "The lead's block carries its plan line" "$(crew_block lead "$(crew)")" "orchestrates plan 5: iOS logout race"
+printf '# Task 44: Lead chore\n\n**Crew**: lead\n' > "$TMPDIR/docs/tasks/doing/44-lead-chore.md"
+blk="$(crew_block lead "$(crew)")"
+assert_contains "A lead with a plan and a task lists the plan" "$blk" "orchestrates plan 5"
+assert_contains "A lead with a plan and a task lists the task" "$blk" "doing/  44  Lead chore"
+assert_not_contains "A lead with a plan and a task does not hold nothing" "$blk" "holds nothing"
+rm -f "$TMPDIR/docs/tasks/doing/44-lead-chore.md"
+printf '# Crew: Second\n\n**Role**: Backup lead\n**Lead**: yes\n' > "$TMPDIR/docs/crew/second.md"
 printf '# Plan 6: Second plan\n\n**Status:** DRAFT\n**Crew**: Second\n' > "$TMPDIR/docs/plans/6-second-plan.md"
 l1="$(crew)"; l2="$(crew)"
 blk="$(crew_block second "$l1")"
-assert_contains "A second orcha shows its own plan" "$blk" "orchestrates plan 6: Second plan"
-assert_not_contains "A second orcha on a plan does not hold nothing" "$blk" "holds nothing"
-assert_not_contains "The first orcha's block stays clean beside a second" "$(crew_block orcha "$l1")" "holds nothing"
+assert_contains "A second lead shows its own plan" "$blk" "orchestrates plan 6: Second plan"
+assert_not_contains "A second lead on a plan does not hold nothing" "$blk" "holds nothing"
+assert_not_contains "The first lead's block stays clean beside a second" "$(crew_block lead "$l1")" "holds nothing"
 assert_contains "The list reads the same run twice" "same=$([ "$l1" = "$l2" ] && echo 1)" "same=1"
 rm -f "$TMPDIR/docs/crew/second.md" "$TMPDIR/docs/plans/6-second-plan.md"
 out="$(crew dill plan:5)"
-assert_not_contains "A member on a plan gets no orcha layout" "$out" "Parallel build:"
-assert_contains "Member does not take the plan" "$(cat "$TMPDIR/docs/plans/5-ios-logout-race.md")" "**Crew**: orcha"
+assert_not_contains "A member on a plan gets no lead layout" "$out" "Parallel build:"
+assert_contains "Member does not take the plan" "$(cat "$TMPDIR/docs/plans/5-ios-logout-race.md")" "**Crew**: lead"
 rm -f "$TMPDIR"/docs/tasks/next/4[123]-t.md "$TMPDIR/docs/plans/5-ios-logout-race.md"
-out="$(crew orcha)"
-assert_contains "An orcha with no plan picks one by the plan words" "$out" "orchestrate the plan that reads blocked or doing, else next"
-assert_not_contains "No-target orcha prompt drops the latch word" "$out" "STARTED plan"
+out="$(crew lead)"
+assert_contains "A lead with no plan picks one by the plan words" "$out" "orchestrate the plan that reads doing, else next"
+assert_not_contains "No-target lead prompt drops the latch word" "$out" "STARTED plan"
 
 echo "Test 6b: members get the parallel-work rule and see the others in doing/"
-printf '# Task 9: Tidy the footer\n\n**Crew**: orcha\n' > "$TMPDIR/docs/tasks/doing/9-tidy-the-footer.md"
+printf '# Task 9: Tidy the footer\n\n**Crew**: lead\n' > "$TMPDIR/docs/tasks/doing/9-tidy-the-footer.md"
 out="$(crew dill 7)"
 assert_contains "Parallel rule" "$out" "Parallel work:"
 assert_contains "Announce via Touching" "$out" "**Touching:**"
@@ -364,7 +397,7 @@ assert_contains "Test loop rule" "$out" "Test loop:"
 assert_contains "Prove with the proof command" "$out" './sprint.sh proof <id> "<targeted test command>"'
 assert_not_contains "No hand-written Proof format" "$out" "**Proof**: YYYY-MM-DD · <targeted test commands> · pass"
 assert_contains "Proof command writes the proof line" "$out" "(a pass writes its proof line)"
-assert_contains "Sibling listed with holder" "$out" "docs/tasks/doing/9-tidy-the-footer.md (crew: orcha)"
+assert_contains "Sibling listed with holder" "$out" "docs/tasks/doing/9-tidy-the-footer.md (crew: lead)"
 assert_not_contains "Own task not listed as a sibling" "$out" "- docs/tasks/doing/7-fix-the-upload.md"
 rm -f "$TMPDIR/docs/tasks/doing/9-tidy-the-footer.md"
 
@@ -396,12 +429,12 @@ assert_contains "Setup reads the project's own agents" "$out" "\`.claude/agents/
 assert_contains "Setup builds lanes from existing agents" "$out" "An existing agent definition becomes the lane it describes"
 assert_contains "Setup adds a UI and UX pass from design docs" "$out" "a UI and UX"
 assert_contains "Setup decides instead of asking" "$out" "**Decide.** Settle each open call"
-assert_contains "Setup writes its calls after crew add creates the orcha's file" "$out" "writes them once \`crew add\` creates it"
+assert_contains "Setup writes its calls after crew add creates the lead's file" "$out" "writes them once \`crew add\` creates it"
 assert_contains "Setup puts the calls under a ## Decided section" "$out" "under a closing ## Decided section"
 assert_not_contains "Setup asks no questions" "$out" "Ask at most three questions"
 assert_contains "Setup starts building at once" "$out" "build the crew now; this message is the go-ahead"
 assert_contains "Setup keeps the crew in project files" "$out" "members read the files, not your memory notes"
-assert_contains "Setup hands off one start command" "$out" "The orcha runs the active members as"
+assert_contains "Setup hands off one start command" "$out" "The lead runs the active members as"
 assert_contains "Pass members name their command" "$out" "polish --break"
 echo "Test 6d1: crew setup builds the project map first when there is none (task 465)"
 assert_contains "No map: build-the-map block sent" "$out" "BUILD THE PROJECT MAP FIRST"
@@ -421,7 +454,7 @@ assert_contains "No map: map block comes before the crew method" "before=$([ "${
 assert_contains "Method step 0 builds the map first" "$out" "0. **Build the map first** when the project has none"
 assert_contains "Reads first names the map's Policy docs" "$out" "the policy docs the map's"
 assert_contains "Reads first gives a pass member Audit" "$out" "**Audit:** for a pass member"
-assert_contains "Hand-off ends on the start command as Next" "$out" "Next: ./sprint.sh crew <orcha> plan:N"
+assert_contains "Hand-off ends on the start command as Next" "$out" "Next: ./sprint.sh crew <lead> plan:N"
 mkdir -p "$TMPDIR/.fakebin"
 printf '#!/usr/bin/env bash\n[ "$*" = "rev-parse --short HEAD" ] && { echo abc1234; exit 0; }\nexec %s "$@"\n' "$(command -v git)" > "$TMPDIR/.fakebin/git"
 chmod +x "$TMPDIR/.fakebin/git"
@@ -472,7 +505,7 @@ cat > "$TMPDIR/docs/plans/77-board.md" <<'PLAN'
 # Plan 77: board round trip
 
 **Status:** active
-**Crew**: orcha
+**Crew**: lead
 
 ## Member tasks
 
@@ -492,13 +525,13 @@ PLAN
 ids="$(cd "$TMPDIR" && bash -c 'source docs/sprintbias/lib.sh; sprintbias_plan_member_ids docs/plans/77-board.md' | tr '\n' ' ')"
 assert_contains "Board lines add no plan members" "ids=$ids" "ids=412 413 "
 crewval="$(cd "$TMPDIR" && bash -c 'source docs/sprintbias/lib.sh; sprintbias_meta_value docs/plans/77-board.md Crew')"
-assert_contains "Board keeps the plan's Crew field" "crew=$crewval" "crew=orcha"
+assert_contains "Board keeps the plan's Crew field" "crew=$crewval" "crew=lead"
 rm -f "$TMPDIR/docs/plans/77-board.md"
 out="$(cd "$TMPDIR" && SPRINTBIAS_PROVIDER=grok-build SPRINTBIAS_MODE=emit bash docs/sprintbias/scripts/crew.sh setup 2>&1)"
 assert_contains "Grok tuning sent" "$out" "## Grok Build"
 assert_not_contains "Claude tuning not sent to Grok" "$out" "## Claude Code"
 assert_contains "Grok: landings go on the board" "$out" "Add to each member's Reports: \"write each landing (task id and proof"
-assert_contains "Grok: orcha re-reads the board" "$out" "and ./sprint.sh plan check N each turn, then route what landed"
+assert_contains "Grok: lead re-reads the board" "$out" "and ./sprint.sh plan check N each turn, then route what is in review"
 assert_fails "setup is a reserved name" add setup "x"
 assert_fails "up is a reserved name" add up "x"
 out="$(crew setup plan:5 || true)"
@@ -538,8 +571,8 @@ while IFS= read -r d; do
     echo "  PASS: Tuned date $d"; PASS=$((PASS + 1))
 done < <(sed -n 's/^\*\*Tuned\*\*: *//p' "$SPRINTBIAS_SRC/ai/crew-setup.md")
 
-echo "Test 6f: an orcha hands off to a fresh orcha by itself"
-# A stub CLI plays three orchas under a pseudo-terminal: the first two write
+echo "Test 6f: a lead hands off to a fresh lead by itself"
+# A stub CLI plays three leads under a pseudo-terminal: the first two write
 # Handoff: ready and wait, the third marks itself online and quits.
 if command -v script >/dev/null 2>&1 && command -v pgrep >/dev/null 2>&1; then
     stub="$TMPDIR/stub"; mkdir -p "$stub" "$TMPDIR/docs/tmp"
@@ -547,7 +580,7 @@ if command -v script >/dev/null 2>&1 && command -v pgrep >/dev/null 2>&1; then
 #!/bin/bash
 n=$(( $(cat "$STUB_COUNT" 2>/dev/null || echo 0) + 1 )); echo $n > "$STUB_COUNT"
 echo "stub lead $n"
-plan() { printf '# Plan 5: handoff\n\n**Status:** STARTED\n**Crew**: orcha\n\n## Member tasks\n\n## Crew\n\n**Handoff:** %s\n' "$1" > docs/plans/5-handoff.md; }
+plan() { printf '# Plan 5: handoff\n\n**Status:** STARTED\n**Crew**: lead\n\n## Member tasks\n\n## Crew\n\n**Handoff:** %s\n' "$1" > docs/plans/5-handoff.md; }
 if [ $n -ge 3 ]; then plan "online ($n)"; exit 0; fi
 plan "ready ($n)"
 trap 'echo "lead $n ended"; exit 0' TERM
@@ -555,22 +588,22 @@ sleep 120 & wait
 STUB
     chmod +x "$stub/claude"
     printf '# Plan 5: handoff\n\n**Status:** STARTED\n\n## Member tasks\n\n## Crew\n\n**Handoff:** online (0)\n' > "$TMPDIR/docs/plans/5-handoff.md"
-    run="cd '$TMPDIR' && PATH='$stub':\$PATH STUB_COUNT='$stub/count' SPRINTBIAS_CLI=claude SPRINTBIAS_MODE=exec CREW_HANDOFF_GRACE=1 CREW_HANDOFF_MIN=0 bash docs/sprintbias/scripts/crew.sh orcha plan:5"
+    run="cd '$TMPDIR' && PATH='$stub':\$PATH STUB_COUNT='$stub/count' SPRINTBIAS_CLI=claude SPRINTBIAS_MODE=exec CREW_HANDOFF_GRACE=1 CREW_HANDOFF_MIN=0 bash docs/sprintbias/scripts/crew.sh lead plan:5"
     auto="$(pty_run "$run" | tr -d '\r')"
-    assert_contains "Watcher ends an orcha that handed off" "$auto" "lead 1 ended"
-    assert_contains "A fresh orcha starts by itself" "$auto" "Handoff 2: starting a fresh orcha for plan:5"
-    assert_contains "Third orcha runs" "$auto" "stub lead 3"
-    assert_not_contains "An orcha that quits ends the loop" "$auto" "Handoff 3:"
-assert_contains "A session that ends prints the next command" "$auto" "Next: ./sprint.sh crew orcha plan:5 to resume"
-    assert_contains "The watcher fires on the plan's **Handoff:** line" "$auto" "starting a fresh orcha for plan:5 from docs/plans/5-handoff.md"
+    assert_contains "Watcher ends a lead that handed off" "$auto" "lead 1 ended"
+    assert_contains "A fresh lead starts by itself" "$auto" "Handoff 2: starting a fresh lead for plan:5"
+    assert_contains "Third lead runs" "$auto" "stub lead 3"
+    assert_not_contains "A lead that quits ends the loop" "$auto" "Handoff 3:"
+assert_contains "A session that ends prints the next command" "$auto" "Next: ./sprint.sh crew lead plan:5 to resume"
+    assert_contains "The watcher fires on the plan's **Handoff:** line" "$auto" "starting a fresh lead for plan:5 from docs/plans/5-handoff.md"
     assert_not_contains "Handoff writes nothing to docs/tmp" "$(ls -A "$TMPDIR/docs/tmp")" "progress"
     rm -rf "$stub" "$TMPDIR/docs/plans/5-handoff.md"
 else
     echo "  SKIP: script or pgrep not installed"
 fi
 
-echo "Test 6f2: inside tmux the outgoing orcha stays until its successor is online and it sets done"
-# A stub tmux opens the successor (it marks the plan online); the stub orcha
+echo "Test 6f2: inside tmux the outgoing lead stays until its successor is online and it sets done"
+# A stub tmux opens the successor (it marks the plan online); the stub lead
 # writes ready, waits to see online, then writes done. The watcher ends it on done.
 if command -v script >/dev/null 2>&1 && command -v pgrep >/dev/null 2>&1; then
     stub="$TMPDIR/stub"; mkdir -p "$stub"
@@ -578,7 +611,7 @@ if command -v script >/dev/null 2>&1 && command -v pgrep >/dev/null 2>&1; then
 #!/bin/bash
 printf '%s\n' "\$@" > "$stub/args"
 f=docs/plans/5-handoff.md
-plan() { printf '# Plan 5: handoff\n\n**Status:** STARTED\n**Crew**: orcha\n\n## Member tasks\n\n## Crew\n\n**Handoff:** %s\n' "\$1" > \$f; }
+plan() { printf '# Plan 5: handoff\n\n**Status:** STARTED\n**Crew**: lead\n\n## Member tasks\n\n## Crew\n\n**Handoff:** %s\n' "\$1" > \$f; }
 echo "stub lead 1"
 plan "ready (1)"
 trap 'echo "lead 1 ended"; exit 0' TERM
@@ -598,18 +631,18 @@ exit 0
 STUB
     chmod +x "$stub/claude" "$stub/tmux"
     printf '# Plan 5: handoff\n\n**Status:** STARTED\n\n## Member tasks\n\n## Crew\n\n**Handoff:** online (0)\n' > "$TMPDIR/docs/plans/5-handoff.md"
-    run="cd '$TMPDIR' && PATH='$stub':\$PATH TMUX=/tmp/fake,1,0 TMUX_PANE=%1 SPRINTBIAS_CLI=claude SPRINTBIAS_MODE=exec CREW_HANDOFF_TOKENS=0 CREW_HANDOFF_POLL=0.3 CREW_HANDOFF_GRACE=1 CREW_HANDOFF_MIN=0 bash docs/sprintbias/scripts/crew.sh orcha plan:5"
+    run="cd '$TMPDIR' && PATH='$stub':\$PATH TMUX=/tmp/fake,1,0 TMUX_PANE=%1 SPRINTBIAS_CLI=claude SPRINTBIAS_MODE=exec CREW_HANDOFF_TOKENS=0 CREW_HANDOFF_POLL=0.3 CREW_HANDOFF_GRACE=1 CREW_HANDOFF_MIN=0 bash docs/sprintbias/scripts/crew.sh lead plan:5"
     ov="$(pty_run "$run" | tr -d '\r')"
     tl="$(cat "$stub/tmux.log" 2>/dev/null)"; args="$(cat "$stub/args" 2>/dev/null)"
-    assert_contains "The successor opens in a new tmux window" "$tl" "-t \$1: -n orcha"
-    assert_contains "The successor runs the same orcha on the plan" "$tl" "crew orcha plan:5"
-    assert_contains "The outgoing window steps aside" "$tl" "rename-window -t %1 orcha-outgoing"
-    assert_contains "The outgoing orcha lives until its successor is online" "$ov" "lead 1 saw online"
-    assert_contains "Done ends the outgoing orcha" "$ov" "lead 1 ended"
-    assert_contains "This terminal hands over instead of restarting" "$ov" "Handed off: the fresh orcha for plan:5 runs in tmux window orcha"
-    assert_not_contains "No in-place restart with overlap" "$ov" "Handoff 1: starting a fresh orcha"
-    assert_contains "Overlap rules brief and vet the successor" "$args" "4. Brief and vet: the new orcha messages you its read-back"
-    assert_contains "Overlap rules end on done" "$args" "set **Handoff:** done (YYYY-MM-DD HH:MM). That line ends this session; you stay until then."
+    assert_contains "The successor opens in a new tmux window" "$tl" "-t \$1: -n lead"
+    assert_contains "The successor runs the same lead on the plan" "$tl" "crew lead plan:5"
+    assert_contains "The outgoing window steps aside" "$tl" "rename-window -t %1 lead-outgoing"
+    assert_contains "The outgoing lead lives until its successor is online" "$ov" "lead 1 saw online"
+    assert_contains "Done ends the outgoing lead" "$ov" "lead 1 ended"
+    assert_contains "This terminal hands over instead of restarting" "$ov" "Handed off: the fresh lead for plan:5 runs in tmux window lead"
+    assert_not_contains "No in-place restart with overlap" "$ov" "Handoff 1: starting a fresh lead"
+    assert_contains "Overlap rules brief and vet the successor" "$args" "4. Brief and vet: the new lead messages you its read-back"
+    assert_contains "Overlap rules end on done" "$args" "while the line still reads your successor's online; when it reads a newer ready or online, leave it as it is and end. That line ends this session; you stay until then."
     assert_contains "Overlap rules keep running work going" "$args" "let running ones go on"
     assert_contains "The successor messages its read-back" "$args" "message it your read-back in a few lines"
     assert_contains "Overlap rules hand off at half the window" "$args" "about half your context window is used (half still free)"
@@ -620,7 +653,7 @@ fi
 
 echo "Test 6f3: a successor that never comes online, or never opens, falls back to the in-place restart"
 # The stub tmux opens a window that never marks the plan online (mode silent),
-# or fails to open one (mode fail). Either way this terminal restarts the orcha.
+# or fails to open one (mode fail). Either way this terminal restarts the lead.
 if command -v script >/dev/null 2>&1 && command -v pgrep >/dev/null 2>&1; then
     for mode in silent fail; do
         stub="$TMPDIR/stub"; rm -rf "$stub"; mkdir -p "$stub"
@@ -644,18 +677,18 @@ exit 0
 STUB
         chmod +x "$stub/claude" "$stub/tmux"
         printf '# Plan 5: handoff\n\n**Status:** STARTED\n\n## Crew\n\n**Handoff:** online (0)\n' > "$TMPDIR/docs/plans/5-handoff.md"
-        run="cd '$TMPDIR' && PATH='$stub':\$PATH TMUX=/tmp/fake,1,0 TMUX_PANE=%1 SPRINTBIAS_CLI=claude SPRINTBIAS_MODE=exec CREW_HANDOFF_TOKENS=0 CREW_HANDOFF_POLL=0.3 CREW_HANDOFF_GRACE=1 CREW_HANDOFF_MIN=0 CREW_HANDOFF_ONLINE=1 bash docs/sprintbias/scripts/crew.sh orcha plan:5"
+        run="cd '$TMPDIR' && PATH='$stub':\$PATH TMUX=/tmp/fake,1,0 TMUX_PANE=%1 SPRINTBIAS_CLI=claude SPRINTBIAS_MODE=exec CREW_HANDOFF_TOKENS=0 CREW_HANDOFF_POLL=0.3 CREW_HANDOFF_GRACE=1 CREW_HANDOFF_MIN=0 CREW_HANDOFF_ONLINE=1 bash docs/sprintbias/scripts/crew.sh lead plan:5"
         ov="$(pty_run "$run" | tr -d '\r')"
         tl="$(cat "$stub/tmux.log" 2>/dev/null)"
-        assert_contains "$mode: the outgoing orcha is ended" "$ov" "lead 1 ended"
-        assert_contains "$mode: this terminal restarts the orcha" "$ov" "Handoff 1: starting a fresh orcha"
-        assert_contains "$mode: the fresh orcha runs" "$ov" "stub lead 2"
+        assert_contains "$mode: the outgoing lead is ended" "$ov" "lead 1 ended"
+        assert_contains "$mode: this terminal restarts the lead" "$ov" "Handoff 1: starting a fresh lead"
+        assert_contains "$mode: the fresh lead runs" "$ov" "stub lead 2"
         assert_not_contains "$mode: no handed-off claim" "$ov" "Handed off:"
         if [ "$mode" = silent ]; then
             assert_contains "silent: the dead successor's window is closed" "$tl" "kill-window -t @2"
-            assert_contains "silent: this window gets its name back" "$tl" "rename-window -t %1 orcha"
+            assert_contains "silent: this window gets its name back" "$tl" "rename-window -t %1 lead"
         else
-            assert_not_contains "fail: the window keeps its name" "$tl" "orcha-outgoing"
+            assert_not_contains "fail: the window keeps its name" "$tl" "lead-outgoing"
         fi
     done
     rm -rf "$stub" "$TMPDIR/docs/plans/5-handoff.md"
@@ -721,7 +754,7 @@ STUB
     sub="$(ptyrun "STUB_TOKENS=5000 STUB_SUB_TOKENS=150000 STUB_WAIT=40 CREW_HANDOFF_TOKENS=120000")"
     assert_contains "The watcher reads the subagent's transcript" "$sub" "sub flag: Crew context handoff: this note comes from crew"
     assert_contains "The subagent note names its count" "$sub" "You are a subagent carrying 150000 tokens of context"
-    assert_contains "The subagent note says return a handoff" "$sub" "Then return Handoff: #<task id>, and the orcha starts a fresh subagent on it."
+    assert_contains "The subagent note says return a handoff" "$sub" "Then return Handoff: #<task id>, and the lead starts a fresh subagent on it."
     assert_contains "The subagent's hook event delivers its note" "$sub" 'sub hook: [{"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "Crew context handoff: this note comes from crew'
     assert_contains "The main session below the mark gets nothing" "$sub" "main hook: []"
     assert_contains "The main session below the mark has no flag" "$sub" "no flag"
@@ -734,7 +767,7 @@ STUB
     cfgrun="$(ptyrun "STUB_TOKENS=5000 STUB_WAIT=40")"
     assert_contains "The mark comes from config" "$cfgrun" "past the handoff mark of 4000"
     rm -f "$TMPDIR/docs/sprintbias/config.local"
-    echo "Test 6g3: unset, the orcha and each subagent share the window mark from one helper"
+    echo "Test 6g3: unset, the lead and each subagent share the window mark from one helper"
     rm -rf "$cfg"; mkdir -p "$cfg"
     win="$(ptyrun "STUB_TOKENS=150000 STUB_WAIT=40 CREW_HANDOFF_TOKENS= SPRINTBIAS_MODEL_CREW=sonnet")"
     assert_contains "A 200k model: the session's mark is half its window" "$win" "past the handoff mark of 100000 (half the 200000-token context window of sonnet)"
@@ -773,12 +806,12 @@ STUB
     assert_contains "The session below the mark reads its own count, not the newest's" "$ra" "no flag"
     assert_not_contains "Both flags are cleared when their sessions end" "$(ls -A "$TMPDIR/docs/tmp")" "crew-dill-"
     rm -f "$TMPDIR/pty-a" "$TMPDIR/pty-b"
-    echo "Test 6i: without agents.py or python3, crew starts with the self-estimate"
-    mv "$TMPDIR/docs/sprintbias/scripts/agents.py" "$TMPDIR/agents.py.off"
-    noagents="$(ptyrun "STUB_TOKENS=150000 STUB_WAIT=4")"
-    mv "$TMPDIR/agents.py.off" "$TMPDIR/docs/sprintbias/scripts/agents.py"
-    assert_contains "No agents.py: the session still starts, with no hook" "$noagents" "no hook"
-    assert_contains "No agents.py: the rules use the self-estimate" "$(cat "$stub/args")" "when about half your context window is used (half still free)"
+    echo "Test 6i: without handoff.py or python3, crew starts with the self-estimate"
+    mv "$TMPDIR/docs/sprintbias/scripts/handoff.py" "$TMPDIR/handoff.py.off"
+    nohandoff="$(ptyrun "STUB_TOKENS=150000 STUB_WAIT=4")"
+    mv "$TMPDIR/handoff.py.off" "$TMPDIR/docs/sprintbias/scripts/handoff.py"
+    assert_contains "No handoff.py: the session still starts, with no hook" "$nohandoff" "no hook"
+    assert_contains "No handoff.py: the rules use the self-estimate" "$(cat "$stub/args")" "when about half your context window is used (half still free)"
     assert_contains "A launched member session keeps what lasts in files, not memory" "$(cat "$stub/args")" "never only in a message or your memory notes"
     nopy="$TMPDIR/nopy"; mkdir -p "$nopy"
     _oldifs="$IFS"; IFS=:
@@ -814,7 +847,7 @@ lims="$(/bin/bash -c 'source "$1"
 for v in "0 # off" "50000  # half" $'"'"'80000\r'"'"' "\"90000\"" " 70000 "; do printf "[%s] " "$(sprintbias_handoff_limit "$v")"; done' _ "$SPRINTBIAS_SRC/lib.sh")"
 assert_contains "Mark read through a comment, CRLF, quotes and spaces" "$lims" "[0] [50000] [80000] [90000] [70000] "
 w="$TMPDIR/watch"; mkdir -p "$w/scripts"
-printf 'open(%s, "a").write("poll\\n")\nprint(3000)\n' "'$w/polls'" > "$w/scripts/agents.py"
+printf 'open(%s, "a").write("poll\\n")\nprint(3000)\n' "'$w/polls'" > "$w/scripts/handoff.py"
 SCRIPTS_DIR="$w/scripts" CREW_CONTEXT_POLL=0.2 /bin/bash -c "$fns"'
 watch_context dill "$1/flag" 0 no $$' _ "$w" & wp=$!
 sleep 1; kill "$wp" 2>/dev/null || true; wait "$wp" 2>/dev/null || true
@@ -856,7 +889,7 @@ STUB
     printf '# Plan 6: sig\n\n**Status:** STARTED\n\n## Member tasks\n' > "$TMPDIR/docs/plans/6-sig.md"
     for sig in INT TERM; do
         rm -f "$stub/crew" "$stub/watchers"
-        run="cd '$TMPDIR' && PATH='$stub':\$PATH STUB_DIR='$stub' CLAUDE_CONFIG_DIR='$stub/cfg' SPRINTBIAS_CLI=claude SPRINTBIAS_MODE=exec bash docs/sprintbias/scripts/crew.sh orcha plan:6"
+        run="cd '$TMPDIR' && PATH='$stub':\$PATH STUB_DIR='$stub' CLAUDE_CONFIG_DIR='$stub/cfg' SPRINTBIAS_CLI=claude SPRINTBIAS_MODE=exec bash docs/sprintbias/scripts/crew.sh lead plan:6"
         # pty_run starts script(1) with SIGINT at its default, as a terminal has it.
         pty_run "$run" >/dev/null 2>&1 & sp=$!
         for _ in $(seq 1 40); do [ -s "$stub/watchers" ] && break; sleep 0.25; done
@@ -875,7 +908,7 @@ STUB
         pkill -P "$cpid" 2>/dev/null || true; pkill -P "$cli" 2>/dev/null || true
         sprintbias_kill_tree "$sp"; wait "$sp" 2>/dev/null || true
     done
-    assert_not_contains "The flag is cleared after a signal" "$(ls -A "$TMPDIR/docs/tmp" 2>/dev/null)" "crew-orcha-"
+    assert_not_contains "The flag is cleared after a signal" "$(ls -A "$TMPDIR/docs/tmp" 2>/dev/null)" "crew-lead-"
     rm -rf "$stub" "$TMPDIR/docs/plans/6-sig.md"
 else
     echo "  SKIP: script, python3 or pgrep not installed"
@@ -884,14 +917,14 @@ fi
 echo "Test 7: unknown member, task and plan fail"
 assert_fails "Unknown member" nobody
 assert_fails "Unknown task" dill 999
-assert_fails "Unknown plan" orcha plan:99
+assert_fails "Unknown plan" lead plan:99
 out="$(cd "$TMPDIR" && bash -c 'source docs/sprintbias/lib.sh; SCRIPTS_DIR=docs/sprintbias/scripts; '"$(awk '/^cmd_start\(\) \{/{g=1} g{print} g&&/^\}/{g=0}' "$SCRIPT_UNDER_TEST")"'
 printf "# Plan 12: p\n" > docs/plans/12-p.md; CREW_DIR=docs/crew; member_file() { printf "%s/%s.md" docs/crew "$1"; }
-is_orcha() { return 1; }; cmd_start dill 12' 2>&1 || true)"
+is_lead() { return 1; }; cmd_start dill 12' 2>&1 || true)"
 assert_contains "A bare number with no task but a plan names plan:N" "$out" "No task 12. Did you mean: ./sprint.sh crew dill plan:12?"
 rm -f "$TMPDIR/docs/plans/12-p.md"
 
-echo "Test 8: no doc, template or prompt tells the orcha to raise decisions to the human"
+echo "Test 8: no doc, template or prompt tells the lead to raise decisions to the human"
 hits="$(grep -rn "Raises decisions\|Escalate" "$SPRINTBIAS_SRC" "$DOCS_SRC/crew" "$DOCS_SRC/../DOCUMENTATION.md" 2>/dev/null || true)"
 assert_contains "grep for Escalate / Raises decisions is empty" "[${hits}]" "[]"
 
@@ -900,8 +933,8 @@ out="$(crew add winbox 'Builds C:\new\tools on \\server')"
 assert_contains "Backslashes in a role stay literal" "$(cat "$TMPDIR/docs/crew/winbox.md")" '**Role**: Builds C:\new\tools on \\server'
 crew add plainrole Finds and fixes bugs >/dev/null
 assert_contains "An unquoted role keeps every word" "$(cat "$TMPDIR/docs/crew/plainrole.md")" "**Role**: Finds and fixes bugs"
-crew add --orcha flagfirst "Routes work" >/dev/null
-assert_contains "--orcha before the name still makes an orcha" "$(cat "$TMPDIR/docs/crew/flagfirst.md")" "**Orcha**: yes"
+crew add --lead flagfirst "Routes work" >/dev/null
+assert_contains "--lead before the name still makes a lead" "$(cat "$TMPDIR/docs/crew/flagfirst.md")" "**Lead**: yes"
 assert_fails "A mistyped flag fails instead of adding a plain member" add typo "Routes work" --orca
 assert_not_contains "The mistyped flag wrote no file" "$(ls "$TMPDIR/docs/crew")" "typo.md"
 assert_contains "An uppercase name points at the lowercase one" "$(crew Dill || true)" "Crew names are lowercase: ./sprint.sh crew dill"
@@ -914,17 +947,290 @@ printf '# Plan 14: altstatus\n\n**Status**: STARTED\n' > "$TMPDIR/docs/plans/14-
 out="$(crew flagfirst plan:14)"
 assert_contains "A plan with **Status**: gets the Crew field" "$(cat "$TMPDIR/docs/plans/14-altstatus.md")" "**Crew**: flagfirst"
 if out="$(crew flagfirst plan:13)"; then
-    echo "  PASS: A plan with no status line still starts the orcha"; PASS=$((PASS + 1))
+    echo "  PASS: A plan with no status line still starts the lead"; PASS=$((PASS + 1))
 else
-    echo "  FAIL: A plan with no status line still starts the orcha (exit non-zero: $out)"; FAIL=$((FAIL + 1))
+    echo "  FAIL: A plan with no status line still starts the lead (exit non-zero: $out)"; FAIL=$((FAIL + 1))
 fi
 assert_contains "It gets the Crew field under its title" "$(sed -n 3p "$TMPDIR/docs/plans/13-nostatus.md")" "**Crew**: flagfirst"
-assert_contains "The orcha's earlier plan is released" "$(cat "$TMPDIR/docs/plans/14-altstatus.md")" "**Crew**: none"
+assert_contains "The lead's earlier plan is released" "$(cat "$TMPDIR/docs/plans/14-altstatus.md")" "**Crew**: none"
 out="$(crew flagfirst plan:13)"
 assert_contains "Starting again keeps one Crew line" "$(grep -c '^\*\*Crew\*\*:' "$TMPDIR/docs/plans/13-nostatus.md")" "1"
 sed -i.bak 's/^\*\*Crew\*\*: flagfirst/**Crew**: Flagfirst/' "$TMPDIR/docs/plans/13-nostatus.md"
-assert_not_contains "A hand-capitalized Crew is the same orcha" "$(crew flagfirst plan:13)" "Plan was orchestrated by"
+assert_not_contains "A hand-capitalized Crew is the same lead" "$(crew flagfirst plan:13)" "Plan was orchestrated by"
 rm -f "$TMPDIR"/docs/plans/1[34]-*.md* "$TMPDIR/docs/tasks/next/77-edge.md" "$TMPDIR"/docs/crew/{winbox,plainrole,flagfirst}.md
+
+
+# ══ crew up plan:N ══
+rm -rf "$TMPDIR"
+setup() {
+    TMPDIR=$(mktemp -d)
+    trap 'rm -rf "$TMPDIR"' EXIT
+    mkdir -p "$TMPDIR/docs/sprintbias/scripts" "$TMPDIR/docs/crew" "$TMPDIR/docs/plans" "$TMPDIR/bin" "$TMPDIR/bin-notmux"
+    for s in backlog next doing review "done"; do mkdir -p "$TMPDIR/docs/tasks/$s"; done
+    cp "$SCRIPT_UNDER_TEST" "$TMPDIR/docs/sprintbias/scripts/crew.sh"
+    cp "$SPRINTBIAS_SRC/lib.sh" "$TMPDIR/docs/sprintbias/lib.sh"
+    cp -R "$SPRINTBIAS_SRC/cli" "$TMPDIR/docs/sprintbias/cli"
+    printf '**sprint_TASK_ID**: 0\n' > "$TMPDIR/docs/sprintbias/DOC_STATE.md"
+    git -C "$TMPDIR" init -q
+
+    # The AI CLI: present, never run (tmux is a stub).
+    printf '#!/usr/bin/env bash\necho "claude stub ran: $*" >> "%s/claude.log"\n' "$TMPDIR" > "$TMPDIR/bin/claude"
+    cp "$TMPDIR/bin/claude" "$TMPDIR/bin-notmux/claude"
+
+    # tmux: windows live in $TMUX_STUB_STATE as "session window" lines (a third
+    # word "dead": its program ended, remain-on-exit kept it), each session's
+    # start folder as a "#path session folder" line; every call is logged. With
+    # TMUX_STUB_ACTIVE set, a new session plays the lead: a second later it
+    # writes that Active: line on the plan's board.
+    cat > "$TMPDIR/bin/tmux" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >> "$TMUX_STUB_LOG"
+cmd="$1"; shift
+s="" n="" c="" last=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -s|-t) s="${2#=}"; s="${s%:}"; shift 2 ;;
+    -n) n="$2"; shift 2 ;;
+    -c) c="$2"; shift 2 ;;
+    -F) shift 2 ;;
+    -d|-k|-p) shift ;;
+    *) last="$1"; shift ;;
+  esac
+done
+touch "$TMUX_STUB_STATE"
+case "$cmd" in
+  has-session) grep -q "^$s " "$TMUX_STUB_STATE" ;;
+  list-sessions) awk '$1 == "#path" { print $2 "\t" $3 }' "$TMUX_STUB_STATE" ;;
+  list-windows) grep -q "^$s " "$TMUX_STUB_STATE" || exit 1
+    awk -v s="$s" '$1 == s { print ($3 == "dead" ? 1 : 0), "@" $1 "/" $2, $2 }' "$TMUX_STUB_STATE" ;;
+  respawn-window) awk -v id="$s" '"@" $1 "/" $2 == id { print $1, $2; next } { print }' "$TMUX_STUB_STATE" > "$TMUX_STUB_STATE.tmp" \
+    && cat "$TMUX_STUB_STATE.tmp" > "$TMUX_STUB_STATE"; rm -f "$TMUX_STUB_STATE.tmp" ;;
+  new-session)
+    echo "$s $n" >> "$TMUX_STUB_STATE"; echo "#path $s $c" >> "$TMUX_STUB_STATE"
+    if [ -n "${TMUX_STUB_ACTIVE:-}" ]; then
+      ( sleep 1; printf '\n## Crew\n\nApproach: two lanes.\n%s\n' "$TMUX_STUB_ACTIVE" >> "$TMUX_STUB_PLAN" ) >/dev/null 2>&1 &
+    fi ;;
+  new-window) echo "$s $n" >> "$TMUX_STUB_STATE" ;;
+esac
+STUB
+    chmod +x "$TMPDIR/bin/tmux" "$TMPDIR/bin/claude" "$TMPDIR/bin-notmux/claude"
+}
+
+# up [ARGS…]: crew up with the stubs, in exec mode, outside tmux.
+up() {
+    (cd "$TMPDIR" && env -u TMUX PATH="$TMPDIR/bin:$PATH" SPRINTBIAS_MODE=exec SPRINTBIAS_CLI=claude \
+        CREW_UP_WAIT="${CREW_UP_WAIT:-4}" CREW_UP_POLL=1 \
+        TMUX_STUB_STATE="$TMPDIR/tmux.state" TMUX_STUB_LOG="$TMPDIR/tmux.log" \
+        TMUX_STUB_PLAN="${TMUX_STUB_PLAN:-}" TMUX_STUB_ACTIVE="${TMUX_STUB_ACTIVE:-}" \
+        bash docs/sprintbias/scripts/crew.sh up "$@" 2>&1)
+}
+
+reset_tmux() { rm -f "$TMPDIR/tmux.state" "$TMPDIR/tmux.log"; touch "$TMPDIR/tmux.log"; }
+
+member() {  # member NAME [lead]
+    local o=no; [ -n "${2:-}" ] && o=yes
+    printf '# Crew: %s\n\n**Role**: test\n**Lead**: %s\n' "$1" "$o" > "$TMPDIR/docs/crew/$1.md"
+}
+
+plan() {  # plan ID [BOARD]: a plan file, with an optional ## Crew board body
+    local f="$TMPDIR/docs/plans/$1-swarm.md"
+    printf '# Plan %s: Swarm\n\n**Status:** STARTED\n\n## Member tasks\n\n- none\n' "$1" > "$f"
+    [ -z "${2:-}" ] || printf '\n## Crew\n\n%s\n' "$2" >> "$f"
+    printf 'docs/plans/%s-swarm.md' "$1"
+}
+
+check() {  # check DESC CONDITION-COMMAND…
+    local desc="$1"; shift
+    if "$@"; then echo "  PASS: $desc"; PASS=$((PASS + 1)); else echo "  FAIL: $desc"; FAIL=$((FAIL + 1)); fi
+}
+has() { grep -qF -- "$2" <<<"$1"; }
+lacks() { ! grep -qF -- "$2" <<<"$1"; }
+last_is() { [ "$(tail -n 1 <<<"$1")" = "$2" ]; }
+logged() { grep -qF -- "$1" "$TMPDIR/tmux.log"; }
+not_logged() { ! grep -qF -- "$1" "$TMPDIR/tmux.log"; }
+
+echo "=== crew up ==="
+setup
+
+echo "Test 1: no lead in docs/crew/"
+plan 7 >/dev/null; reset_tmux
+rc=0; out="$(up plan:7)" || rc=$?
+check "exits 1" [ "$rc" -eq 1 ]
+check "names crew add --lead" has "$out" 'crew add <name> "<role>" --lead'
+check "opens no window" not_logged "new-session"
+
+member boss lead; member dill; member pixel
+
+echo "Test 2: no plan target, or a malformed one, prints usage"
+for args in "" "plan" "3 4" "plan:7 plan:8" "plan:x" "--fast"; do
+    rc=0; out="$(up $args)" || rc=$?
+    check "crew up '$args' exits 1" [ "$rc" -eq 1 ]
+    check "crew up '$args' prints usage" has "$out" "./sprint.sh crew up plan:N"
+done
+out="$(up --help)"
+check "crew up --help prints usage" has "$out" "./sprint.sh crew up plan:N"
+
+echo "Test 3: no plan N"
+rc=0; out="$(up plan:99)" || rc=$?
+check "exits 1" [ "$rc" -eq 1 ]
+check "says the plan is missing (same as crew <name> plan:N)" has "$out" "No plan 99 in docs/plans/"
+rc=0; out="$(up 7)" || rc=$?
+check "a bare plan number suggests plan:N" has "$out" "Did you mean: ./sprint.sh crew up plan:7?"
+check "a bare plan number exits 1" [ "$rc" -eq 1 ]
+
+echo "Test 4: lead first, waits for Active:, then a window per member"
+rm -f "$TMPDIR"/docs/plans/*.md
+pf="$(plan 5)"; reset_tmux
+out="$(TMUX_STUB_PLAN="$TMPDIR/$pf" TMUX_STUB_ACTIVE="Active: dill (api), pixel" up plan 5)"
+check "session plan-5 opens with the lead's window on the plan" logged "new-session -d -s plan-5 -n boss -c $TMPDIR ./sprint.sh crew boss plan:5"
+check "it waited for the board" has "$out" "Waiting up to 4s for the Active: line"
+check "dill gets a window running crew dill" logged "new-window -d -t =plan-5: -n dill -c $TMPDIR ./sprint.sh crew dill plan:5"
+check "pixel gets a window running crew pixel" logged "new-window -d -t =plan-5: -n pixel -c $TMPDIR ./sprint.sh crew pixel plan:5"
+check "lead starts before the members" [ "$(grep -n 'new-session' "$TMPDIR/tmux.log" | cut -d: -f1)" -lt "$(grep -n 'new-window' "$TMPDIR/tmux.log" | head -1 | cut -d: -f1)" ]
+check "prints how to watch" has "$out" "tmux session plan-5, one window per member"
+check "prints how to leave" has "$out" "Ctrl-b d leaves, and the crew keeps running"
+check "lists each member's window" has "$out" "  pixel"
+check "last line is the next command" last_is "$out" "Next: tmux attach -t plan-5"
+check "no AI CLI ran" [ ! -f "$TMPDIR/claude.log" ]
+
+echo "Test 5: run again; running windows are left alone, a new Active member starts"
+sed -i.bak 's/^Active: .*/**Active:** dill, pixel and kit/' "$TMPDIR/$pf"; rm -f "$TMPDIR/$pf.bak"
+member kit; : > "$TMPDIR/tmux.log"
+out="$(up plan:5)"
+check "no new session" not_logged "new-session"
+check "lead left alone" has "$out" "boss (lead) already runs in plan-5"
+check "dill left alone" not_logged "-n dill"
+check "kit starts" logged "new-window -d -t =plan-5: -n kit -c $TMPDIR ./sprint.sh crew kit plan:5"
+check "no wait when the board has its line" lacks "$out" "Waiting up to"
+check "says dill already runs" has "$out" "dill already runs."
+check "last line is the next command" last_is "$out" "Next: tmux attach -t plan-5"
+
+echo "Test 6: lead window gone, members running: only the lead restarts"
+grep -v ' boss$' "$TMPDIR/tmux.state" > "$TMPDIR/tmux.tmp"; mv "$TMPDIR/tmux.tmp" "$TMPDIR/tmux.state"
+: > "$TMPDIR/tmux.log"
+out="$(up plan:5)"
+check "lead window reopens in the session" logged "new-window -d -t =plan-5: -n boss -c $TMPDIR ./sprint.sh crew boss plan:5"
+check "members untouched" not_logged "-n dill"
+
+echo "Test 7: Active: names a member with no file"
+pf="$(plan 6 "Active: dill, ghost, pixel")"; reset_tmux
+rc=0; out="$(up plan:6)" || rc=$?
+check "exits 0" [ "$rc" -eq 0 ]
+check "warns about ghost" has "$out" "Active: names ghost, who has no docs/crew/ghost.md; skipped."
+check "ghost gets no window" not_logged "-n ghost"
+check "pixel still starts" logged "-n pixel"
+
+echo "Test 8: an empty Active: line (or none) runs only the lead"
+for board in "Active:" "- Active: none" "**Active:** boss"; do
+    pf="$(plan 8 "$board")"; reset_tmux
+    out="$(up plan:8)"
+    check "'$board': lead starts" logged "new-session -d -s plan-8 -n boss"
+    check "'$board': no member window" not_logged "new-window"
+    check "'$board': says the lead runs the rest" has "$out" "the lead runs the rest as subagents"
+    check "'$board': ends with the next command" last_is "$out" "Next: tmux attach -t plan-8"
+done
+
+echo "Test 9: no Active: line before the wait ends"
+pf="$(plan 9)"; reset_tmux
+rc=0; out="$(CREW_UP_WAIT=2 up plan:9)" || rc=$?
+check "exits 0" [ "$rc" -eq 0 ]
+check "says the board has no Active: line" has "$out" "No Active: line on plan 9's ## Crew board after 2s"
+check "ends with crew up plan:N again" last_is "$out" "Next: ./sprint.sh crew up plan:9 (starts the members once the board names them)"
+check "only the lead runs" not_logged "new-window"
+echo "Active: outside ## Crew is not the board's line"
+printf '\n## Notes\n\nActive: dill\n' >> "$TMPDIR/$pf"; reset_tmux
+out="$(CREW_UP_WAIT=1 up plan:9)"
+check "a Notes Active: line is ignored" has "$out" "No Active: line on plan 9's ## Crew board"
+
+echo "Test 10: the lead's window ends during the wait"
+pf="$(plan 10)"; reset_tmux
+out="$( (cd "$TMPDIR" && env -u TMUX PATH="$TMPDIR/bin:$PATH" SPRINTBIAS_MODE=exec CREW_UP_WAIT=5 CREW_UP_POLL=1 \
+    TMUX_STUB_STATE=/dev/null TMUX_STUB_LOG="$TMPDIR/tmux.log" bash docs/sprintbias/scripts/crew.sh up plan:10 2>&1) || true)"
+check "stops waiting when the lead's window is gone" has "$out" "boss's window ended before the board named its members"
+check "ends with crew up again" last_is "$out" "Next: ./sprint.sh crew up plan:10"
+
+echo "Test 11: inside an AI session (emit mode) the lead runs here, no windows"
+pf="$(plan 11 "Active: dill, ghost, pixel")"; reset_tmux
+# A stub launcher records the lead crew up hands over to.
+printf '#!/usr/bin/env bash\necho "LAUNCHED $*"\n' > "$TMPDIR/sprint.sh"; chmod +x "$TMPDIR/sprint.sh"
+rc=0; out="$( (cd "$TMPDIR" && PATH="$TMPDIR/bin:$PATH" SPRINTBIAS_MODE=emit TMUX_STUB_STATE="$TMPDIR/tmux.state" \
+    TMUX_STUB_LOG="$TMPDIR/tmux.log" bash docs/sprintbias/scripts/crew.sh up plan:11 2>&1) )" || rc=$?
+check "exits 0" [ "$rc" -eq 0 ]
+check "warns why" has "$out" "this runs inside an AI session"
+check "says the members run as subagents" has "$out" "runs its members as subagents"
+check "hands over to the lead" last_is "$out" "LAUNCHED crew boss plan:11"
+check "opens no window" not_logged "new-"
+
+echo "Test 12: without tmux it warns, suggests tmux, and runs the lead here"
+if PATH="$TMPDIR/bin-notmux:/usr/bin:/bin" command -v tmux >/dev/null 2>&1; then
+    echo "  SKIP: tmux is in /usr/bin or /bin on this machine"
+else
+    rc=0; out="$( (cd "$TMPDIR" && PATH="$TMPDIR/bin-notmux:/usr/bin:/bin" SPRINTBIAS_MODE=exec \
+        bash docs/sprintbias/scripts/crew.sh up plan:11 2>&1) )" || rc=$?
+    check "exits 0" [ "$rc" -eq 0 ]
+    check "warns tmux is missing" has "$out" "tmux is not installed"
+    check "suggests tmux" has "$out" "Suggested: install tmux"
+    check "hands over to the lead" last_is "$out" "LAUNCHED crew boss plan:11"
+fi
+rm -f "$TMPDIR/sprint.sh"
+
+echo "Test 13: the plan's own lead wins when there are several"
+member alpha lead
+pf="$(plan 13 "Active: dill")"; printf '**Crew**: boss\n' >> "$TMPDIR/$pf"; reset_tmux
+out="$(up plan:13)"
+check "the plan's **Crew** lead starts" logged "new-session -d -s plan-13 -n boss"
+pf="$(plan 14 "Active: dill")"; reset_tmux
+out="$(up plan:14)"
+check "else the first lead in docs/crew/" logged "new-session -d -s plan-14 -n alpha"
+rm -f "$TMPDIR/docs/crew/alpha.md"
+
+echo "Test 14: inside tmux the next command switches client"
+pf="$(plan 15 "Active: dill")"; reset_tmux
+out="$( (cd "$TMPDIR" && PATH="$TMPDIR/bin:$PATH" TMUX=/tmp/x,1,0 SPRINTBIAS_MODE=exec CREW_UP_POLL=1 \
+    TMUX_STUB_STATE="$TMPDIR/tmux.state" TMUX_STUB_LOG="$TMPDIR/tmux.log" bash docs/sprintbias/scripts/crew.sh up plan:15 2>&1) )"
+check "ends with switch-client" last_is "$out" "Next: tmux switch-client -t plan-15"
+
+echo "Test 15: a window whose program ended (tmux remain-on-exit) starts again"
+pf="$(plan 16 "Active: dill, pixel")"; reset_tmux
+out="$(up plan:16)"
+sed -i.bak 's/^plan-16 boss$/plan-16 boss dead/; s/^plan-16 dill$/plan-16 dill dead/' "$TMPDIR/tmux.state"; rm -f "$TMPDIR/tmux.state.bak"
+: > "$TMPDIR/tmux.log"
+out="$(up plan:16)"
+check "the dead lead window restarts in place" logged "respawn-window -k -t @plan-16/boss -c $TMPDIR ./sprint.sh crew boss plan:16"
+check "the dead member window restarts in place" logged "respawn-window -k -t @plan-16/dill -c $TMPDIR ./sprint.sh crew dill plan:16"
+check "says the lead started, not already runs" lacks "$out" "boss (lead) already runs"
+check "a live member is left alone" not_logged "-n pixel"
+pf="$(plan 17)"; reset_tmux
+printf 'plan-17 boss dead\n#path plan-17 %s\n' "$TMPDIR" > "$TMPDIR/tmux.state"
+out="$(up plan:17)"
+check "a dead lead window restarts before the wait" logged "respawn-window -k -t @plan-17/boss"
+pf="$(plan 18)"; reset_tmux
+( sleep 1; sed -i.bak 's/^plan-18 boss$/plan-18 boss dead/' "$TMPDIR/tmux.state" ) >/dev/null 2>&1 &
+out="$(CREW_UP_WAIT=8 up plan:18)"; wait
+check "the wait stops when the lead's program ends in a kept window" has "$out" "boss's window ended before the board named its members"
+
+echo "Test 16: another project's crew holds plan-N on the same tmux server"
+pf="$(plan 19 "Active: dill")"; reset_tmux
+printf 'plan-19 boss\nplan-19 dill\n#path plan-19 /elsewhere/other-project\n' > "$TMPDIR/tmux.state"
+proj="$(basename "$(cd "$TMPDIR" && pwd -P)" | tr -c 'A-Za-z0-9_\n-' '_' | tr -d '\n')"
+out="$(up plan:19)"
+check "the other project's session is left alone" not_logged "-t =plan-19"
+check "this project's crew opens in <folder>-plan-N" logged "new-session -d -s ${proj}-plan-19 -n boss"
+check "its members start there too" logged "new-window -d -t =${proj}-plan-19: -n dill"
+check "the next command names that session" last_is "$out" "Next: tmux attach -t ${proj}-plan-19"
+: > "$TMPDIR/tmux.log"
+out="$(up plan:19)"
+check "run again: the project's session is found and left alone" has "$out" "boss (lead) already runs in ${proj}-plan-19"
+check "run again: no new session" not_logged "new-session"
+pf="$(plan 20 "Active: dill")"; reset_tmux
+printf 'plan-20 boss\n#path plan-20 %s\n' "$TMPDIR" > "$TMPDIR/tmux.state"
+out="$(up plan:20)"
+check "this project's own plan-N is reused" has "$out" "boss (lead) already runs in plan-20"
+
+echo "Test 17: up is a reserved member name"
+rc=0; out="$(cd "$TMPDIR" && SPRINTBIAS_MODE=emit bash docs/sprintbias/scripts/crew.sh add up "x" 2>&1)" || rc=$?
+check "crew add up is refused" [ "$rc" -eq 1 ]
+check "the refusal names up" has "$out" "setup or up"
 
 echo ""
 pty_tally

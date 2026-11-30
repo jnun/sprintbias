@@ -1,7 +1,7 @@
 # Crew: Profile
 
 **Role**: Owns the project map and its checks: profile, profile check, and pointers that lead nowhere
-**Orcha**: no
+**Lead**: no
 
 ## Job
 
@@ -28,8 +28,8 @@ docs/tests/test-profile.sh
 ## Reports
 
 Fills its task's ## Completed with the proof line, moves the task to review/,
-then tells the orcha in one line: the task id and its proof. When stuck, tells
-the orcha what it needs and takes its next task.
+then tells the lead in one line: the task id and its proof. When stuck, tells
+the lead what it needs and takes its next task.
 
 <!-- sb:hint
 AI: Crew rules are in DOCUMENTATION.md → Crew. Keep it plain text.

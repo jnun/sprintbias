@@ -25,16 +25,22 @@
 #      out); an empty value reads 7200, 0 turns the limit off, a malformed
 #      value reads 7200.
 #   8. One landing path (task 634): a finished task's steps run in a fixed
-#      order (proof, checks, breaker, audit), each printing one
+#      order (proof, checks, breaker), each printing one
 #      pass / findings / skipped line in one format, sequential and parallel;
 #      a step that hangs is stopped at BREAK_TIMEOUT with what it started and
 #      one that crashes reads skipped, and the task lands in review/ either way.
+#      No per-task audit (#685): no Audit step line prints, and `work --audit`
+#      stops as an unknown flag.
 #   9. The attempt limit is silence on the stream (task 649, Claude profile, a
 #      stub `claude` on PATH): an attempt that keeps sending events runs past
 #      SPRINTBIAS_ATTEMPT_TIMEOUT and lands in one attempt; one that goes
 #      silent is stopped near the limit with nothing left behind, the retry
 #      line names the silence, and the --resume attempt finishes; a gap under
 #      the limit is never stopped (each event resets the clock); 0 is off.
+#  10. C-locale mark matches (#687 breaker): under LC_ALL=C, STEPRE finds each
+#      step mark and the old multibyte bracket misses; the Linux guide names
+#      the C/POSIX locale class; product code holds no live multibyte mark
+#      bracket.
 #
 # Resume and stall (Tests 1–5) live in test-work-resume.sh.
 #
@@ -86,7 +92,7 @@ setup() {
     # (a worker's proof) must not hand it its saved prefix.
     unset SPRINTBIAS_USER_SHELL_PREFIX
     export SPRINTBIAS_CONFIG_LOCAL_FILE="$SANDBOX/no-config.local"
-    mkdir -p "$SANDBOX"/docs/tasks/{next,doing,review,blocked,backlog,done} "$SANDBOX/docs/tmp"
+    mkdir -p "$SANDBOX"/docs/tasks/{next,doing,review,backlog,done} "$SANDBOX/docs/tmp"
     cat > "$SANDBOX/stub-cli" <<'STUBEOF'
 #!/usr/bin/env bash
 prompt=""
@@ -94,7 +100,10 @@ while [ $# -gt 0 ]; do case "$1" in -p) prompt="$2"; shift 2 ;; *) shift ;; esac
 f="$(grep -oE 'Task file: docs/tasks/[a-z]+/[0-9]+-item\.md' <<<"$prompt" | head -1)"
 f="${f#Task file: }"
 id="$(basename "$f")"; id="${id%%-*}"
-case "$prompt" in *"You are the breaker"*) call=break ;; *) call=work ;; esac
+case "$prompt" in
+  *"You are the breaker"*) call=break ;;
+  *) call=work ;;
+esac
 if [ -n "${STUB_BG:-}" ] && [ "$call" = "${STUB_BG_IN:-work}" ]; then
   python3 -c 'import time; time.sleep(120)' "$STUB_BG-plain" </dev/null >/dev/null 2>&1 &
   python3 -c 'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(120)' \
@@ -115,8 +124,8 @@ if [ -n "${STUB_TOOL:-}" ] && [ "$call" = work ]; then
 fi
 if [ "$call" = break ]; then
   case "${STUB_BREAK:-}" in crash) exit 3 ;; exit:*) exit "${STUB_BREAK#exit:}" ;; esac
-  [ -f "$f" ] && printf '\n**Breaker**: 2026-10-10 · nothing broke\n' >> "$f"
-  printf '{"type":"result","subtype":"success"}\n'
+  [ -f "$f" ] && printf '\n**Breaker**: 1 cases tried · 0 fixed · 0 filed · 2026-10-10 · nothing broke\n' >> "$f"
+  printf '{"type":"result","subtype":"success","result":"```json\\n{\\\"verdict\\\": \\\"CLEAN\\\", \\\"cases\\\": 1, \\\"fixed\\\": 0, \\\"filed\\\": 0}\\n```"}\n'
   exit 0
 fi
 echo "$id $f" >> docs/tmp/stub-calls
@@ -131,6 +140,11 @@ case "$(eval "printf '%s' \"\${STUB_$id:-done}\"")" in
   # files — ## Completed with a Files changed list and a proof line.
   files)  : > t.sh; printf '\n## Completed\n\n### Files changed\nt.sh\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n' >> "$f" ;;
   silent) ;;
+  # decision — the worker meets a call only the person can make (task 715).
+  decision) printf '\n## Outcome\n**Result**: decision\n**Reason**: Which vendor, A or B?\n' >> "$f" ;;
+  # newproblem — files a new problem to backlog/ while working, then lands.
+  newproblem) printf '# Task 801: Login times out on slow links\n\n**From plan**: 3\n\n## Problem\n\nX\n' > docs/tasks/backlog/801-login-times-out.md
+              printf '\n## Completed\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n' >> "$f" ;;
   # bare:N — ## Completed with no proof line (work's proof runs its **Tests**),
   # then exit N.
   bare:*)  printf '\n## Completed\n\n**Summary**: built it.\n' >> "$f"; exit "${STUB_200#*:}" ;;
@@ -151,7 +165,7 @@ run_work() {
 calls() { cat "$SANDBOX/docs/tmp/stub-calls" 2>/dev/null || true; }
 where() {  # ID -> the folder its file sits in
     local d
-    for d in next doing review blocked backlog done; do
+    for d in next doing review backlog done; do
         [ -f "$SANDBOX/docs/tasks/$d/$1-item.md" ] && { printf '%s' "$d"; return; }
     done
 }
@@ -215,7 +229,7 @@ else
     setup
     task next 200
     out="$(T_BREAK=on STUB_BG="$BG" STUB_BG_IN=break run_work)"
-    has "breaker: it ran" "$(cat "$SANDBOX/docs/tasks/review/200-item.md" 2>/dev/null)" "**Breaker**: 2026-10-10"
+    has "breaker: it ran" "$(cat "$SANDBOX/docs/tasks/review/200-item.md" 2>/dev/null)" "**Breaker**: 1 cases tried · 0 fixed · 0 filed · 2026-10-10"
     is  "breaker: no background child left" "$(left)" ""
     pkill -KILL -f "$BG" 2>/dev/null || true
 
@@ -230,7 +244,7 @@ else
     setup
     task next 200; task next 300
     out="$(T_BREAK=on STUB_BG="$BG" STUB_BG_IN=break SPRINTBIAS_PROGRESS_SECS=0 run_work --jobs 2)"
-    has "parallel breaker: it ran" "$(cat "$SANDBOX/docs/tasks/review/300-item.md" 2>/dev/null)" "**Breaker**: 2026-10-10"
+    has "parallel breaker: it ran" "$(cat "$SANDBOX/docs/tasks/review/300-item.md" 2>/dev/null)" "**Breaker**: 1 cases tried · 0 fixed · 0 filed · 2026-10-10"
     is  "parallel breaker: no background child left" "$(left)" ""
     pkill -KILL -f "$BG" 2>/dev/null || true
 
@@ -622,7 +636,9 @@ lacks "…with no shell error" "$out" "integer expression expected"
 unset SPRINTBIAS_KILL_GRACE
 
 echo "Test 8: one landing path — fixed order, one format, a hang and a crash land the task"
-STEPRE='^  [✓⚠·] (Proof|Checks|Breaker|Audit): (pass|findings|skipped) — '
+# Alternation, not a multibyte bracket: a C/POSIX locale matches bytes, so
+# [✓⚠·] would eat one byte of a 3-byte mark and miss every step line.
+STEPRE='^  (✓|⚠|·) (Proof|Checks|Breaker): (pass|findings|skipped) — '
 steps() { grep -E "$STEPRE" <<<"$1" | sed -E 's/^  [^ ]+ ([A-Za-z]+):.*/\1/' | tr '\n' ' ' | sed 's/ $//'; }
 guide() {  # CHECK_COMMAND -> one policy rule with that Check: line
     mkdir -p "$SANDBOX/docs/sprintbias/guides"
@@ -632,13 +648,13 @@ setup
 guide true
 task next 200
 out="$(T_BREAK=on run_work)"
-is  "order: proof, checks, breaker, audit" "$(steps "$out")" "Proof Checks Breaker Audit"
+is  "order: proof, checks, breaker" "$(steps "$out")" "Proof Checks Breaker"
 is  "format: every step line reads <mark> <Step>: <result> — <detail>" \
-    "$(grep -cE "$STEPRE" <<<"$out")" "4"
+    "$(grep -cE "$STEPRE" <<<"$out")" "3"
 has "proof: the worker's proof line is kept" "$out" "· Proof: skipped — the worker proved it"
 has "checks: pass with what it found" "$out" "✓ Checks: pass — 1 passed"
-has "breaker: pass with its line" "$out" "✓ Breaker: pass — 2026-10-10 · nothing broke"
-has "audit: skipped says why" "$out" "· Audit: skipped — off (polish audits it once it lands; --audit runs it now)"
+has "breaker: pass with its line" "$out" "✓ Breaker: pass — 1 cases tried · 0 fixed · 0 filed · 2026-10-10 · nothing broke"
+lacks "no per-task audit step" "$out" "Audit:"
 lacks "no excellence step" "$out" "Excellence"
 is  "lands in review/" "$(where 200)" "review"
 ls "$SANDBOX"/docs/tmp/log-checks-200-item-*.json >/dev/null 2>&1 && ok "checks: its own log" || bad "checks: its own log"
@@ -649,7 +665,7 @@ guide true
 task next 200; task next 201
 out="$(T_BREAK=on SPRINTBIAS_PROGRESS_SECS=0 run_work --jobs 2)"
 is  "parallel: the same order for each task" "$(steps "$out")" \
-    "Proof Checks Breaker Audit Proof Checks Breaker Audit"
+    "Proof Checks Breaker Proof Checks Breaker"
 is  "parallel: both land" "$(where 200) $(where 201)" "review review"
 
 setup
@@ -670,11 +686,11 @@ task next 200
 out="$(T_BREAK=on STUB_BREAK=crash run_work)"
 has "crash: the step reads skipped with its exit" "$out" "· Breaker: skipped — did not finish (exit 3) (log:"
 is  "crash: the task still lands" "$(where 200)" "review"
-has "crash: the steps after it still run" "$out" "· Audit: skipped — off"
 lacks "crash: the queue does not read it failed" "$out" "Needs your attention"
 
 # A plan member (BREAK=plan) lands on proof and checks: no breaker, no AI
-# audit while the plan runs; polish takes both once every member lands (#668).
+# audit while the plan runs; the plan's one polish pass reviews every member
+# once they land (#668, #685).
 setup
 guide true
 task next 200
@@ -684,7 +700,7 @@ mkdir -p "$SANDBOX/docs/plans"; printf '# Plan 7: P\n\n## Member tasks\n\n- #200
 out="$(T_BREAK=plan run_work)"
 has "plan member: checks run" "$out" "✓ Checks: pass — 1 passed"
 has "plan member: no breaker, polish breaks the plan" "$out" "· Breaker: skipped — a plan member: polish breaks the plan once every member lands"
-has "plan member: no AI audit" "$out" "· Audit: skipped — off (polish audits it once it lands"
+lacks "plan member: no AI audit step" "$out" "Audit:"
 lacks "plan member: no read-only audit" "$out" "Read-only audit"
 is  "plan member: lands in review/" "$(where 200)" "review"
 
@@ -695,19 +711,13 @@ out="$(T_BREAK=on STUB_BREAK=exit:1 SPRINTBIAS_RETRIES=0 run_work)"
 has "exit 1: the breaker reads skipped" "$out" "· Breaker: skipped — did not finish (exit 1) (log:"
 lacks "exit 1: never findings" "$out" "Breaker: findings"
 
-# An audit that reaches no verdict found nothing (#646): with no file list it
-# has nothing to audit; with one, the stub auditor writes no VERDICT line.
+# work --audit is gone (#685): it stops as an unknown flag and starts nothing.
 setup
 task next 200
 out="$(run_work --audit)"
-has  "nothing to audit: the audit reads skipped" "$out" "· Audit: skipped — Can't scope this task's changes"
-lacks "nothing to audit: never a pass" "$out" "Audit: pass"
-setup
-task next 200
-out="$(STUB_200=files run_work --audit)"
-has  "no verdict: the audit reads skipped" "$out" "· Audit: skipped — Code audit finished but its final line held no VERDICT"
-lacks "no verdict: never findings" "$out" "Audit: findings"
-is   "no verdict: the task still lands" "$(where 200)" "review"
+has  "work --audit: stops as an unknown flag" "$out" "✗ Unknown argument: --audit"
+is   "work --audit: no task started" "$(where 200)" "next"
+is   "work --audit: no AI session" "$(calls)" ""
 
 echo "Test 9: the attempt limit is silence on the stream, not wall clock (#649)"
 QM="sbt649-$$"
@@ -734,6 +744,8 @@ else
     beat) for i in 1 2 3 4 5 6; do sleep 1; ev tool_progress "$i"; done ;;
     gap)  for i in 1 2 3; do sleep 2; ev tool_progress "$i"; done ;;
     quiet:*) python3 -c 'import sys, time; time.sleep(float(sys.argv[1]))' "${STUB_W#quiet:}" "$STUB_MARK" ;;
+    # budget — the session spends its cap (task 715).
+    budget) printf '{"type":"result","subtype":"error_max_budget_usd","is_error":true,"num_turns":1,"total_cost_usd":1,"session_id":"5e55a0c1-0000"}\n'; exit 1 ;;
   esac
 fi
 printf '\n## Completed\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n' >> "$f"
@@ -791,6 +803,85 @@ lacks "…never stopped" "$out" "Attempt stopped"
 is  "…the task lands" "$(where 200)" "review"
 pkill -KILL -f "$QM" 2>/dev/null || true
 unset SPRINTBIAS_KILL_GRACE
+
+echo "Test 10: C-locale mark matches (#687 breaker)"
+# Round trips (locales): the step-line pattern under
+# LC_ALL=C, the byte-wise matching Debian's default POSIX locale gives. The old
+# multibyte bracket is pinned as a miss so a regression back to it fails here.
+STEPRE='^  (✓|⚠|·) (Proof|Checks|Breaker): (pass|findings|skipped) — '
+OLD_STEPRE='^  [✓⚠·] (Proof|Checks|Breaker): (pass|findings|skipped) — '
+for m in ✓ ⚠ ·; do
+  if printf '  %s Breaker: pass — x\n' "$m" | LC_ALL=C grep -E "$STEPRE" >/dev/null; then
+    ok "C: STEPRE matches $m"
+  else
+    bad "C: STEPRE matches $m"
+  fi
+done
+if printf '  ✓ Breaker: pass — x\n' | LC_ALL=C grep -E "$OLD_STEPRE" >/dev/null; then
+  bad "C: old multibyte bracket misses (regression)"
+else
+  ok "C: old multibyte bracket misses"
+fi
+
+# Round trips (docs): the Linux recipe names the C/POSIX locale class that
+# made the step lines fail on Debian; a guide that only mentions set -u
+# leaves the next person to rediscover it.
+if grep -qE 'C(/| or )POSIX locale|POSIX locale' "$REPO/docs/guides/running-tests.md"; then
+  ok "guide names the C/POSIX locale class"
+else
+  bad "guide names the C/POSIX locale class"
+fi
+# Break: a live multibyte mark bracket in product code fails under C the same
+# way the old STEPRE did. Comments may name the bad form; patterns may not.
+if grep -RInF --include='*.sh' -e '[✓⚠·]' -e '[✓⚠?]' -e '[✗⚠?]' \
+    "$REPO/docs/sprintbias/scripts" "$REPO/docs/sprintbias/lib.sh" 2>/dev/null \
+    | grep -vE ':[0-9]+:[[:space:]]*#' >/dev/null; then
+  bad "C: product has no live multibyte mark bracket"
+else
+  ok "C: product has no live multibyte mark bracket"
+fi
+
+echo ""
+echo "11. Retired blocked/ (task 715): a decision, a budget stop and a new problem"
+board715() {
+    setup
+    mkdir -p "$SANDBOX/docs/sprintbias" "$SANDBOX/docs/plans"
+    cp "$REPO/docs/tasks/.TEMPLATE-task.md" "$SANDBOX/docs/tasks/"
+    printf '# State\n**sprint_TASK_ID**: 900\n**sprint_PLAN_ID**: 3\n**Last Updated**: 2026-01-01\n' > "$SANDBOX/docs/sprintbias/DOC_STATE.md"
+    printf '# Plan 3: P\n\n**Status:** STARTED\n\n## Member tasks\n\n- #200 — Item 200\n' > "$SANDBOX/docs/plans/3-p.md"
+    task next 200
+    printf '\n**Plan**: 3\n**Depends on**: none\n' >> "$SANDBOX/docs/tasks/next/200-item.md"
+}
+board715
+out="$(STUB_200=decision run_work)"
+is "decision: the task returns to next/" "$(where 200)" "next"
+is "decision: no blocked/ folder" "$([ -d "$SANDBOX/docs/tasks/blocked" ] && echo yes || echo no)" "no"
+dec="$(ls "$SANDBOX"/docs/tasks/backlog/901-*.md 2>/dev/null | head -1)"
+has "decision: filed as the person's task" "$(cat "$dec" 2>/dev/null)" "**Owner**: human"
+has "decision: the question is its Safety hold" "$(cat "$dec" 2>/dev/null)" "**Safety hold**: Which vendor, A or B?"
+has "decision: filed in the same plan" "$(cat "$SANDBOX/docs/plans/3-p.md")" "#901"
+has "decision: the task Depends on it" "$(cat "$SANDBOX/docs/tasks/next/200-item.md")" "**Depends on**: 901"
+has "decision: the end report names it" "$out" "▸ Needs your attention"
+has "decision: one next step for the person" "$out" "./sprint.sh ship --accept 901"
+: > "$SANDBOX/docs/tmp/stub-calls"
+out="$(run_work)"
+is "decision: work skips the held task" "$(calls)" ""
+pc="$( (cd "$SANDBOX" && bash "$REPO/docs/sprintbias/scripts/plan-check.sh" 3 </dev/null 2>&1); echo "rc=$?")"
+has "decision: plan check reads the plan held" "$pc" "Plan state:  next (held on #901: Which vendor, A or B?)"
+has "decision: plan check exits 3" "$pc" "rc=3"
+board715; claude_stub
+out="$(run_claude STUB_W=budget SPRINTBIAS_RETRIES=0)"
+is "budget: the task returns to next/" "$(where 200)" "next"
+has "budget: stamped budget" "$(cat "$SANDBOX/docs/tasks/next/200-item.md")" "**Result**: budget"
+has "budget: the report resumes it" "$out" "./sprint.sh work 200"
+: > "$SANDBOX/docs/tmp/stub-calls"
+STUB_200=done run_work >/dev/null
+is "budget: the next work resumes it" "$(where 200)" "review"
+board715
+out="$(STUB_200=newproblem run_work)"
+is "new problem: the task lands" "$(where 200)" "review"
+has "new problem: listed for the person" "$out" "New problems filed to backlog/ this run:"
+has "new problem: named by id and title" "$out" "#801 Login times out on slow links"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

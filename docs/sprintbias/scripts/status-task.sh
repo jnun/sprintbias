@@ -40,9 +40,8 @@ STAGE="${FILE#docs/tasks/}"; STAGE="${STAGE%%/*}"
 
 case "$STAGE" in
   backlog) MEANING="waiting to be planned" ;;
-  next)    MEANING="ready to work: the sprint" ;;
+  next)    MEANING="ready to work" ;;
   doing)   MEANING="being worked now" ;;
-  blocked) MEANING="cannot start yet" ;;
   review)  MEANING="built, waiting for sign-off" ;;
   done)    MEANING="signed off" ;;
 esac
@@ -74,7 +73,7 @@ $(sprintbias_iter_id_list "$(sprintbias_meta_value "$FILE" "Depends on")")
 EOF
 DEPENDENTS="$(sprintbias_dependents_of --forward "$ID" | tr '\n' ' ' | sed 's/ *$//')"
 
-TESTS="$(sprintbias_meta_value "$FILE" Tests | sed 's/[[:space:]]*$//')"
+TESTS="$(sprintbias_task_tests "$FILE")"
 PROOF=""
 if sprintbias_has_proof "$FILE"; then
   # The line sprintbias_has_proof counts: after ## Completed, outside fences.
@@ -104,7 +103,7 @@ else
 fi
 if [ -n "$CAUSES" ]; then
   echo ""
-  echo "  Blocked:"
+  echo "  Needs you:"
   while IFS='|' read -r _cp _cid _ccause _cev; do
     [ -n "$_cid" ] || continue
     printf '  #%-5s %s: %s\n' "$_cid" "$_ccause" "$_cev"
@@ -123,7 +122,8 @@ if [ -n "$CAUSES" ]; then
   IFS='|' read -r _cp _cid _ccause _cev <<EOF
 $CAUSES
 EOF
-  RESULT="Task $ID reads blocked: $(sprintbias_cause_label "$_ccause")."
+  if [ "$_ccause" = "held" ]; then RESULT="Task $ID is held on $_cev."
+  else RESULT="Task $ID needs you: $(sprintbias_cause_label "$_ccause")."; fi
   NEXT="$(sprintbias_cause_cmd "$_ccause" "$_cid" "$PLAN")"
 else
   # The why line's lead words: up to its first colon, unless that colon sits
@@ -134,11 +134,11 @@ else
     signed-off)
       RESULT="Task $ID is signed off; nothing to do."; NEXT="status" ;;
     human)
-      RESULT="Task $ID is yours: only you can do it and sign it off."; NEXT="promote --accept $ID" ;;
+      RESULT="Task $ID is yours: only you can do it and sign it off."; NEXT="ship --accept $ID" ;;
     landed)
       case "$(printf '%s' "$TESTS" | tr '[:upper:]' '[:lower:]')" in
-        ""|none) RESULT="Task $ID landed with proof and has no Tests: it takes your sign-off."; NEXT="promote --accept $ID" ;;
-        *)       RESULT="Task $ID landed with proof; promote runs its Tests and closes it green."; NEXT="promote $ID" ;;
+        ""|none) RESULT="Task $ID is in review with proof and has no Tests: it takes your sign-off."; NEXT="ship --accept $ID" ;;
+        *)       RESULT="Task $ID is in review with proof; ship runs its Tests and closes it green."; NEXT="ship $ID" ;;
       esac ;;
     *)
       if [ -n "$SPRINTBIAS_WHY_CMD" ]; then
@@ -148,7 +148,7 @@ else
         NEXT="status ${BASH_REMATCH[1]}"
       elif [ "$STAGE" = "doing" ]; then
         RESULT="Task $ID is $WHY_LEAD; if no session has it, ./sprint.sh work $ID --force resumes it."
-        NEXT="agents"
+        NEXT="crew"
       else
         RESULT="Task $ID is $STAGE."; NEXT="work $ID"
       fi ;;

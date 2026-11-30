@@ -61,7 +61,7 @@ write_fail_test() { printf '#!/usr/bin/env bash\nexit 1\n' > "$BOARD/docs/tests/
 
 run_promote() {  # captures stdout+stderr; sets RC and OUT
     set +e
-    OUT=$(cd "$BOARD" && bash docs/sprintbias/scripts/promote.sh "$@" 2>&1)
+    OUT=$(cd "$BOARD" && bash docs/sprintbias/scripts/ship.sh "$@" 2>&1)
     RC=$?
     set -e
 }
@@ -96,7 +96,7 @@ assert_not_contains() {
     fi
 }
 
-# promote plan:N — the sign-off batch.
+# ship plan:N — the sign-off batch.
 #   make_member ID SLUG STAGE DEPENDS FILES SIGNOFF
 # FILES lands under ### Files changed; SIGNOFF (may be empty = old task with no
 # ## Signoff (human) section) becomes that section's one checkbox.
@@ -143,7 +143,7 @@ set_suite() {
 suite_runs() { [ -f "$BOARD/docs/tmp/suite-runs" ] && grep -c run "$BOARD/docs/tmp/suite-runs" || echo 0; }
 all_review() { for f in 741-api 742-store 743-ui; do [ -f "$BOARD/docs/tasks/review/$f.md" ] || { echo false; return; }; done; echo true; }
 # polish_stamp N — the green stamp polish writes for plan N on the board's
-# code as it stands; promote plan:N signs off only on it.
+# code as it stands; ship plan:N signs off only on it.
 polish_stamp() {
     (cd "$BOARD" && bash -c 'source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/polish-lib.sh
         fp=$(sprintbias_tree_fingerprint "$(sprintbias_suite_cmd)" code); mkdir -p docs/tmp

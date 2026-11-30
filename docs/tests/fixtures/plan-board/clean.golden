@@ -1,21 +1,19 @@
 === status
 === Project Status ===
 
-Mode:   fast: off  (switch with ./sprint.sh fast on|off)
+Mode:   fast: off  (switch with ./sprint.sh config set FAST on|off)
 
 Tasks:  (a task's folder is its state)
-  Backlog:  4     waiting to be planned
-  Next:     5     ready to work (the sprint)
+  Backlog:  5     waiting to be planned
+  Next:     7     ready to work (1 held on your decision)
   Doing:    3     being worked now
-  Blocked:  2     needs an answer before it can start
   Review:   7     built, waiting for sign-off
   Done:     1     signed off
+  Yours:    1     only you can do these (Owner: human); agents leave them
 
-Blocked (cannot start):  answer its questions in a chat
-  130-member
-    ./sprint.sh chat 130
-  51-member
-    ./sprint.sh chat 51
+Yours (only you can do these):  done it? close it
+  131-member  (backlog/)
+    ./sprint.sh ship --accept 131
 
 In progress:  a run is working these
   100-member
@@ -23,18 +21,18 @@ In progress:  a run is working these
   40-member
   If a run stopped, resume its task: ./sprint.sh work <id> --force
 
-Waiting for sign-off (review/):  built, not blocked
-  140-member  (no Tests: your sign-off → ./sprint.sh promote --accept 140)
-  150-member  (no Tests: your sign-off → ./sprint.sh promote --accept 150)
-  50-member  (no Tests: your sign-off → ./sprint.sh promote --accept 50)
-  60-member  (no Tests: your sign-off → ./sprint.sh promote --accept 60)
-  70-member  (no Tests: your sign-off → ./sprint.sh promote --accept 70)
-  80-member  (no Tests: your sign-off → ./sprint.sh promote --accept 80)
-  81-member  (no Tests: your sign-off → ./sprint.sh promote --accept 81)
-  ./sprint.sh promote closes every one whose Tests pass.
+Waiting for sign-off (review/):  built; sign off what you agree with
+  140-member  (no Tests: your sign-off → ./sprint.sh ship --accept 140)
+  150-member  (no Tests: your sign-off → ./sprint.sh ship --accept 150)
+  50-member  (no Tests: your sign-off → ./sprint.sh ship --accept 50)
+  60-member  (no Tests: your sign-off → ./sprint.sh ship --accept 60)
+  70-member  (no Tests: your sign-off → ./sprint.sh ship --accept 70)
+  80-member  (no Tests: your sign-off → ./sprint.sh ship --accept 80)
+  81-member  (no Tests: your sign-off → ./sprint.sh ship --accept 81)
+  ./sprint.sh ship closes every one whose Tests pass; a plan's members close with ship plan:N.
 
 Plans:  (one line each; why: ./sprint.sh plan check <id>)
-plan 1    backlog  Draft plan  (draft)
+plan 1    backlog  Draft plan
 plan 2    backlog  Scoped plan
 plan 3    next     Started plan
 plan 4    doing    Running plan  (2 of 2 open, running)
@@ -43,17 +41,17 @@ plan 6    doing    Dependency wait  (1 of 2 open, paused)
 plan 7    doing    Held fix  (1 of 1 open, 1 open fix, paused)
 plan 8    review   Landed plan  (ready to close)
 plan 9    done     Signed-off plan
-plan 10   blocked  Failed run  (#100 run failed)
-plan 11   blocked  Stalled claim  (#110 claim stalled)
-plan 12   blocked  Sent back twice  (#120 sent back twice or more)
-plan 13   blocked  Blocked task  (#130 in blocked/)
-plan 14   blocked  Missing member  (#141 no task file)
-plan 15   blocked  No proof  (#150 in review/ with no proof)
+plan 10   doing    Failed run  (#100 run failed)
+plan 11   doing    Stalled claim  (#110 claim stalled)
+plan 12   next     Sent back twice  (#120 sent back twice or more)
+plan 13   next     Held task  (held on #131: Which port does the server use?)
+plan 14   doing    Missing member  (#141 no task file)
+plan 15   doing    No proof  (#150 in review/ with no proof)
 
-5 task(s) ready in next/.
+6 task(s) ready in next/.
 Next: ./sprint.sh work
 === plan check
-plan 1    backlog  Draft plan  (draft)
+plan 1    backlog  Draft plan
 plan 2    backlog  Scoped plan
 plan 3    next     Started plan
 plan 4    doing    Running plan  (2 of 2 open, running)
@@ -62,20 +60,20 @@ plan 6    doing    Dependency wait  (1 of 2 open, paused)
 plan 7    doing    Held fix  (1 of 1 open, 1 open fix, paused)
 plan 8    review   Landed plan  (ready to close)
 plan 9    done     Signed-off plan
-plan 10   blocked  Failed run  (#100 run failed)
-plan 11   blocked  Stalled claim  (#110 claim stalled)
-plan 12   blocked  Sent back twice  (#120 sent back twice or more)
-plan 13   blocked  Blocked task  (#130 in blocked/)
-plan 14   blocked  Missing member  (#141 no task file)
-plan 15   blocked  No proof  (#150 in review/ with no proof)
+plan 10   doing    Failed run  (#100 run failed)
+plan 11   doing    Stalled claim  (#110 claim stalled)
+plan 12   next     Sent back twice  (#120 sent back twice or more)
+plan 13   next     Held task  (held on #131: Which port does the server use?)
+plan 14   doing    Missing member  (#141 no task file)
+plan 15   doing    No proof  (#150 in review/ with no proof)
 
 One plan's report and why: ./sprint.sh plan check <id>
 Next: ./sprint.sh plan check 10
 === plan check 1
 ▸ Plan 1 health — Plan 1: Draft plan
 
-  Plan state:  backlog (draft)   (computed from the members' folders)
-  Counts:      open 1 · landed 0 · signed off 0  (of 1)
+  Plan state:  backlog   (computed from the members' folders)
+  Counts:      open 1 · in review 0 · signed off 0  (of 1)
 
   Lifecycle:   backlog:1
   Definition:  defined:1
@@ -85,8 +83,8 @@ Next: ./sprint.sh plan check 10
   Member Folder    Definition  Standing
   #10    backlog   defined     open
 
-  Why it is not landed:
-  #10    defined, not yet in the sprint
+  Why it is not in review:
+  #10    defined, not yet in next/
          → ./sprint.sh work plan 1
 
 Plan 1 has 1 open member(s); work plan starts any still in backlog/.
@@ -95,7 +93,7 @@ Next: ./sprint.sh work plan 1
 ▸ Plan 2 health — Plan 2: Scoped plan
 
   Plan state:  backlog   (computed from the members' folders)
-  Counts:      open 1 · landed 0 · signed off 0  (of 1)
+  Counts:      open 1 · in review 0 · signed off 0  (of 1)
 
   Lifecycle:   backlog:1
   Definition:  defined:1
@@ -105,8 +103,8 @@ Next: ./sprint.sh work plan 1
   Member Folder    Definition  Standing
   #20    backlog   defined     open
 
-  Why it is not landed:
-  #20    defined, not yet in the sprint
+  Why it is not in review:
+  #20    defined, not yet in next/
          → ./sprint.sh work plan 2
 
 Plan 2 has 1 open member(s); work plan starts any still in backlog/.
@@ -115,7 +113,7 @@ Next: ./sprint.sh work plan 2
 ▸ Plan 3 health — Plan 3: Started plan
 
   Plan state:  next   (computed from the members' folders)
-  Counts:      open 2 · landed 0 · signed off 0  (of 2)
+  Counts:      open 2 · in review 0 · signed off 0  (of 2)
 
   Lifecycle:   next:2
   Definition:  defined:2
@@ -126,7 +124,7 @@ Next: ./sprint.sh work plan 2
   #30    next      defined     open
   #31    next      defined     open
 
-  Why it is not landed:
+  Why it is not in review:
   #30    ready; no run has taken it yet
          → ./sprint.sh work 30
   #31    ready; no run has taken it yet
@@ -138,7 +136,7 @@ Next: ./sprint.sh work plan 3
 ▸ Plan 4 health — Plan 4: Running plan
 
   Plan state:  doing (2 of 2 open, running)   (computed from the members' folders)
-  Counts:      open 2 · landed 0 · signed off 0  (of 2)
+  Counts:      open 2 · in review 0 · signed off 0  (of 2)
 
   Lifecycle:   next:1  doing:1
   Definition:  defined:1  in-process:1
@@ -149,7 +147,7 @@ Next: ./sprint.sh work plan 3
   #40    doing     in-process  open
   #41    next      defined     open
 
-  Why it is not landed:
+  Why it is not in review:
   #40    in progress: a live run or session has it now
   #41    ready; no run has taken it yet
          → ./sprint.sh work 41
@@ -160,20 +158,20 @@ Next: ./sprint.sh work plan 4
 ▸ Plan 5 health — Plan 5: Budget stop
 
   Plan state:  doing (1 of 2 open, paused)   (computed from the members' folders)
-  Counts:      open 1 · landed 1 · signed off 0  (of 2)
+  Counts:      open 1 · in review 1 · signed off 0  (of 2)
 
-  Lifecycle:   blocked:1  review:1
-  Definition:  undefined:1  defined:1
+  Lifecycle:   next:1  review:1
+  Definition:  defined:2
 
   Shape:       2 members · critical path 1 task · widest 2 at once
 
   Member Folder    Definition  Standing
   #50    review    defined     landed
-  #51    blocked   undefined   open
+  #51    next      defined     open
 
-  Why it is not landed:
+  Why it is not in review:
   #51    paused: budget stop: hit its budget cap: raise BUDGET_WORK or split the task
-         → ./sprint.sh chat 51
+         → ./sprint.sh work 51
 
 Plan 5 has 1 open member(s); work plan starts any still in backlog/.
 Next: ./sprint.sh work plan 5
@@ -181,7 +179,7 @@ Next: ./sprint.sh work plan 5
 ▸ Plan 6 health — Plan 6: Dependency wait
 
   Plan state:  doing (1 of 2 open, paused)   (computed from the members' folders)
-  Counts:      open 1 · landed 1 · signed off 0  (of 2)
+  Counts:      open 1 · in review 1 · signed off 0  (of 2)
 
   Lifecycle:   next:1  review:1
   Definition:  defined:2
@@ -192,7 +190,7 @@ Next: ./sprint.sh work plan 5
   #60    review    defined     landed
   #61    next      defined     open
 
-  Why it is not landed:
+  Why it is not in review:
   #61    waits on #99 (backlog/)
 
 Plan 6 has 1 open member(s); work plan starts any still in backlog/.
@@ -201,7 +199,7 @@ Next: ./sprint.sh work plan 6
 ▸ Plan 7 health — Plan 7: Held fix
 
   Plan state:  doing (1 of 1 open, 1 open fix, paused)   (computed from the members' folders)
-  Counts:      open 0 · landed 0 · signed off 0  (of 1) · held 1
+  Counts:      open 0 · in review 0 · signed off 0  (of 1) · held 1
 
   Lifecycle:   review:1
   Definition:  defined:1
@@ -218,8 +216,8 @@ Next: ./sprint.sh work plan 6
   ⚠ Open fix tasks (**Fixes**: field):
     #71 fixes #70 — in backlog/
 
-  Why it is not landed:
-  #70    landed, but waits on fix #71
+  Why it is not in review:
+  #70    in review, but waits on fix #71
          → ./sprint.sh work 71
 
 An open fix task keeps plan 7 from landing.
@@ -228,7 +226,7 @@ Next: ./sprint.sh work 71
 ▸ Plan 8 health — Plan 8: Landed plan
 
   Plan state:  review (ready to close)   (computed from the members' folders)
-  Counts:      open 0 · landed 2 · signed off 0  (of 2)
+  Counts:      open 0 · in review 2 · signed off 0  (of 2)
 
   Lifecycle:   review:2
   Definition:  defined:2
@@ -239,16 +237,16 @@ Next: ./sprint.sh work 71
   #80    review    defined     landed
   #81    review    defined     landed
 
-Plan 8 reads review: every member landed. To close it:
-  1. Approve:  ./sprint.sh promote plan:8
-     It runs the full suite once, asks once, and on y closes every member
+Plan 8 reads review: every member in review. To close it:
+  1. Approve:  ./sprint.sh ship plan:8
+     It asks once and, on y, closes every member
      to done/ and retires the plan into docs/history/.
-Next: ./sprint.sh promote plan:8
+Next: ./sprint.sh ship plan:8
 === plan check 9
 ▸ Plan 9 health — Plan 9: Signed-off plan
 
   Plan state:  done   (computed from the members' folders)
-  Counts:      open 0 · landed 0 · signed off 1  (of 1)
+  Counts:      open 0 · in review 0 · signed off 1  (of 1)
 
   Lifecycle:   done:1
   Definition:  defined:1
@@ -263,8 +261,8 @@ Next: ./sprint.sh plan done 9
 === plan check 10
 ▸ Plan 10 health — Plan 10: Failed run
 
-  Plan state:  blocked (#100 run failed)   (computed from the members' folders)
-  Counts:      open 1 · landed 0 · signed off 0  (of 1)
+  Plan state:  doing (#100 run failed)   (computed from the members' folders)
+  Counts:      open 1 · in review 0 · signed off 0  (of 1)
 
   Lifecycle:   doing:1
   Definition:  abandoned:1
@@ -274,17 +272,17 @@ Next: ./sprint.sh plan done 9
   Member Folder    Definition  Standing
   #100   doing     abandoned   open
 
-  Blocked:
+  Needs you:
   #100   failed: CLI exited 1
          → ./sprint.sh work 100
 
-Plan 10 reads blocked: 1 cause(s); the first is #100 (run failed).
+Plan 10 reads doing (#100 run failed): 1 cause(s).
 Next: ./sprint.sh work 100
 === plan check 11
 ▸ Plan 11 health — Plan 11: Stalled claim
 
-  Plan state:  blocked (#110 claim stalled)   (computed from the members' folders)
-  Counts:      open 1 · landed 0 · signed off 0  (of 1)
+  Plan state:  doing (#110 claim stalled)   (computed from the members' folders)
+  Counts:      open 1 · in review 0 · signed off 0  (of 1)
 
   Lifecycle:   doing:1
   Definition:  in-process:1
@@ -294,17 +292,17 @@ Next: ./sprint.sh work 100
   Member Folder    Definition  Standing
   #110   doing     in-process  open
 
-  Blocked:
+  Needs you:
   #110   stalled: no live run, no stamp, untouched for <age>m
          → ./sprint.sh work 110
 
-Plan 11 reads blocked: 1 cause(s); the first is #110 (claim stalled).
+Plan 11 reads doing (#110 claim stalled): 1 cause(s).
 Next: ./sprint.sh work 110
 === plan check 12
 ▸ Plan 12 health — Plan 12: Sent back twice
 
-  Plan state:  blocked (#120 sent back twice or more)   (computed from the members' folders)
-  Counts:      open 1 · landed 0 · signed off 0  (of 1)
+  Plan state:  next (#120 sent back twice or more)   (computed from the members' folders)
+  Counts:      open 1 · in review 0 · signed off 0  (of 1)
 
   Lifecycle:   next:1
   Definition:  defined:1
@@ -314,37 +312,38 @@ Next: ./sprint.sh work 110
   Member Folder    Definition  Standing
   #120   next      defined     open
 
-  Blocked:
+  Needs you:
   #120   sent-back: sent back 2 times; last: The login test still fails on an empty password.
          → ./sprint.sh chat 120
 
-Plan 12 reads blocked: 1 cause(s); the first is #120 (sent back twice or more).
+Plan 12 reads next (#120 sent back twice or more): 1 cause(s).
 Next: ./sprint.sh chat 120
 === plan check 13
-▸ Plan 13 health — Plan 13: Blocked task
+▸ Plan 13 health — Plan 13: Held task
 
-  Plan state:  blocked (#130 in blocked/)   (computed from the members' folders)
-  Counts:      open 1 · landed 0 · signed off 0  (of 1)
+  Plan state:  next (held on #131: Which port does the server use?)   (computed from the members' folders)
+  Counts:      open 1 · in review 0 · signed off 0  (of 1)
 
-  Lifecycle:   blocked:1
-  Definition:  undefined:1
+  Lifecycle:   backlog:1  next:1
+  Definition:  defined:2
 
-  Shape:       1 member · critical path 1 task · widest 1 at once
+  Shape:       2 members · critical path 1 task · widest 1 at once
 
   Member Folder    Definition  Standing
-  #130   blocked   undefined   open
+  #130   next      defined     open
+  #131   backlog   defined     your decision — it holds its dependents
 
-  Blocked:
-  #130   blocked: open question: Which port does the server use?
-         → ./sprint.sh chat 130
+  Needs you:
+  #130   held: #131: Which port does the server use?
+         → ./sprint.sh ship --accept 131
 
-Plan 13 reads blocked: 1 cause(s); the first is #130 (in blocked/).
-Next: ./sprint.sh chat 130
+Plan 13 reads next (held on #131: Which port does the server use?): 1 cause(s); answer the decision to release it.
+Next: ./sprint.sh ship --accept 131
 === plan check 14
 ▸ Plan 14 health — Plan 14: Missing member
 
-  Plan state:  blocked (#141 no task file)   (computed from the members' folders)
-  Counts:      open 0 · landed 1 · signed off 0  (of 2) · missing 1
+  Plan state:  doing (#141 no task file)   (computed from the members' folders)
+  Counts:      open 0 · in review 1 · signed off 0  (of 2) · missing 1
 
   Lifecycle:   review:1  missing:1
   Definition:  defined:1
@@ -357,17 +356,17 @@ Next: ./sprint.sh chat 130
 
   ⚠ 1 member(s) have no task file — listed in the plan but not on disk.
 
-  Blocked:
+  Needs you:
   #141   missing: listed in the plan, no task file on disk
          → ./sprint.sh chat plan 14
 
-Plan 14 reads blocked: 1 cause(s); the first is #141 (no task file).
+Plan 14 reads doing (#141 no task file): 1 cause(s).
 Next: ./sprint.sh chat plan 14
 === plan check 15
 ▸ Plan 15 health — Plan 15: No proof
 
-  Plan state:  blocked (#150 in review/ with no proof)   (computed from the members' folders)
-  Counts:      open 0 · landed 0 · signed off 0  (of 1) · in review, unproven 1
+  Plan state:  doing (#150 in review/ with no proof)   (computed from the members' folders)
+  Counts:      open 0 · in review 0 · signed off 0  (of 1) · in review, unproven 1
 
   Lifecycle:   review:1
   Definition:  defined:1
@@ -380,9 +379,9 @@ Next: ./sprint.sh chat plan 14
   ⚠ in review, unproven (review/, no **Proof**: line): #150
     Add the proof line under ## Completed once the targeted tests pass.
 
-  Blocked:
+  Needs you:
   #150   unproven: in review/ with no **Proof**: line
          → ./sprint.sh work 150
 
-Plan 15 reads blocked: 1 cause(s); the first is #150 (in review/ with no proof).
+Plan 15 reads doing (#150 in review/ with no proof): 1 cause(s).
 Next: ./sprint.sh work 150

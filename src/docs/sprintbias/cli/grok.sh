@@ -40,7 +40,9 @@ _sprintbias_grok_map_tools() {
       Read|read_file)                          mapped=read_file ;;
       Edit|search_replace)                     mapped=search_replace ;;
       Write|write)                             mapped=write ;;
-      Bash|run_terminal_command|run_terminal_cmd) mapped=run_terminal_command ;;
+      # Grok Build 1.0.92 takes `bash`; an id it does not know drops the whole
+      # allowlist ("other tools stay available"), so older ids map to bash too.
+      Bash|bash|run_terminal_command|run_terminal_cmd) mapped=bash ;;
       Grep|grep)                               mapped=grep ;;
       Glob|list_dir)                           mapped=list_dir ;;
       # Subagent spawn is prompt language, not a headless --tools allowlist entry.
@@ -211,9 +213,9 @@ sprintbias_provider_interactive() {
 }
 
 # The Grok result reader, kept in a variable and run with `python3 -c` (same
-# pattern as cli/claude.sh's _SPRINTBIAS_INTERPRET_PY). It writes five
-# NUL-delimited fields on stdout — outcome, turns, cost, verdict text, summary
-# (verdict/summary may be multiline, so NUL is the only safe separator). No
+# pattern as cli/claude.sh's _SPRINTBIAS_INTERPRET_PY). It writes four
+# NUL-delimited fields on stdout — outcome, turns, cost, final message
+# (multiline, so NUL is the only safe separator). No
 # single quotes in this code.
 #
 # Grok's buffered `--output-format json` is NOT Claude-shaped (verified against
@@ -235,11 +237,10 @@ sprintbias_provider_interactive() {
 # 2026-10-27). lib.sh's _SPRINTBIAS_RESULT_PICK_PY, run ahead of this code,
 # picks that event; when it carries is_error or subtype, those decide.
 _SPRINTBIAS_GROK_INTERPRET_PY="$(cat <<'PYEOF'
-import json, sys, re
+import json, sys
 
-def emit(outcome, turns="", cost="", verdict="", summary=""):
-    sys.stdout.write("\0".join([outcome, str(turns), str(cost),
-                                verdict, summary]) + "\0")
+def emit(outcome, turns="", cost="", text=""):
+    sys.stdout.write("\0".join([outcome, str(turns), str(cost), text]) + "\0")
     sys.exit(0)
 
 raw = open(sys.argv[1], encoding="utf-8", errors="replace").read()
@@ -249,44 +250,29 @@ if d is None:
         # A stream with no result event: the run died mid-stream.
         emit("error")
     # Grok writes a JSON object under --output-format json; a non-JSON log is a
-    # last-resort case — grep raw text and let the caller find its verdict.
-    emit("finished", "", "", raw, raw[-2000:] if len(raw) > 2000 else raw)
+    # last-resort case — its raw text is the final message.
+    emit("finished", "", "", raw)
 
 turns = d.get("num_turns", "")
 cost = d.get("total_cost_usd", "")
 text = d.get("text", "") or d.get("result", "") or ""
 stop = (d.get("stopReason") or d.get("stop_reason") or "").lower()
 
-def summarize(t):
-    if not t:
-        return ""
-    m = re.search(r"## Summary\n(.*?)(?=\nVERDICT:|\Z)", t, re.DOTALL)
-    if m:
-        return m.group(1).strip()
-    lines = t.strip().split("\n")
-    vi = None
-    for i, l in enumerate(lines):
-        if "VERDICT:" in l:
-            vi = i
-    if vi is not None and vi > 0:
-        return "\n".join(lines[max(0, vi - 30):vi]).strip()
-    return t[-2000:] if len(t) > 2000 else t
-
 # Stream result event: is_error / subtype decide.
 if "is_error" in d or "subtype" in d:
     if d.get("is_error") or str(d.get("subtype") or "").startswith("error"):
-        emit(error_outcome(d), turns, cost, text, summarize(text))
-    emit("finished", turns, cost, text, summarize(text))
+        emit(error_outcome(d), turns, cost, text)
+    emit("finished", turns, cost, text)
 if stop == "cancelled":
-    emit("max_turns", turns, cost, text, summarize(text))
+    emit("max_turns", turns, cost, text)
 # Any non-normal stopReason means the run did not complete cleanly. Report
 # error (never finished) so the caller does not trust a partial/aborted run.
 if stop and stop not in ("end_turn", "stop_sequence", "max_tokens"):
-    emit("error", turns, cost, text, summarize(text))
+    emit("error", turns, cost, text)
 # Empty stopReason with no text at all: the object carried no usable result.
 if not stop and not text:
-    emit("error", turns, cost, text, summarize(text))
-emit("finished", turns, cost, text, summarize(text))
+    emit("error", turns, cost, text)
+emit("finished", turns, cost, text)
 PYEOF
 )"
 
@@ -294,13 +280,13 @@ PYEOF
 # Called by sprintbias_interpret_run (lib.sh). Parses Grok's buffered result
 # JSON once and fills the normalized record the audits consume:
 #   SPRINTBIAS_RUN_OUTCOME  finished | max_turns | budget | no_start | error
-#   SPRINTBIAS_RUN_TURNS / _COST / _VERDICT_TEXT / _SUMMARY
+#   SPRINTBIAS_RUN_TURNS / _COST / _VERDICT_TEXT
 # empty/absent log -> no_start; otherwise the stopReason mapping documented on
 # _SPRINTBIAS_GROK_INTERPRET_PY above. This is where the Grok JSON shape lives.
 profile_interpret_run() {
   local log="$1"
   SPRINTBIAS_RUN_OUTCOME="" SPRINTBIAS_RUN_TURNS="" SPRINTBIAS_RUN_COST=""
-  SPRINTBIAS_RUN_VERDICT_TEXT="" SPRINTBIAS_RUN_SUMMARY=""
+  SPRINTBIAS_RUN_VERDICT_TEXT=""
   if [ ! -s "$log" ]; then
     SPRINTBIAS_RUN_OUTCOME="no_start"
     return 0
@@ -310,7 +296,6 @@ profile_interpret_run() {
     IFS= read -r -d '' SPRINTBIAS_RUN_TURNS
     IFS= read -r -d '' SPRINTBIAS_RUN_COST
     IFS= read -r -d '' SPRINTBIAS_RUN_VERDICT_TEXT
-    IFS= read -r -d '' SPRINTBIAS_RUN_SUMMARY
   } < <(python3 -c "$_SPRINTBIAS_RESULT_PICK_PY
 $_SPRINTBIAS_GROK_INTERPRET_PY" "$log")
   return 0

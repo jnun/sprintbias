@@ -31,15 +31,15 @@ plan — decisive plan verbs (authoring is chat plan)
 
 Usage:
   ./sprint.sh plan think  [id] [--model <id>]   dual-persona critique of a plan
-  ./sprint.sh plan start  [id] [--commit-only] [--model <id>]   commit plan members into next/ (the sprint)
-  ./sprint.sh plan check  [id]   bare: one line per plan · id: passive health report and why each member is not landed
+  ./sprint.sh plan start  [id] [--commit-only] [--model <id>]   commit plan members into next/
+  ./sprint.sh plan check  [id]   bare: one line per plan · id: passive health report and why each member is not in review
   ./sprint.sh plan done   [id]   retire a plan once every member is in done/
 
   ./sprint.sh chat plan [id]     author/refine a plan conversationally
   ./sprint.sh newplan "<name>"   scaffold a new plan file
 
 Bare `plan` no longer auto-selects backlog tasks. Group work with chat plan,
-then plan start when READY.
+then plan start when its members are ordered.
 EOF
 }
 

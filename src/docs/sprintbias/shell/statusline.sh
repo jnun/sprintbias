@@ -5,7 +5,7 @@
 #   crew-api  my-laptop  ctx:42%  $1.37 session  done 14:05
 #
 #   session name   Grok's session_name, else the Claude Code session name
-#                  (the one ./sprint.sh agents shows), else the short id
+#                  (its --name), else the short id
 #   machine        short host name — bold red over SSH
 #   ctx:N%         context used; yellow from 40%, red from 50% (handoff time)
 #   $X.XX session  what this session has cost so far
@@ -14,7 +14,7 @@
 #
 # The tool pipes its status JSON on stdin. Uses jq when present and plain
 # sed otherwise; no git, no network. NO_COLOR=1 drops the colors.
-# Installed by `./sprint.sh shell install --statusline`.
+# Installed by `./setup.sh` (scripts/shell_ai.py install).
 
 export LC_ALL=C
 input="$(cat 2>/dev/null)"

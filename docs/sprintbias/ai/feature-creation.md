@@ -42,4 +42,4 @@ What the feature leaves out on purpose, so nobody builds it by accident.
 
 Link tasks as they're created using: `Task #ID - Brief description`
 
-Create tasks with `./sprint.sh newtask "Description"` and name this feature on the task's **Feature**: line. Carry the "What they can do" and "How we'll know it works" lines a task delivers into its Done when, word for word where they fit.
+Create tasks with `./sprint.sh newtask "Description" <feature-name>` (the feature file's name without `.md`), which sets the task's **Feature**: line. Carry the "What they can do" and "How we'll know it works" lines a task delivers into its Done when, word for word where they fit.

@@ -77,7 +77,7 @@ sprintbias_rule_coverage() {
 # map exists) and no task with the baseline title is in any docs/tasks/ folder.
 sprintbias_baseline_offer() {
     local map="$SPRINTBIAS_PROJECT_MAP"
-    if [ -f "$map" ] && tr -d '\r' < "$map" | grep -qE '^## Policy[[:space:]]*$'; then return 0; fi
+    if [ -f "$map" ] && grep -qE '^## Policy[[:space:]]*$' "$map"; then return 0; fi
     # Each file's own first line (awk FNR; sed's 1s reads one title for all
     # files). The one glob matches files only, so awk never meets a bare pattern.
     if awk 'FNR == 1 { sub(/\r$/, ""); if (sub(/^# Task [0-9]+: /, "")) print }' \
@@ -178,7 +178,7 @@ Then re-scan the project the same way you would for a first-time create:
 $SCAN_INSTRUCTION
 
 Build a draft map from what you detect NOW. Diff it against the existing
-$PROFILE_REL and surface drift proactively — do not only ask \"what changed?\"
+$PROFILE_REL and surface drift proactively, with concrete signals ahead of \"what changed?\"
 Call out concrete signals, e.g.:
 - a new or removed framework dependency in a manifest
 - a new test config, CI workflow, or deploy target
@@ -228,6 +228,7 @@ HOW TO CONDUCT THE SESSION:
 4. Write the final map to $PROFILE_REL.
 
 $(sprintbias_map_format "$_CHECKED_LINE")
+- Write every backticked path in full from the project root (\`docs/sprintbias/ai/\`, not \`ai/\`): profile check tests each one from the root.
 - You may only write to $PROFILE_REL. Do not modify any other files.${_BASELINE_OFFER:+
 $_BASELINE_OFFER}
 - After writing the file, tell the user it's done: every AI command now orients from it, and \`./sprint.sh profile check\` (run automatically by work and plan start) flags when it drifts."
@@ -239,7 +240,7 @@ $_BASELINE_OFFER}
 if [ "$(sprintbias_ai_mode)" = "exec" ] && ! sprintbias_interactive_ok; then
   echo -e "${YELLOW}Note: a live back-and-forth needs an interactive-capable AI CLI (claude or grok) in a real terminal.${NC}"
   echo -e "${YELLOW}Doing a single profile pass instead. To wire up the full interactive experience,${NC}"
-  echo -e "${YELLOW}see docs/sprintbias/guides/use_chat.md${NC}"
+  echo -e "${YELLOW}see ./sprint.sh help chat${NC}"
   echo ""
 fi
 

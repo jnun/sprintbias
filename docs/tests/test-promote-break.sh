@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Test: the plan's breaker under BREAK=plan (tasks 587, 588, 618, 668):
-# promote <id> leaves a plan member's breaker to the plan's polish pass; that
+# ship <id> leaves a plan member's breaker to the plan's polish pass; that
 # pass (polish plan:N, polish-lib.sh) runs one fixing run per area, --jobs at
 # once with their own SPRINTBIAS_SLOT, writes the plan's ## Polish, files
 # what still fails as one task, and never runs beside a live work run (nor
-# does promote plan:N). The other promote gates are test-promote.sh; both
+# does ship plan:N). The other promote gates are test-promote.sh; both
 # share lib-promote.sh. The pipeline end to end is test-work-pipeline.sh.
 #
 # Discovered by run-all.sh (test-*.sh). Stub CLI, no live AI.
@@ -17,8 +17,8 @@ export SPRINTBIAS_BREAK=off
 
 echo "=== test-promote-break.sh ==="
 
-# --- BREAK=plan (task 587): promote <id> skips a plan member's breaker -------
-echo "Test 22: BREAK=plan — promote <id> leaves a plan member's breaker to the plan's polish"
+# --- BREAK=plan (task 587): ship <id> skips a plan member's breaker -------
+echo "Test 22: BREAK=plan — ship <id> leaves a plan member's breaker to the plan's polish"
 setup
 write_pass_test ok.sh
 printf '# Plan 95: probe\n\n## Member tasks\n\n- #790\n' > "$BOARD/docs/plans/95-probe.md"
@@ -26,7 +26,7 @@ make_review 790 plan-member "**Tests**: docs/tests/ok.sh
 **Plan**: 95"
 make_review 791 no-plan "**Tests**: docs/tests/ok.sh
 **Plan**: none"
-brk() { set +e; OUT=$(cd "$BOARD" && SPRINTBIAS_BREAK="$1" bash docs/sprintbias/scripts/promote.sh --dry-run "${@:2}" 2>&1); RC=$?; set -e; }
+brk() { set +e; OUT=$(cd "$BOARD" && SPRINTBIAS_BREAK="$1" bash docs/sprintbias/scripts/ship.sh --dry-run "${@:2}" 2>&1); RC=$?; set -e; }
 brk plan 790
 assert_not_contains "plan member: no sign-off breaker under BREAK=plan" "$OUT" "#790  would be checked"
 brk plan 791
@@ -161,7 +161,7 @@ assert_eq "many lanes: each its own area; no shared folder reads lane N" "0	lib/
 2	lane 3" "$(areas a.md c.md d.md)"
 
 # --- Never beside a live run (task 588) ------------------------------------
-echo "Test 25: polish and promote plan:N wait for a live work run"
+echo "Test 25: polish and ship plan:N wait for a live work run"
 plan_board; pass_stub; set_suite 0 "all green"
 printf '#!/usr/bin/env bash\nsleep 30\n' > "$BOARD/work.sh"
 bash "$BOARD/work.sh" & LIVE_PID=$!
@@ -173,7 +173,7 @@ assert_eq "live run: no suite run" "0" "$(suite_runs)"
 assert_eq "live run: no lane run" "0" "$(breaker_runs)"
 polish_stamp 90
 run_promote plan:90 </dev/null
-assert_contains "live run: promote plan:N refuses too" "$OUT" "Held — #742 is still in a live work run. Nothing moved."
+assert_contains "live run: ship plan:N refuses too" "$OUT" "Held — #742 is still in a live work run. Nothing moved."
 assert_eq "live run: nothing moved" "true" "$(all_review)"
 assert_eq "live run: no human test written" "0" "$(ls "$BOARD"/docs/tasks/*/ | grep -c 'human-test' || true)"
 kill "$LIVE_PID" 2>/dev/null || true; wait "$LIVE_PID" 2>/dev/null || true

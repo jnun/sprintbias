@@ -1,62 +1,41 @@
-# SprintBias command registry — THE source of truth for the command catalog.
+# SprintBias command registry: the one source of the command catalog.
 #
-# Every user-facing command has exactly one row here. The runtime index
-# (./sprint.sh help) is GENERATED from this file, and ./sprint.sh validate
-# --commands enforces that the dispatch table, the help/*.md pages, and
-# DOCUMENTATION.md all match it. Add a command = add a row here + a help page;
-# the index updates itself and the validator guards the rest.
+# One row per user-facing command; `./sprint.sh help` is generated from it,
+# and the dispatch table, help/*.md pages and DOCUMENTATION.md match it.
 #
-# Format (pipe-delimited, 4 fields + optional 5th):
-#   command | group | usage-suffix | one-line summary | demo-name
+# Format (pipe-delimited, 4 fields):
+#   command | group | usage-suffix | summary (one line, 12 words or fewer)
 # group is one of: create | chat | plan | work | look | keep
-# usage-suffix is the arg hint shown after the command (may be empty).
-# demo-name (OPTIONAL 5th field) maps this command to a shipped demo under
-#   learning/<demo-name>.py. When set, `./sprint.sh <cmd> --demo` plays it and
-#   `<cmd> --help` gains a "Demo:  ./sprint.sh <cmd> --demo" pointer. Leave it
-#   empty (or omit the 5th field entirely) for no demo — the default.
 # Lines starting with # and blank lines are ignored. Order within a group is
-# display order. A command may have a second row for a notable sub-form
-# (e.g. validate --docs); existence checks dedupe on the command field.
+# display order. A second row for a command shows a notable sub-form.
 
-start         | create   | [file or folder…]   | Start here — say what you want; the AI drafts an outline and a first small plan, then offers to build it
-newidea       | create   | [name]              | Create a new idea (no name = AI Q&A) | newidea
-newfeature    | create   | [name]              | Create a new feature (no name = AI Q&A) | newfeature
-newtask       | create   | <description> [--from-plan N] | Create a new task; --from-plan N marks it as a follow-up from plan N's work | newtask
-newplan       | create   | <name> [ids / parent:N / from:N / backlog] | Create a plan — named task-ID list; parent:N binds open parent+children; from:N binds plan N's follow-ups; backlog binds every unplanned backlog task (fast lane) | newplan
-newbug        | create   | <description>       | Report a new bug | bug
-newtest       | create   | <name>              | Create a test loop to validate a deployed thing | newtest
+start         | create   | [file or folder…]   | Start here: say what you want, get an outline and a plan
+newidea       | create   | [name]              | Create an idea (no name = AI Q&A)
+newfeature    | create   | [name]              | Create a feature (no name = AI Q&A)
+newtask       | create   | <description> [feature] [--from-plan N] | Create a task in backlog/, optionally linked to a feature
+newplan       | create   | <name> [ids / parent:N / from:N / backlog] | Create a plan from task ids, a parent, follow-ups or backlog
+newbug        | create   | <description>       | Report a bug to the inbox
 
-chat          | chat     | [target] [id…] [--model] | id: define/refine/split one task · several ids: one after another · folder (blocked/next/backlog): sweep · plan [id]: author a plan · bugs: sweep inbox · nothing: walk sprint health (spine: chat → plan start → work) | chat
+chat          | chat     | [target] [id…] [--model] | Define tasks with an AI: one id, several, a folder, plan, bugs
 
-plan          | plan     | think/start/check/done [id] [--model] | think: improve the plan + align its member tasks (by the five steps in guides/build.md; ends with a Deleted list) · start: gate + commit workable members to next/ (deps in sprint or co-promoted), latches STARTED · check: passive, no AI, changes no file — bare = one line per plan in the folder words (backlog / next / doing / blocked / review / done); id = health report (plan state / lifecycle / definition, and why each member is not landed); exits 3 when a plan reads blocked · done: retire the plan into a history record (docs/history/) once every member is in done/ (sign off first: promote plan:N) — heads the spine → work | feature-plan
+plan          | plan     | think/start/check/done [id] [--model] | Improve, start, check or retire a plan
 
-work          | work     | [N] [plan N] [--safe] [--hours N] [count N] [--fast] [--dry-run] [--model] | Run everything forward to your sign-off: resume doing/, start every READY plan, work next/, look again (3 rounds at most), polish what landed, then list what is ready for you and what needs you. `work N` and `work plan N` run the same stages on one task or plan; `count N` and --dry-run run only the queue; --safe makes polish report instead of fix; --hours N caps the run | work
-gate          | work     | [folder] [limit] [--model] | Off-spine quality gate — re-gate next/ (--force) or report on backlog/doing/blocked (not the happy path) | gate
-crew          | work     | [name] [ID / plan:N] | Run a crew of named AI sessions — bare: list who holds what · setup: AI builds the crew from the project · add <name> "<role>" [--orcha]: add a member · <name>: start a session as one (the orcha coordinates the rest) · up plan:N: open the orcha and its Active members in tmux | crew
-split         | work     | <path>              | Off-spine — one-shot split of a large task into subtasks (no conversation) | split
-polish        | work     | [plan N / id] [--safe] [--code] [--break] [--model] | After work (work runs it) — the full suite, one fixing run per area (audit, breaker, suite failures) that fixes in place and records each fix as a Decided line, then the suite again; files a task only for a person's step or a fix that still fails after 2 repair rounds. Bare: every plan whose members all landed, and landed tasks in no plan; --safe reports and files instead; --code audits one task; --break runs the breaker alone | polish
-promote       | work     | [id] [--dry-run] [--audit [--move]] [--accept <id>] [--reject <id> "what is wrong"] [plan N [--test-later]] [--no-break] | Your sign-off, review/ → done/: the breaker first checks each task in no plan that has none (--no-break skips), then default runs each task's **Tests** (green → done/); --accept <id> is your sign-off for a task with no Tests; --audit is an AI acceptance judge (add --move to close); --reject files a linked fix task and holds the original; plan:N signs off a plan that polish left green — it runs no suite or breaker, shows the human test and asks once; --test-later closes the plan now and parks its human test for --accept later | promote
-proof         | work     | <id> ["<cmd>" …] [--dry-run] | Run a task's targeted tests (given commands, else its **Tests**) and write its **Proof**: line; a failure removes it and logs the output tail (no AI)
+work          | work     | [N] [plan N] [--safe] [--hours N] [count N] [--fast] [--dry-run] [--model] | Run everything forward to your sign-off
+crew          | work     | [name] [ID / plan:N] | Run a crew of named AI sessions, one per role
+polish        | work     | [plan N / id] [--safe] [--break] [--model] | Suite, audit and breaker over review/, with each fix made in place
+ship          | work     | [id] [--dry-run] [--accept <id>] [--reject <id> "what is wrong"] [plan N [--test-later]] [--no-break] | Your sign-off: close review/ to done/, or reject with a fix task
+proof         | work     | <id> ["<cmd>" …] [--dry-run] | Run a task's targeted tests and write its Proof line
 
-status        | look     |                     | Show project status | status
-status        | look     | <id>                | One task: its folder and meaning, plan, what it depends on and what waits on it, proof or Tests, the cause plan check prints, then Next (no AI)
-status        | look     | --edges [plan:N]    | Edge-case scorecard — defects the agents caught vs defects you found, with and without the breaker (no AI)
-agents        | look     | [label] [--local] [--host H] [--json] | Every AI session running here and on your servers — name, state, terminal, project@branch, uptime, last activity, model, context, CPU/memory, topic; label titles each terminal with its name (no AI)
-search        | look     | <keyword>           | Search tasks by keyword | search
-history       | look     | [--since <date / ref>] / record | Finished work from docs/history/, newest first; --since prints Markdown release notes for the work finished since a date or git ref · record: write done/ tasks no plan record covers (planless or retired plan) into a dated record (no AI)
-learn         | look     | [demo]              | Watch the flow run — play a sandboxed demo (no name = list demos) | learn
-align         | look     |                     | Analyze feature alignment | align
+status        | look     |                     | Show project status
+status        | look     | <id>                | One task: where it is, what it waits on, next step
+search        | look     | <keyword>           | Search tasks by keyword
+history       | look     | [--since <date / ref>] / record | Finished work, newest first; release notes; record planless work
+learn         | look     |                     | Watch a 20-second demo of the flow; writes nothing
 
-profile       | keep     |                     | Create or update the project map — stack, code, commands, sources of truth, environments (interactive) | profile
-profile       | keep     | show                | Print the project map (no AI)
-profile       | keep     | check               | Check the project map is current — paths exist, nothing it tracks changed (no AI; work + plan start run it)
-sync          | keep     | [--all]             | Push task changes to GitHub | sync
-validate      | keep     | [--fix] [--dry-run] | Integrity-check task IDs and Depends on / Dependents | validate
-validate      | keep     | --docs              | Check help/*.md for flag drift vs scripts
-validate      | keep     | --commands          | Check every command is fully surfaced (this registry ↔ dispatch ↔ help ↔ manual)
-cleanup       | keep     | [--force]           | Clean stale scratch files | cleanup
-deps          | keep     |                     | File a backlog task auditing outdated/vulnerable deps | deps
-model         | keep     | show/list/set [k v] | See the effective AI model per role, list provider models, or set a default (no AI)
-config        | keep     |                     | Interactively set the AI provider and default model in docs/sprintbias/config (no AI)
-fast          | keep     | [on / off]          | Fast mode for this machine — on: agents run autonomously at high throughput; off: steady. Bare shows the mode; --fast / --steady before any command sets it for one run (no AI)
-shell         | keep     | [install / remove]  | Cozy terminal prompt — guided setup for zsh, bash, and tmux: machine name (red over SSH), path, git branch, clock, slow-command timer; --statusline adds a Claude Code / Grok Build status line (no AI)
+profile       | keep     |                     | Create or update the project map (interactive)
+profile       | keep     | show                | Print the project map
+profile       | keep     | check               | Check the project map is current
+sync          | keep     | [--all]             | Push task changes to GitHub
+validate      | keep     | [--fix] [--dry-run] | Check task IDs and Depends on / Dependents links
+cleanup       | keep     | [--force]           | Clean stale scratch files
+config        | keep     | [show / set <KEY> <value> / models] | Settings: provider, models and fast mode

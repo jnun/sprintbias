@@ -1,157 +1,95 @@
-# SprintBias Configuration
-# Edit freely. Changes preserved across updates. Format: KEY=VALUE
-#
-# Local overlay: create docs/sprintbias/config.local (same KEY=VALUE format) for
-# semi-permanent personal pins — CLI, PROVIDER, MODE, MODEL_* — that win over
-# this file and are gitignored. A key set there overrides the value
-# here; setting it empty (KEY=) clears this file's value locally. Use it to pin,
-# say, MODEL_DEFAULT=claude-opus-5-5 for yourself without changing the default
-# everyone else gets. Precedence: env var → --model flag → config.local → config.
+# SprintBias configuration: KEY=VALUE, edit freely; updates keep your values.
+# See and change settings with ./sprint.sh config; docs/sprintbias/config.local
+# (gitignored) holds per-machine values. Precedence, key by key: the run's flags
+# or env SPRINTBIAS_<KEY>, then config.local, then this file; a MODEL_<ROLE> pin
+# beats MODEL_DEFAULT, and the provider's default fills an empty result.
 
-# AI CLI binary for exec mode. Verified first-class profiles: claude, grok.
-# Any other name falls back to a generic prompt passthrough. Inside an AI
-# session, MODE=emit is used and this is ignored. See MODE below.
-# Per-run override (does not rewrite this file): ./sprint.sh -c | -g <command>
-# or env SPRINTBIAS_CLI / SPRINTBIAS_PROVIDER (legacy SPRINTMD_CLI /
-# SPRINTMD_PROVIDER still honored).
+# AI CLI the commands run (claude, grok; other names get a plain prompt); default claude.
 CLI=claude
 
-# Capability tier for this install:
-#   claude-code | grok-build | cursor | openai | generic
-# Set by setup.sh from your provider choice. Scripts read it (via
-# sprintbias_ai_tier) to use full orchestration on claude-code and grok-build,
-# and degrade gracefully elsewhere. Empty = inferred from CLI above. See
-# docs/sprintbias/ai/provider-capabilities.md.
-# Per-run: ./sprint.sh -c (claude-code) or ./sprint.sh -g (grok-build).
+# Provider tier (claude-code, grok-build, cursor, openai, generic); empty = read from CLI.
 PROVIDER=claude-code
 
-# How AI commands deliver their prompt:
-#   emit  — print the prompt for the agent you're already in (Claude Code,
-#           Grok Build, Cursor, etc.) to run — no nested CLI
-#   exec  — spawn the CLI binary above (for a plain terminal, loops, CI)
-#   (empty) — auto: emit inside an agent session (CLAUDECODE, GROK_AGENT, …),
-#             otherwise exec
+# Prompt delivery: emit (to the agent already running), exec (start the CLI); empty = auto.
 MODE=
 
-# Fast mode: on = agents run autonomously at high throughput; off = steady.
-# Per machine, set it with ./sprint.sh fast on|off (writes config.local);
-# per run, ./sprint.sh --fast | --steady <command>.
+# Fast mode: on runs agents without permission prompts, 4 tasks at a time; default off.
 FAST=off
 
-# Parallel work keeps two tasks apart when their **Touching:** files overlap
-# (References are reads and hold nothing apart). Files every task appends to
-# stay shared: space-separated paths, default CHANGELOG.md; none = every
-# Touching file holds tasks apart.
+# Files every task may share in a parallel run, space-separated; empty = CHANGELOG.md.
 PARALLEL_SHARED_FILES=
 
-# Minutes a doing/ task may sit unchanged, with no live run or session and no
-# Outcome stamp, before it reads stalled. A work run resumes a stalled task
-# once; plan check names it. Default 15. Per run: env SPRINTBIAS_STALL_MIN.
+# Minutes a doing/ task sits unchanged with no live run before it reads stalled; default 15.
 STALL_MIN=15
 
-# Seconds one worker session may run before work stops it, with everything it
-# started (0 = no limit). It lands by what it wrote: ## Completed with passing
-# Tests goes to review/, else it stays in doing/ failed for ./sprint.sh work <id>.
-# Default 7200. Per run: env SPRINTBIAS_WORK_TIMEOUT.
+# Seconds one worker session may run before work stops it (0 = no limit); default 7200.
 WORK_TIMEOUT=7200
 
-# Breaker: a fresh agent writes tests designed to fail against landed work
-# (edge cases the task never named), fixes what it can, and files the rest.
-#   plan (default) — a plan's tasks land the moment they are proven and get a
-#                    read-only code audit beside their dependents (findings
-#                    become fix tasks in the plan); the breaker runs once over
-#                    the whole plan at promote plan:N. A task in no plan keeps
-#                    the breaker after work and before promote.
-#   on             — the breaker runs after every task; dependents wait for it.
-#   off            — no breaker and no audit.
-# Per run: work --no-break / promote --no-break.
-# Each run stops at BREAK_MAX_TURNS turns or BREAK_TIMEOUT seconds (0 = no limit);
-# the defaults let a breaker finish on a normal task.
+# Breaker that tries to break landed work: plan (once per plan), on (every task), off; default plan.
 BREAK=plan
+
+# Turns one breaker run may take (0 = no limit); default 50.
 BREAK_MAX_TURNS=50
+
+# Seconds one breaker run may take (0 = no limit); default 2400.
 BREAK_TIMEOUT=2400
 
-# Default model. Empty = let the CLI pick its own default (or a strong tier
-# default on claude-code / grok-build via sprintbias_tier_model).
-# Use a model id your CLI understands (grok models / claude docs). Claude-only
-# names (opus, sonnet, haiku) on grok-build are auto-remapped to grok-4.5.
+# Default model for every role; empty = the provider's strong default.
 MODEL_DEFAULT=opus
 
-# Per-script models. Empty = fall back to MODEL_DEFAULT.
-# Interactive + spine flows (chat, gate, work, polish, …): when left empty on
-# claude-code they default to opus; on grok-build to grok-4.5. Set a value here
-# to pin a specific model instead.
+# Model for newfeature; empty = MODEL_DEFAULT.
 MODEL_FEATURE=
+
+# Model for newidea; empty = MODEL_DEFAULT.
 MODEL_IDEA=
+
+# Model for chat and start; empty = MODEL_DEFAULT.
 MODEL_CHAT=
+
+# Model for the readiness check; empty = MODEL_DEFAULT.
 MODEL_GATE=
-MODEL_SPLIT=
+
+# Model for work and polish; empty = MODEL_DEFAULT.
 MODEL_WORK=
+
+# Model for profile; empty = MODEL_DEFAULT.
 MODEL_PROFILE=
-MODEL_CODE_AUDIT=
-# Breaker: the fresh agent that tries to break each task work lands.
+
+# Model for the breaker; empty = MODEL_DEFAULT.
 MODEL_BREAK=
-MODEL_EXCELLENCE=
-MODEL_POLISH=
-# Acceptance judge for `promote --audit` (Done when sign-off → done/).
-MODEL_ACCEPT=
-MODEL_AUDIT=
-MODEL_DEPS=
-# Cheap pass for chat-folder / chat-bugs verdict-first sort (not a user command).
+
+# Model for the quick sort in chat <folder> and chat bugs; empty = MODEL_DEFAULT.
 MODEL_TRIAGE=
-# Dual-persona critique for `plan think` (not a user-facing top-level command).
+
+# Model for plan think; empty = MODEL_DEFAULT.
 MODEL_PLAN_THINK=
 
-# Budget caps per invocation (USD). Empty = no cap (the default): agents
-# spend what finishing the work takes. To keep each task under $5, set
-# BUDGET_WORK=5.00 here or in config.local.
-# Applied on tiers whose CLI supports a spending cap — today Claude Code only.
-# On every other tier (Grok Build, Cursor, OpenAI, generic) these are ignored
-# and the run is uncapped; nothing is sent to the provider.
+# Model for each crew member's session; empty = MODEL_DEFAULT.
+MODEL_CREW=
+
+# Spending cap in USD per work session (Claude Code only); empty = no cap.
 BUDGET_WORK=
+
+# Spending cap in USD per audit session (Claude Code only); empty = no cap.
 BUDGET_AUDIT=
+
+# Spending cap in USD per breaker session (Claude Code only); empty = no cap.
 BUDGET_BREAK=
 
-# Code audit max iterative passes
-AUDIT_MAX_PASSES=2
-
-# Your project's full test command, run once when a whole plan signs off
-# (./sprint.sh promote plan:N), e.g. TEST_SUITE=npm test. Empty = no full
-# suite: sign-off says so and goes straight to the human checklist.
+# Full test command polish runs once per plan (e.g. npm test); empty = none.
 TEST_SUITE=
 
-# Reruns for a failing test command: ./sprint.sh proof and the full suite at
-# sign-off rerun a failure up to this many more times. A pass on a rerun is a
-# flaky test: the work keeps its pass and a "Flaky test: <cmd>" bug is filed
-# (a second flake adds a note to it). Whole number; 0 = off; empty = 2.
+# Reruns of a failing test before it fails (a pass on rerun files a flaky-test bug); default 2.
 PROOF_RERUNS=2
 
-# How one **Tests** file runs (promote <id>, fix tasks). A .sh file always runs
-# with bash. Other files: this command, {} = the file's path, {file} = its name
-# (no placeholder: the path is appended), e.g. TEST_RUN=scripts/pytest.sh {file}.
-# Empty = .py with python3 -m pytest -q, an executable directly, else bash.
+# Command for a non-.sh Tests file ({} = path, {file} = name); empty = pytest for .py, else bash.
 TEST_RUN=
 
-# More folders a **Tests** script may live in, besides docs/tests/,
-# space-separated (e.g. TEST_ROOTS=scripts/ ios/scripts/). promote runs only
-# scripts under these roots. Empty = docs/tests/ only.
+# More folders Tests scripts may live in besides docs/tests/, space-separated; empty = none.
 TEST_ROOTS=
 
-# Servers for `./sprint.sh agents` to check over ssh, as ssh aliases,
-# space-separated (e.g. AGENT_HOSTS=dev-box build-1). Personal, so it usually
-# belongs in config.local. Empty = this machine only.
-AGENT_HOSTS=
-
-# Context handoff: every session hands off at half its context window (half
-# still free). On Claude Code, SprintBias reads the count from the session
-# transcript of every session it starts (crew also counts each subagent's own)
-# and tells that session through a hook once it passes the mark; elsewhere the
-# session judges half of its own window. Empty = half the window of the model
-# the session runs (500000 for a 1M-window model such as opus or a [1m] id,
-# 100000 for a 200k one or an unknown model). A number pins the mark for every
-# model; 0 turns the count off (sessions still judge half their window). Inside tmux the outgoing orcha stays until the new one
-# is online and vetted; CREW_HANDOFF_OVERLAP (seconds, 1800) caps that wait,
-# and a new orcha not online within CREW_HANDOFF_ONLINE seconds (300, an
-# environment setting) is closed for an in-place restart.
+# Context tokens at which a session hands off (0 = off); empty = half the model's window.
 CREW_HANDOFF_TOKENS=
+
+# Seconds an outgoing crew lead waits for its successor in tmux; default 1800.
 CREW_HANDOFF_OVERLAP=1800

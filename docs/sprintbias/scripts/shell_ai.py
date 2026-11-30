@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """shell_ai.py — add or take back the SprintBias status line and reply-done
-hook in the AI tools' own settings files. Called by shell.sh; no AI.
+hook in the AI tools' own settings files. Called by setup.sh; no AI.
 
+  shell_ai.py install        SRC                 copy the two scripts, add the line to each tool
+  shell_ai.py refresh        SRC                 copy the two scripts again (a framework update)
   shell_ai.py claude-other   SETTINGS            prints the user's own status line command, if any
   shell_ai.py claude-has     SETTINGS            exit 0 when our status line is in
   shell_ai.py claude-install SETTINGS DEST STATE  [--hook]
@@ -16,6 +18,8 @@ hook in the AI tools' own settings files. Called by shell.sh; no AI.
 The files are the user's: back up before the first change (<file>.sprintbias-bak),
 change only our entries, and on remove put the backup's bytes back when nothing
 else changed since. STATE is the per-user folder that remembers what we replaced.
+SRC is docs/sprintbias/shell; the scripts run from DEST
+(${XDG_CONFIG_HOME:-~/.config}/sprintbias/shell), so the line outlives the project.
 """
 
 import json
@@ -62,9 +66,12 @@ def backup(path):
         print("  backup: %s.sprintbias-bak" % path.replace(os.path.expanduser("~"), "~", 1))
 
 
+class Refused(Exception):
+    """A file we will not change; the message says why."""
+
+
 def fail(msg):
-    print(msg, file=sys.stderr)
-    sys.exit(2)
+    raise Refused(msg)
 
 
 # ── Claude Code: ~/.claude/settings.json ─────────────────────────────
@@ -114,11 +121,12 @@ def claude_install(path, dest, state, hook):
     if not isinstance(hooks, dict) or not isinstance(hooks.get("Stop", []), list):
         fail("%s has hooks in a shape we do not know; left as it is." % path)
     existed = read(path) is not None
-    backup(path)
+    sl = obj.get("statusLine")
+    if not (isinstance(sl, dict) and ours(sl.get("command"), STATUS)):
+        backup(path)                      # first change only: a re-run keeps the true original
     if not existed:
         os.makedirs(state, exist_ok=True)
         open(os.path.join(state, "claude-created"), "w").close()
-    sl = obj.get("statusLine")
     if sl is not None and not (isinstance(sl, dict) and ours(sl.get("command"), STATUS)):
         os.makedirs(state, exist_ok=True)   # theirs, replaced on their say-so: keep it for remove
         with open(os.path.join(state, "claude-statusline.json"), "w") as f:
@@ -279,6 +287,7 @@ def toml_breaks(before, after):
 
 def grok_install(path, dest, state, replace):
     existed = read(path) is not None
+    rerun = any(ln.rstrip("\r\n") == BEGIN for ln in lines_of(path))
     lines = strip_ours(lines_of(path))
     hits = theirs(lines)
     if hits and not replace:
@@ -289,7 +298,7 @@ def grok_install(path, dest, state, replace):
     if lines and not lines[-1].endswith("\n"):
         lines[-1] += "\n"
     block = [BEGIN + "\n",
-             "# Status line from SprintBias. Take it out with: ./sprint.sh shell remove\n",
+             "# Status line from SprintBias (./setup.sh). Delete this block to take it out.\n",
              "[ui.status_line]\n",
              'type = "command"\n',
              "command = %s\n" % json.dumps(command(dest, STATUS)),
@@ -299,7 +308,8 @@ def grok_install(path, dest, state, replace):
         fail("%s sets [ui] in a way a [ui.status_line] table cannot join "
              "(an inline ui = { ... }?); left as it is. Add the status line by hand: "
              "%s" % (path, command(dest, STATUS)))
-    backup(path)
+    if not rerun:
+        backup(path)                      # first change only: a re-run keeps the true original
     write(path, after.encode())
     if not existed:
         os.makedirs(state, exist_ok=True)
@@ -328,13 +338,122 @@ def grok_hook(path, dest):
     write(path, dump_json(hook))
 
 
+# ── Setup: what setup.sh runs ────────────────────────────────────────
+# Each tool is found by its settings folder, which it makes on first run.
+
+def home(name, default):
+    return os.environ.get(name) or os.path.expanduser(default)
+
+
+def dest_dir():
+    return os.path.join(home("XDG_CONFIG_HOME", "~/.config"), "sprintbias", "shell")
+
+
+def pretty(path):
+    return path.replace(os.path.expanduser("~"), "~", 1)
+
+
+def refresh(src):
+    """Copy statusline.sh and reply-done.sh to DEST; True when one changed."""
+    dest, changed = dest_dir(), False
+    os.makedirs(dest, exist_ok=True)
+    for name in (STATUS, HOOK):
+        data = read(os.path.join(src, name))
+        if data is None:
+            fail("%s is missing; nothing copied." % os.path.join(src, name))
+        if read(os.path.join(dest, name)) != data:
+            write(os.path.join(dest, name), data)
+            changed = True
+    return changed
+
+
+def capture(fn, *args):
+    """Run a mode that prints or exits; return (exit code, printed text).
+    A refusal comes back as code 2 with its reason as the text."""
+    import io
+    import contextlib
+    out = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out):
+            fn(*args)
+        code = 0
+    except SystemExit as stop:
+        code = stop.code or 0
+    except Refused as err:
+        return 2, str(err)
+    return code, out.getvalue().strip()
+
+
+def install(src):
+    """Add the line and reply-done hook to each tool here, keeping a status
+    line the person already has. A file one tool refuses leaves the other
+    tool's setup going."""
+    claude_dir = home("CLAUDE_CONFIG_DIR", "~/.claude")
+    grok_dir = home("GROK_HOME", "~/.grok")
+    claude_file = os.path.join(claude_dir, "settings.json")
+    grok_file = os.path.join(grok_dir, "config.toml")
+    hook_file = os.path.join(grok_dir, "hooks", "sprintbias-reply-done.json")
+    have_claude, have_grok = os.path.isdir(claude_dir), os.path.isdir(grok_dir)
+    if not have_claude and not have_grok:
+        print("  No Claude Code (~/.claude) or Grok Build (~/.grok) here yet; "
+              "run one once, then re-run ./setup.sh.")
+        return
+    dest = dest_dir()
+    refresh(src)
+    do_claude = do_grok = False
+    if have_claude:
+        try:
+            code, other = capture(claude_other, claude_file)
+            if code:
+                fail(other)
+            if other:
+                print("  Claude Code already has its own status line: %s" % other)
+                print("  Keeping yours; Claude Code is left as it is.")
+            else:
+                claude_install(claude_file, dest, dest, True)
+                do_claude = True
+                print("  added: Claude Code  %s (status line + Stop hook)" % pretty(claude_file))
+        except Refused as err:
+            print("  " + str(err))
+    if have_grok:
+        try:
+            code, other = capture(grok_other, grok_file)
+            if code:
+                fail(other)
+            if other:
+                print("  Grok Build already has its own status line in %s:" % pretty(grok_file))
+                print("\n".join("    " + ln for ln in other.splitlines()))
+                print("  Keeping yours; Grok Build is left as it is.")
+            else:
+                grok_install(grok_file, dest, dest, False)
+                do_grok = True
+        except Refused as err:
+            print("  " + str(err))
+    if do_grok:
+        # Grok also runs the hooks in ~/.claude/settings.json, so it gets its
+        # own hook file only when that one will not carry ours.
+        claude_on = do_claude or capture(claude_has, claude_file)[0] == 0
+        shared = (claude_file == os.path.expanduser("~/.claude/settings.json") and claude_on
+                  and capture(grok_compat_off, grok_file)[0] != 0)
+        if shared:
+            if os.path.exists(hook_file):
+                os.remove(hook_file)
+            print("  added: Grok Build   %s (reply hook shared from Claude Code settings)" % pretty(grok_file))
+        else:
+            grok_hook(hook_file, dest)
+            print("  added: Grok Build   %s + %s" % (pretty(grok_file), pretty(hook_file)))
+
+
 def main(argv):
     if len(argv) < 2:
-        fail(__doc__)
+        print(__doc__, file=sys.stderr)
+        sys.exit(2)
     cmd, args = argv[0], argv[1:]
     flags = {a for a in args if a.startswith("--")}
     args = [a for a in args if not a.startswith("--")]
     table = {
+        "install": lambda: install(args[0]),
+        "refresh": lambda: print("  refreshed %s" % pretty(dest_dir())) if refresh(args[0]) else None,
         "claude-other": lambda: claude_other(args[0]),
         "claude-has": lambda: claude_has(args[0]),
         "claude-install": lambda: claude_install(args[0], args[1], args[2], "--hook" in flags),
@@ -347,8 +466,13 @@ def main(argv):
         "grok-hook": lambda: grok_hook(args[0], args[1]),
     }
     if cmd not in table:
-        fail(__doc__)
-    table[cmd]()
+        print(__doc__, file=sys.stderr)
+        sys.exit(2)
+    try:
+        table[cmd]()
+    except Refused as err:
+        print(err, file=sys.stderr)
+        sys.exit(2)
 
 
 if __name__ == "__main__":

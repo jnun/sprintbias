@@ -2,11 +2,11 @@ Run a task's targeted tests and write its **Proof** line. No AI.
 
     ./sprint.sh proof <id> ["<cmd>" …] [--dry-run]
 
-The one writer of the line that says a task has landed. It works from any
-folder, by id, on a task in `doing/` or `review/`, and never moves the file.
+The one writer of the line that says a task is in review. It works from any
+folder, by id, on a task in `doing/` or `review/`, and leaves the file in its folder.
 
 - **Commands** run from the project root, one after another; all must pass.
-  With none given, it runs the task's **Tests** checks, each the way `promote`
+  With none given, it runs the task's **Tests** checks, each the way `ship`
   runs it (`bash` for a `.sh`, else config `TEST_RUN`).
 - **Pass** — one line goes last in `## Completed`, replacing any earlier
   Proof line, and opens `## Completed` when the task has none:
@@ -38,5 +38,5 @@ Examples:
     ./sprint.sh proof 42 "bash docs/tests/test-a.sh" "npm test -- login"
     ./sprint.sh proof 42 --dry-run
 
-Then `./sprint.sh status 42` prints the line, and `./sprint.sh promote 42`
+Then `./sprint.sh status 42` prints the line, and `./sprint.sh ship 42`
 closes it once **Tests** pass.

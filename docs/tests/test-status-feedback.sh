@@ -5,7 +5,7 @@
 #     never reads as a hand move to done/
 #   - status ends with one result line, then Next: ./sprint.sh …, choosing
 #     ready work, then Tests to run, a landed plan, a signed-off plan, a
-#     blocked task, a plan with open work, the backlog, and an empty board
+#     held task, a plan with open work, the backlog, and an empty board
 #   - each plan in status reads in one line in the folder words, with no
 #     per-plan next: line (task 507)
 #   - plan check shows the computed state, with no "Plan file:" line and no
@@ -39,7 +39,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 board() {  # board NAME: a fresh install-shaped board
     local b="$TMP/$1"
-    mkdir -p "$b/docs/tasks"/{backlog,next,doing,review,done,blocked} "$b/docs/plans"
+    mkdir -p "$b/docs/tasks"/{backlog,next,doing,review,done} "$b/docs/plans"
     cp -R "$ROOT/docs/sprintbias" "$b/docs/sprintbias"
     rm -f "$b/docs/sprintbias/config.local"
     cp "$ROOT/sprint.sh" "$b/sprint.sh"
@@ -48,6 +48,11 @@ board() {  # board NAME: a fresh install-shaped board
 }
 task() {  # task BOARD FOLDER ID [extra header lines]
     printf '# Task %s: t\n\n**Depends on**: none\n%s\n' "$3" "${4:-}" > "$1/docs/tasks/$2/$3-t.md"
+}
+held() {  # held BOARD ID DECISION: ID in next/, held on an Owner: human decision task
+    printf '# Task %s: t\n\n**Depends on**: %s\n' "$2" "$3" > "$1/docs/tasks/next/$2-t.md"
+    printf '# Task %s: Decide for #%s\n\n**Depends on**: none\n**Owner**: human\n**Safety hold**: Which port?\n' \
+        "$3" "$2" > "$1/docs/tasks/backlog/$3-decide.md"
 }
 landed() {  # landed BOARD ID: review/ with a proof line
     printf '# Task %s: t\n\n**Depends on**: none\n**Tests**: none\n\n## Completed\n\n**Proof**: 2026-10-25 · bash t.sh · pass\n' \
@@ -64,7 +69,7 @@ check()  { (cd "$1" && bash docs/sprintbias/scripts/plan-check.sh "$2" </dev/nul
 # ── status: meanings, item commands, no hand move ────────────────────
 echo "status: each line says what it means and its command"
 B="$(board s1)"
-task "$B" blocked 1
+held "$B" 1 6
 task "$B" doing 2
 task "$B" review 3 "**Tests**: docs/tests/green.sh"
 task "$B" review 4 "**Tests**: none"
@@ -72,18 +77,18 @@ task "$B" review 5 "**Owner**: human
 ## Results"   # a human test carries ## Results (sprintbias_plan_ensure_human_test)
 out="$(status "$B")"
 has   "folder meaning: review"           "$out" "built, waiting for sign-off"
-has   "folder meaning: next"             "$out" "ready to work (the sprint)"
-has   "folder meaning: blocked"          "$out" "needs an answer before it can start"
-has   "blocked names chat <id>"          "$out" "./sprint.sh chat 1"
+has   "folder meaning: next"             "$out" "ready to work"
+has   "folder meaning: next counts held" "$out" "ready to work (1 held on your decision)"
+has   "held names its decision's accept" "$out" "./sprint.sh ship --accept 6"
 has   "in progress names the resume"     "$out" "./sprint.sh work <id> --force"
-has   "Tests set names promote <id>"     "$out" "Tests set → ./sprint.sh promote 3"
-has   "no Tests names promote --accept"  "$out" "no Tests: your sign-off → ./sprint.sh promote --accept 4"
+has   "Tests set names ship <id>"     "$out" "Tests set → ./sprint.sh ship 3"
+has   "no Tests names ship --accept"  "$out" "no Tests: your sign-off → ./sprint.sh ship --accept 4"
 has   "human test is yours to run"       "$out" "5-t  (human test: run its checks"
 lacks "no hand move to done/"            "$out" "→ done/"
 lacks "no 'sign off to done/'"           "$out" "sign off to done/"
 lacks "no 'Close with eyes'"             "$out" "Close with eyes"
-has   "result line before Next"          "$out" "1 task(s) in review/ name Tests; promote runs them"
-ends_with "status ends in Next: promote" "$out" "Next: ./sprint.sh promote"
+has   "result line before Next"          "$out" "1 task(s) in review/ name Tests; ship runs them"
+ends_with "status ends in Next: promote" "$out" "Next: ./sprint.sh ship"
 lacks "sprint.sh source keeps no hand-move wording" "$(cat "$ROOT/sprint.sh")" "Close with eyes"
 
 # ── status: the one Next line, by priority ───────────────────────────
@@ -102,13 +107,14 @@ has       "not-started plan: one line"   "$out" "plan 9    backlog  P"
 lacks     "no per-plan next: line"       "$out" "      next: ./sprint.sh"
 ends_with "plan with open work: work plan" "$out" "Next: ./sprint.sh work plan 9"
 
-task "$B" blocked 8
-ends_with "blocked beats an open plan"   "$(status "$B")" "Next: ./sprint.sh chat 8"
+held "$B" 8 6; plan "$B" 9 READY 7 8
+ends_with "a held member beats an open plan" "$(status "$B")" "Next: ./sprint.sh ship --accept 6"
+rm -f "$B/docs/tasks/next/8-t.md" "$B/docs/tasks/backlog/6-decide.md"; plan "$B" 9 READY 7
 
 rm -f "$B/docs/tasks/backlog/7-t.md"; landed "$B" 7
 out="$(status "$B")"
 has       "landed plan reads review"     "$out" "plan 9    review   P"
-ends_with "landed plan: promote plan:N"  "$out" "Next: ./sprint.sh promote plan:9"
+ends_with "landed plan: ship plan:N"  "$out" "Next: ./sprint.sh ship plan:9"
 
 rm -f "$B/docs/tasks/review/7-t.md"; task "$B" done 7
 out="$(status "$B")"
@@ -130,7 +136,7 @@ ends_with "doing plan, empty next/: work plan N" "$out" "Next: ./sprint.sh work 
 # ── status: only <id>-<slug>.md files are tasks (task 506) ───────────
 echo "status: README.md and 3.md in a task folder are not work"
 B="$(board s3)"
-for st in backlog next doing blocked review done; do
+for st in backlog next doing review done; do
     printf '# About this folder\n' > "$B/docs/tasks/$st/README.md"
     printf '# Task 3\n' > "$B/docs/tasks/$st/3.md"
 done
@@ -139,7 +145,7 @@ has       "odd files count as no ready work" "$out" "  Next:     0 "
 has       "odd files count as no backlog"    "$out" "  Backlog:  0 "
 has       "odd files count as no review"     "$out" "  Review:   0 "
 lacks     "odd files are not listed as in progress" "$out" "In progress:"
-lacks     "odd files are not listed as blocked"     "$out" "Blocked (cannot start):"
+lacks     "odd files do not read as held"           "$out" "held on your decision"
 lacks     "odd files are not listed for sign-off"   "$out" "Waiting for sign-off"
 lacks     "odd files do not read as ready work"     "$out" "task(s) ready in next/"
 ends_with "odd files only: empty board Next"        "$out" 'Next: ./sprint.sh newtask "<what you want built>"'
@@ -149,16 +155,16 @@ lacks     "work queue skips 3.md"            "$dry" "3.md"
 
 echo "breaker: a digit-led name that is not <id>-<slug>.md is not listed beside a real task"
 B="$(board s3b)"
-task "$B" doing 31; task "$B" blocked 32; landed "$B" 33
+task "$B" doing 31; task "$B" next 32; landed "$B" 33
 printf '# x\n' > "$B/docs/tasks/doing/1a-b.md"
-printf '# x\n' > "$B/docs/tasks/blocked/2.x-y.md"
+printf '# x\n' > "$B/docs/tasks/next/2.x-y.md"
 printf '# x\n' > "$B/docs/tasks/review/9.5-z.md"
 out="$(status "$B")"
 has   "breaker: real doing task listed"       "$out" "  31-t"
 lacks "breaker: doing list skips 1a-b.md"     "$out" "1a-b"
-lacks "breaker: blocked list skips 2.x-y.md"  "$out" "2.x-y"
+has   "breaker: next count skips 2.x-y.md"  "$out" "  Next:     1 "
 lacks "breaker: review list skips 9.5-z.md"   "$out" "9.5-z"
-lacks "breaker: no promote line for 9.5"      "$out" "promote --accept 9.5"
+lacks "breaker: no promote line for 9.5"      "$out" "ship --accept 9.5"
 
 # ── plan check: computed state only, closing pair ────────────────────
 echo "plan check: computed state, no Status explanation, then Next"
@@ -170,8 +176,8 @@ has   "computed state shown"             "$out" "Plan state:  review (ready to c
 lacks "no Plan file line"                "$out" "Plan file:"
 lacks "no stays-DRAFT paragraph"         "$out" "stays DRAFT because"
 lacks "no bare bracket latch"            "$out" "[**Status:**"
-has   "landed result line"               "$out" "reads review: every member landed. To close it:"
-ends_with "landed: promote plan:N"       "$out" "Next: ./sprint.sh promote plan:3"
+has   "landed result line"               "$out" "reads review: every member in review. To close it:"
+ends_with "landed: ship plan:N"       "$out" "Next: ./sprint.sh ship plan:3"
 
 task "$B" backlog 31
 plan "$B" 4 READY 31
@@ -197,7 +203,7 @@ landed "$B" 81
 printf '\n## Outcome\n**Result**: review\n**Reason**: session ended crashed (exit 3)\n**At**: 2026-11-18\n' >> "$B/docs/tasks/review/81-t.md"
 plan "$B" 8 STARTED 81
 out="$(check "$B" 8)"
-has   "early end landed: plan reads review" "$out" "reads review: every member landed."
+has   "early end landed: plan reads review" "$out" "reads review: every member in review."
 lacks "early end landed: never failed"   "$out" "failed"
 
 # ── status <id>: one task explained (task 509) ───────────────────────
@@ -253,20 +259,20 @@ has   "dependents from Depends on"       "$(st1 4)" "Dependents:  #5 (next/)"
 
 out="$(st1 6)"
 has   "doing stalled: cause record"      "$out" "#6     stalled: no live run, no stamp, untouched for"
-has   "stalled: blocked result"          "$out" "Task 6 reads blocked: claim stalled."
+has   "stalled: needs-you result"          "$out" "Task 6 needs you: claim stalled."
 ends_with "doing stalled: work N"        "$out" "Next: ./sprint.sh work 6"
 
 out="$(st1 7)"
 has   "landed: proof line"               "$out" "Proof:       2026-10-25 · bash t.sh · pass"
 has   "plans listed ascending"           "$out" "Plan:        12 (also in 20)"
-ends_with "review landed: promote N"     "$out" "Next: ./sprint.sh promote 7"
-ends_with "landed, no Tests: --accept"   "$(st1 14)" "Next: ./sprint.sh promote --accept 14"
+ends_with "review landed: promote N"     "$out" "Next: ./sprint.sh ship 7"
+ends_with "landed, no Tests: --accept"   "$(st1 14)" "Next: ./sprint.sh ship --accept 14"
 tf review 28 $'**Depends on**: none\n**Tests**: docs/tests/x.sh' "$PROOF"$'\n\n## Outcome\n**Result**: review\n**Reason**: session ended timed out (WORK_TIMEOUT)\n**At**: 2026-11-18'
 out="$(st1 28)"
 has   "early end landed: proof shown"    "$out" "Proof:       2026-10-25 · bash t.sh · pass"
 lacks "early end landed: not failed"     "$out" "failed"
 lacks "early end landed: not paused"     "$out" "paused"
-ends_with "early end landed: promote N"  "$out" "Next: ./sprint.sh promote 28"
+ends_with "early end landed: promote N"  "$out" "Next: ./sprint.sh ship 28"
 
 out="$(st1 8)"
 has   "unproven: Tests when no proof"    "$out" "Tests:       docs/tests/x.sh"
@@ -274,14 +280,14 @@ has   "unproven: cause record"           "$out" "#8     unproven: in review/ wit
 ends_with "review unproven: work N"      "$out" "Next: ./sprint.sh work 8"
 
 out="$(st1 9)"
-has   "held: waits on its fix"           "$out" "landed, but waits on fix #10"
+has   "held: waits on its fix"           "$out" "in review, but waits on fix #10"
 ends_with "held: work the fix"           "$out" "Next: ./sprint.sh work 10"
 
 out="$(st1 11)"
 has   "done: nothing to do"              "$out" "Task 11 is signed off; nothing to do."
 ends_with "done: project status"         "$out" "Next: ./sprint.sh status"
 
-ends_with "human-owned: promote --accept" "$(st1 13)" "Next: ./sprint.sh promote --accept 13"
+ends_with "human-owned: ship --accept" "$(st1 13)" "Next: ./sprint.sh ship --accept 13"
 
 out="$(st1 14)"
 has   "dependents: Depends on edges and ranges" "$out" "Dependents:  #15 (backlog/), #16 (backlog/)"
@@ -350,9 +356,30 @@ tf review 31 $'**Depends on**: none\n**Tests**: none\n**Held**: fix #77' "$PROOF
 out="$(st1 31)"
 lacks "held on a missing fix: never work a task that is not there" "$out" "Next: ./sprint.sh work 77"
 ends_with "held on a missing fix: chat N" "$out" "Next: ./sprint.sh chat 31"
-tf blocked 32 '**Depends on**: none' $'## Questions\n\n### Questions for the developer\n\n- Use a | b or c?'
-has   "question with a pipe: whole text" "$(st1 32)" "#32    blocked: open question: Use a | b or c?"
+tf next 32 '**Depends on**: 34' "$DW"
+tf backlog 34 $'**Depends on**: none\n**Owner**: human\n**Safety hold**: Use a | b or c?'
+out="$(st1 32)"
+has   "question with a pipe: whole text" "$out" "#32    held: #34: Use a | b or c?"
+ends_with "held: accept the decision"    "$out" "Next: ./sprint.sh ship --accept 34"
 unset CLAUDE_CONFIG_DIR
+
+# ── status: the last run's cost (task 683) ───────────────────────────
+echo "status: Last run shows the newest run_cost"
+B="$(board lr)"
+lacks "no journal: no Last run line" "$(status "$B")" "Last run:"
+mkdir -p "$B/docs/tmp"
+printf '%s\n' '{"ts":"2026-11-20T09:00:00Z","event":"run","pid":"1"}' 'not json' \
+    '{"ts":"2026-11-20T09:05:00Z","event":"run_end"}' > "$B/docs/tmp/run-work-20261120-090000-1.jsonl"
+lacks "a journal with no run_cost: no Last run line" "$(status "$B")" "Last run:"
+printf '%s\n' '{"ts":"2026-11-21T10:00:00Z","event":"run_cost","wall_s":"4620","ai_s":"1560","sessions":"9","reruns":"2","repairs":"1","wait_files_s":"180","wait_deps_s":"60"}' \
+    > "$B/docs/tmp/run-work-20261121-100000-pipeline2.jsonl"
+printf '%s\n' '{"ts":"2026-11-19T10:00:00Z","event":"run_cost","wall_s":"60","ai_s":"0","sessions":"0","reruns":"0","repairs":"0","wait_files_s":"0","wait_deps_s":"0"}' \
+    > "$B/docs/tmp/run-work-20261119-100000-3.jsonl"
+out="$(status "$B")"
+has   "the newest run_cost, with its date" "$out" \
+    "Last run: 2026-11-21 · 1h 17m wall · 26m AI in 9 sessions · 2 reruns · 1 repair round · 4m waiting (3m shared files, 1m dependencies)"
+lacks "an older run_cost is not shown" "$out" "2026-11-19"
+has   "status still ends with Next" "$out" "Next: ./sprint.sh"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

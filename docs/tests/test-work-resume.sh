@@ -376,7 +376,7 @@ setup; mkstall_lib
 task next 100; task next 101
 out="$(STUB_AFTER="$(mid "stall 300 '' '**Crew**: nobody586
 **Plan**: 7'")" run_work)"
-has "crew line" "$out" "▸ #300 stalled (crew: nobody586) — left to the crew; ./sprint.sh plan why 7"
+has "crew line" "$out" "▸ #300 stalled (crew: nobody586) — left to the crew; ./sprint.sh plan check 7"
 is  "crew line once" "$(grep -c '#300 stalled (crew' <<<"$out")" "1"
 is  "never run" "$(ncalls 300)" "0"
 is  "left in doing/" "$(where 300)" "doing"

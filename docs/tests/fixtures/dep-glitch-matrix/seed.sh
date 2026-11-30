@@ -19,7 +19,7 @@ echo "▸ Seeding dep-glitch matrix → $TARGET"
 
 rm -rf "$TARGET/docs/tasks" "$TARGET/docs/plans"
 mkdir -p \
-  "$TARGET/docs/tasks/"{backlog,next,doing,blocked,review,done} \
+  "$TARGET/docs/tasks/"{backlog,next,doing,review,done} \
   "$TARGET/docs/plans" \
   "$TARGET/docs/sprintbias" \
   "$TARGET/docs/tmp"
@@ -100,39 +100,36 @@ Case id: ${id}. Unstamped on purpose.
 EOF
 }
 
-write_task_blocked() {
-  local id="$1" slug="$2" title="$3" depends="$4" blocks="$5"
-  shift 5 || true
-  local path="$TARGET/docs/tasks/blocked/${id}-${slug}.md"
-  cat > "$path" <<EOF
+# write_task_decision ID SLUG TITLE BLOCKS QUESTION
+# A person's decision: an **Owner**: human task in backlog/ whose
+# **Safety hold** holds its dependents until the person answers.
+write_task_decision() {
+  local id="$1" slug="$2" title="$3" blocks="$4" q="$5"
+  cat > "$TARGET/docs/tasks/backlog/${id}-${slug}.md" <<EOF
 # Task ${id}: ${title}
 
 **Feature**: none
 **Created**: 2026-08-01
 **Docs**: none
-**Depends on**: ${depends}
+**Depends on**: none
+**Owner**: human
+**Safety hold**: ${q}
 **Blocks**: ${blocks}
 **Parent**: none
 **Plan**: ${PLAN_ID}
 
 ## Problem
 
-Synthetic blocked fixture.
+Synthetic decision fixture.
 
-## Success criteria
+## Done when (automated)
 
-- [ ] Fixture only
+- [ ] Your answer is written under ## Decision
 
-## Questions
+## Decision
 
-**Status: BLOCKED**
-
-- What decision is still open? (synthetic)
-
+<your answer>
 EOF
-  if [ "$#" -gt 0 ]; then
-    printf '%s\n' "$@" >> "$path"
-  fi
 }
 
 # ── A. Healthy baselines ─────────────────────────────────────────────
@@ -209,16 +206,18 @@ write_task backlog 9031 "never-lifted-with-dependents" \
   "## Notes" \
   "Blocks/Dependents point at next/ canary 9078."
 
-# ── D. blocked ───────────────────────────────────────────────────────
+# ── D. decision / paused ─────────────────────────────────────────────
 
-write_task_blocked 9008 "decision-blocked" \
-  "Decision still needed in blocked" "none" "9062,9080"
+write_task_decision 9008 "decision-pending" \
+  "Decision still needed from the person" "9062,9080" \
+  "Which storage backend? (synthetic)"
 
-write_task_blocked 9032 "incomplete-routed-blocked" \
-  "Incomplete work routed to blocked" "none" "9063,9080" \
+write_task next 9032 "budget-stop-paused" \
+  "Budget stop paused in next" "none" "9063,9080" \
   "## Outcome" \
-  "**Result**: incomplete" \
-  "**Reason**: no ## Completed after run; synthetic budget stop" \
+  "" \
+  "**Result**: budget" \
+  "**Reason**: spent its budget cap; synthetic budget stop" \
   "**At**: 2026-08-01"
 
 # ── E. fold / remove ─────────────────────────────────────────────────
@@ -347,11 +346,11 @@ write_task next 9060 "canary-backlog-never-lifted" \
 write_task next 9061 "canary-pushed-back-prereq" \
   "Canary: pushed-back prereq 9030" "9030" "none"
 
-write_task next 9062 "canary-blocked-decision" \
-  "Canary: blocked decision 9008" "9008" "none"
+write_task next 9062 "canary-held-decision" \
+  "Canary: held on decision 9008" "9008" "none"
 
-write_task next 9063 "canary-incomplete-blocked" \
-  "Canary: incomplete blocked 9032" "9032" "none"
+write_task next 9063 "canary-budget-paused" \
+  "Canary: budget-paused prereq 9032" "9032" "none"
 
 write_task next 9064 "canary-hard-fail-doing" \
   "Canary: hard-fail doing 9007" "9007" "none"
@@ -555,7 +554,6 @@ target: $TARGET
 backlog: $(count backlog)
 next:    $(count next)
 doing:   $(count doing)
-blocked: $(count blocked)
 review:  $(count review)
 done:    $(count done)
 
@@ -565,7 +563,7 @@ Catalog: docs/tests/fixtures/dep-glitch-matrix/MATRIX.md
 EOF
 
 echo "✓ Seeded."
-echo "  backlog=$(count backlog) next=$(count next) doing=$(count doing) blocked=$(count blocked) review=$(count review) done=$(count done)"
+echo "  backlog=$(count backlog) next=$(count next) doing=$(count doing) review=$(count review) done=$(count done)"
 echo "  plan: $TARGET/$PLAN_FILE"
 echo "  inventory: $TARGET/INVENTORY.txt"
 echo ""

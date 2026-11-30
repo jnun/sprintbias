@@ -32,7 +32,7 @@ fi
 run() { PATH="$NP" ./sprint.sh "$@" </dev/null 2>&1; }
 
 echo "Commands that need python3 stop and say so"
-for cmd in "agents" "learn crew" "status --edges" "status --demo" "newtask --demo"; do
+for cmd in "learn"; do
     # shellcheck disable=SC2086
     out="$(run $cmd)"; rc=$?
     if [ "$rc" -ne 0 ] && grep -qi "python3" <<<"$out"; then ok "$cmd exits naming python3"
@@ -40,23 +40,20 @@ for cmd in "agents" "learn crew" "status --edges" "status --demo" "newtask --dem
 done
 
 echo "Commands without python3 still run"
-for cmd in "status" "learn" "help status" "help learn"; do
+for cmd in "status" "help status" "help learn"; do
     # shellcheck disable=SC2086
     out="$(run $cmd)"; rc=$?
     if [ "$rc" -eq 0 ]; then ok "$cmd runs"; else bad "$cmd (rc=$rc): $(tail -1 <<<"$out")"; fi
 done
 
-echo "The manual names each need"
-install="$(awk '/^## Installing/{f=1;next} f&&/^## /{exit} f' DOCUMENTATION.md | tr '\n' ' ')"
-for needle in '`python3` for' '`agents`' '`learn <demo>`' '`<cmd> --demo`' '`status --edges`' '`gh` for `sync --all`'; do
-    if grep -qF -- "$needle" <<<"$install"; then ok "Installing names $needle"; else bad "Installing lacks $needle"; fi
-done
-if grep -qiE 'python3`? is a suggestion' <<<"$install"; then bad "Installing still calls python3 a suggestion"
-else ok "Installing does not call python3 a suggestion"; fi
+echo "GETSTARTED names each need (the manual points there, task 713)"
+if grep -qF 'GETSTARTED.md' DOCUMENTATION.md; then ok "the manual points at GETSTARTED.md"; else bad "the manual lacks its GETSTARTED.md pointer"; fi
 gs="$(grep -A2 'Optional: `python3`' GETSTARTED.md | tr '\n' ' ')"
-for needle in '`agents`' 'demos' '`status --edges`'; do
+for needle in 'demo' 'context' '`gh` (for `sync --all`'; do
     if grep -qF -- "$needle" <<<"$gs"; then ok "GETSTARTED names $needle"; else bad "GETSTARTED lacks $needle"; fi
 done
+if grep -qiE 'python3`? is a suggestion' GETSTARTED.md; then bad "GETSTARTED calls python3 a suggestion"
+else ok "GETSTARTED does not call python3 a suggestion"; fi
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

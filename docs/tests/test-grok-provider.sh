@@ -145,7 +145,7 @@ assert_contains "own fresh has spawn_subagent" "$(sprintbias_subagent_own_fresh)
 assert_contains "parallel dispatch has spawn_subagent" "$(sprintbias_subagent_parallel_dispatch)" "spawn_subagent"
 _nonest="$(sprintbias_subagent_no_nest)"
 assert_contains "no-nest names spawn_subagent" "$_nonest" "spawn_subagent"
-assert_contains "no-nest says NOT" "$_nonest" "NOT"
+assert_contains "no-nest keeps the work in this session" "$_nonest" "do the work yourself, in this session"
 assert_contains "no-nest cites nesting depth" "$_nonest" "nesting depth is one"
 
 echo "Test 7: claude-code helpers still say Task tool"
@@ -192,11 +192,11 @@ echo "Test 9: tool mapping (map known Claude names; fail-open on unknown)"
 # shellcheck source=/dev/null
 source docs/sprintbias/cli/grok.sh
 mapped="$(_sprintbias_grok_map_tools "Read,Edit,Write,Bash,Grep,Glob")"
-assert_eq "map core tools" "read_file,search_replace,write,run_terminal_command,grep,list_dir" "$mapped"
-# Accept-either: both shell ids normalize to the verified canonical run_terminal_command
-# (live grok 0.2.117 registry lists run_terminal_command; accepts either as --tools input).
-assert_eq "run_terminal_cmd normalizes to canonical" "run_terminal_command" "$(_sprintbias_grok_map_tools "run_terminal_cmd")"
-assert_eq "run_terminal_command passes through" "run_terminal_command" "$(_sprintbias_grok_map_tools "run_terminal_command")"
+assert_eq "map core tools" "read_file,search_replace,write,bash,grep,list_dir" "$mapped"
+# Grok Build 1.0.92 --tools takes `bash` for the shell; the older ids map to it, because
+# one unknown id makes Grok drop the whole allowlist.
+assert_eq "run_terminal_cmd maps to bash" "bash" "$(_sprintbias_grok_map_tools "run_terminal_cmd")"
+assert_eq "run_terminal_command maps to bash" "bash" "$(_sprintbias_grok_map_tools "run_terminal_command")"
 mapped_agent="$(_sprintbias_grok_map_tools "Read,Edit,Agent" || true)"
 # Agent is skipped; Read+Edit still map
 assert_eq "Agent skipped, rest map" "read_file,search_replace" "$mapped_agent"
@@ -232,7 +232,7 @@ echo "Test 12: every AI role resolves to grok-4.5 under grok-build (empty config
 export SPRINTBIAS_PROVIDER=grok-build
 unset SPRINTBIAS_MODEL_GATE SPRINTBIAS_MODEL_WORK SPRINTBIAS_MODEL_CHAT
 _SPRINTBIAS_MODEL_COERCE_WARNED=""
-for _role in GATE WORK CHAT SPLIT PLAN_THINK DEPS PROFILE TRIAGE FEATURE IDEA POLISH CODE_AUDIT EXCELLENCE AUDIT; do
+for _role in GATE WORK CHAT PLAN_THINK PROFILE TRIAGE FEATURE IDEA POLISH BREAK EXCELLENCE; do
   _m="$(sprintbias_tier_model "$_role" 2>/dev/null)"
   assert_eq "tier_model $_role → grok-4.5" "grok-4.5" "$_m"
 done
@@ -273,11 +273,8 @@ echo "Test 14: spine scripts use sprintbias_tier_model (not bare resolve)"
 for _pair in \
   "gate-lib.sh:sprintbias_tier_model GATE" \
   "work.sh:sprintbias_tier_model WORK" \
-  "polish.sh:sprintbias_tier_model CODE_AUDIT" \
   "chat.sh:sprintbias_tier_model CHAT" \
   "plan-think.sh:sprintbias_tier_model PLAN_THINK" \
-  "split.sh:sprintbias_tier_model SPLIT" \
-  "deps.sh:sprintbias_tier_model DEPS" \
   "profile.sh:sprintbias_tier_model PROFILE"
 do
   _file="${_pair%%:*}"; _needle="${_pair#*:}"
@@ -308,7 +305,7 @@ _argv_work=$(
 assert_contains "work stream-json → streaming-messages-json" "$_argv_work" "--output-format streaming-messages-json"
 assert_not_contains "work never forwards stream-json to grok" "$_argv_work" "stream-json"
 assert_not_contains "work never forwards --verbose to grok" "$_argv_work" "--verbose"
-assert_contains "work tools map on grok" "$_argv_work" "--tools read_file,search_replace,write,run_terminal_command,grep,list_dir"
+assert_contains "work tools map on grok" "$_argv_work" "--tools read_file,search_replace,write,bash,grep,list_dir"
 assert_contains "work permissions auto on grok" "$_argv_work" "--permission-mode auto"
 # work.sh itself must not hardcode Claude-only --verbose on the AI line
 if grep -nE -- '--output-format stream-json --verbose' "$SPRINTBIAS/scripts/work.sh" >/dev/null 2>&1; then
@@ -336,6 +333,18 @@ _argv_claude=$(
 assert_contains "claude keeps stream-json" "$_argv_claude" "--output-format stream-json"
 assert_contains "claude auto-adds --verbose for stream-json" "$_argv_claude" "--verbose"
 assert_contains "claude maps tools → allowedTools" "$_argv_claude" "--allowedTools"
+
+echo "Test 16: a config that still sets the retired MODEL_SPLIT / MODEL_DEPS reads clean"
+_t16="$(mktemp -d)"
+mkdir -p "$_t16/docs"
+cp -R "$SPRINTBIAS" "$_t16/docs/sprintbias"
+cp "$ROOT/sprint.sh" "$_t16/sprint.sh"
+printf 'MODEL_SPLIT=opus\nMODEL_DEPS=opus\n' >> "$_t16/docs/sprintbias/config"
+_rc16=0
+_out16="$( (cd "$_t16" && SPRINTBIAS_PROVIDER=claude-code bash sprint.sh config show </dev/null 2>&1) )" || _rc16=$?
+assert_eq "config show exits 0 with retired keys set" "0" "$_rc16"
+assert_false "config show prints no error for retired keys" grep -qiE 'error|unknown' <<<"$_out16"
+rm -rf "$_t16"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

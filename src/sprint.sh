@@ -85,15 +85,13 @@ run_script() {
 REGISTRY="$PROJECT_ROOT/docs/sprintbias/help/_registry"
 
 # Print the registry rows for one group as aligned "  cmd usage   summary"
-# lines. Rows are 4 pipe-delimited fields plus an optional 5th demo-name (no
-# field contains a pipe — see the registry header), so IFS splitting is safe.
-# The 5th field is read into `demo` and discarded here so it never spills into
-# `summary`.
+# lines. Rows are 4 pipe-delimited fields (no field contains a pipe — see the
+# registry header), so IFS splitting is safe.
 print_command_group() {
     local want="$1"
     [ -f "$REGISTRY" ] || { echo "  (command registry missing: $REGISTRY)"; return; }
-    local cmd group usage summary demo left
-    while IFS='|' read -r cmd group usage summary demo; do
+    local cmd group usage summary left
+    while IFS='|' read -r cmd group usage summary; do
         cmd="${cmd//[[:space:]]/}"
         case "$cmd" in ''|'#'*) continue ;; esac
         group="${group//[[:space:]]/}"
@@ -103,23 +101,6 @@ print_command_group() {
         left="$cmd${usage:+ $usage}"
         printf "  %-42s %s\n" "$left" "$summary"
     done < "$REGISTRY"
-}
-
-# Resolve the demo mapped to a command — the 5th registry field, trimmed of
-# whitespace — or print nothing when unmapped. Single source of truth for both
-# the `--demo` intercept and the `--help` demo-pointer line. First matching row
-# with a non-empty demo field wins (multi-row commands like validate are fine).
-demo_for_cmd() {
-    local want="$1" cmd group usage summary demo
-    [ -f "$REGISTRY" ] || return 0
-    while IFS='|' read -r cmd group usage summary demo; do
-        cmd="${cmd//[[:space:]]/}"
-        case "$cmd" in ''|'#'*) continue ;; esac
-        [ "$cmd" = "$want" ] || continue
-        demo="${demo//[[:space:]]/}"
-        [ -n "$demo" ] && { printf '%s' "$demo"; return 0; }
-    done < "$REGISTRY"
-    return 0
 }
 
 show_help() {
@@ -134,8 +115,8 @@ show_help() {
     echo "  SPRINTBIAS_PROVIDER also override. Examples: ./sprint.sh -g work"
     echo ""
     echo -e "${BLUE}Model (this run only — does not rewrite config):${NC}"
-    echo "  work|chat|gate|polish|plan --model <id>   pin this run (e.g. claude-opus-4-8)"
-    echo "  Persist: ./sprint.sh model set default <id>   (see help model)"
+    echo "  work|chat|polish|plan --model <id>   pin this run (e.g. opus)"
+    echo "  Persist: ./sprint.sh config set MODEL_DEFAULT <id>   (see help config)"
     echo ""
     echo -e "${BLUE}Create:${NC}"
     print_command_group create
@@ -143,7 +124,7 @@ show_help() {
     echo -e "${BLUE}Chat:${NC}  (human in the loop)"
     print_command_group chat
     echo ""
-    echo -e "${BLUE}Plan:${NC}  (compose the sprint — next/ IS the sprint)"
+    echo -e "${BLUE}Plan:${NC}  (compose next/: the tasks ready to build)"
     print_command_group plan
     echo ""
     echo -e "${BLUE}Work:${NC}  (autonomous: work runs everything to your sign-off)"
@@ -158,7 +139,7 @@ show_help() {
     echo -e "${BLUE}Several agents at once:${NC}  (one checkout — a task in doing/ is claimed)"
     echo "  One machine   work N in each terminal (work 12, work 15), or a crew: crew <name> each"
     echo "  A server      one clone on one branch, one tmux window per member running crew <name>;"
-    echo "                add its ssh alias to AGENT_HOSTS so agents lists them; the human commits"
+    echo "                bare crew shows who holds what and who is running; the human commits"
     echo "  Every agent   lists its files as **Touching:** in ## Grounding; leaves others' edits alone"
     echo "  More          help crew · docs/sprintbias/guides/crew.md"
     echo ""
@@ -213,8 +194,8 @@ help_matches() {
 
 # One-line registry summary for a command (its first row).
 registry_summary() {
-    local want="$1" cmd group usage summary demo
-    while IFS='|' read -r cmd group usage summary demo; do
+    local want="$1" cmd group usage summary
+    while IFS='|' read -r cmd group usage summary; do
         cmd="${cmd//[[:space:]]/}"
         [ "$cmd" = "$want" ] || continue
         summary="${summary#"${summary%%[![:space:]]*}"}"; summary="${summary%"${summary##*[![:space:]]}"}"
@@ -243,7 +224,8 @@ help_resolve() {
     case ${#hits[@]} in
         0)
             HELP_RESULT=miss
-            echo "No command matches '$*'. Run ./sprint.sh help for a list of commands."
+            echo "No command matches '$*'."
+            _SB_HINTED=1; echo -e "${YELLOW}Type './sprint.sh help' for helpful hints.${NC}" >&2
             return 1
             ;;
         1)
@@ -293,21 +275,12 @@ show_command_help() {
     local helpfile="$PROJECT_ROOT/docs/sprintbias/help/$cmd.md"
     if [ ! -f "$helpfile" ]; then
         echo -e "${RED}Unknown command: $cmd${NC}"
-        echo "Run ./sprint.sh help for a list of commands."
+        _SB_HINTED=1; echo -e "${YELLOW}Type './sprint.sh help' for helpful hints.${NC}" >&2
         exit 1
     fi
     echo -e "${CYAN}./sprint.sh $cmd${NC}"
     echo ""
     cat "$helpfile"
-    # Symmetric affordance: when this command has a demo mapped, point at it
-    # right here in --help. Runtime-generated (not stored in the .md), so it
-    # stays a single source of truth and never drifts in validate --docs.
-    local demo
-    demo="$(demo_for_cmd "$cmd")"
-    if [ -n "$demo" ]; then
-        echo ""
-        echo -e "${BLUE}Demo:${NC}  ./sprint.sh $cmd --demo   (see how it works)"
-    fi
 }
 
 cmd_start() {
@@ -364,9 +337,10 @@ review_fields() {
 # that moves it, then the closing pair every command ends with: one plain
 # result line, then `Next: ./sprint.sh …` (the single best next step).
 cmd_status() {
-    # --edges: the edge-case scorecard (edges.sh); <id>: one task
-    # (status-task.sh); bare: the project status.
-    if [ "${1:-}" = "--edges" ]; then run_script "edges.sh" "$@"; return; fi
+    # <id>: one task (status-task.sh); bare: the project status.
+    if [ "${1:-}" = "--edges" ]; then
+        echo "status --edges is retired: use ./sprint.sh status" >&2; return 1
+    fi
     if [ "$#" -gt 0 ]; then run_script "status-task.sh" "$@"; return; fi
     local root="$PROJECT_ROOT"
     local tasks="$root/docs/tasks"
@@ -378,21 +352,31 @@ cmd_status() {
     fast_state=$( cd "$root" && source docs/sprintbias/lib.sh && sprintbias_fast_state ) || fast_state="off"
     # The helpers below re-source lib.sh; a budget typo already warned above.
     local -x _SPRINTBIAS_BUDGET_WARNED="BUDGET_WORK BUDGET_AUDIT BUDGET_BREAK"
-    echo -e "${BLUE}Mode:${NC}   fast: ${fast_state}  (switch with ./sprint.sh fast on|off)"
+    echo -e "${BLUE}Mode:${NC}   fast: ${fast_state}  (switch with ./sprint.sh config set FAST on|off)"
+    # What the newest work run cost (its run_cost event); none, no line.
+    local last_run
+    last_run=$( cd "$root" && source docs/sprintbias/lib.sh && sprintbias_cost_last ) || last_run=""
+    [ -n "$last_run" ] && echo -e "${BLUE}Last run:${NC} $last_run"
     echo ""
 
     # Only <id>-<slug>.md files are tasks: a README.md or notes in a task
     # folder never counts as work (lib.sh sprintbias_count_tasks).
-    local n_backlog=0 n_next=0 n_doing=0 n_blocked=0 n_review=0 n_done=0
-    read -r n_backlog n_next n_doing n_blocked n_review n_done <<< "$( cd "$root" \
+    local n_backlog=0 n_next=0 n_doing=0 n_review=0 n_done=0 n_held=0
+    read -r n_backlog n_next n_doing n_review n_done <<< "$( cd "$root" \
         && source docs/sprintbias/lib.sh \
-        && for _st in backlog next doing blocked review done; do sprintbias_count_tasks "docs/tasks/$_st"; done \
+        && for _st in backlog next doing review done; do sprintbias_count_tasks "docs/tasks/$_st"; done \
         | tr '\n' ' ' )" || true
+    # next/ tasks waiting on the person's decision (an Owner: human task with
+    # a Safety hold): in the sprint, but work skips them until it is answered.
+    n_held=$( cd "$root" && source docs/sprintbias/lib.sh \
+        && for _hf in docs/tasks/next/[0-9]*-?*.md; do
+               if [ -f "$_hf" ] && [ -n "$(sprintbias_decision_holds "$_hf")" ]; then echo x; fi
+           done | grep -c x ) || n_held=0
     # Person-only tasks (**Owner**: human, not a plan's human test): open work
     # only the person can do. Listed on their own, never in the Next count.
     local person_files n_person=0 n_person_next=0
     person_files=$( cd "$root" && source docs/sprintbias/lib.sh && sprintbias_task_index_build \
-        && for _st in backlog next doing blocked review; do sprintbias_person_tasks "docs/tasks/$_st"; done ) || person_files=""
+        && for _st in backlog next doing review; do sprintbias_person_tasks "docs/tasks/$_st"; done ) || person_files=""
     if [ -n "$person_files" ]; then
         n_person=$(printf '%s\n' "$person_files" | grep -c .)
         n_person_next=$(printf '%s\n' "$person_files" | grep -c '^docs/tasks/next/' || true)
@@ -400,9 +384,12 @@ cmd_status() {
     fi
     echo -e "${BLUE}Tasks:${NC}  (a task's folder is its state)"
     printf '  Backlog:  %-5s waiting to be planned\n' "$n_backlog"
-    printf '  Next:     %-5s ready to work (the sprint)\n' "$n_next"
+    if [ "$n_held" -gt 0 ]; then
+        printf '  Next:     %-5s ready to work (%s held on your decision)\n' "$n_next" "$n_held"
+    else
+        printf '  Next:     %-5s ready to work\n' "$n_next"
+    fi
     printf '  Doing:    %-5s being worked now\n' "$n_doing"
-    printf '  Blocked:  %-5s needs an answer before it can start\n' "$n_blocked"
     printf '  Review:   %-5s built, waiting for sign-off\n' "$n_review"
     printf '  Done:     %-5s signed off\n' "$n_done"
     [ "$n_person" -gt 0 ] && printf '  Yours:    %-5s only you can do these (Owner: human); agents leave them\n' "$n_person"
@@ -417,29 +404,10 @@ cmd_status() {
             _pid=$(basename "$_pf" | grep -oE '^[0-9]+' || true)
             [ -n "$first_person" ] || first_person="$_pid"
             echo "  $(basename "$_pf" .md)  ($(basename "$(dirname "$_pf")")/)"
-            echo "    ./sprint.sh promote --accept $_pid"
+            echo "    ./sprint.sh ship --accept $_pid"
         done <<< "$person_files"
     fi
 
-    local task first_blocked="" _bhead=0
-    if [ "$n_blocked" -gt 0 ]; then
-        for task in "$tasks"/blocked/[0-9]*-?*.md; do
-            [ -f "$task" ] || continue
-            [[ "${task##*/}" =~ ^[0-9]+-.+\.md$ ]] || continue  # lib.sh sprintbias_is_task_name
-            # A person-only task is listed under Yours above; it needs no chat.
-            case "$person_files" in *"/blocked/${task##*/}"*) continue ;; esac
-            if [ "$_bhead" -eq 0 ]; then
-                _bhead=1
-                echo ""
-                echo -e "${RED}Blocked (cannot start):${NC}  answer its questions in a chat"
-            fi
-            local _bid
-            _bid=$(basename "$task" | grep -oE '^[0-9]+' || true)
-            [ -n "$first_blocked" ] || first_blocked="$_bid"
-            echo "  $(basename "$task" .md)"
-            echo "    ./sprint.sh chat $_bid"
-        done
-    fi
 
     if [ "$n_doing" -gt 0 ]; then
         echo ""
@@ -457,7 +425,7 @@ cmd_status() {
     local n_tested=0
     if [ "$n_review" -gt 0 ]; then
         echo ""
-        echo -e "${YELLOW}Waiting for sign-off (review/):${NC}  built, not blocked"
+        echo -e "${YELLOW}Waiting for sign-off (review/):${NC}  built; sign off what you agree with"
         local _tf _tests _id _shown=0 _owner _line _us=$'\037'
         # One awk reads every review/ file's **Tests** (else **Proven by**)
         # and **Owner**, so the list costs the same at 10 tasks or 1,000.
@@ -471,16 +439,16 @@ cmd_status() {
             if [ "$_owner" = "human" ]; then
                 _line="human test: run its checks, write results under ## Results"
             elif [ -z "$_tests" ] || [ "$(printf '%s' "$_tests" | tr '[:upper:]' '[:lower:]')" = "none" ]; then
-                _line="no Tests: your sign-off → ./sprint.sh promote --accept ${_id}"
+                _line="no Tests: your sign-off → ./sprint.sh ship --accept ${_id}"
             else
                 n_tested=$((n_tested + 1))
-                _line="Tests set → ./sprint.sh promote ${_id}"
+                _line="Tests set → ./sprint.sh ship ${_id}"
             fi
             _shown=$((_shown + 1))
             [ "$_shown" -le 8 ] && echo "  $(basename "$_tf" .md)  ($_line)"
         done < <(review_fields "$tasks"/review/[0-9]*-?*.md)
         [ "$_shown" -gt 8 ] && echo "  … and $((_shown - 8)) more in docs/tasks/review/"
-        echo "  ./sprint.sh promote closes every one whose Tests pass."
+        echo "  ./sprint.sh ship closes every one whose Tests pass; a plan's members close with ship plan:N."
     fi
 
     local ideas_count bugs_count features_count
@@ -507,41 +475,38 @@ cmd_status() {
 
     # Plan lines print as they come; "@<state> <id>" lines are hints for the
     # closing pair below and never print.
-    local plans_out p_landed p_signed p_open p_blocked
+    local plans_out p_landed p_signed p_open p_attn
     plans_out="$(status_plans "$root")"
     [ -n "$plans_out" ] && printf '%s\n' "$plans_out" | grep -v '^@' || true
     p_landed=$(printf '%s\n' "$plans_out" | sed -n 's/^@landed //p' | head -1)
     p_signed=$(printf '%s\n' "$plans_out" | sed -n 's/^@signed //p' | head -1)
     p_open=$(printf '%s\n' "$plans_out" | sed -n 's/^@open //p' | head -1)
-    p_blocked=$(printf '%s\n' "$plans_out" | sed -n 's/^@blocked //p' | head -1)
+    p_attn=$(printf '%s\n' "$plans_out" | sed -n 's/^@attn //p' | head -1)
 
     local result next
-    if [ "$n_next" -gt 0 ]; then
-        result="$n_next task(s) ready in next/."
+    if [ $((n_next - n_held)) -gt 0 ]; then
+        result="$((n_next - n_held)) task(s) ready in next/."
         next="work"
     elif [ "$n_tested" -gt 0 ]; then
-        result="$n_tested task(s) in review/ name Tests; promote runs them and signs off the green ones."
-        next="promote"
+        result="$n_tested task(s) in review/ name Tests; ship runs them and signs off the green ones."
+        next="ship"
     elif [ -n "$p_landed" ]; then
-        result="Plan $p_landed landed: every member is in review/ with proof."
-        next="promote plan:$p_landed"
+        result="Plan $p_landed is in review: every member is in review/ with proof."
+        next="ship plan:$p_landed"
     elif [ -n "$p_signed" ]; then
         result="Plan $p_signed is signed off: every member is in done/."
         next="plan done $p_signed"
-    elif [ -n "$first_blocked" ]; then
-        result="Task $first_blocked needs an answer before it can start."
-        next="chat $first_blocked"
-    elif [ -n "$p_blocked" ]; then
+    elif [ -n "$p_attn" ]; then
         local _bp _bnote _bcmd
-        IFS='|' read -r _bp _bnote _bcmd <<<"$p_blocked"
-        result="Plan $_bp reads blocked ($_bnote); plan check $_bp lists every cause."
+        IFS='|' read -r _bp _bnote _bcmd <<<"$p_attn"
+        result="Plan $_bp needs you ($_bnote); plan check $_bp lists every cause."
         next="$_bcmd"
     elif [ -n "$p_open" ]; then
         result="Plan $p_open has open work."
         next="work plan $p_open"
     elif [ -n "$first_person" ]; then
         result="$n_person task(s) only you can do; agents leave them."
-        next="promote --accept $first_person   # once you have done it"
+        next="ship --accept $first_person   # once you have done it"
     elif [ "$n_backlog" -gt 0 ]; then
         result="$n_backlog task(s) wait in backlog/; group them into a plan to start them."
         next="chat plan"
@@ -584,23 +549,24 @@ status_plans() {
             fi
             # Called directly, never in $(...): its globals feed the hints.
             sprintbias_plan_summary "$sf"
-            case "$SPRINTBIAS_PLAN_WORD" in
-                blocked)
-                    # The first cause and the command that clears it, as
-                    # plan check <id> ends: "@blocked ID|note|command".
-                    IFS='|' read -r _ _bid _bcause _ <<EOB
+            if [ -n "$SPRINTBIAS_PLAN_CAUSES" ]; then
+                # The first cause and the command that clears it, as
+                # plan check <id> ends: "@attn ID|note|command".
+                IFS='|' read -r _ _bid _bcause _ <<EOB
 ${SPRINTBIAS_PLAN_CAUSES%%$'\n'*}
 EOB
-                    echo "@blocked $SPRINTBIAS_PLAN_ID|$SPRINTBIAS_PLAN_NOTE|$(sprintbias_cause_cmd "$_bcause" "$_bid" "$SPRINTBIAS_PLAN_ID")" ;;
+                echo "@attn $SPRINTBIAS_PLAN_ID|$SPRINTBIAS_PLAN_NOTE|$(sprintbias_cause_cmd "$_bcause" "$_bid" "$SPRINTBIAS_PLAN_ID")"
+                continue
+            fi
+            case "$SPRINTBIAS_PLAN_WORD" in
                 review) echo "@landed $SPRINTBIAS_PLAN_ID" ;;
                 done)   echo "@signed $SPRINTBIAS_PLAN_ID" ;;
                 doing|next|backlog)
-                    # work plan N starts members still in backlog/; a draft
-                    # or memberless plan needs a chat first.
+                    # work plan N starts members still in backlog/; a
+                    # memberless plan has no open work and needs a chat first.
                     # Open work a live run or session already holds needs
                     # nothing from you: work plan N would start it twice.
                     [ $((SPRINTBIAS_PLAN_OPEN - SPRINTBIAS_PLAN_LIVE)) -gt 0 ] || continue
-                    [ "$SPRINTBIAS_PLAN_WORD" = "backlog" ] && [ "$SPRINTBIAS_PLAN_LATCH" != "READY" ] && continue
                     echo "@open $SPRINTBIAS_PLAN_ID" ;;
             esac
         done <<EOF
@@ -612,11 +578,6 @@ EOF
 cmd_newbug() {
     [ -z "${1:-}" ] && { echo -e "${RED}ERROR: Bug description required${NC}"; exit 1; }
     run_script "create-bug.sh" "$1"
-}
-
-cmd_newtest() {
-    [ -z "${1:-}" ] && { echo -e "${RED}ERROR: Test name required${NC}"; exit 1; }
-    run_script "create-test.sh" "$1"
 }
 
 cmd_search() {
@@ -645,11 +606,6 @@ cmd_plan() {
     run_script "plan.sh" "$@"
 }
 
-# gate: standalone READY-gate / folder quality report (off-spine).
-cmd_gate() {
-    run_script "gate.sh" "$@"
-}
-
 # work: run everything forward to the person's sign-off (pipeline.sh calls
 # plan start, work.sh and polish).
 cmd_work() {
@@ -661,46 +617,24 @@ cmd_crew() {
     run_script "crew.sh" "$@"
 }
 
-cmd_split() {
-    [ -z "${1:-}" ] && { echo -e "${RED}ERROR: Task file path required${NC}"; echo "Usage: ./sprint.sh split <path/to/task.md>"; exit 1; }
-    run_script "split.sh" "$@"
-}
-
-# deps: dependency scan (keep family).
-cmd_deps() {
-    run_script "deps.sh" "$@"
-}
-
-# model: show/list/set the AI model per role (keep family, no AI).
-cmd_model() {
-    run_script "model.sh" "$@"
-}
-
-# fast: show or flip fast mode in docs/sprintbias/config.local (keep family, no AI).
-cmd_fast() {
-    run_script "fast.sh" "$@"
-}
-
-# config: interactive provider + default-model configurator (no AI).
+# config: provider, models and fast mode — walk, show, set, models (no AI).
 cmd_config() {
     run_script "config.sh" "$@"
 }
 
-# shell: install/update/remove the SprintBias terminal prompt (keep family, no AI).
-cmd_shell() {
-    run_script "shell.sh" "$@"
-}
-
-cmd_agents() {
-    run_script "agents.sh" "$@"
-}
-
+# Retired flags print their live form, like the retired commands below.
 cmd_polish() {
+    local _a
+    for _a in "$@"; do [ "$_a" = --code ] || continue
+        echo "polish --code is retired: use ./sprint.sh polish <id>" >&2; exit 1; done
     run_script "polish.sh" "$@"
 }
 
-cmd_promote() {
-    run_script "promote.sh" "$@"
+cmd_ship() {
+    local _a
+    for _a in "$@"; do case "$_a" in --audit|--move)
+        echo "ship --audit is retired: use ./sprint.sh ship <id>" >&2; exit 1 ;; esac; done
+    run_script "ship.sh" "$@"
 }
 
 cmd_proof() {
@@ -719,12 +653,7 @@ cmd_sync() {
     run_script "sync.sh" "$@"
 }
 
-# align: feature↔task alignment (impl file may stay check-alignment.sh).
-cmd_align() {
-    run_script "check-alignment.sh"
-}
-
-# learn: play a sandboxed demo (or list them). Read-only theater — look family.
+# learn: play the one demo, a recording that writes nothing. Look family.
 cmd_learn() {
     run_script "learn.sh" "$@"
 }
@@ -762,7 +691,7 @@ while [ $# -gt 0 ]; do
         -*)
             echo -e "${RED}Unknown option: $1${NC}" >&2
             echo "Global flags: -c/--claude, -g/--grok, --fast/--steady" >&2
-            echo "Run ./sprint.sh help for commands." >&2
+            _SB_HINTED=1; echo -e "${YELLOW}Type './sprint.sh help' for helpful hints.${NC}" >&2
             exit 1
             ;;
         *)
@@ -773,6 +702,23 @@ done
 
 # Intercept --help/-h on any command: ./sprint.sh work --help → help work
 CMD="${1:-}"
+# Renamed for one release: print the new form, then run it as ship.
+[ "$CMD" = promote ] && { shift; { printf 'promote is now ship: ./sprint.sh ship'; [ $# -gt 0 ] && printf ' %q' "$@"; echo; } >&2; set -- ship "$@"; CMD=ship; }
+
+# A command that fails ends with one pointer to its help page, for a person at
+# a terminal. Output read by a script keeps its own lines (stderr not a
+# terminal), Ctrl-C and other signals (exit 128+) stay quiet, and a path that
+# already printed the pointer sets _SB_HINTED.
+_help_hint() {
+    local rc=$?
+    if [ "$rc" -ne 0 ] && [ "$rc" -lt 128 ] && [ -z "${_SB_HINTED:-}" ] && [ -t 2 ]; then
+        local page="help"
+        [ -n "$CMD" ] && [ -f "$PROJECT_ROOT/docs/sprintbias/help/$CMD.md" ] && page="help $CMD"
+        echo -e "${YELLOW}Type './sprint.sh $page' for helpful hints.${NC}" >&2
+    fi
+    return "$rc"
+}
+trap _help_hint EXIT
 if [ -n "$CMD" ] && [ "$CMD" != "help" ] && [ "$CMD" != "--help" ] && [ "$CMD" != "-h" ]; then
     for arg in "$@"; do
         if [ "$arg" = "--help" ] || [ "$arg" = "-h" ]; then
@@ -780,33 +726,6 @@ if [ -n "$CMD" ] && [ "$CMD" != "help" ] && [ "$CMD" != "--help" ] && [ "$CMD" !
             exit 0
         fi
     done
-fi
-
-# Intercept --demo on any command: ./sprint.sh gate --demo → play gate's mapped
-# demo through the same engine as `learn`. Mirrors the --help intercept above, so
-# subcommand scripts never parse --demo themselves. Soft-fails when unmapped.
-# `learn` owns the catalog and plays by name, so it is exempt.
-if [ -n "$CMD" ] && [ "$CMD" != "help" ] && [ "$CMD" != "learn" ]; then
-    _want_demo=0
-    for arg in "$@"; do [ "$arg" = "--demo" ] && _want_demo=1; done
-    if [ "$_want_demo" -eq 1 ]; then
-        _demo_name="$(demo_for_cmd "$CMD")"
-        if [ -z "$_demo_name" ]; then
-            echo -e "${YELLOW}No demo for '$CMD'.${NC}"
-            echo "Browse and play the available demos with:  ./sprint.sh learn"
-            exit 0
-        fi
-        # Replay through the learn engine: mapped demo name + any pass-through
-        # flags (--fast, --no-color), dropping CMD and the --demo flag itself.
-        shift
-        _demo_pass=()
-        for arg in "$@"; do
-            [ "$arg" = "--demo" ] && continue
-            _demo_pass+=("$arg")
-        done
-        cmd_learn "$_demo_name" ${_demo_pass[@]+"${_demo_pass[@]}"}
-        exit $?
-    fi
 fi
 
 # Main
@@ -817,7 +736,6 @@ case "$CMD" in
     newfeature)    shift; cmd_newfeature "$@" ;;
     newplan)       shift; cmd_newplan "$@" ;;
     newbug)        shift; cmd_newbug "$@" ;;
-    newtest)       shift; cmd_newtest "$@" ;;
     status)        shift; cmd_status "$@" ;;
     profile)       shift; cmd_profile "$@" ;;
     search)        shift; cmd_search "$@" ;;
@@ -825,23 +743,25 @@ case "$CMD" in
     learn)         shift; cmd_learn "$@" ;;
     chat)          shift; cmd_chat "$@" ;;
     plan)          shift; cmd_plan "$@" ;;
-    gate)          shift; cmd_gate "$@" ;;
     work)          shift; cmd_work "$@" ;;
-    split)         shift; cmd_split "$@" ;;
     crew)          shift; cmd_crew "$@" ;;
-    agents)        shift; cmd_agents "$@" ;;
-    deps)          shift; cmd_deps "$@" ;;
-    model)         shift; cmd_model "$@" ;;
     config)        shift; cmd_config "$@" ;;
-    fast)          shift; cmd_fast "$@" ;;
-    shell)         shift; cmd_shell "$@" ;;
     polish)        shift; cmd_polish "$@" ;;
-    promote)       shift; cmd_promote "$@" ;;
+    ship)          shift; cmd_ship "$@" ;;
     proof)         shift; cmd_proof "$@" ;;
     sync)          shift; cmd_sync "$@" ;;
     validate)      shift; cmd_validate "$@" ;;
     cleanup)       shift; cmd_cleanup "$@" ;;
-    align)         cmd_align ;;
+    # Retired commands: name the replacement for old notes and habits.
+    align)         echo "align is retired: use ./sprint.sh plan think" >&2; exit 1 ;;
+    newtest)       echo "newtest is retired: use ./sprint.sh newtask" >&2; exit 1 ;;
+    deps)          echo "deps is retired: use ./sprint.sh newtask" >&2; exit 1 ;;
+    split)         echo "split is retired: use ./sprint.sh chat <id>" >&2; exit 1 ;;
+    model)         echo "model is retired: use ./sprint.sh config show" >&2; exit 1 ;;
+    fast)          echo "fast is retired: use ./sprint.sh config set FAST on" >&2; exit 1 ;;
+    shell)         echo "shell is retired: use ./setup.sh (it offers the AI status line)" >&2; exit 1 ;;
+    agents)        echo "agents is retired: use ./sprint.sh crew" >&2; exit 1 ;;
+    gate)          echo "gate is retired: use ./sprint.sh work <id>" >&2; exit 1 ;;
     help|--help|-h)
         shift
         if [ $# -gt 0 ]; then

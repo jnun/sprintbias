@@ -5,7 +5,7 @@
 # Invoked as: ./sprint.sh proof <id> ["<cmd>" …] [--dry-run]
 #
 # Shell only, no AI. Runs each command from the project root (no command: the
-# task's **Tests** checks, built as promote builds them). All pass: one
+# task's **Tests** checks, built as ship builds them). All pass: one
 # '**Proof**: YYYY-MM-DD · <cmds> · pass' line goes last in ## Completed,
 # replacing any earlier one. One fails: every Proof line goes, ## Test log gets
 # the command, its exit code and its failure lines (sprintbias_tail_block). The
@@ -50,11 +50,10 @@ case "$STAGE" in
 esac
 
 # No command given: the **Tests** checks (legacy **Proven by** when Tests is
-# absent, as promote reads it), each as sprintbias_test_cmd PATH plus its
-# arguments quoted one by one, under the same root guard promote applies.
+# absent, as ship reads it), each as sprintbias_test_cmd PATH plus its
+# arguments quoted one by one, under the same root guard ship applies.
 if [ "${#CMDS[@]}" -eq 0 ]; then
-  TESTS_V="$(sprintbias_meta_value "$FILE" Tests)"
-  [ -n "$TESTS_V" ] || TESTS_V="$(sprintbias_meta_value "$FILE" "Proven by")"
+  TESTS_V="$(sprintbias_task_tests "$FILE")"
   while IFS=$'\t' read -r kind p args; do
     [ "$kind" = check ] || continue
     if ! sprintbias_test_in_root "$p"; then

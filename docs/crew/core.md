@@ -1,7 +1,7 @@
 # Crew: Core
 
 **Role**: Owns the engine: lib.sh and the scripts that run work, gate, polish, promote and crew
-**Orcha**: no
+**Lead**: no
 
 ## Job
 
@@ -30,8 +30,8 @@ docs/sprintbias/lib.sh: only the functions the task's References name
 ## Reports
 
 Fills its task's ## Completed with the proof line, moves the task to review/,
-then tells the orcha in one line: the task id and its proof. When stuck, tells
-the orcha what it needs and takes its next task.
+then tells the lead in one line: the task id and its proof. When stuck, tells
+the lead what it needs and takes its next task.
 
 <!-- sb:hint
 AI: Crew rules are in DOCUMENTATION.md → Crew. Keep it plain text.

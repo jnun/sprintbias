@@ -5,14 +5,14 @@
 # helpers but, by its own header, does NOT launch a live TUI or observe spawn
 # behavior). This smoke drives the LIVE command surface via `./sprint.sh -g`
 # and asserts the exec-mode argv the profile actually builds. It runs the spine
-# that already works under Claude Code — chat / work / gate / model — under the
+# that already works under Claude Code — chat / work / gate / config — under the
 # grok-build tier.
 #
 # Safe to run on the dev repo:
 #   - Never rewrites docs/sprintbias/config (grok is selected per-run with -g).
 #   - Emit-wording checks force MODE=emit (print-only; no files move, no network).
 #   - Exec-argv checks use a fake `grok` on PATH (no network, no real model call).
-#   - The one live network touch is `model list` → `grok models` (read-only),
+#   - The one live network touch is `config models` → `grok models` (read-only),
 #     which is skipped automatically when grok is not logged in / not on PATH.
 #
 # Interactive item (chat TUI) needs a real terminal; without a TTY it is a
@@ -68,9 +68,9 @@ echo ""
 
 # ── 1. Config / doctor: tier + mode ──────────────────────────────────
 echo "1. Config/doctor — tier grok-build; mode exec outside agent, emit with GROK_AGENT"
-show="$(cd "$ROOT" && SPRINTBIAS_MODE= ./sprint.sh -g model show 2>&1)"
-assert_contains "model show reports Provider: grok-build" "$show" "grok-build"
-assert_contains "model show reports CLI: grok"            "$show" "grok"
+show="$(cd "$ROOT" && SPRINTBIAS_MODE= ./sprint.sh -g config show 2>&1)"
+assert_contains "config show reports PROVIDER grok-build" "$show" "grok-build"
+assert_contains "config show reports CLI grok"            "$show" "grok"
 mode_agent="$(SPRINTBIAS_CLI=grok SPRINTBIAS_PROVIDER=grok-build GROK_AGENT=1 CLAUDECODE= \
   bash -c "source '$SPRINTBIAS/lib.sh' >/dev/null 2>&1; sprintbias_ai_mode" 2>/dev/null)"
 assert_eq "GROK_AGENT=1 → emit" "emit" "$mode_agent"
@@ -112,7 +112,7 @@ fi
 echo "3. Exec — headless work: mapped tools + always-approve + model pin"
 argv="$(grok_exec_argv 'sprintbias_run -p "do task" --tools "Read,Edit,Write,Bash,Grep,Glob" --skip-permissions')"
 assert_contains "headless pins --model grok-4.5"        "$argv" "--model grok-4.5"
-assert_contains "Claude tool names mapped to Grok IDs"  "$argv" "--tools read_file,search_replace,write,run_terminal_command,grep,list_dir"
+assert_contains "Claude tool names mapped to Grok IDs"  "$argv" "--tools read_file,search_replace,write,bash,grep,list_dir"
 assert_contains "--skip-permissions → --always-approve" "$argv" "--always-approve"
 assert_not_contains "no Claude --allowedTools leaks"    "$argv" "--allowedTools"
 # Claude-only model alias is coerced, never forwarded raw.
@@ -132,33 +132,29 @@ assert_contains "work emit carries no-nest guard"      "$work_emit" "nesting dep
 assert_not_contains "work emit never says Claude Task tool" "$work_emit" "Task tool"
 
 # ── 5. Multi-member gate path ────────────────────────────────────────
+# plan start's multi-member review (sprintbias_gate_parallel), called directly
+# so the wording is checked whatever state this checkout's queue is in.
 echo "5. Emit — gate multi-member parallel review wording"
-gate_emit="$(cd "$ROOT" && SPRINTBIAS_MODE=emit ./sprint.sh -g gate --force 2>&1)"
-if grep -qiF "already reviewed" <<<"$gate_emit"; then
-  skip "gate found nothing to review; --force expected to orchestrate (state-dependent)"
-else
-  assert_contains "gate emit orchestrates via spawn_subagent" "$gate_emit" "spawn_subagent"
-  assert_contains "gate emit dispatches in parallel"          "$gate_emit" "PARALLEL"
-  assert_not_contains "gate emit never says Claude Task tool"  "$gate_emit" "Task tool"
-fi
+gate_emit="$(cd "$ROOT" && SPRINTBIAS_MODE=emit SPRINTBIAS_CLI=grok SPRINTBIAS_PROVIDER=grok-build bash -c '
+  source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/gate-lib.sh
+  sprintbias_gate_init gate; sprintbias_gate_parallel docs/tasks/next/1-a.md docs/tasks/next/2-b.md' 2>&1)"
+assert_contains "gate emit orchestrates via spawn_subagent" "$gate_emit" "spawn_subagent"
+assert_contains "gate emit dispatches in parallel"          "$gate_emit" "PARALLEL"
+assert_not_contains "gate emit never says Claude Task tool"  "$gate_emit" "Task tool"
 
-# ── 6. model show / list ─────────────────────────────────────────────
-echo "6. model show / list (task 294 landed) — else config pin"
-if [ -f "$SPRINTBIAS/scripts/model.sh" ]; then
-  assert_contains "model show: every role resolves to grok-4.5 tier default" "$show" "grok-4.5"
-  if command -v grok >/dev/null 2>&1; then
-    mlist="$(cd "$ROOT" && SPRINTBIAS_MODE= timeout 30 ./sprint.sh -g model list 2>&1 || true)"
-    assert_contains "model list names grok-build provider" "$mlist" "grok-build"
-    if grep -qF "grok-4.5" <<<"$mlist"; then
-      pass "model list surfaces grok-4.5 (live \`grok models\` or known aliases)"
-    else
-      skip "model list returned no grok-4.5 (grok not logged in?) — aliases path"
-    fi
+# ── 6. config show / models ──────────────────────────────────────────
+echo "6. config show / models"
+assert_contains "config show: every role resolves to grok-4.5 tier default" "$show" "grok-4.5"
+if command -v grok >/dev/null 2>&1; then
+  mlist="$(cd "$ROOT" && SPRINTBIAS_MODE= timeout 30 ./sprint.sh -g config models 2>&1 || true)"
+  assert_contains "config models names grok-build provider" "$mlist" "grok-build"
+  if grep -qF "grok-4.5" <<<"$mlist"; then
+    pass "config models surfaces grok-4.5 (live \`grok models\` or known aliases)"
   else
-    skip "model list (grok not on PATH)"
+    skip "config models returned no grok-4.5 (grok not logged in?) — aliases path"
   fi
 else
-  skip "model.sh absent (task 294 not landed) — pin via config MODEL_DEFAULT=grok-4.5 instead"
+  skip "config models (grok not on PATH)"
 fi
 
 echo ""

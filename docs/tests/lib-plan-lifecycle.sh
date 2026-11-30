@@ -16,7 +16,7 @@ setup() {
     TMPDIR=$(mktemp -d)
     trap 'rm -rf "$TMPDIR"' EXIT
     mkdir -p "$TMPDIR/docs/plans"
-    mkdir -p "$TMPDIR/docs/tasks"/{backlog,next,doing,review,done,blocked}
+    mkdir -p "$TMPDIR/docs/tasks"/{backlog,next,doing,review,done}
     cp -R "$SPRINTBIAS_SRC" "$TMPDIR/docs/sprintbias"
     git -C "$TMPDIR" init -q
 }

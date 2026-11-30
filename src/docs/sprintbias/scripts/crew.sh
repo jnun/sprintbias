@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 # crew.sh — Named AI sessions with roles. See: ./sprint.sh help crew
 #
-#   crew                          list members and the tasks each holds (no AI)
-#   crew add <name> "<role>" [--orcha]  create docs/crew/<name>.md from the template
+#   crew                          list members, the tasks each holds, running or not (no AI)
+#   crew add <name> "<role>" [--lead]  create docs/crew/<name>.md from the template
 #   crew setup                    an AI session builds the crew from the project
 #   crew <name> [ID | plan:N]     start an interactive session as that member;
-#                                 an orcha started on plan:N is assigned that plan
-#   crew up plan:N                start the orcha and the members its Active: line
+#                                 a lead started on plan:N is assigned that plan
+#   crew up plan:N                start the lead and the members its Active: line
 #                                 names, one tmux window each, in session plan-N
 #
-# The orcha (orchestrator) is the member whose file reads **Orcha**: yes; older
-# files say **Lead**: yes and `crew add --lead` still works, as aliases.
+# The lead is the member whose file reads **Lead**: yes. For one release the
+# old forms (**Orcha**: yes, crew add --orcha, the sb:orcha template marker and
+# a board's ### Orcha notes) still read as the lead, silently.
 #
 # A member is a markdown file (docs/crew/<name>.md). A task's **Crew** field
 # routes it to a member; a member moving the task into doing/ sets the field to
@@ -49,7 +50,7 @@ sprintbias_plan_waves() {
     local d crew after outside
     for id in $(sprintbias_plan_member_ids "$plan"); do
         stage="$(sprintbias_task_stage "$id" 2>/dev/null || true)"
-        case "$stage" in backlog|next|doing|blocked) open="$open$id " ;; esac
+        case "$stage" in backlog|next|doing) open="$open$id " ;; esac
     done
     [ "$open" = " " ] && { echo "Every member is finished (review/ or done/)."; return 0; }
     # deps: "id:dep,dep;" pairs, in-plan open prerequisites only.
@@ -68,11 +69,11 @@ EOF
         ready=""
         for id in $remaining; do
             d="${deps#* $id:}"; d="${d%%;*}"
-            local blocked=0 x
+            local held=0 x
             for x in ${d//,/ }; do
-                case "$remaining" in *" $x "*) blocked=1 ;; esac
+                case "$remaining" in *" $x "*) held=1 ;; esac
             done
-            [ "$blocked" -eq 0 ] && ready="$ready$id "
+            [ "$held" -eq 0 ] && ready="$ready$id "
         done
         if [ -z "$ready" ]; then
             echo "Unordered (a dependency cycle holds these; settle it first):"
@@ -109,11 +110,11 @@ CREW_DIR="docs/crew"
 TEMPLATE="$CREW_DIR/.TEMPLATE-crew.md"
 
 usage() {
-  echo "Usage: ./sprint.sh crew                            list the crew and what each holds"
-  echo "       ./sprint.sh crew add <name> \"<role>\" [--orcha] add a member"
+  echo "Usage: ./sprint.sh crew                            list the crew, what each holds, running or not"
+  echo "       ./sprint.sh crew add <name> \"<role>\" [--lead] add a member"
   echo "       ./sprint.sh crew setup                        AI builds the crew from the project"
   echo "       ./sprint.sh crew <name> [ID | plan:N]         start a session as that member"
-  echo "       ./sprint.sh crew up plan:N                    start the orcha and its Active members (tmux)"
+  echo "       ./sprint.sh crew up plan:N                    start the lead and its Active members (tmux)"
 }
 
 # Lowercase letters, digits and dashes: the name is a file name and a session name.
@@ -121,9 +122,9 @@ valid_name() { [[ "$1" =~ ^[a-z][a-z0-9-]*$ ]]; }
 
 member_file() { printf '%s/%s.md' "$CREW_DIR" "$1"; }
 
-# is_orcha FILE: true when the member file marks the orchestrator (one rule,
+# is_lead FILE: true when the member file marks the orchestrator (one rule,
 # in lib.sh, shared with the chat sweep's next-command line).
-is_orcha() { sprintbias_is_orcha "$1"; }
+is_lead() { sprintbias_is_lead "$1"; }
 
 # held_by NAME -> "stage<TAB>file" lines for open tasks whose **Crew** is NAME.
 held_by() {
@@ -167,7 +168,7 @@ set_plan_crew() {
   mv "$tmp" "$plan" && grep -q "^\*\*Crew\*\*: $val\$" "$plan"
 }
 
-# assign_plan PLAN_FILE NAME: an orcha runs one plan at a time, so this releases
+# assign_plan PLAN_FILE NAME: a lead runs one plan at a time, so this releases
 # any other plan it held, then stamps this one.
 assign_plan() {
   local plan="$1" name="$2" prev old
@@ -181,24 +182,44 @@ assign_plan() {
 }
 
 # ── crew (list) ──────────────────────────────────────────────────────
+# live_windows -> the names of the live tmux windows (crew up's, one per
+# member) in sessions started in this folder, one per line. No tmux, none.
+live_windows() {
+  command -v tmux >/dev/null 2>&1 || return 0
+  tmux list-windows -a -F '#{pane_dead}	#{session_path}	#{window_name}' 2>/dev/null \
+    | awk -F '\t' -v a="$PWD" -v b="$(pwd -P)" '$1 == "0" && ($2 == a || $2 == b) { print $3 }' || true
+}
+
+# member_state NAME WINDOWS -> "running" when NAME has a live session here
+# (sprintbias_crew_live) or a live window in WINDOWS, else "not running".
+member_state() {
+  if sprintbias_crew_live "$1" || grep -qxF "$1" <<<"$2"; then
+    echo running
+  else
+    echo "not running"
+  fi
+}
+
 cmd_list() {
-  local f name role stage task any=0 members=0 held_total=0 orcha=""
+  local f name role stage task any=0 members=0 held_total=0 lead="" windows state
+  windows="$(live_windows)"
   for f in "$CREW_DIR"/*.md; do
     [ -f "$f" ] || continue
     any=1; members=$((members + 1))
     name="$(basename "$f" .md)"
     role="$(sprintbias_meta_value "$f" Role)"
+    state="$(member_state "$name" "$windows")"
     local held=0
-    if is_orcha "$f"; then
-      [ -n "$orcha" ] || orcha="$name"
-      echo -e "${BOLD}${name}${NC} (orcha) — ${role}"
+    if is_lead "$f"; then
+      [ -n "$lead" ] || lead="$name"
+      echo -e "${BOLD}${name}${NC} (lead) — ${role} — ${state}"
       local lp; lp="$(assigned_plan "$name" || true)"
       if [ -n "$lp" ]; then
         held=1
         echo "    orchestrates plan $(sprintbias_plan_file_id "$lp"): $(task_title "$lp" | sed 's/^Plan [0-9]*: *//')"
       fi
     else
-      echo -e "${BOLD}${name}${NC} — ${role}"
+      echo -e "${BOLD}${name}${NC} — ${role} — ${state}"
     fi
     while IFS=$'\t' read -r stage task; do
       [ -n "$task" ] || continue
@@ -209,17 +230,17 @@ cmd_list() {
   done
   if [ "$any" -eq 0 ]; then
     echo "No crew yet."
-    echo "Next: ./sprint.sh crew setup (an AI session builds the crew from the project), or add one member per role, the orcha first:"
-    echo "  ./sprint.sh crew add orcha \"Keeps everyone rowing: holds the plan, routes tasks\" --orcha"
+    echo "Next: ./sprint.sh crew setup (an AI session builds the crew from the project), or add one member per role, the lead first:"
+    echo "  ./sprint.sh crew add lead \"Keeps everyone rowing: holds the plan, routes tasks\" --lead"
     echo "  ./sprint.sh crew add builder \"Builds and runs the project locally\""
     return 0
   fi
   echo
   echo "${members} member(s); ${held_total} open task(s) routed to them."
-  if [ -n "$orcha" ]; then
-    echo "Next: ./sprint.sh crew ${orcha} plan:N (the orcha runs a plan), or ./sprint.sh crew <name> to watch one member."
+  if [ -n "$lead" ]; then
+    echo "Next: ./sprint.sh crew ${lead} plan:N (the lead runs a plan), or ./sprint.sh crew <name> to watch one member."
   else
-    echo "Next: ./sprint.sh crew add orcha \"Holds the plan, routes tasks\" --orcha, or ./sprint.sh crew <name> to start one member."
+    echo "Next: ./sprint.sh crew add lead \"Holds the plan, routes tasks\" --lead, or ./sprint.sh crew <name> to start one member."
   fi
 }
 
@@ -227,11 +248,11 @@ cmd_list() {
 cmd_add() {
   # The flag goes anywhere; the words after the name are the role, so an
   # unquoted role (crew add dill Finds and fixes bugs) reads the same as a quoted one.
-  local name="" role="" orcha="no" a
+  local name="" role="" lead="no" a
   for a in "$@"; do
     case "$a" in
-      --orcha|--lead) orcha="yes" ;;
-      -*) echo -e "${RED}✗ Unknown option $a (crew add takes --orcha)${NC}" >&2; usage >&2; exit 1 ;;
+      --lead|--orcha) lead="yes" ;;
+      -*) echo -e "${RED}✗ Unknown option $a (crew add takes --lead)${NC}" >&2; usage >&2; exit 1 ;;
       *) if [ -z "$name" ]; then name="$a"; else role="${role:+$role }$a"; fi ;;
     esac
   done
@@ -250,21 +271,21 @@ cmd_add() {
   # Role text goes in through ENVIRON (awk -v would turn \n into a newline), so
   # slashes, ampersands and backslashes stay literal.
   local tmp; tmp="$(mktemp "${TMPDIR:-/tmp}/sprintbias-crew.XXXXXX")"
-  # The template carries an orcha and a member version of each section; keep
-  # the one this member needs and drop the markers (sb:lead is the old name).
-  local keep="member"; [ "$orcha" = "yes" ] && keep="orcha"
-  CREW_ROLE="$role" awk -v n="$display" -v o="$orcha" -v keep="$keep" '
+  # The template carries a lead and a member version of each section; keep
+  # the one this member needs and drop the markers (sb:orcha is the old name).
+  local keep="member"; [ "$lead" = "yes" ] && keep="lead"
+  CREW_ROLE="$role" awk -v n="$display" -v o="$lead" -v keep="$keep" '
     BEGIN { r = ENVIRON["CREW_ROLE"] }
-    /^<!-- sb:(orcha|lead|member) -->$/ { split($2, a, ":"); t = (a[2] == "lead") ? "orcha" : a[2]; skip = (t != keep); next }
-    /^<!-- \/sb:(orcha|lead|member) -->$/ { skip = 0; next }
+    /^<!-- sb:(lead|orcha|member) -->$/ { split($2, a, ":"); t = (a[2] == "orcha") ? "lead" : a[2]; skip = (t != keep); next }
+    /^<!-- \/sb:(lead|orcha|member) -->$/ { skip = 0; next }
     skip { next }
     /^# Crew: / { print "# Crew: " n; next }
     /^\*\*Role\*\*:/ { print "**Role**: " r; next }
-    /^\*\*(Orcha|Lead)\*\*:/ { print "**Orcha**: " o; next }
+    /^\*\*(Lead|Orcha)\*\*:/ { print "**Lead**: " o; next }
     { print }' "$dest" > "$tmp" && mv "$tmp" "$dest"
   echo -e "${GREEN}Added crew member: $dest${NC}"
-  if [ "$orcha" = "yes" ]; then
-    echo "The orcha's Job, May touch and Reports are filled in; add any project docs to Reads first."
+  if [ "$lead" = "yes" ]; then
+    echo "The lead's Job, May touch and Reports are filled in; add any project docs to Reads first."
     echo "Next: ./sprint.sh crew $name plan:N"
   else
     echo "Fill in its Job and May touch (the lane this member owns)."
@@ -274,7 +295,7 @@ cmd_add() {
 
 # ── crew <name> (start a session) ────────────────────────────────────
 cmd_start() {
-  local name="$1" target="${2:-}" file role orcha="no"
+  local name="$1" target="${2:-}" file role lead="no"
   if [ $# -gt 2 ]; then
     echo -e "${RED}✗ One target per session: ./sprint.sh crew $name <task id | plan:N>${NC}" >&2; exit 1
   fi
@@ -288,20 +309,20 @@ cmd_start() {
     exit 1
   fi
   role="$(sprintbias_meta_value "$file" Role)"
-  is_orcha "$file" && orcha="yes"
+  is_lead "$file" && lead="yes"
 
   local work_line self="" plan_block=""
-  # An orcha with no target resumes the plan assigned to it.
-  if [ -z "$target" ] && [ "$orcha" = "yes" ]; then
+  # A lead with no target resumes the plan assigned to it.
+  if [ -z "$target" ] && [ "$lead" = "yes" ]; then
     local ap; ap="$(assigned_plan "$name" || true)"
     [ -n "$ap" ] && target="plan:$(sprintbias_plan_file_id "$ap")"
   fi
   case "$target" in
     "")
-      if [ "$orcha" = "yes" ]; then
-        work_line="No target was given. Run ./sprint.sh status and ./sprint.sh crew, then orchestrate the plan that reads blocked or doing, else next (the lowest id when several; ./sprint.sh plan check names each plan in one line). Say which in one line; the human can redirect you."
+      if [ "$lead" = "yes" ]; then
+        work_line="No target was given. Run ./sprint.sh status and ./sprint.sh crew, then orchestrate the plan that reads doing, else next (the lowest id when several; ./sprint.sh plan check names each plan in one line). Say which in one line; the human can redirect you."
       else
-        work_line="No target was given. Run ./sprint.sh crew to see what you hold. If it is nothing, take the lowest-id READY task in docs/tasks/next/ that fits your role, has no **Crew** yet, is not **Owner**: human (that marks work only the person can do), and whose **Depends on** tasks have all landed (./sprint.sh plan check names what each one waits on); set its **Crew** to ${name}, and tell the orcha."
+        work_line="No target was given. Run ./sprint.sh crew to see what you hold. If it is nothing, take the lowest-id READY task in docs/tasks/next/ that fits your role, has no **Crew** yet, is not **Owner**: human (that marks work only the person can do), and whose **Depends on** tasks are all in review/ or done/ (./sprint.sh plan check names what each one waits on); set its **Crew** to ${name}, and tell the lead."
       fi ;;
     plan:*)
       local pid="${target#plan:}" pfile
@@ -309,28 +330,28 @@ cmd_start() {
         echo -e "${RED}✗ No plan $pid in docs/plans/${NC}" >&2; exit 1
       fi
       work_line="Your work is plan $pid: $pfile."
-      [ "$orcha" = "yes" ] || work_line="${work_line} Take the tasks the orcha routes to you (**Crew**: ${name}). Until one arrives, run ./sprint.sh crew to see what you hold; if it is nothing, take the lowest-id plan $pid task in docs/tasks/next/ that fits your role, has no **Crew** yet, is not **Owner**: human, and whose **Depends on** tasks have all landed (./sprint.sh plan check $pid names what each one waits on); set its **Crew** to ${name}, and tell the orcha."
-      if [ "$orcha" = "yes" ]; then
+      [ "$lead" = "yes" ] || work_line="${work_line} Take the tasks the lead routes to you (**Crew**: ${name}). Until one arrives, run ./sprint.sh crew to see what you hold; if it is nothing, take the lowest-id plan $pid task in docs/tasks/next/ that fits your role, has no **Crew** yet, is not **Owner**: human, and whose **Depends on** tasks are all in review/ or done/ (./sprint.sh plan check $pid names what each one waits on); set its **Crew** to ${name}, and tell the lead."
+      if [ "$lead" = "yes" ]; then
         assign_plan "$pfile" "$name"
         if handoff_ready "$(handoff_line "$pfile")"; then
-          echo -e "${DIM}▸ Taking over plan ${pid}: the last orcha handed off in ${pfile}${NC}"
+          echo -e "${DIM}▸ Taking over plan ${pid}: the last lead handed off in ${pfile}${NC}"
         elif grep -q '^## Crew' "$pfile"; then
           echo -e "${DIM}▸ Resuming plan ${pid} from its ## Crew section${NC}"
         fi
-        # Older orchas kept their state in docs/tmp; fold it into the plan once.
+        # Older leads kept their state in docs/tmp; fold it into the plan once.
         local old_progress="docs/tmp/plan-${pid}-progress.md" start_line=""
         [ -f "$old_progress" ] && start_line="
-- ${old_progress} is an older orcha's state: fold what it holds into the plan's ## Crew section, then delete it."
-        [ "$(grep -m1 -E '^\*\*Status:\*\*' "$pfile" | tr -d '[:space:]')" = "**Status:**STARTED" ] \
-          || start_line="${start_line}
-- The plan reads backlog: plan start has not run. Run ./sprint.sh plan start $pid first: it gates the members READY into next/."
+- ${old_progress} is an older lead's state: fold what it holds into the plan's ## Crew section, then delete it."
+        [ "$(sprintbias_plan_state "$pfile")" = backlog ] \
+          && start_line="${start_line}
+- The plan reads backlog: every member is still in backlog/. Run ./sprint.sh plan start $pid first: it gates the members into next/."
         plan_block="Parallel build: plan $pid is assigned to you. Build as much at once as its dependencies allow. Layout from each member's Depends on, when you started:
 $(sprintbias_plan_waves "$pfile")
 ${start_line}
 - Route all of wave 1 at once. No one idles: every member has a task now and one queued next on the board, and works them one at a time.
-- Route on landing: when a member reports one, check its **Proof**: line (./sprint.sh plan check $pid shows it landed) and route the tasks it releases in that same turn. Landed releases; done/ is never the wait.
-- Mark each released task on the board \"built on #N (landed)\", so a rejection of #N traces to everything it affects.
-- A stuck member (waiting on an answer, a resource or another lane) hands what it needs to that lane's owner (or you) and starts its next task. A member with nothing runnable writes its next task's ## Grounding with **Touching:** so it starts warm.
+- Route on landing: when a member reports one, check its **Proof**: line (./sprint.sh plan check $pid shows it in review) and route the tasks it releases in that same turn. Review releases it, ahead of done/.
+- Mark each released task on the board \"built on #N (in review)\", so a rejection of #N traces to everything it affects.
+- A stuck member (waiting on an answer, a resource or another lane) hands what it needs to that lane's owner (or you) and starts its next task. A member with nothing runnable writes its next task's ## Grounding with **Touching:**, ready to start the moment it is free.
 - The plan's human test (**Owner**: human, in review/) is the person's. No member waits on it or works it; the fix tasks its ## Results file route like any other."
       fi ;;
     *)
@@ -350,7 +371,7 @@ ${start_line}
   # Context handoff. Where crew can count this session's context (Claude Code
   # writes it to the session transcript, and each subagent's to its own), a
   # watcher compares it with the handoff mark (sprintbias_handoff_mark: half
-  # the crew model's window, or CREW_HANDOFF_TOKENS when set; the orcha and
+  # the crew model's window, or CREW_HANDOFF_TOKENS when set; the lead and
   # each subagent share it) and, past it, writes the handoff note a hook hands
   # that session or subagent. Elsewhere the session judges its own context.
   # The flag is keyed on this crew.sh ($$), so two terminals running one
@@ -362,36 +383,36 @@ ${start_line}
   if [ "$limit" -gt 0 ] && sprintbias_interactive_ok && sprintbias_handoff_counted; then
     counted=1
   fi
-  # Overlap: inside tmux, crew opens the new orcha in its own window while the
+  # Overlap: inside tmux, crew opens the new lead in its own window while the
   # outgoing one still runs, so the old one briefs and vets it before it ends.
   # The read-back travels by message, so it needs Claude Code. A plain
-  # terminal holds one session, so there the new orcha starts after.
+  # terminal holds one session, so there the new lead starts after.
   local overlap=0
-  if [ "$orcha" = "yes" ] && [ -n "${TMUX:-}" ] && command -v tmux >/dev/null 2>&1 \
+  if [ "$lead" = "yes" ] && [ -n "${TMUX:-}" ] && command -v tmux >/dev/null 2>&1 \
      && sprintbias_interactive_ok && [ "$(sprintbias_ai_tier)" = "claude-code" ]; then
     case "$target" in plan:*) overlap=1 ;; esac
   fi
   local when_full="when about half your context window is used (half still free)"
   if [ "$counted" -eq 1 ]; then
     when_full="when crew tells you (a note in your context, or the file ${flag}) or about half your context window is used, whichever comes first"
-  elif [ "$orcha" != "yes" ] && [ "$limit" -gt 0 ] && [ "$(sprintbias_ai_mode)" = "emit" ] \
+  elif [ "$lead" != "yes" ] && [ "$limit" -gt 0 ] && [ "$(sprintbias_ai_mode)" = "emit" ] \
        && [ "$(sprintbias_ai_tier)" = "claude-code" ]; then
-    # Printed for a subagent: the orcha's crew counts it and the note arrives
-    # through the orcha's hook.
+    # Printed for a subagent: the lead's crew counts it and the note arrives
+    # through the lead's hook.
     when_full="when a Crew context handoff note arrives after a tool call or about half your context window is used, whichever comes first"
   fi
 
   # Rules 2 and 3: steady keeps holds and lanes firm; fast lets a member take
   # over a stalled hold and treats May touch as a routing preference.
-  # The orcha is the authority a member's takeover waits on, so a fast orcha
-  # takes over by its own line (orcha_build below) instead.
-  local hold_rules take_held="To take a held task, message the holder or the orcha first. Take it only when the orcha confirms the holder has stalled (the orcha tracks its subagents, which ./sprint.sh agents never lists), or when ./sprint.sh agents shows a live session for neither the holder nor the orcha. Then"
-  [ "$orcha" = "yes" ] && take_held="You take one over only as your takeover line below says; then"
+  # The lead is the authority a member's takeover waits on, so a fast lead
+  # takes over by its own line (lead_build below) instead.
+  local hold_rules take_held="To take a held task, message the holder or the lead first. Take it only when the lead confirms the holder has stalled (the lead tracks its subagents, which ./sprint.sh crew never lists), or when ./sprint.sh crew shows neither the holder nor the lead running. Then"
+  [ "$lead" = "yes" ] && take_held="You take one over only as your takeover line below says; then"
   if sprintbias_fast_on; then
     hold_rules="2. Claim a task before you work it: move it into docs/tasks/doing/ (git mv SRC DEST || mv SRC DEST) and set its **Crew** field to ${name}. A task in doing/ whose Crew names another member is theirs while they work it. ${take_held} set **Crew** to ${name}, add one takeover line to the plan's ## Crew board (Takeover: #id from <holder> to ${name}, because <why>), and continue.
 3. May touch in your member file is your routing preference: work there first and hand other lanes to their owner (./sprint.sh crew lists everyone). When that owner is idle or stalled and the work waits, do it yourself."
   else
-    hold_rules="2. Claim a task before you work it: move it into docs/tasks/doing/ (git mv SRC DEST || mv SRC DEST) and set its **Crew** field to ${name}. A task in doing/ whose Crew names another member is theirs. Leave it alone and tell the orcha if you need it.
+    hold_rules="2. Claim a task before you work it: move it into docs/tasks/doing/ (git mv SRC DEST || mv SRC DEST) and set its **Crew** field to ${name}. A task in doing/ whose Crew names another member is theirs. Leave it alone and tell the lead if you need it.
 3. Stay inside what your member file says you may touch. Hand everything else to the member who owns it (./sprint.sh crew lists everyone)."
   fi
 
@@ -402,18 +423,18 @@ ${work_line}
 
 Crew rules:
 1. The files are the shared state: anything that must last goes in a task file or the plan file, never only in a message or your memory notes. A task you file while working a plan carries it: ./sprint.sh newtask \"<the task>\" --from-plan <that plan's id>, so plan done lists it as a follow-up. Other members are reachable by their crew name; messages are for nudges and questions."
-  # A steady orcha builds nothing, so the builder rules go to the members only.
+  # A steady lead builds nothing, so the builder rules go to the members only.
   # A subagent gets them by running SPRINTBIAS_MODE=emit crew <member> <id>
-  # (the orcha's rules say so); emit prints them without starting a nested CLI.
-  if [ "$orcha" != "yes" ] || sprintbias_fast_on; then
+  # (the lead's rules say so); emit prints them without starting a nested CLI.
+  if [ "$lead" != "yes" ] || sprintbias_fast_on; then
     rules="${rules}
 ${hold_rules}
-4. Land the normal way: fill its ## Completed section, prove the task with ./sprint.sh proof <id> \"<targeted test command>\" (a pass writes its proof line), move it to review/, and report the landing (task id and proof line) to the orcha by message, or on the plan's ## Crew board when your CLI cannot message. Then start your next task; when stuck, tell the orcha and the owner what you need and take your next.
+4. Land the normal way: fill its ## Completed section, prove the task with ./sprint.sh proof <id> \"<targeted test command>\" (a pass writes its proof line), move it to review/, and report the landing (task id and proof line) to the lead by message, or on the plan's ## Crew board when your CLI cannot message. Then start your next task; when stuck, tell the lead and the owner what you need and take your next.
 5. A shared runtime resource (the iOS Simulator and its build folder, a dev database, a server port) serves one test run at a time: before you run against it, check that no other run is using it (for the Simulator, pgrep xcodebuild) and wait for that run to finish."
-    # An orcha hands off by its own steps (below); this one is a member's,
-    # in its own terminal or as the orcha's subagent.
-    [ "$orcha" = "yes" ] || rules="${rules}
-6. Stay fresh: ${when_full}, stop at a safe point. Land the task if it is done; otherwise write what the next worker needs under its ## Notes (done so far, the next step, open calls) and leave it in doing/ with your **Crew**. Then end: as a subagent, return Handoff: #<task id> and the orcha starts a fresh one on it; in your own terminal, tell the person in one line to run ./sprint.sh crew ${name}."
+    # A lead hands off by its own steps (below); this one is a member's,
+    # in its own terminal or as the lead's subagent.
+    [ "$lead" = "yes" ] || rules="${rules}
+6. Stay fresh: ${when_full}, stop at a safe point. Land the task if it is done; otherwise write what the next worker needs under its ## Notes (done so far, the next step, open calls) and leave it in doing/ with your **Crew**. Then end: as a subagent, return Handoff: #<task id> and the lead starts a fresh one on it; in your own terminal, tell the person in one line to run ./sprint.sh crew ${name}."
     rules="${rules}
 
 $(sprintbias_parallel_rule "$self")
@@ -421,12 +442,12 @@ $(sprintbias_parallel_rule "$self")
 $(sprintbias_policy build)
 $(sprintbias_proof_rule)"
   else
-    # The parallel rule's shared-checkout line, for the orcha that skips it.
+    # The parallel rule's shared-checkout line, for the lead that skips it.
     rules="${rules}
 Changes you did not make belong to another agent: leave them, and never stash, reset, checkout, or revert them."
   fi
-  # The orcha checks landed work and runs sign-off, so it carries the audit doc.
-  [ "$orcha" = "yes" ] && rules="${rules}
+  # The lead checks landed work and runs sign-off, so it carries the audit doc.
+  [ "$lead" = "yes" ] && rules="${rules}
 $(sprintbias_policy audit)"
   rules="${rules}
 
@@ -438,38 +459,38 @@ $(sprintbias_assume_rule)"
 
 ${fast}"
 
-  if [ "$orcha" = "yes" ]; then
+  if [ "$lead" = "yes" ]; then
     local close_plan="<N>"
     case "$target" in plan:*) close_plan="${target#plan:}" ;; esac
-    local orcha_build="- Leave product code to the members. You plan, route, unblock and check landed work."
-    # Steps 2-4 of the handoff: with overlap the outgoing orcha keeps its work
+    local lead_build="- Leave product code to the members. You plan, route, unblock and check work in review."
+    # Steps 2-4 of the handoff: with overlap the outgoing lead keeps its work
     # running and ends on done; without, ready ends it and running work first lands.
-    local handoff_steps="  2. Tell the crew: start no new subagents or work runs, and let a running work --parallel run finish; message each subagent still running, and each member in its own terminal, that a new orcha is coming online: finish the current task, land it with its proof line, and report on the ## Crew board. Wait for the running subagents to land (they end with this session).
-  3. Mark the plan last: set its line **Handoff:** ready (YYYY-MM-DD HH:MM), first in ## Crew. That line ends this session; crew starts the new orcha by itself in this terminal. Tell the person in one line that a fresh orcha is taking over, and, if it does not start, to run ./sprint.sh crew ${name} plan:${close_plan} to bring the new orcha online."
-    [ "$overlap" -eq 1 ] && handoff_steps="  2. Tell the crew: start no new subagents or work runs, and let running ones go on; message each member in its own terminal that a new orcha is coming online and to report landings on the ## Crew board until it says it orchestrates.
-  3. Mark the plan: set its line **Handoff:** ready (YYYY-MM-DD HH:MM), first in ## Crew. Crew opens the new orcha by itself in a new tmux window beside you. Tell the person in one line that a fresh orcha is coming online there, and, if no window opens, to run ./sprint.sh crew ${name} plan:${close_plan} in a new terminal.
-  4. Brief and vet: the new orcha messages you its read-back. Answer its questions, fix in ### Orcha notes what it got wrong, and pass on each landing your subagents report. When the read-back matches and your subagents have all returned, set **Handoff:** done (YYYY-MM-DD HH:MM). That line ends this session; you stay until then."
-    sprintbias_fast_on && orcha_build="- You plan, route, unblock and check landed work, and you build too: take a task yourself when a lane is idle, and take over a held task only once its subagent has returned or stopped (a member in its own terminal: once ./sprint.sh agents shows no live session for it)."
+    local handoff_steps="  2. Tell the crew: start no new subagents or work runs, and let a running work --parallel run finish; message each subagent still running, and each member in its own terminal, that a new lead is coming online: finish the current task, land it with its proof line, and report on the ## Crew board. Wait for the running subagents to land (they end with this session).
+  3. Mark the plan last: set its line **Handoff:** ready (YYYY-MM-DD HH:MM), first in ## Crew. That line ends this session; crew starts the new lead by itself in this terminal. Tell the person in one line that a fresh lead is taking over, and, if it does not start, to run ./sprint.sh crew ${name} plan:${close_plan} to bring the new lead online."
+    [ "$overlap" -eq 1 ] && handoff_steps="  2. Tell the crew: start no new subagents or work runs, and let running ones go on; message each member in its own terminal that a new lead is coming online and to report landings on the ## Crew board until it says it orchestrates.
+  3. Mark the plan: set its line **Handoff:** ready (YYYY-MM-DD HH:MM), first in ## Crew. Crew opens the new lead by itself in a new tmux window beside you. Tell the person in one line that a fresh lead is coming online there, and, if no window opens, to run ./sprint.sh crew ${name} plan:${close_plan} in a new terminal.
+  4. Brief and vet: the new lead messages you its read-back. Answer its questions, fix in ### Lead notes what it got wrong, and pass on each landing your subagents report. When the read-back matches and your subagents have all returned, set **Handoff:** done (YYYY-MM-DD HH:MM) while the line still reads your successor's online; when it reads a newer ready or online, leave it as it is and end. That line ends this session; you stay until then."
+    sprintbias_fast_on && lead_build="- You plan, route, unblock and check work in review, and you build too: take a task yourself when a lane is idle, and take over a held task only once its subagent has returned or stopped (a member in its own terminal: once ./sprint.sh crew shows it not running)."
     rules="${rules}
 
-You are this crew's orchestrator (orcha). Like a coxswain, you keep everyone rowing in time:
-- Hold the central idea of how the plan gets solved. Keep it in the plan file under ## Crew (after ## Member tasks): the approach in a few lines, an Active: line naming the members this plan needs running, then one line per member: name, task now, task next, state. Members write landings and takeovers there too: re-read the file right before each edit and change only your lines.
-- ## Crew is your whole state, so a fresh orcha catches up from it alone: read it first and resume from Next. Rewrite it after each landing and each routing: beside the member lines keep Done (task, the member and agent type that built it, proof line), Next (what each pending landing releases and to whom) and Open calls.
+You are this crew's lead. Like a coxswain, you keep everyone rowing in time:
+- Hold the central idea of how the plan gets solved. Keep it in the plan file under ## Crew (after ## Member tasks): the approach in a few lines, an Active: line naming only the members with a task they can start now (its Depends on tasks in review/ or done/) or a job that needs its own live session (the rest run as your subagents), then one line per member: name, task now, task next, state. Members write landings and takeovers there too: re-read the file right before each edit and change only your lines.
+- ## Crew is your whole state, so a fresh lead catches up from it alone: read it first and resume from Next. Rewrite it after each landing and each routing: beside the member lines keep Done (task, the member and agent type that built it, proof line), Next (what each pending landing releases and to whom) and Open calls.
 - Decide and record like every agent, by the finishing rule above. Ask the human only goal questions.
 - Split for parallel work: tasks that run at once need disjoint **Touching:** sets. Overlapping tasks go to one member, or run in order through **Depends on**, lower id first. Shared runtime resources count as touched too: builds, passes and reviewers that test against the same Simulator, dev database or port run one after another.
 - Route a task by setting its **Crew** field to the member whose lane fits, then message that member the task id. A lane is a kind of work: the member's May touch covers what the task changes; a step only one member may run (a migration, a deploy) sends the task to that member.
-- A task with **Owner**: human is the person's work (a store listing, a production switch, an approval): route it to no one, and list it on the board with its close command, ./sprint.sh promote --accept <id>. It holds no member: a task that needs it builds to the assumption it happens, unless it carries a **Safety hold** line.
+- A task with **Owner**: human is the person's work (a store listing, a production switch, an approval): route it to no one, and list it on the board with its close command, ./sprint.sh ship --accept <id>. It holds no member: a task that needs it builds to the assumption it happens, unless it carries a **Safety hold** line.
 - A task no lane covers goes to the member whose lane is closest: widen that member's May touch to cover it and record a - Decided: line on the board. Add a member (./sprint.sh crew add <name> \"<role>\") only for a new kind of work or a new power (a codebase, production, the database).
-- A member whose Job is a pass over landed work (stress, security, UI and UX) gets each landing in its lanes before plan close; the fix tasks it files go back to the builder.
-- Run the members yourself as subagents (where your CLI has them). A member with a live session (./sprint.sh agents) gets a message instead. For each other task you route, start a background subagent: the agent type its member file's Reads first names (the project's own agent, such as .claude/agents/api-engineer.md), or the general-purpose agent. Its prompt: run SPRINTBIAS_MODE=emit ./sprint.sh crew <member> <task id> and follow what it prints (the member rules: claim, build, prove with ./sprint.sh proof, land in review/), then return only the task id, its proof line and any - Decided: lines, so your context stays small. A subagent that returns Handoff: #<id> ran low on context: start a fresh one on the same task; it resumes from the task file. Vet the brief first: the task's ## Notes name what is done, the next step and open calls; when one is missing, message the returned subagent (it still answers) to add it, then start the fresh one and let the returned one go.
+- A member whose Job is a pass over work in review (stress, security, UI and UX) gets each landing in its lanes before plan close; the fix tasks it files go back to the builder.
+- Run the members yourself as subagents (where your CLI has them). A member running in its own session (./sprint.sh crew) gets a message instead. For each other task you route, start a background subagent: the agent type its member file's Reads first names (the project's own agent, such as .claude/agents/api-engineer.md), or the general-purpose agent. Its prompt: run SPRINTBIAS_MODE=emit ./sprint.sh crew <member> <task id> and follow what it prints (the member rules: claim, build, prove with ./sprint.sh proof, land in review/), then return only the task id, its proof line and any - Decided: lines, so your context stays small. A subagent that returns Handoff: #<id> ran low on context: start a fresh one on the same task; it resumes from the task file. Vet the brief first: the task's ## Notes name what is done, the next step and open calls; when one is missing, message the returned subagent (it still answers) to add it, then start the fresh one and let the returned one go.
 - Subagents start none of their own, so you run each pass's reviewers: when a pass member's Job names reviewer agents (security, contracts, gates), start those agents on the landing directly.
 - One coordination path per stretch of the plan: when every plan task left in next/ needs no particular member (no lane-only step such as a migration or deploy, no member with a live session holding one), drain them with the shell pool instead of subagents: SPRINTBIAS_MODE=exec ./sprint.sh work --parallel plan:${close_plan} </dev/null, run in the background. It trades each member's specialist context (member file, agent type) for speed, so it suits generic tasks. It claims each task, keeps dependents waiting until their prerequisites land, and runs a few at a time in fresh sessions; start no subagent on a next/ task while it runs. Record its landings as built by the work pool and route what they release as usual.
 - Stay light and hand off early: work runs fastest and cheapest while most of the context window is free, so read state from the files when you need it instead of holding it. Hand off ${when_full}, or once your context has been compacted:
-  1. Brain dump: rewrite ### Orcha notes (the last part of ## Crew) with everything in your context a new orcha would need and could not read from the files: why each routing call was made, what each member is doing and how far it got, problems seen and how they were handled, what to check next, anything surprising. Keep each line the next orcha still needs; drop what the files now show (landed work, settled calls).
+  1. Brain dump: rewrite ### Lead notes (the last part of ## Crew) with everything in your context a new lead would need and could not read from the files: why each routing call was made, what each member is doing and how far it got, problems seen and how they were handled, what to check next, anything surprising. Keep each line the next lead still needs; drop what the files now show (work in review, settled calls).
 ${handoff_steps}
-- Taking over: when the plan's **Handoff:** line reads ready, you are the new orcha. Read ## Crew, its notes included (### Orcha notes, or ### Lead notes on an older board); change that line to **Handoff:** online (YYYY-MM-DD HH:MM); leave in doing/ each task there with no live session and no **Crew** field, because the next ./sprint.sh work run resumes it in place with its log and ## Outcome, and start that run for each one in the background: SPRINTBIAS_MODE=exec ./sprint.sh work <id> </dev/null (it leaves a task another run still holds to that run); message each member in its own terminal that you orchestrate now; when the outgoing orcha still runs (./sprint.sh agents lists a second ${name} session), message it your read-back in a few lines (the approach, Next, what is in flight, any question its notes leave open) and act on its answers, as it sets **Handoff:** done and ends; and continue from Next.
-${orcha_build}
-- Plan close: when ./sprint.sh plan check ${close_plan} reads review, run the full suite once (./sprint.sh promote plan:${close_plan} </dev/null runs it, files a fix task per failure and, with no answer, moves nothing), or have a member run it. Route each fix to the member who built the original in that turn, and run the suite again once they land, as many rounds as green takes. When green, open the plan's human test (the **Owner**: human task listed last in the plan) and arrange its ## Signoff (human) as one walkthrough: rewrite **Before you start.** with the real setup (projects, devices, accounts, data), and regroup and order the bold numbered steps in the order a person meets them, each setting up the next. Move whole check lines only: keep each check's exact text and its #ID tag, because the refresh matches by text. Then list for the human, first, every - Consequence: line in the plan file and its member tasks, each with its file, then the crew's calls (each - Decided: line; ./sprint.sh newtask \"<the change you want>\" changes one), and hand the human the close steps ./sprint.sh plan check ${close_plan} prints (run the human test, do any person-only task, read the calls), ending in one sign-off: ./sprint.sh promote plan:${close_plan}. That approval is the human's; never answer it."
+- Taking over: when the plan's **Handoff:** line reads ready, you are the new lead. Read ## Crew, its notes included (### Lead notes, or ### Orcha notes on an older board); change that line to **Handoff:** online (YYYY-MM-DD HH:MM); leave in doing/ each task there with no live session and no **Crew** field, because the next ./sprint.sh work run resumes it in place with its log and ## Outcome, and start that run for each one in the background: SPRINTBIAS_MODE=exec ./sprint.sh work <id> </dev/null (it leaves a task another run still holds to that run); message each member in its own terminal that you orchestrate now; when the outgoing lead still runs (./sprint.sh crew shows ${name} running beside you), message it your read-back in a few lines (the approach, Next, what is in flight, any question its notes leave open) and act on its answers, as it sets **Handoff:** done and ends; and continue from Next.
+${lead_build}
+- Plan close: when ./sprint.sh plan check ${close_plan} reads review, run the full suite once (./sprint.sh ship plan:${close_plan} </dev/null runs it, files a fix task per failure and, with no answer, moves nothing), or have a member run it. Route each fix to the member who built the original in that turn, and run the suite again once they land, as many rounds as green takes. When green, open the plan's human test (the **Owner**: human task listed last in the plan) and arrange its ## Signoff (human) as one walkthrough: rewrite **Before you start.** with the real setup (projects, devices, accounts, data), and regroup and order the bold numbered steps in the order a person meets them, each setting up the next. Move whole check lines only: keep each check's exact text and its #ID tag, because the refresh matches by text. Then list for the human, first, every - Consequence: line in the plan file and its member tasks, each with its file, then the crew's calls (each - Decided: line; ./sprint.sh newtask \"<the change you want>\" changes one), and hand the human the close steps ./sprint.sh plan check ${close_plan} prints (run the human test, do any person-only task, read the calls), ending in one sign-off: ./sprint.sh ship plan:${close_plan}. That approval is the human's; never answer it."
     [ -n "$plan_block" ] && rules="${rules}
 
 ${plan_block}"
@@ -482,12 +503,12 @@ ${plan_block}"
     echo -e "${DIM}Starting ${name}. When finished, type /quit to end the session.${NC}"
   fi
 
-  # An orcha on a plan that crew runs (a terminal or headless) hands off by itself: when the plan's
-  # **Handoff:** line turns to ready, crew starts a fresh orcha. With overlap it
+  # A lead on a plan that crew runs (a terminal or headless) hands off by itself: when the plan's
+  # **Handoff:** line turns to ready, crew starts a fresh lead. With overlap it
   # opens in a new tmux window and this session ends on done; without, this
-  # session ends and the fresh orcha starts here.
+  # session ends and the fresh lead starts here.
   local plan_file=""
-  if [ "$orcha" = "yes" ] && [ "$(sprintbias_ai_mode)" = "exec" ]; then
+  if [ "$lead" = "yes" ] && [ "$(sprintbias_ai_mode)" = "exec" ]; then
     case "$target" in plan:*) plan_file="$(sprintbias_find_plan "${target#plan:}")" || plan_file="" ;; esac
   fi
   # The watchers end with this crew.sh: on exit, Ctrl-C or kill (they also
@@ -519,7 +540,7 @@ ${plan_block}"
     fi
     if [ "$counted" -eq 1 ]; then
       rm -rf "$flag" "$flag.sent" "$flag.tmp" "$flag.sub" 2>/dev/null || true
-      watch_context "$name" "$flag" "$limit" "$orcha" "$$" "$src" </dev/null >/dev/null 2>&1 &
+      watch_context "$name" "$flag" "$limit" "$lead" "$$" "$src" </dev/null >/dev/null 2>&1 &
       counter=$!
     fi
     CREW_WATCHERS="$watcher $counter"
@@ -536,23 +557,23 @@ ${plan_block}"
     CREW_WATCHERS=""
     [ -n "$plan_file" ] || break
     stty sane 2>/dev/null || true
-    # A fresh orcha opened in its own window carries on; this terminal is done.
+    # A fresh lead opened in its own window carries on; this terminal is done.
     if [ -f "$flag.next" ]; then
       rm -f "$flag.next" 2>/dev/null || true
-      echo -e "${DIM}▸ Handed off: the fresh orcha for ${target} runs in tmux window ${name}.${NC}"
+      echo -e "${DIM}▸ Handed off: the fresh lead for ${target} runs in tmux window ${name}.${NC}"
       break
     fi
-    # Only a fresh Handoff: ready line starts another orcha; a session that
+    # Only a fresh Handoff: ready line starts another lead; a session that
     # ended any other way (/quit, Ctrl-C) ends the loop.
     handoff_ready "$(handoff_line "$plan_file")" || break
     [ "$(handoff_line "$plan_file")" != "$first" ] || break
     round=$((round + 1))
     if [ $(( $(date +%s) - started )) -lt "${CREW_HANDOFF_MIN:-60}" ] || [ "$round" -ge "${CREW_HANDOFFS:-50}" ]; then
-      echo -e "${YELLOW}⚠ The orcha handed off again within a minute (or ${CREW_HANDOFFS:-50} times). Stopping.${NC}"
+      echo -e "${YELLOW}⚠ The lead handed off again within a minute (or ${CREW_HANDOFFS:-50} times). Stopping.${NC}"
       echo "Next: ./sprint.sh crew ${name} ${target}"
       break
     fi
-    echo -e "${DIM}▸ Handoff ${round}: starting a fresh orcha for ${target} from ${plan_file}${NC}"
+    echo -e "${DIM}▸ Handoff ${round}: starting a fresh lead for ${target} from ${plan_file}${NC}"
   done
   stop_watchers
   trap - EXIT INT TERM HUP
@@ -574,13 +595,13 @@ stop_watchers() {
   return 0
 }
 
-# handoff_line PLAN_FILE -> the plan's **Handoff:** line (the orcha's marker), or nothing.
+# handoff_line PLAN_FILE -> the plan's **Handoff:** line (the lead's marker), or nothing.
 handoff_line() { grep -m1 '^\*\*Handoff:\*\*' "$1" 2>/dev/null || true; }
 
 # handoff_ready LINE: true for a **Handoff:** ready line.
 handoff_ready() { [[ "$1" =~ ^\*\*Handoff:\*\*[[:space:]]*ready ]]; }
 
-# handoff_done LINE: true for a **Handoff:** done line (the outgoing orcha's last).
+# handoff_done LINE: true for a **Handoff:** done line (the outgoing lead's last).
 handoff_done() { [[ "$1" =~ ^\*\*Handoff:\*\*[[:space:]]*done ]]; }
 
 # crew_secs VALUE DEFAULT [int] -> VALUE when it is a number of seconds above 0
@@ -593,13 +614,13 @@ crew_secs() {
 }
 
 # watch_handoff PLAN_FILE START_LINE SHELL_PID [OVERLAP NEXT_FLAG NAME TARGET]
-# Runs beside an orcha session. When the plan's **Handoff:** line becomes a new
-# ready line: with OVERLAP 1, open the fresh orcha in a new tmux window (this
+# Runs beside a lead session. When the plan's **Handoff:** line becomes a new
+# ready line: with OVERLAP 1, open the fresh lead in a new tmux window (this
 # window renamed NAME-outgoing) and mark NEXT_FLAG. A successor that is not
 # online within CREW_HANDOFF_ONLINE seconds (300) is closed and the handoff
 # falls back to the in-place restart; one that is online is given until the
 # done line, capped at CREW_HANDOFF_OVERLAP seconds (1800). Then wait for the
-# orcha's last words and end the session (the CLI is a child of SHELL_PID;
+# lead's last words and end the session (the CLI is a child of SHELL_PID;
 # this watcher is skipped). Ends with SHELL_PID.
 watch_handoff() {
   local file="$1" start="$2" shell="$3" overlap="${4:-0}" next="${5:-}" name="${6:-}" target="${7:-}"
@@ -638,7 +659,7 @@ watch_handoff() {
   sprintbias_kill_tree $(pgrep -P "$shell" 2>/dev/null | grep -vx "$self")
 }
 
-# open_successor NAME TARGET -> the new window's id: open a fresh orcha in a
+# open_successor NAME TARGET -> the new window's id: open a fresh lead in a
 # new tmux window of this session, then rename this window NAME-outgoing so
 # crew up finds the new one by NAME. It forwards every SPRINTBIAS_* and CREW_*
 # setting this run holds. Fails, renaming nothing, without tmux.
@@ -664,22 +685,22 @@ close_successor() {
   tmux rename-window -t "${TMUX_PANE:-}" "$2" 2>/dev/null || true
 }
 
-# watch_context NAME FLAG LIMIT ORCHA CREW_PID [SOURCE]
+# watch_context NAME FLAG LIMIT LEAD CREW_PID [SOURCE]
 # Runs beside a Claude Code session. Every CREW_CONTEXT_POLL seconds (30) it
 # reads the context tokens of the session CREW_PID launched and of each of its
-# subagents (agents.py --contexts --parent). Past LIMIT it writes the handoff
+# subagents (handoff.py --contexts --parent). Past LIMIT it writes the handoff
 # note: FLAG for the session, FLAG.sub/<agent id> for a subagent. Each note is
 # written once, through a temp file, so the hook never reads half a note. A
 # failed read is "no answer yet": this helper never stops or slows the
 # session. LIMIT 0 is off; it ends with CREW_PID.
 watch_context() {
-  local name="$1" flag="$2" limit="$3" orcha="$4" crew_pid="$5" src="${6:-CREW_HANDOFF_TOKENS}" out who n steps
+  local name="$1" flag="$2" limit="$3" lead="$4" crew_pid="$5" src="${6:-CREW_HANDOFF_TOKENS}" out who n steps
   [ "$limit" -gt 0 ] 2>/dev/null || return 0
   steps="hand off as crew rule 6 says: stop at a safe point, land the task if it is done or write what the next worker needs under its ## Notes, then tell the person in one line to run ./sprint.sh crew ${name}"
-  [ "$orcha" = "yes" ] && steps="finish your current step, then hand off as your orcha rules say (Orcha notes, tell the crew, Handoff: ready, and the steps after it)"
+  [ "$lead" = "yes" ] && steps="finish your current step, then hand off as your lead rules say (Lead notes, tell the crew, Handoff: ready, and the steps after it)"
   while sleep "${CREW_CONTEXT_POLL:-30}"; do
     kill -0 "$crew_pid" 2>/dev/null || return 0
-    out="$(python3 "$SCRIPTS_DIR/agents.py" --contexts "$name" --parent "$crew_pid" 2>/dev/null)" || out=""
+    out="$(python3 "$SCRIPTS_DIR/handoff.py" --contexts "$name" --parent "$crew_pid" 2>/dev/null)" || out=""
     while read -r who n; do
       case "$n" in ""|*[!0-9]*) continue ;; esac
       [ "$n" -ge "$limit" ] || continue
@@ -687,7 +708,7 @@ watch_context() {
         [ -f "$flag" ] || write_note "$flag" "Crew context handoff: this session carries ${n} tokens of context, past the handoff mark of ${limit} (${src}). Hand off now: ${steps}."
       else
         case "$who" in ""|*[!A-Za-z0-9_-]*) continue ;; esac
-        [ -f "$flag.sub/$who" ] || write_note "$flag.sub/$who" "Crew context handoff: this note comes from crew, the tool running this session. You are a subagent carrying ${n} tokens of context, past the handoff mark of ${limit} (${src}). Stop at a safe point: land the task if it is done; otherwise write what the next worker needs under its ## Notes and leave it in doing/. Then return Handoff: #<task id>, and the orcha starts a fresh subagent on it."
+        [ -f "$flag.sub/$who" ] || write_note "$flag.sub/$who" "Crew context handoff: this note comes from crew, the tool running this session. You are a subagent carrying ${n} tokens of context, past the handoff mark of ${limit} (${src}). Stop at a safe point: land the task if it is done; otherwise write what the next worker needs under its ## Notes and leave it in doing/. Then return Handoff: #<task id>, and the lead starts a fresh subagent on it."
       fi
     done <<CONTEXTS
 $out
@@ -709,7 +730,7 @@ write_note() {
 # for the session, the FLAG.sub folder once any subagent passed its mark.
 handoff_hook_settings() {
   local flag="$1"
-  python3 - "$flag" "$SCRIPTS_DIR/agents.py" <<'PY' 2>/dev/null
+  python3 - "$flag" "$SCRIPTS_DIR/handoff.py" <<'PY' 2>/dev/null
 import json, shlex, sys
 flag, helper = sys.argv[1], sys.argv[2]
 q = shlex.quote
@@ -723,18 +744,18 @@ PY
 # ── crew up plan:N (start a crew) ────────────────────────────────────
 # One tmux session per plan (plan-N), one window per member, named after it, so
 # a window that still runs is the "already running" check and no state file is
-# kept. The orcha starts first; the members wait for its Active: line.
+# kept. The lead starts first; the members wait for its Active: line.
 
-# plan_orcha PLAN_FILE -> the orcha for the plan: the member its **Crew** names
-# when that member is an orcha, else the first orcha in docs/crew/.
-plan_orcha() {
+# plan_lead PLAN_FILE -> the lead for the plan: the member its **Crew** names
+# when that member is a lead, else the first lead in docs/crew/.
+plan_lead() {
   local f held
   held="$(sprintbias_meta_value "$1" Crew | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
-  if [ -n "$held" ] && valid_name "$held" && [ -f "$(member_file "$held")" ] && is_orcha "$(member_file "$held")"; then
+  if [ -n "$held" ] && valid_name "$held" && [ -f "$(member_file "$held")" ] && is_lead "$(member_file "$held")"; then
     printf '%s' "$held"; return 0
   fi
   for f in "$CREW_DIR"/*.md; do
-    [ -f "$f" ] && is_orcha "$f" && { basename "$f" .md; return 0; }
+    [ -f "$f" ] && is_lead "$f" && { basename "$f" .md; return 0; }
   done
   return 1
 }
@@ -808,21 +829,21 @@ up_window() {
 cmd_up() {
   local target="${1:-}"
   if [ $# -ne 1 ] || ! [[ "$target" =~ ^plan:[0-9]+$ ]]; then
-    echo "crew up starts a plan's crew: the orcha, then the members its Active: line names." >&2
+    echo "crew up starts a plan's crew: the lead, then the members its Active: line names." >&2
     usage >&2; exit 1
   fi
-  local pid="${target#plan:}" pfile orcha
+  local pid="${target#plan:}" pfile lead
   if ! pfile="$(sprintbias_find_plan "$pid")"; then
     echo -e "${RED}✗ No plan $pid in docs/plans/${NC}" >&2; exit 1
   fi
-  if ! orcha="$(plan_orcha "$pfile")"; then
-    echo -e "${RED}✗ No orcha in $CREW_DIR/. Add one first: ./sprint.sh crew add <name> \"<role>\" --orcha${NC}" >&2
+  if ! lead="$(plan_lead "$pfile")"; then
+    echo -e "${RED}✗ No lead in $CREW_DIR/. Add one first: ./sprint.sh crew add <name> \"<role>\" --lead${NC}" >&2
     exit 1
   fi
-  local session orcha_cmd="./sprint.sh crew $orcha plan:$pid"
+  local session lead_cmd="./sprint.sh crew $lead plan:$pid"
 
   # tmux only adds a window per member. Without it (or inside an AI session,
-  # which takes the orcha's rules itself), the orcha runs here and runs every
+  # which takes the lead's rules itself), the lead runs here and runs every
   # member without a live session as a subagent.
   local why=""
   if ! command -v tmux >/dev/null 2>&1; then
@@ -831,34 +852,34 @@ cmd_up() {
     why="this runs inside an AI session"
   fi
   if [ -n "$why" ]; then
-    echo -e "${YELLOW}⚠ ${why}: ${orcha} (orcha) runs plan ${pid} here and runs its members as subagents.${NC}"
+    echo -e "${YELLOW}⚠ ${why}: ${lead} (lead) runs plan ${pid} here and runs its members as subagents.${NC}"
     [ "$why" = "tmux is not installed" ] && echo "  Suggested: install tmux for one window per member you can watch."
-    exec ./sprint.sh crew "$orcha" "plan:$pid"
+    exec ./sprint.sh crew "$lead" "plan:$pid"
   fi
 
   local state row
   session="$(up_session "$pid")"
-  state="$(up_window "$session" "$orcha" "$orcha_cmd")" \
-    || { echo -e "${RED}✗ tmux could not start ${orcha}'s window${NC}" >&2; exit 1; }
-  if [ "$state" = "running" ]; then echo "${orcha} (orcha) already runs in ${session}."
-  else echo -e "${GREEN}Started ${orcha} (orcha) on plan ${pid} in tmux session ${session}.${NC}"; fi
+  state="$(up_window "$session" "$lead" "$lead_cmd")" \
+    || { echo -e "${RED}✗ tmux could not start ${lead}'s window${NC}" >&2; exit 1; }
+  if [ "$state" = "running" ]; then echo "${lead} (lead) already runs in ${session}."
+  else echo -e "${GREEN}Started ${lead} (lead) on plan ${pid} in tmux session ${session}.${NC}"; fi
 
-  # Wait (capped) for the orcha to name the members on its board.
+  # Wait (capped) for the lead to name the members on its board.
   local wait="${CREW_UP_WAIT:-600}" poll="${CREW_UP_POLL:-5}" text
   case "$wait" in ""|*[!0-9]*) wait=600 ;; esac
   case "$poll" in ""|*[!0-9]*|0) poll=5 ;; esac
   if ! text="$(active_line "$pfile")"; then
-    echo "Waiting up to ${wait}s for the Active: line on plan ${pid}'s ## Crew board. Ctrl-C stops the wait; the orcha keeps running."
+    echo "Waiting up to ${wait}s for the Active: line on plan ${pid}'s ## Crew board. Ctrl-C stops the wait; the lead keeps running."
     local waited=0
     while ! text="$(active_line "$pfile")"; do
       if [ "$waited" -ge "$wait" ]; then
-        echo -e "${YELLOW}No Active: line on plan ${pid}'s ## Crew board after ${wait}s; ${orcha} runs on in ${session}.${NC}"
+        echo -e "${YELLOW}No Active: line on plan ${pid}'s ## Crew board after ${wait}s; ${lead} runs on in ${session}.${NC}"
         echo "Watch: tmux attach -t ${session}"
         echo "Next: ./sprint.sh crew up plan:${pid} (starts the members once the board names them)"
         return 0
       fi
-      if ! row="$(window_row "$session" "$orcha")" || [ "${row%% *}" = "1" ]; then
-        echo -e "${YELLOW}${orcha}'s window ended before the board named its members.${NC}"
+      if ! row="$(window_row "$session" "$lead")" || [ "${row%% *}" = "1" ]; then
+        echo -e "${YELLOW}${lead}'s window ended before the board named its members.${NC}"
         echo "Next: ./sprint.sh crew up plan:${pid}"
         return 0
       fi
@@ -866,9 +887,9 @@ cmd_up() {
     done
   fi
 
-  local n; local -a windows=("$orcha")
+  local n; local -a windows=("$lead")
   while IFS= read -r n; do
-    [ -n "$n" ] && [ "$n" != "$orcha" ] || continue
+    [ -n "$n" ] && [ "$n" != "$lead" ] || continue
     if ! valid_name "$n" || [ ! -f "$(member_file "$n")" ]; then
       echo -e "${YELLOW}⚠ Active: names $n, who has no $CREW_DIR/$n.md; skipped.${NC}" >&2; continue
     fi
@@ -877,7 +898,7 @@ cmd_up() {
     windows+=("$n")
     if [ "$state" = "running" ]; then echo "${n} already runs."; else echo "Started ${n}."; fi
   done < <(active_names "$text")
-  [ "${#windows[@]}" -gt 1 ] || echo "The board's Active: line names no other member; the orcha runs the rest as subagents."
+  [ "${#windows[@]}" -gt 1 ] || echo "The board's Active: line names no other member; the lead runs the rest as subagents."
 
   echo
   echo "Crew for plan ${pid} in tmux session ${session}, one window per member:"
@@ -925,7 +946,7 @@ $(sprintbias_map_scan)
 
 Decide what profile would ask the person instead of asking: which document is
 the authority when two could be, and who may deploy (default: human-owned).
-Record each call as a \`- Decided: X, because Y\` line in the orcha's file.
+Record each call as a \`- Decided: X, because Y\` line in the lead's file.
 
 $(sprintbias_map_format "$(sprintbias_map_checked_line)")
 - Write the map before any crew file; it is the one map file you create.
@@ -933,7 +954,7 @@ $(sprintbias_map_format "$(sprintbias_map_checked_line)")
   fi
 
   local rules="You are setting up a SprintBias crew for this project.
-$(sprintbias_orient)
+$(sprintbias_orient session)
 $map_block
 $method
 

@@ -7,7 +7,7 @@ not the other way around. Living KK/KU inventory:
 `docs/guides/provider-reality.md`.
 
 Ship truth for flags and gates lives in code; this guide is the human/agent map
-of that design. Capability matrix: `docs/sprintbias/ai/provider-capabilities.md`.
+of that design. Capability matrix: `docs/sprintbias/guides/provider-capabilities.md`.
 
 ## Identity
 
@@ -72,10 +72,8 @@ from a thin driver session. Unrelated tasks do not share a prompt window.
 
 Command					Emit on claude-code																									Exec on claude-code
 work					Driver prompt: one Task-tool subagent per task file; parallel when --fast/--parallel; route doing → review/blocked	One claude process per task (parallel jobs = parallel processes)
-gate (many files)		One subagent per task, all in parallel, shared review contract														Per-file / sequential via sprintbias_run as coded
 plan start (many)		Same gate parallel path (`sprintbias_gate_parallel`) for multi-member promote											Per-file gate via sprintbias_run
 polish (many)			One judge subagent per task; route by verdict																		Per-file sprintbias_run
-promote --audit (many)	One acceptance-judge subagent per task; route DONE → done/ (with --move)												Per-file sprintbias_run, sequential
 chat chain				After READY, spawn a NEW subagent for ./sprint.sh chat next-id														Print or run the next chat command; human continues
 next→blocked handoff	Same: fresh Task subagent for the upstream blocked dep																Command to run in a fresh window
 plan think				Dual-persona critique via sprintbias_run (full flag surface)															Same through the profile
@@ -96,11 +94,9 @@ These branches are intentional. Generic tiers get the honest sequential path.
 
 Script		Gate
 work.sh	Emit orchestration vs sequential fallback
-gate.sh	Parallel multi-file emit review
-gate-lib.sh	Shared parallel prompt ("Task tool") used by gate + plan start
+gate-lib.sh	Shared parallel prompt ("Task tool") used by work + plan start
 plan-start.sh	Multi-member emit gate via sprintbias_gate_parallel
 polish.sh	Parallel multi-file emit judge
-promote.sh	--audit: emit acceptance judge (orchestrator/standalone) vs sequential exec loop
 chat.sh		Continue-the-chain subagent wording
 lib.sh		next→blocked Path A subagent wording; sprintbias_tier_model opus default
 
@@ -120,7 +116,7 @@ Path											Role
 docs/guides/dual-provider-smoke.md				Live smoke for both hosts (one command)
 docs/sprintbias/cli/claude.sh						Profile implementation
 docs/sprintbias/lib.sh							Mode, tier, run helpers
-docs/sprintbias/ai/provider-capabilities.md		Matrix source of truth
-docs/sprintbias/guides/use_chat.md				chat emit vs exec vs degraded
+docs/sprintbias/guides/provider-capabilities.md		Matrix source of truth
+docs/sprintbias/help/chat.md					chat emit vs exec vs degraded
 docs/guides/grok-provider-tier.md				Target design for a peer Grok tier
 docs/plans/5-grok-build-first-class-provider.md	Work plan to ship Grok as a peer

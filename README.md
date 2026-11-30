@@ -35,13 +35,13 @@ Walkthrough: **[GETSTARTED.md](GETSTARTED.md)**.
 
 ## Try it
 
-Twenty seconds. Capture, sharpen, work it to `review/` — then `git status` shows the change.
+Twenty seconds: `start` files a first plan, `work` builds it into `review/`, `git status` shows the change, and `ship` signs it off.
 
 ```bash
-./sprint.sh learn example                   # theater — touches nothing
+./sprint.sh learn                           # a recording; your project stays as it is
 ```
 
-<img src="https://github.com/jnun/sprintbias/releases/download/demo-assets/example.gif" alt="Twenty seconds: newtask, chat, work, git status shows the change" width="720">
+<img src="https://github.com/jnun/sprintbias/releases/download/demo-assets/example.gif" alt="Twenty seconds: start, work, review, ship" width="720">
 
 Then, in your project:
 
@@ -51,7 +51,7 @@ Then, in your project:
 ./sprint.sh chat 42                         # sharpen until it's clear
 ./sprint.sh work 42                         # gate it, then build it
 git status                                  # the change is a git change
-./sprint.sh promote                         # Tests pass → done/
+./sprint.sh ship                            # Tests pass → done/
 ```
 
 That’s the whole loop: capture work, see it, ship it.
@@ -62,7 +62,7 @@ Then scale up — plans, autopilot, a crew of named sessions, either AI:
 ./sprint.sh newplan "Auth" 12 13                               # group into a plan
 ./sprint.sh work                                               # start, build, polish → your sign-off
 ./sprint.sh crew lead plan:5                                   # one terminal per member
-./sprint.sh agents                                             # every session, here and on servers
+./sprint.sh crew                                               # who holds what, who is running
 ./sprint.sh -g work                                            # Grok Build (-c = Claude Code)
 ```
 

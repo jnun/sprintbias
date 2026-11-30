@@ -20,7 +20,7 @@ wins where they differ. Write each answer in the task's ## Completed.
 - Data and schema migrations: each one is named, runs forward on a copy of real data, and has a way back.
 - Configuration and secrets: each new name is listed with where it is set; values never appear.
 - Existing users: what changes for people already using the product is written in plain words, with any step they take.
-- Person steps: each step only a person can take (a deploy, a key, a device check) is listed and joins the plan's human test.
+- Person steps: each step only a person can take is listed. A deploy or a key is its own `**Owner**: human` task; a device check joins the plan's human test, as does the check that the live thing works.
 
 ## Baseline
 

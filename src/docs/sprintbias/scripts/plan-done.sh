@@ -32,7 +32,6 @@ unset _arg
 # ── Plan helpers (shared shape with plan-start.sh) ───────────────────
 
 list_plans() { sprintbias_list_plans; }
-find_plan() { sprintbias_pick_plan "$1"; }
 
 # plan_section FILE HEADING — body of "## HEADING" with HTML comments stripped,
 # outer blank lines trimmed and inner blank runs squeezed. Empty when absent.
@@ -70,7 +69,7 @@ write_record() {
   tmp=$(mktemp "$HISTORY_DIR/.record.XXXXXX" 2>/dev/null) || return 1
 
   # Follow-ups: tasks anywhere stamped **From plan**: N that are not members.
-  for stage in backlog next doing blocked review done; do
+  for stage in "${SPRINTBIAS_STAGES[@]}"; do
     for f in "docs/tasks/$stage"/*.md; do
       [ -f "$f" ] || continue
       sprintbias_is_task_name "${f##*/}" || continue
@@ -140,7 +139,7 @@ if ! [[ "$PLAN_ID" =~ ^[0-9]+$ ]]; then
   exit 1
 fi
 
-if ! PLAN_FILE="$(find_plan "$PLAN_ID")"; then
+if ! PLAN_FILE="$(sprintbias_pick_plan "$PLAN_ID")"; then
   echo "Error: No plan found with ID $PLAN_ID in $PLANS_DIR/"
   echo "Existing plans:"
   list_plans

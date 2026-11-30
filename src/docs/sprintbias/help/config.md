@@ -1,48 +1,69 @@
-Interactively set the everyday options in docs/sprintbias/config — no AI is
-invoked, this is pure config (keep family).
+The one place to change a setting: provider, models and fast mode. No AI is
+invoked (keep family).
 
 Usage:
-  ./sprint.sh config           # walk through provider + default model
-  ./sprint.sh config --help    # this help
+  ./sprint.sh config                    # walk through provider + default model
+  ./sprint.sh config show               # each setting, its value and its source
+  ./sprint.sh config set <KEY> <value>  # write one setting
+  ./sprint.sh config models             # model ids this provider offers
+  ./sprint.sh config --help             # this help
 
-What it asks:
-  Provider      — Claude Code or Grok Build. Writes both CLI and the provider
-                  tier (PROVIDER), the same pair setup.sh's two doors set.
-                    [c] Claude Code   → CLI=claude, PROVIDER=claude-code
-                    [g] Grok Build    → CLI=grok,   PROVIDER=grok-build
-                  A bare Enter keeps your current provider.
+What it does:
+  (bare)  — Walks you through the two everyday choices in a terminal:
+            Provider: [c] Claude Code (CLI=claude, PROVIDER=claude-code) or
+            [g] Grok Build (CLI=grok, PROVIDER=grok-build); a bare Enter keeps
+            the current one. Default model: that provider's common ids plus
+            `custom id…`; [k] keeps the current model while the provider is
+            unchanged. Writes CLI, PROVIDER and MODEL_DEFAULT to config.
+  show    — One line per setting: CLI, PROVIDER, FAST, MODEL_DEFAULT and each
+            MODEL_<ROLE>, with its effective value and where it comes from
+            (environment, config.local, config, tier default or CLI default).
+  set     — Writes one key. The key is the config file's own name. FAST takes
+            on or off and goes to config.local (fast mode is per machine);
+            every other key goes to config. An empty value ("") clears the
+            key, so the next layer applies. An unknown key exits 1 and lists
+            the valid keys.
+  models  — On grok-build, runs `grok models` when the CLI is on PATH, else
+            shows known aliases. On claude-code, shows opus, sonnet, haiku and
+            the model-docs URL.
 
-  Default model — the model every command uses unless a per-role pin or a
-                  per-run --model flag overrides it. The menu lists that
-                  provider's common ids plus a `custom id…` entry for anything
-                  not shown. When the provider is unchanged you can [k] keep the
-                  current model; after switching providers you must pick one
-                  (a kept model from the other provider would be a foreign pin).
+Keys:
+  CLI             the AI CLI binary: claude or grok
+  PROVIDER        claude-code, grok-build, cursor, openai or generic ("" = from CLI)
+  FAST            on: agents decide and keep going at high throughput; off: steady
+  MODEL_DEFAULT   the model every role uses unless a role pin is set
+  MODEL_<ROLE>    one role's model; roles: WORK CHAT GATE FEATURE IDEA PROFILE
+                  BREAK TRIAGE PLAN_THINK CREW
 
-What it writes:
-  CLI, PROVIDER, and MODEL_DEFAULT in docs/sprintbias/config, via the same
-  writer `model set` uses — no other key is touched. Choices are semi-permanent:
-  they persist across updates until you change them.
+Precedence:
+  The environment (a run's --model, --fast, --steady, -c, -g, or an env
+  SPRINTBIAS_<KEY>), then docs/sprintbias/config.local, then
+  docs/sprintbias/config, key by key; a MODEL_<ROLE> pin beats MODEL_DEFAULT,
+  and the tier default (opus / grok-4.5) fills an empty result.
 
-Related commands:
-  ./sprint.sh model show                 # effective model per role + its source
-  ./sprint.sh model list                 # models the current provider offers
-  ./sprint.sh model set <role> <model>   # pin one command (e.g. work, gate)
+Examples:
+  ./sprint.sh config set FAST on                 # fast mode for this machine
+  ./sprint.sh config set MODEL_DEFAULT grok-4.5  # every role's model
+  ./sprint.sh config set MODEL_WORK opus         # pin the model work uses
+  ./sprint.sh config set MODEL_WORK ""           # clear the pin
+  ./sprint.sh --fast chat 12                     # fast mode for one run
+  ./sprint.sh work --model sonnet                # one model for one run
 
-Precedence (highest first):
-  1. env  SPRINTBIAS_MODEL_<ROLE> / SPRINTBIAS_CLI …   this-shell override
-  2. per-run flag   --model <id>, or -c / -g            one invocation
-  3. docs/sprintbias/config.local                       personal, gitignored  
-  4. docs/sprintbias/config                             what `config` writes
-  5. tier default                                       opus / grok-4.5
+Fast mode:
+  Agents skip the AI CLI's permission prompts, work and polish run
+  independent tasks 4 at a time (--jobs N sets the count, --steady runs one at
+  a time), and chat, crew and work agents gain reach: a subagent may build a
+  missing piece the goal needs. Commit, push, release and sign-off approval
+  stay yours. Every AI banner ends with `· fast: on|off`; status shows it too.
+  Fast is safest on a dev server or a clean git tree.
 
 Notes:
-  - Interactive: needs a terminal. In a script or pipe, edit
-    docs/sprintbias/config directly or use `./sprint.sh model set`.
-  - For a personal override that never gets committed, put the same keys in
-    docs/sprintbias/config.local — it wins over config per key.
-  - This sets the default model. For different models per command, use
-    `./sprint.sh model set <role> <model>` after running config.
+  - config.local is gitignored: put any key there by hand for a personal
+    pin; it wins over config. A key written empty there (KEY=) clears
+    config's value on this machine.
+  - On Claude Code, `opus` follows the CLI's latest Opus; pin a full id (e.g.
+    claude-opus-5-5) for one generation. A provider-foreign pin (opus on
+    Grok) is remapped when it resolves, and `show` prints what the CLI gets.
   - Every other key is a commented KEY=value line in docs/sprintbias/config;
     edit it there. One example: STALL_MIN (default 15) is how many minutes a
     doing/ task may sit unchanged, with no live run or session and no Outcome
@@ -52,7 +73,7 @@ Notes:
     on its proof and checks, and polish breaks the whole plan once every member
     lands, while a task in no plan keeps the per-task breaker; `on` runs the
     breaker after every task, and its dependents wait for it; `off` runs none. env SPRINTBIAS_BREAK overrides
-    it for one run, and `work --no-break` or `promote --no-break` turns it off.
+    it for one run, and `work --no-break` or `ship --no-break` turns it off.
   - CREW_HANDOFF_TOKENS is the context mark where a Claude Code session
     SprintBias starts is told to hand off. Empty (the default) follows the
     window of the model the session runs: half of it, 500000 for a 1M-window

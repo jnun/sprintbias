@@ -132,20 +132,23 @@ def docx_walk(el):
         yield from docx_walk(child)
 
 
-def docx_paras(el):
-    """The outermost w:p under el; a text box's paragraphs ride inside its anchor."""
+def docx_outer(el, tag):
+    """The outermost tag elements under el, through content controls and other
+    wrappers; a text box's paragraphs ride inside their anchor paragraph."""
     for child in docx_children(el):
-        if child.tag == W + "p":
+        if child.tag == tag:
             yield child
         else:
-            yield from docx_paras(child)
+            yield from docx_outer(child, tag)
 
 
 def docx_text(el):
     parts = []
     for node in docx_walk(el):
         tag = node.tag
-        if tag == W + "t":
+        if tag == W + "p" and parts and not parts[-1][-1:].isspace():
+            parts.append(" ")  # a cell's or text box's next paragraph is a new word
+        elif tag == W + "t":
             parts.append(node.text or "")
         elif tag == W + "tab":
             parts.append("\t")
@@ -248,16 +251,21 @@ def convert_docx(path, data):
             raise Unreadable("not a readable .docx file (%s)" % e)
     body = doc.find(W + "body")
     blocks = []
-    for el in (body if body is not None else []):
-        if el.tag == W + "p":
-            blocks.append(docx_para(el, styles, bullets))
-        elif el.tag == W + "tbl":
-            rows = [[docx_text(tc) for tc in tr.findall(W + "tc")] for tr in el.findall(W + "tr")]
-            blocks.append(("raw", 0, table_md(rows)))
-        elif el.tag == W + "sdt":  # content controls (Word tables of contents, forms)
-            for p in docx_paras(el):
-                blocks.append(docx_para(p, styles, bullets))
+    docx_blocks(body if body is not None else [], styles, bullets, blocks)
     return blocks_to_md(blocks)
+
+
+def docx_blocks(el, styles, bullets, blocks):
+    """Paragraphs and tables in document order; content controls (tables of
+    contents, forms) and other wrappers are read through."""
+    for child in docx_children(el):
+        if child.tag == W + "p":
+            blocks.append(docx_para(child, styles, bullets))
+        elif child.tag == W + "tbl":
+            rows = [[docx_text(tc) for tc in docx_outer(tr, W + "tc")] for tr in docx_outer(child, W + "tr")]
+            blocks.append(("raw", 0, table_md(rows)))
+        elif child.tag != W + "sectPr":
+            docx_blocks(child, styles, bullets, blocks)
 
 
 # ── .odt ────────────────────────────────────────────────────────────────
@@ -374,8 +382,9 @@ class HtmlToMd(html.parser.HTMLParser):
             self.block()
 
     def block(self):
-        # a block inside a list item (loose lists: <li><p>…</p></li>) joins the item
-        if self.kind in ("li", "ol"):
+        # a block inside a list item (loose lists: <li><p>…</p></li>) or a
+        # heading (<h1><div>…</div></h1>) joins it
+        if self.kind in ("li", "ol", "h"):
             self.buf.append(" ")
         else:
             self.flush()

@@ -32,7 +32,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 # The expensive part (copying the whole docs/sprintbias/ tree + sprint.sh, exactly
 # what a real install ships) happens once. seed_fixtures() then resets only the
 # small work-item files before each case, so a command that mutates in bash
-# (plan start --commit-only moves a member; deps files a task) can't leak state
+# (plan start --commit-only moves a member) can't leak state
 # into the next case.
 TMPDIR=$(mktemp -d)
 trap 'rm -rf "$TMPDIR"' EXIT
@@ -66,21 +66,10 @@ EOF
 
     git -C "$TMPDIR" init -q
 
-    # A code file with a committed diff so `polish --code <file>` has something to
-    # judge without reaching for a live diff it can't find.
+    # A code file the review/ fixture lists under ### Files changed.
     echo "console.log('smoke')" > "$TMPDIR/app.js"
     git -C "$TMPDIR" add app.js >/dev/null 2>&1 || true
 
-    # Stub `npm` so `deps` runs its Node ecosystem tooling with zero network:
-    # deps gates each check on the binary's presence and swallows its output, so a
-    # stub that prints a canned line and exits is enough to reach the AI half.
-    mkdir -p "$TMPDIR/stubbin"
-    cat > "$TMPDIR/stubbin/npm" << 'EOF'
-#!/bin/sh
-echo "left-pad  1.0.0  1.3.0  1.3.0  node_modules/left-pad"
-exit 0
-EOF
-    chmod +x "$TMPDIR/stubbin/npm"
 }
 
 # Reset the work-item fixtures to a known, rich state before each case.
@@ -92,8 +81,7 @@ seed_fixtures() {
           "$TMPDIR"/docs/plans/*.md "$TMPDIR"/docs/bugs/*.md \
           "$TMPDIR"/docs/ideas/*.md "$TMPDIR"/docs/features/*.md 2>/dev/null || true
 
-    # A READY task in next/ — the queue `work` / `work <id>` / `work <N>` drain,
-    # and the file `split` explodes.
+    # A READY task in next/ — the queue `work` / `work <id>` / `work <N>` drain.
     cat > "$TMPDIR/docs/tasks/next/60-ready-alpha.md" << 'EOF'
 # Task 60: Ready alpha
 
@@ -113,7 +101,7 @@ Do the alpha thing.
 **Status: READY**
 EOF
 
-    # A READY task with a hash-prefixed unmet Depends-on — the shape chat-sprint's
+    # A READY task with a hash-prefixed unmet Depends-on — the shape the sprint walk
     # structural walk reasons about (a member waiting on #999).
     cat > "$TMPDIR/docs/tasks/next/62-dep-child.md" << 'EOF'
 # Task 62: Dep child
@@ -132,8 +120,7 @@ Waits on a prerequisite.
 **Status: READY**
 EOF
 
-    # An UNGATED task in next/ (no Status verdict) so `gate` has something to
-    # review — gate short-circuits when every task is already READY.
+    # An UNGATED task in next/ (no Status verdict): `work 63` gates it first.
     cat > "$TMPDIR/docs/tasks/next/63-ungated.md" << 'EOF'
 # Task 63: Ungated gamma
 
@@ -147,8 +134,7 @@ Something to gate.
 - [ ] Gated
 EOF
 
-    # A backlog task so `gate <folder>` (a quality report on backlog/) has
-    # something to review — gate short-circuits on an empty folder.
+    # A backlog task: `work 55` screens it through the gate into next/.
     cat > "$TMPDIR/docs/tasks/backlog/55-backlog-item.md" << 'EOF'
 # Task 55: Backlog item
 
@@ -201,20 +187,15 @@ EOF
 Something is slightly off.
 EOF
 
-    # A manifest so `deps` detects the Node ecosystem (paired with the npm stub).
-    cat > "$TMPDIR/package.json" << 'EOF'
-{ "name": "smoke", "version": "1.0.0", "dependencies": { "left-pad": "1.0.0" } }
-EOF
 }
 
 # ── One invocation under one provider flag ───────────────────────────
 # Runs `sprint.sh <flag> <args…>` in the sandbox under emit mode, stdin closed,
-# stdout+stderr captured together. PATH is prefixed with the stub bin so `deps`
-# never shells out to a real npm. The banner is written to stderr (and /dev/tty
+# stdout+stderr captured together. The banner is written to stderr (and /dev/tty
 # when stderr is not a TTY), so 2>&1 always captures it.
 run_cmd() {
     local flag="$1"; shift
-    ( cd "$TMPDIR" && SPRINTBIAS_MODE=emit PATH="$TMPDIR/stubbin:$PATH" \
+    ( cd "$TMPDIR" && SPRINTBIAS_MODE=emit \
         bash sprint.sh "$flag" "$@" </dev/null 2>&1 ) || true
 }
 
@@ -233,7 +214,7 @@ assert_flag_ok() {
 
 # Assert the provider banner is present and names the right tier for the flag.
 # Match the real announce line from lib.sh (▸ Provider: cli (tier) · mode: …),
-# not bare "Provider:" prose — `model show` prints config lines with that word.
+# not bare "Provider:" prose — `config show` prints config lines with that word.
 assert_banner() {
     local desc="$1" flag="$2" out="$3" tier
     case "$flag" in
@@ -292,7 +273,6 @@ expect_noai "newbug"             newbug "Smoke bug"
 expect_noai "newidea <name>"     newidea "Smoke idea"
 expect_noai "newfeature <name>"  newfeature "Smoke feature"
 expect_noai "newplan"            newplan "Smoke plan" 60
-expect_noai "newtest"            newtest "Smoke test"
 
 # ── chat — human in the loop (every target is an AI conversation) ──
 echo "Chat family — AI conversation, announces provider:"
@@ -319,25 +299,21 @@ expect_ai "work <id>"          work 60
 # Cap form is `work count N` (matrix line: "Execute at most N READY tasks").
 # A bare number now means a task id, so the cap must use the `count` sub-word.
 expect_ai "work count <N> (cap)" work count 1
-expect_ai "gate (default next/)" gate
-expect_ai "gate <folder>"        gate backlog
-expect_ai "split <path>"         split docs/tasks/next/60-ready-alpha.md
-# Intentional short-circuit: promote is pure shell (NO AI). Fixture 61 has no
+expect_ai "work <unvetted next/ id> (gates it)" work 63
+# Intentional short-circuit: ship is pure shell (NO AI). Fixture 61 has no
 # **Tests** field → skipped, stays in review/, exit 0 — no provider banner.
-expect_noai "promote"            promote
+expect_noai "ship"               ship
 
 # ── polish — post-work quality, each argument shape ──
 echo "Polish modes:"
 # Bare polish: nothing landed with a proof line, so nothing to polish (no AI).
 expect_noai "polish (nothing landed)"  polish
-expect_ai "polish --code <file>"       polish --code app.js
 expect_ai "polish <task> (the pass)"   polish docs/tasks/review/61-review-beta.md
 
 # ── look — read, don't mutate (non-AI) ──
 echo "Look family — read-only, no AI banner:"
 expect_noai "status"          status
 expect_noai "search <kw>"     search smoke
-expect_noai "align"           align
 expect_noai "learn (catalog)" learn
 
 # ── keep — housekeeping ──
@@ -349,12 +325,51 @@ expect_noai "profile show"     profile show
 expect_noai "sync"             sync
 expect_noai "validate"         validate
 expect_noai "cleanup"          cleanup
-# deps reaches its AI half only when a manifest is present (empty tree is an
-# intentional short-circuit); the npm stub keeps it network-free.
-expect_ai   "deps"             deps
-# model is pure config (show/list/set) — no AI, no provider banner.
-expect_noai "model show"       model show
-expect_noai "model list"       model list
+# config show / set / models are pure config — no AI, no provider banner, no terminal.
+expect_noai "config show"      config show
+expect_noai "config models"    config models
+expect_noai "config set"       config set MODEL_WORK ""
+
+# Retired commands print their replacement on one line and exit 1.
+echo "Retired commands name their replacement:"
+for _pair in "align:./sprint.sh plan think" "newtest:./sprint.sh newtask" \
+             "deps:./sprint.sh newtask" "split:./sprint.sh chat <id>" \
+             "shell:./setup.sh (it offers the AI status line)" \
+             "model:./sprint.sh config show" "fast:./sprint.sh config set FAST on" \
+             "agents:./sprint.sh crew" "gate:./sprint.sh work <id>" \
+             "polish --code:./sprint.sh polish <id>" \
+             "ship --audit:./sprint.sh ship <id>"; do
+    _cmd="${_pair%%:*}"; _want="${_pair#*:}"
+    # shellcheck disable=SC2086  # a retired flag form is the command plus its flag
+    _rc=0; _out="$( (cd "$TMPDIR" && bash sprint.sh $_cmd </dev/null 2>&1) )" || _rc=$?
+    if [ "$_rc" -eq 1 ] && [ "$(printf '%s\n' "$_out" | wc -l | tr -d ' ')" = 1 ] \
+       && [ "$_out" = "$_cmd is retired: use $_want" ]; then
+        pass "$_cmd → $_want (one line, exit 1)"
+    else
+        fail "$_cmd → $_want (rc=$_rc): $_out"
+    fi
+done
+
+# A renamed command prints its new form on one line, then runs it (#721).
+echo "Renamed commands print the new form and run it:"
+_rc_old=0; _old="$( (cd "$TMPDIR" && bash sprint.sh promote --dry-run </dev/null 2>&1) )" || _rc_old=$?
+_rc_new=0; _new="$( (cd "$TMPDIR" && bash sprint.sh ship --dry-run </dev/null 2>&1) )" || _rc_new=$?
+if [ "$(printf '%s\n' "$_old" | head -1)" = "promote is now ship: ./sprint.sh ship --dry-run" ]; then
+    pass "promote prints its new form on one line"
+else
+    fail "promote prints its new form on one line: $(printf '%s\n' "$_old" | head -1)"
+fi
+_q="$( (cd "$TMPDIR" && bash sprint.sh promote 99999 --reject "needs work" </dev/null 2>&1) | head -1)" || true
+if [ "$_q" = 'promote is now ship: ./sprint.sh ship 99999 --reject needs\ work' ]; then
+    pass "promote's new form keeps a quoted argument copyable"
+else
+    fail "promote's new form keeps a quoted argument copyable: $_q"
+fi
+if [ "$_rc_old" = "$_rc_new" ] && [ "$(printf '%s\n' "$_old" | tail -n +2)" = "$_new" ]; then
+    pass "promote runs ship with the same arguments (same output, exit $_rc_new)"
+else
+    fail "promote runs ship with the same arguments (rc $_rc_old vs $_rc_new)"
+fi
 
 # The launcher runs from the project root whatever folder calls it.
 echo "Launcher from a subfolder:"

@@ -118,7 +118,7 @@ You are the session: run the flow right here, with no new session and no
 - **Keep the rigor inside.** The gaps to fill include real people with a real
   cost, at least three ways to do it, one way it could fail, and a hard line
   around the first version. Offer options they missed. Show conclusions in
-  plain words; never make them work through the method.
+  plain words; keep the method behind the scenes.
 
 Then talk it through:
 

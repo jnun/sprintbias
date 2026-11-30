@@ -18,6 +18,10 @@ top-level bullet; `test.md` holds the rule format.
 - Follow the project's written standards; where one is missing or unclear, write or improve it in the same change.
 - Keep each source of truth in step with the code, or record the gap as a Doc follow-up.
 - Record each call you make as a Decided: line with its reason.
+- Resolvable within policy and permission: fix it, record a Decided: line, and keep going.
+- A new problem found while working: file it as a filled backlog task (./sprint.sh newtask "<the problem>" --from-plan N, then its Problem and Done when) and keep going.
+- A decision only the person can make (it changes the goal or the result; no reasonable default): it goes to them as an **Owner**: human decision task, and the work waits on it.
+- Missing access or credentials: build to a stub (env var, config key, placeholder), land, and file the person's step as an **Owner**: human task.
 - Name configuration and secrets by variable name; values stay out of files, logs and prompts.
 - Leave changes you did not make as they are.
 
@@ -33,3 +37,7 @@ top-level bullet; `test.md` holds the rule format.
 
 - When a change alters what a source of truth describes (an API, the architecture, a term, a command, an environment), update that doc in the same task. Descriptive sources (glossary, architecture, API, README, commands) you update directly.
 - Governing sources (security policy, decision records, instruction files such as CLAUDE.md and AGENTS.md, the policy docs) and anything outside the task's scope go under ### Doc follow-ups; so does a project-map change, refreshed with ./sprint.sh profile.
+
+## Session result
+
+- A session that returns a decision (gate, breaker, promote's done check, a polish audit) ends its final message with one fenced JSON object, its last fenced block: `{"verdict": "<WORD>", "summary": "<one plain sentence>"}`, plus the step's own fields (the breaker's `cases`, `fixed`, `filed`; the done check's `unmet`). The prompt names the verdict words; a missing, malformed or unknown result is no verdict, and the step reads skipped. The file people read keeps its Markdown (the stamp, the **Breaker**: line), written from the result when it is missing or disagrees.

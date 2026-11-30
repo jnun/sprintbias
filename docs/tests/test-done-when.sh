@@ -3,7 +3,8 @@
 #   - sprintbias_done_when reads '## Done when (automated)', and falls back to an
 #     older '## Success criteria' so existing tasks keep working
 #   - sprintbias_done_when_testable needs a test or command in backticks
-#   - the gate (exec mode) refuses READY when Done when names no test or command
+#   - the gate (exec mode) refuses READY when Done when names no test or command:
+#     the task returns to backlog/ with a Decided line
 #   - plan check counts the old heading as defined
 set -euo pipefail
 
@@ -37,7 +38,7 @@ assert_false() {
 
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
-mkdir -p "$TMP/docs/tasks/backlog" "$TMP/docs/tasks/next" "$TMP/docs/tasks/blocked" \
+mkdir -p "$TMP/docs/tasks/backlog" "$TMP/docs/tasks/next" \
          "$TMP/docs/tasks/review" "$TMP/docs/tmp"
 cd "$TMP"
 
@@ -119,15 +120,15 @@ sprintbias_run() {
   local f
   f="$(ls docs/tasks/backlog/*.md docs/tasks/next/*.md 2>/dev/null | head -1)"
   printf '\n## Questions\n\n**Status: READY**\n\n### Questions for the developer\nNone — task is fully defined.\n' >> "$f"
-  echo '{}'
+  echo '{"result":"```json\n{\"verdict\": \"READY\"}\n```"}'
 }
 cp vague.md docs/tasks/backlog/10-vague.md
 sprintbias_promote_to_sprint docs/tasks/backlog/10-vague.md test 2>/dev/null
-assert_eq "verdict BLOCKED" "BLOCKED" "$SPRINTBIAS_GATE_VERDICT"
-assert_true "moved to blocked/" test -f docs/tasks/blocked/10-vague.md
+assert_eq "verdict BACKLOG" "BACKLOG" "$SPRINTBIAS_GATE_VERDICT"
+assert_true "returned to backlog/" test -f docs/tasks/backlog/10-vague.md
 assert_false "not in next/" test -f docs/tasks/next/10-vague.md
-assert_eq "stamp rewritten" "BLOCKED" "$(sprintbias_review_verdict docs/tasks/blocked/10-vague.md)"
-assert_true "## BLOCKED names the gap" grep -q 'names no test or command' docs/tasks/blocked/10-vague.md
+assert_eq "READY stamp removed" "" "$(sprintbias_review_verdict docs/tasks/backlog/10-vague.md || true)"
+assert_true "Notes Decided line names the gap" grep -q '^- Decided: returned to backlog .*names no test or command' docs/tasks/backlog/10-vague.md
 
 echo "Test 7: gate passes READY with a testable Done when (new and old heading)"
 cp new.md docs/tasks/backlog/11-new.md

@@ -72,7 +72,7 @@ Tier 3 (live dual-provider) is not automated in this harness.
 Follow the maintainer ritual:
   docs/guides/dual-provider-smoke.md
 
-Preconditions: ./ship.sh, then fresh setup.sh into /tmp per provider.
+Preconditions: ./release.sh, then fresh setup.sh into /tmp per provider.
 For a lighter Grok check (mostly offline):
   bash docs/tests/smoke-grok-spine.sh
 LIVE

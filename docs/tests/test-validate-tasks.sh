@@ -18,7 +18,6 @@ setup() {
     mkdir -p "$TMPDIR/docs/tasks/backlog"
     mkdir -p "$TMPDIR/docs/tasks/next"
     mkdir -p "$TMPDIR/docs/tasks/doing"
-    mkdir -p "$TMPDIR/docs/tasks/blocked"
     mkdir -p "$TMPDIR/docs/tasks/review"
     mkdir -p "$TMPDIR/docs/tasks/done"
 
@@ -442,6 +441,54 @@ order="$(grep -nE '^(R1|R2 summary|b\.sh|### Completed \(round 2\)|## Rework)' "
 assert_contains "labeled Completed: round 2 stays whole, Rework after" "$order" "R1|### Completed (round 2)|R2 summary|b.sh|## Rework (round 1)|"
 cp "$R35" "$TMPDIR/after.md"; output=$(v --fix) || true
 assert_contains "labeled Completed: second --fix is a no-op" "$(cmp "$R35" "$TMPDIR/after.md" && echo same)" "same"
+
+# Unknown option: the retired --commands / --docs flags (task 710) stop with
+# exit 1, so an old habit never reads as a pass.
+echo "Test: an unknown option exits 1 with the usage line"
+setup
+for opt in --commands --docs --bogus; do
+    rc=0
+    output=$(bash "$TMPDIR/docs/sprintbias/scripts/validate-tasks.sh" "$opt" 2>&1) || rc=$?
+    assert_exit_code "$opt exits 1" "1" "$rc"
+    assert_contains "$opt names itself" "$output" "Unknown option: $opt"
+done
+
+# --- The retired blocked/ folder (task 715) ---
+echo "Test: validate names an old blocked/ folder; --fix moves its files to backlog/"
+setup
+mkdir -p "$TMPDIR/docs/tasks/blocked"
+good_task 31 "Parked" > "$TMPDIR/docs/tasks/blocked/31-parked.md"
+out=$(cd "$TMPDIR" && bash docs/sprintbias/scripts/validate-tasks.sh 2>&1) || true
+assert_contains "plain validate names the fix" "$out" "./sprint.sh validate --fix"
+[ -f "$TMPDIR/docs/tasks/blocked/31-parked.md" ] && { echo "  PASS: plain validate moves nothing"; PASS=$((PASS + 1)); } \
+    || { echo "  FAIL: plain validate moved the file"; FAIL=$((FAIL + 1)); }
+out=$(cd "$TMPDIR" && bash docs/sprintbias/scripts/validate-tasks.sh --fix --dry-run 2>&1) || true
+assert_contains "--dry-run says what it would move" "$out" "Would move docs/tasks/blocked/31-parked.md"
+out=$(cd "$TMPDIR" && bash docs/sprintbias/scripts/validate-tasks.sh --fix 2>&1) || true
+assert_contains "--fix reports the move" "$out" "Moved docs/tasks/blocked/31-parked.md"
+if [ -f "$TMPDIR/docs/tasks/backlog/31-parked.md" ] && [ ! -d "$TMPDIR/docs/tasks/blocked" ]; then
+    echo "  PASS: --fix moves the file to backlog/ and removes blocked/"; PASS=$((PASS + 1))
+else
+    echo "  FAIL: --fix left blocked/ or did not move the file"; FAIL=$((FAIL + 1))
+fi
+out=$(cd "$TMPDIR" && bash docs/sprintbias/scripts/validate-tasks.sh --fix 2>&1) || true
+assert_not_contains "a second --fix has nothing to move" "$out" "blocked/"
+
+echo "Test: --fix removes an old blocked/ that holds only .gitkeep (every earlier install shipped one)"
+setup
+mkdir -p "$TMPDIR/docs/tasks/blocked"; : > "$TMPDIR/docs/tasks/blocked/.gitkeep"
+good_task 32 "Parked" > "$TMPDIR/docs/tasks/blocked/32-parked.md"
+(cd "$TMPDIR" && bash docs/sprintbias/scripts/validate-tasks.sh --fix >/dev/null 2>&1) || true
+if [ -f "$TMPDIR/docs/tasks/backlog/32-parked.md" ] && [ ! -d "$TMPDIR/docs/tasks/blocked" ]; then
+    echo "  PASS: --fix moves the task and removes blocked/ with its .gitkeep"; PASS=$((PASS + 1))
+else
+    echo "  FAIL: --fix left blocked/ behind (.gitkeep)"; FAIL=$((FAIL + 1))
+fi
+setup
+mkdir -p "$TMPDIR/docs/tasks/blocked"; : > "$TMPDIR/docs/tasks/blocked/.gitkeep"
+(cd "$TMPDIR" && bash docs/sprintbias/scripts/validate-tasks.sh --fix >/dev/null 2>&1) || true
+[ ! -d "$TMPDIR/docs/tasks/blocked" ] && { echo "  PASS: --fix removes a blocked/ holding only .gitkeep"; PASS=$((PASS + 1)); } \
+    || { echo "  FAIL: --fix left an empty blocked/ with .gitkeep"; FAIL=$((FAIL + 1)); }
 
 # --- Summary ---
 echo ""

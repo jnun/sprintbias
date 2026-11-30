@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Test: the audit reports rule by rule (task 545). One Rules checked contract
-# in lib.sh, spliced into the breaker and both polish --code prompts; the
+# in lib.sh, spliced into the breaker prompt (polish runs it); the
 # sprintbias_rules_checked parser; a `fail → #N` line holds the task through
 # the one hold rule (promote, dependents, plan check); the grounding rule
 # turns a decision against a rule into a Consequence.
@@ -32,9 +32,9 @@ rm -f "$B/docs/sprintbias/config.local"
 git -C "$B" init -q
 printf '#!/usr/bin/env bash\nexit 0\n' > "$B/docs/tests/green.sh"
 lib() { (cd "$B" && bash -c 'source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/gate-lib.sh
-    p="/^sprintbias_held_fixes() {/,/^}/p"; eval "$(sed -n "$p" docs/sprintbias/scripts/promote.sh)"; "$@"' _ "$@"); }
+    p="/^sprintbias_held_fixes() {/,/^}/p"; eval "$(sed -n "$p" docs/sprintbias/scripts/ship.sh)"; "$@"' _ "$@"); }
 rc_of() { (cd "$B" && bash -c 'source docs/sprintbias/lib.sh; "$@" >/dev/null' _ "$@") && echo 0 || echo $?; }
-pr() { (cd "$B" && bash docs/sprintbias/scripts/promote.sh "$@" </dev/null 2>&1) || true; }
+pr() { (cd "$B" && bash docs/sprintbias/scripts/ship.sh "$@" </dev/null 2>&1) || true; }
 CONTRACT_LINE='- <rule, short> — fail → #N'
 PROOF='**Proof**: 2026-11-12 · bash docs/tests/green.sh · pass'
 T=$'\t'
@@ -50,37 +50,13 @@ has "breaker keeps proof on a rule fail" "$brk" "A rule fail keeps the task's **
 
 echo "The grounding rule names the rule-conflict case once"
 gr="$(lib sprintbias_grounding_rule)"
-once "a decision against a policy rule becomes a Consequence" "$gr" "A decision that goes against a policy rule is rewritten in place as"
-has "the Consequence names the rule and its doc" "$gr" '- Consequence: <what changes for people>, was <what it replaces, or none>, because <why; it departs from "<the rule>" in `<its doc>`>'
+once "a decision against a policy rule becomes a Consequence" "$gr" "against a policy rule is a Consequence (the finishing rule's form)"
+has "the Consequence names the rule and its doc" "$gr" 'because ends: it departs from "<the rule>" in `<its doc>`.'
 # The gate contract carries the rule once; the grounding resume (#569) sends
 # it again on its own, so each prompt is counted by itself.
 fn_body() { awk -v f="$2() {" '$0==f{on=1} on{print} on&&/^}/{exit}' "$1"; }
 once "the gate contract splices the grounding rule once" "$(fn_body "$SB/scripts/gate-lib.sh" sprintbias_gate_contract)" '$(sprintbias_grounding_rule)'
 once "the grounding resume splices the grounding rule once" "$(fn_body "$SB/scripts/gate-lib.sh" sprintbias_gate_review)" '$(sprintbias_grounding_rule)'
-
-echo "polish --code carries the contract in emit and exec prompts"
-printf 'x = 1\n' > "$B/sample.py"
-STUB="$TMP/stub-cli"
-cat > "$STUB" <<'STUBEOF'
-#!/usr/bin/env bash
-printf '%s\n===END===\n' "$*" >> "$PROMPT_LOG"
-cat <<'JSON'
-{"result": "## Summary\nStub audit.\n\nVERDICT: PASS"}
-JSON
-STUBEOF
-chmod +x "$STUB"
-export PROMPT_LOG="$TMP/prompts"
-out="$(cd "$B" && SPRINTBIAS_MODE=emit SPRINTBIAS_CLI="$STUB" bash docs/sprintbias/scripts/polish.sh --code sample.py 2>&1 || true)"
-once "emit prompt (plain files) carries the contract once" "$out" "$CONTRACT_LINE"
-has "plain files put the section in the Summary" "$out" "No task file: put the ### Rules checked section in your ## Summary instead."
-printf '# Task 2: s\n\n## Completed\n\n### Files changed\nsample.py\n\n%s\n' "$PROOF" > "$B/docs/tasks/review/2-s.md"
-out="$(cd "$B" && SPRINTBIAS_MODE=emit SPRINTBIAS_CLI="$STUB" bash docs/sprintbias/scripts/polish.sh --code docs/tasks/review/2-s.md 2>&1 || true)"
-once "emit prompt (task) carries the contract once" "$out" "$CONTRACT_LINE"
-if grep -qF "No task file:" <<<"$out"; then bad "a task audit writes into the task"; else ok "a task audit writes into the task"; fi
-: > "$PROMPT_LOG"
-(cd "$B" && SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$STUB" bash docs/sprintbias/scripts/polish.sh --code sample.py >/dev/null 2>&1) || true
-first="$(awk '/^===END===$/ { exit } { print }' "$PROMPT_LOG")"
-once "exec fixer prompt carries the contract once" "$first" "$CONTRACT_LINE"
 
 echo "sprintbias_rules_checked parses the section"
 f="$B/docs/tasks/review/3-p.md"
@@ -289,7 +265,7 @@ has "plan check shows the Held block" "$out" "⚠ Held"
 has "plan check names the held task" "$out" "#20"
 
 echo "promote's help names the rules-fail hold"
-has "promote.md names it" "$(cat "$SB/help/promote.md")" "fail → #N"
+has "promote.md names it" "$(cat "$SB/help/ship.md")" "fail → #N"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

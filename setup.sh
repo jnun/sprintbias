@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # setup.sh - SprintBias unified installer and updater
 # Usage:
-#   ./setup.sh                  # prompt (default: current directory)
+#   ./setup.sh                  # prompt for the path (no answer installs nothing)
+#   ./setup.sh .                # install/update into the current directory
 #   ./setup.sh /path/to/project # install/update into that path
 #   ./setup.sh ~/code/my-app    # ~ is expanded (target must already exist)
 #   SPRINT_TARGET=./my-app ./setup.sh
@@ -17,7 +18,8 @@
 if [ -z "$BASH_VERSION" ]; then
     echo "Error: setup.sh must be run with bash, not sh." >&2
     echo "Run it as:  ./setup.sh  or  bash setup.sh" >&2
-    exit 1
+    # Sourced from zsh/sh: return, so the caller's shell keeps running.
+    return 1 2>/dev/null || exit 1
 fi
 
 # Note: We intentionally omit set -euo pipefail. This is an interactive
@@ -25,24 +27,6 @@ fi
 # set -e would abort mid-install on expected failures (missing optional files,
 # user declining prompts); -u would break the BASH_VERSION guard above; and
 # -o pipefail would kill grep|wc pipelines that legitimately match zero lines.
-
-# If stdin is a pipe (e.g. `curl ... | bash setup.sh`), try to rebind it
-# to the controlling tty so interactive prompts still work. If no tty is
-# available (backgrounded process, Docker without -t, daemon, etc.) the
-# exec silently fails — bash leaves fd 0 intact, we keep reading from
-# the pipe, and prompt_yes_no's EOF fallback handles the empty case.
-# File redirection (`bash setup.sh < answers.txt`) is untouched: regular
-# files don't match `-p`, so scripted installs continue to work.
-if [ -p /dev/stdin ]; then
-    # Brace group + 2>/dev/null is required: `exec < /dev/tty 2>/dev/null`
-    # parses as exec-with-two-redirects, and bash prints the failure of
-    # the first redirect to the *original* fd 2 before the second redirect
-    # is applied — the error message leaks. Wrapping in `{ ...; } 2>/dev/null`
-    # gives the exec a temporary fd 2 pointing at /dev/null for the
-    # duration of the group, so the failure (if any) is silenced. The exec
-    # only modifies fd 0; the brace group's temporary fd 2 reverts after.
-    { exec < /dev/tty; } 2>/dev/null || true
-fi
 
 # Get the SprintBias source directory (where this script lives)
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -150,121 +134,39 @@ safe_mkdir() {
     fi
 }
 
-# Read current version from source
+# Read current version from source (the warning prints below the guard)
+_sb_version_missing=false
 if [ -f "$SPRINTBIAS_SOURCE_DIR/src/VERSION" ]; then
     CURRENT_VERSION=$(cat "$SPRINTBIAS_SOURCE_DIR/src/VERSION")
 else
-    echo "Warning: VERSION file not found, defaulting to 1.0.0"
     CURRENT_VERSION="1.0.0"
+    _sb_version_missing=true
 fi
 
-echo "================================================"
-echo "  SprintBias - Project Documentation Setup"
-echo "================================================"
-echo "  Version: $CURRENT_VERSION"
-echo ""
+# ============================================================================
+# FUNCTION DEFINITIONS — everything above the guard below only defines.
+# ============================================================================
 
-# Target project path: $1, SPRINT_TARGET, or prompt (default: current directory)
-if [ -n "${1:-}" ]; then
-    TARGET_PATH="$1"
-elif [ -n "${SPRINT_TARGET:-}" ]; then
-    TARGET_PATH="$SPRINT_TARGET"
-else
-    echo "Enter the path to your project where SprintBias should be installed:"
-    echo "(default: current directory — press Enter for .)"
-    read -r TARGET_PATH
-    TARGET_PATH="${TARGET_PATH:-.}"
-fi
-
-# Expand tilde and resolve relative paths
-TARGET_PATH="${TARGET_PATH/#\~/$HOME}"
-if [ -z "$TARGET_PATH" ]; then
-    msg_error "No path provided"
-    exit 1
-fi
-
-if [ ! -d "$TARGET_PATH" ]; then
-    msg_error "Path does not exist: $TARGET_PATH"
-    msg_step "Create the directory first, then run setup again"
-    exit 1
-fi
-
-TARGET_PATH="$(cd "$TARGET_PATH" 2>/dev/null && pwd)" || {
-    msg_error "Cannot access path: $TARGET_PATH"
-    msg_step "Check that you have read permissions for this directory"
-    exit 1
+# is_sprintbias_source DIR — true when DIR is, or sits inside, the SprintBias
+# source repo: the folder this setup.sh lives in, or any checkout shaped like it
+# (release.sh, or ship.sh in an older checkout, beside src/VERSION and
+# src/docs/sprintbias/). Installing there would overwrite the framework's own
+# source or its src/ mirror with the shipped copy, so the installer refuses it.
+# Sets SB_SOURCE_ROOT to the repo found.
+is_sprintbias_source() {
+    local dir="$1" real src
+    real="$(cd "$dir" 2>/dev/null && pwd -P)" || return 1
+    src="$(cd "$SPRINTBIAS_SOURCE_DIR" 2>/dev/null && pwd -P)"
+    while [ -n "$real" ]; do
+        SB_SOURCE_ROOT="$real"
+        [ -n "$src" ] && [ "$real" = "$src" ] && return 0
+        { [ -f "$real/release.sh" ] || [ -f "$real/ship.sh" ]; } && [ -f "$real/src/VERSION" ] && [ -d "$real/src/docs/sprintbias" ] && return 0
+        [ "$real" = "/" ] && break
+        real="$(dirname "$real")"
+    done
+    SB_SOURCE_ROOT=""
+    return 1
 }
-
-# A new project has nothing to map yet: only dotfiles, a README, or a LICENSE
-# before we install. It changes the wording of the profile offer at the end.
-SB_NEW_PROJECT=true
-if find "$TARGET_PATH" -mindepth 1 -maxdepth 1 ! -name '.*' ! -iname 'README*' ! -iname 'LICENSE*' 2>/dev/null | grep -q .; then
-    SB_NEW_PROJECT=false
-fi
-
-echo ""
-echo "Target directory: $TARGET_PATH"
-echo ""
-
-# Change to target directory
-cd "$TARGET_PATH" || exit 1
-
-# Self-targeting detection
-if [ "$TARGET_PATH" = "$SPRINTBIAS_SOURCE_DIR" ]; then
-    echo "Note: Target is the SprintBias source directory."
-    echo "   This will sync src/ to docs/ for development/testing."
-    echo ""
-fi
-
-# ============================================================================
-# DETECT INSTALLATION STATE
-# ============================================================================
-
-INSTALLED_VERSION=""
-UPDATE_MODE=false
-
-# Check if SprintBias is already installed. Product version lives only in
-# docs/sprintbias/DOC_STATE.md (written from src/VERSION). There is no separate
-# migration-epoch ladder — layout cleanups below are path-presence only.
-if [ -f "docs/sprintbias/DOC_STATE.md" ]; then
-    INSTALLED_VERSION=$(grep '^\*\*sprint_VERSION\*\*:' docs/sprintbias/DOC_STATE.md 2>/dev/null | sed 's/.*:[[:space:]]*//' | head -1)
-    [ -n "$INSTALLED_VERSION" ] || INSTALLED_VERSION="unknown"
-
-    UPDATE_MODE=true
-    echo "Existing SprintBias installation detected (version $INSTALLED_VERSION)"
-    echo "This will update to version $CURRENT_VERSION"
-    echo ""
-elif [ -f "docs/STATE.md" ]; then
-    # Older layout: STATE.md at docs/ root — will be moved to DOC_STATE.md below.
-    INSTALLED_VERSION=$(grep '^\*\*sprint_VERSION\*\*:' docs/STATE.md 2>/dev/null | sed 's/.*:[[:space:]]*//' | head -1)
-    [ -n "$INSTALLED_VERSION" ] || INSTALLED_VERSION="unknown"
-
-    UPDATE_MODE=true
-    echo "Existing SprintBias installation detected (version $INSTALLED_VERSION, older layout)"
-    echo "This will update to version $CURRENT_VERSION"
-    echo ""
-elif [ -d "docs/tasks" ] || [ -d "work/tasks" ] || [ -d "docs/work/tasks" ]; then
-    INSTALLED_VERSION="unknown"
-    UPDATE_MODE=true
-    echo "Existing project docs structure detected"
-    echo "This will install/update SprintBias to version $CURRENT_VERSION"
-    echo ""
-elif [ -f "DOCUMENTATION.md" ]; then
-    INSTALLED_VERSION="unknown"
-    UPDATE_MODE=true
-fi
-
-if $UPDATE_MODE; then
-    # Remember for the final summary only — never used as a migration gate.
-    ORIGINAL_VERSION="$INSTALLED_VERSION"
-    echo "Do you want to continue with the update? [Y/n]"
-    read -r CONFIRM
-    # Enter (or Y/yes) continues; only an explicit N cancels.
-    if [[ -n "$CONFIRM" && ! "$CONFIRM" =~ ^[Yy]([Ee][Ss])?$ ]]; then
-        echo "Update cancelled."
-        exit 0
-    fi
-fi
 
 # ============================================================================
 # HELPER FUNCTIONS
@@ -275,9 +177,26 @@ ensure_task_folders() {
     safe_mkdir "docs/tasks/backlog"
     safe_mkdir "docs/tasks/next"
     safe_mkdir "docs/tasks/doing"
-    safe_mkdir "docs/tasks/blocked"
     safe_mkdir "docs/tasks/review"
     safe_mkdir "docs/tasks/done"
+}
+
+# The retired blocked/ folder: its tasks move to backlog/ (undefined or
+# mis-filed work belongs there) and the empty folder goes. Run from the target.
+retire_blocked_folder() {
+    local _bf
+    [ -d docs/tasks/blocked ] || return 0
+    rm -f docs/tasks/blocked/.gitkeep docs/tasks/blocked/.DS_Store
+    for _bf in docs/tasks/blocked/*; do
+        [ -f "$_bf" ] || continue
+        if [ -e "docs/tasks/backlog/${_bf##*/}" ]; then
+            msg_warning "Left $_bf in place: docs/tasks/backlog/${_bf##*/} already exists"
+            continue
+        fi
+        { git mv "$_bf" "docs/tasks/backlog/${_bf##*/}" 2>/dev/null || mv "$_bf" "docs/tasks/backlog/${_bf##*/}"; } \
+            && msg_step "Moved $_bf to docs/tasks/backlog/ (blocked/ is retired)"
+    done
+    rmdir docs/tasks/blocked 2>/dev/null || true
 }
 
 # ----------------------------------------------------------------------------
@@ -489,101 +408,6 @@ merge_config() {
     $changed && return 0 || return 1
 }
 
-# ============================================================================
-# PLATFORM CONFIGURATION
-# ============================================================================
-
-# Determine current platform (used as default during updates)
-CURRENT_PLATFORM=""
-if $UPDATE_MODE && [ -f "docs/.platform-config" ]; then
-    CURRENT_PLATFORM=$(grep '^PLATFORM=' docs/.platform-config | cut -d'"' -f2)
-fi
-
-# --- Two doors: the whole first impression --------------------------------
-# [Enter] Claude Code, [g] Grok Build. Both doors run the identical silent
-# scaffold batch below — the only difference is the agent CLI/provider written
-# into docs/sprintbias/config. No other rows, no other questions here.
-echo "Which coding agent will drive SprintBias?"
-echo "  [Enter]  Claude Code"
-echo "  [g]      Grok Build"
-echo ""
-printf "Choose [Enter=Claude / g=Grok]: "
-read -r DOOR_CHOICE
-case "$DOOR_CHOICE" in
-    g|G|grok|Grok|GROK) SELECTED_CLI="grok";   SELECTED_PROVIDER="grok-build"  ;;
-    *)                  SELECTED_CLI="claude"; SELECTED_PROVIDER="claude-code" ;;
-esac
-msg_success "Agent: $SELECTED_CLI (provider tier: $SELECTED_PROVIDER)"
-echo ""
-
-# GitHub Issues sync is opt-in behind "More options?" at the end. Default to no
-# sync; on update, keep whatever the project already had until the user changes
-# it there.
-if $UPDATE_MODE && [ -n "$CURRENT_PLATFORM" ]; then
-    PLATFORM="$CURRENT_PLATFORM"
-else
-    PLATFORM="none"
-fi
-
-# ============================================================================
-# CREATE DIRECTORY STRUCTURE
-# ============================================================================
-
-msg_header "Creating directory structure..."
-
-# Task pipeline
-ensure_task_folders
-
-# Plans — a relational grouping over tasks (docs/plans/N-name.md lists task
-# IDs). A sibling of docs/tasks/, NOT a lifecycle stage. Created empty here; the
-# .TEMPLATE-plan.md lands via the src/ walk below.
-safe_mkdir "docs/plans"
-
-# History — one record per retired plan (plan done writes it). Created empty;
-# records already here are the project's and are never touched.
-safe_mkdir "docs/history"
-
-# Crew — one file per named AI session (role, what it may touch). Created
-# empty; .TEMPLATE-crew.md lands via the src/ walk below.
-safe_mkdir "docs/crew"
-
-# Other directories
-safe_mkdir "docs/ideas"
-safe_mkdir "docs/bugs"
-safe_mkdir "docs/designs"
-safe_mkdir "docs/examples"
-safe_mkdir "docs/data"
-safe_mkdir "docs/sprintbias/scripts"
-safe_mkdir "docs/sprintbias/ai"
-safe_mkdir "docs/features"
-safe_mkdir "docs/guides"
-safe_mkdir "docs/tests"
-safe_mkdir "docs/tmp"
-
-# Platform-specific directories
-if [ "$PLATFORM" != "none" ]; then
-    safe_mkdir ".github/workflows"
-    safe_mkdir ".github/ISSUE_TEMPLATE"
-fi
-
-# Add .gitkeep files to preserve empty directories
-find docs -type d -empty -exec touch {}/.gitkeep \; 2>/dev/null || true
-msg_step "Added .gitkeep files to empty directories"
-
-# ============================================================================
-# STATE.MD MANAGEMENT
-# ============================================================================
-
-msg_header "Managing state tracking..."
-
-safe_mkdir "docs/sprintbias"
-
-# Seed counters from every state file we know plus IDs already on disk.
-# A prior-docs overlay often writes TASK_ID 0 next to existing tasks — lifting
-# the counter here is what stops `newtask` colliding with them.
-SEED_TASK_ID=0
-SEED_BUG_ID=0
-SEED_PLAN_ID=0
 _seed_from_state_file() {
     local content="$1"
     SEED_TASK_ID=$(int_max "$SEED_TASK_ID" "$(seed_kind_id "$content" TASK)")
@@ -591,107 +415,36 @@ _seed_from_state_file() {
     SEED_PLAN_ID=$(int_max "$SEED_PLAN_ID" "$(seed_kind_id "$content" PLAN)" \
         "$(parse_state_counter "$content" sprint_EPIC_ID)")
 }
-for _seed_file in docs/sprintbias/DOC_STATE.md docs/5day/DOC_STATE.md docs/STATE.md; do
-    [ -f "$_seed_file" ] || continue
-    _seed_from_state_file "$(cat "$_seed_file")"
-done
-unset _seed_file
-_nullglob_state=$(shopt -p nullglob)
-shopt -s nullglob
-SEED_TASK_ID=$(int_max "$SEED_TASK_ID" "$(highest_numeric_prefix docs/tasks/*/[0-9]*-*.md)")
-SEED_BUG_ID=$(int_max "$SEED_BUG_ID" "$(highest_numeric_prefix docs/bugs/[0-9]*-*.md)")
-SEED_PLAN_ID=$(int_max "$SEED_PLAN_ID" "$(highest_numeric_prefix docs/plans/[0-9]*-*.md)")
-eval "$_nullglob_state"
-unset _nullglob_state
 
-if [ ! -f "docs/sprintbias/DOC_STATE.md" ]; then
-    # Create new DOC_STATE.md
-    if cat > docs/sprintbias/DOC_STATE.md << STATE_EOF
-# SprintBias Documentation State
-
-Part of the SprintBias documentation system, not source code for the host project.
-Managed by scripts in \`docs/sprintbias/scripts/\` and by \`setup.sh\`. Safe to edit by hand
-if you need to fix a counter — the field lines below are what scripts parse.
-
-Fields:
-- \`sprint_VERSION\`   — installed SprintBias version (written by setup.sh)
-- \`sprint_TASK_ID\`   — highest task ID used; next task = this + 1
-- \`sprint_BUG_ID\`    — highest bug ID used; next bug = this + 1
-- \`sprint_PLAN_ID\`   — highest plan ID used; next plan = this + 1
-- \`Last Updated\`   — ISO date; bump when you change a field
-
----
-
-**Last Updated**: $(date +%Y-%m-%d)
-**sprint_VERSION**: $CURRENT_VERSION
-**sprint_TASK_ID**: $SEED_TASK_ID
-**sprint_BUG_ID**: $SEED_BUG_ID
-**sprint_PLAN_ID**: $SEED_PLAN_ID
-STATE_EOF
-    then
-        if [ "$SEED_TASK_ID" != 0 ] || [ "$SEED_BUG_ID" != 0 ] || [ "$SEED_PLAN_ID" != 0 ]; then
-            msg_step "Created docs/sprintbias/DOC_STATE.md (seeded IDs: task=$SEED_TASK_ID, bug=$SEED_BUG_ID, plan=$SEED_PLAN_ID)"
-        else
-            msg_step "Created docs/sprintbias/DOC_STATE.md"
-        fi
-    else
-        msg_error "Failed to create docs/sprintbias/DOC_STATE.md"
+# update_doc_state FILE VERSION DATE TASK BUG PLAN — update an existing
+# DOC_STATE.md in place. Every other line stays as the project has it: the
+# sprint_VERSION and Last Updated lines take the new values, and a counter line
+# changes only when the given ID is higher than the one written (a counter is
+# never lowered or reset). A missing field line is appended.
+update_doc_state() {
+    local file="$1" tmp
+    tmp="$(mktemp "${file}.XXXXXX")" || return 1
+    if awk -v ver="$2" -v day="$3" -v t="$4" -v b="$5" -v p="$6" '
+        function num(s) { sub(/^[^:]*:[ \t]*/, "", s); if (match(s, /^[0-9]+/)) return substr(s, 1, RLENGTH) + 0; return -1 }
+        function lift(key, n) { if (n + 0 > num($0)) { print "**" key "**: " n } else { print } }
+        /^\*\*Last Updated\*\*:/   && !sd { sd = 1; print "**Last Updated**: " day; next }
+        /^\*\*sprint_VERSION\*\*:/ && !sv { sv = 1; print "**sprint_VERSION**: " ver; next }
+        /^\*\*sprint_TASK_ID\*\*:/ && !st { st = 1; lift("sprint_TASK_ID", t); next }
+        /^\*\*sprint_BUG_ID\*\*:/  && !sb { sb = 1; lift("sprint_BUG_ID", b); next }
+        /^\*\*sprint_PLAN_ID\*\*:/ && !sp { sp = 1; lift("sprint_PLAN_ID", p); next }
+        { print }
+        END {
+            if (!sd) print "**Last Updated**: " day
+            if (!sv) print "**sprint_VERSION**: " ver
+            if (!st) print "**sprint_TASK_ID**: " t
+            if (!sb) print "**sprint_BUG_ID**: " b
+            if (!sp) print "**sprint_PLAN_ID**: " p
+        }' "$file" > "$tmp" && mv -f "$tmp" "$file"; then
+        return 0
     fi
-else
-    # Reconcile DOC_STATE.md - preserve user data, lift counters to match disk,
-    # update product version. SEED_* is already max(file, prior-docs state, disk).
-    EXISTING_TASK_ID=$SEED_TASK_ID
-    EXISTING_BUG_ID=$SEED_BUG_ID
-    EXISTING_PLAN_ID=$SEED_PLAN_ID
-
-    if cat > docs/sprintbias/DOC_STATE.md << STATE_EOF
-# SprintBias Documentation State
-
-Part of the SprintBias documentation system, not source code for the host project.
-Managed by scripts in \`docs/sprintbias/scripts/\` and by \`setup.sh\`. Safe to edit by hand
-if you need to fix a counter — the field lines below are what scripts parse.
-
-Fields:
-- \`sprint_VERSION\`   — installed SprintBias version (written by setup.sh)
-- \`sprint_TASK_ID\`   — highest task ID used; next task = this + 1
-- \`sprint_BUG_ID\`    — highest bug ID used; next bug = this + 1
-- \`sprint_PLAN_ID\`   — highest plan ID used; next plan = this + 1
-- \`Last Updated\`   — ISO date; bump when you change a field
-
----
-
-**Last Updated**: $(date +%Y-%m-%d)
-**sprint_VERSION**: $CURRENT_VERSION
-**sprint_TASK_ID**: $EXISTING_TASK_ID
-**sprint_BUG_ID**: $EXISTING_BUG_ID
-**sprint_PLAN_ID**: $EXISTING_PLAN_ID
-STATE_EOF
-    then
-        msg_step "Updated docs/sprintbias/DOC_STATE.md (reconciled IDs: task=$EXISTING_TASK_ID, bug=$EXISTING_BUG_ID, plan=$EXISTING_PLAN_ID)"
-    else
-        msg_error "Failed to update docs/sprintbias/DOC_STATE.md"
-    fi
-fi
-
-# Store platform configuration
-cat > docs/.platform-config << CONFIG_EOF
-# SprintBias Platform Configuration
-# Generated: $(date +%Y-%m-%d)
-PLATFORM="$PLATFORM"
-CONFIG_EOF
-
-# ============================================================================
-# DETECTION + DECISION HELPERS
-# ============================================================================
-
-# Track counters
-FILES_COPIED=0
-
-# README.md — we don't ship one (the user owns theirs), so it takes the same
-# version-marked pointer-block treatment as CLAUDE.md / AGENTS.md. The block is
-# built by readme_block() in the scaffold section below, after $MANUAL_FILE is
-# resolved, so the pointer names our manual even when the user owns
-# DOCUMENTATION.md.
+    rm -f "$tmp"
+    return 1
+}
 
 # ----------------------------------------------------------------------------
 # Detection markers + pure decision helpers
@@ -715,7 +468,7 @@ FILES_COPIED=0
 # >>> SprintBias detection helpers (unit-tested) >>>
 SPRINT_README_MARKER='managed by [SprintBias]'                               # in readme_block
 SPRINT_README_MARKER_LEGACY='managed by [sprint.md]'                         # pre-rebrand pointer
-SPRINT_AI_MARKER='manages its work with SprintBias'                     # in every AI pointer + AI_FALLBACK
+SPRINT_AI_MARKER='manages its work with SprintBias'                     # in every AI pointer (pointer_block)
 SPRINT_GITIGNORE_MARKER='# === SprintBias Recommended Entries ==='            # header written into .gitignore
 SPRINT_GITIGNORE_MARKER_LEGACY='# === sprint.md Recommended Entries ==='     # pre-rebrand header
 
@@ -843,47 +596,6 @@ prompt_yes_no() {
     done
 }
 
-# ============================================================================
-# COPY DISTRIBUTION FILES — single recursive walk of src/
-# ============================================================================
-#
-# src/ mirrors the deployed layout: every file's relative path under src/
-# matches its destination in the target project. The walk below copies each
-# file, with behavior determined by list membership, not per-file routing.
-#
-# Behavior lists (relative paths under src/):
-#   SKIP_FILES       — metadata, never copied (VERSION, .gitignore.template)
-#   PREPEND_FILES    — AI instruction files: prepend-or-create, never overwrite
-#   USER_TERRITORY   — copy only on fresh install; skip if file already exists
-#   .github/**       — only copied when platform is github-based
-#   Everything else  — standard overwrite via safe_copy
-
-msg_header "Installing distribution files..."
-
-# Handled by the silent scaffold batch (marker-guarded), not the plain walk:
-# GETSTARTED.md, DOCUMENTATION.md, CLAUDE.md and AGENTS.md. Skipping them here
-# keeps the walk from overwriting a user-owned copy.
-SKIP_FILES=(
-    "VERSION"
-    ".gitignore.template"
-    "GETSTARTED.md"
-    "DOCUMENTATION.md"
-    "CLAUDE.md"
-    "AGENTS.md"
-)
-
-# The residual AI dotfiles: silently prepended into pre-existing files, and
-# push-created only under "More options? → Add all AI instructions".
-PREPEND_FILES=(
-    ".cursorrules"
-    ".windsurfrules"
-    ".github/copilot-instructions.md"
-)
-
-USER_TERRITORY=(
-    "docs/sprintbias/config"
-)
-
 # Helper: check if a value is in an array
 _in_list() {
     local needle="$1"; shift
@@ -893,10 +605,7 @@ _in_list() {
     return 1
 }
 
-# Fallback content if source AI templates not found
-AI_FALLBACK='This project manages its work with SprintBias. Read `DOCUMENTATION.md` before making any changes; it explains how tasks are planned, tracked, and worked with `./sprint.sh`.'
-
-# setup_ai_file "source_template" "target_path" "display_name" [create]
+# setup_ai_file "" "target_path" "display_name" [create] — writes pointer_block
 # - If target doesn't exist and create=yes, create it (no prompt)
 # - If target doesn't exist and create is unset, skip
 # - If target exists without DOCUMENTATION.md reference, prepend automatically
@@ -977,7 +686,8 @@ classify_target() {
     if ver_lt "$v" "$CURRENT_VERSION"; then echo "ours-old:$v"; else echo "ours-current:$v"; fi
 }
 
-# The Markdown pointer block we write into CLAUDE.md / AGENTS.md / dotfiles.
+# The Markdown pointer block we write into CLAUDE.md / AGENTS.md / dotfiles:
+# the one source of the pointer text (src/ ships no copy of it).
 # Points at $MANUAL_FILE, which is DOCUMENTATION.md unless the user already owns
 # one, in which case our manual installs as SPRINTDOCUMENTATION.md.
 pointer_block() {
@@ -1292,8 +1002,8 @@ apply_deferred_conflicts() {
 # <<< SprintBias scaffold helpers <<<
 
 # install_github_sync — copy the GitHub Issues sync workflows and issue/PR
-# templates from src/.github (the copilot dotfile is handled with the other AI
-# instructions, not here). Reachable only under "More options?".
+# templates from src/.github (the copilot dotfile is written from pointer_block
+# with the other AI dotfiles). Reachable only under "More options?".
 install_github_sync() {
     PLATFORM="github-issues"
     safe_mkdir ".github/workflows"
@@ -1301,7 +1011,6 @@ install_github_sync() {
     local gf rel
     while IFS= read -r gf; do
         rel="${gf#"$SRC_DIR"/}"
-        [ "$rel" = ".github/copilot-instructions.md" ] && continue
         safe_mkdir "$(dirname "$rel")"
         if safe_copy "$gf" "$rel" "$rel"; then ((FILES_COPIED++)); fi
     done < <(find "$SRC_DIR/.github" -type f)
@@ -1312,6 +1021,422 @@ PLATFORM="$PLATFORM"
 CFG
     msg_success "GitHub Issues sync installed"
 }
+
+# ── Project map → docs/project.md (the framework folder holds only the framework)
+# >>> SprintBias project-map migration
+migrate_project_map() {
+    local old="docs/sprintbias/project.md" new="docs/project.md"
+    [ -f "$old" ] || return 0
+    if [ -e "$new" ] || [ -L "$new" ]; then
+        msg_warning "Kept $new (the project map); $old is an older copy — compare and delete it"
+    elif [ -L "$old" ]; then
+        # a symlinked map: a relative target is re-based one folder up
+        local t; t="$(readlink "$old")"
+        case "$t" in /*) ;; *) t="sprintbias/$t" ;; esac
+        if ln -s "$t" "$new" 2>/dev/null; then
+            if git ls-files --error-unmatch "$old" >/dev/null 2>&1; then
+                git rm -q --cached "$old" >/dev/null 2>&1; git add "$new" >/dev/null 2>&1
+            fi
+            rm -f "$old"
+            msg_step "Moved $old → $new (the project map, still a link)"
+        else
+            msg_warning "Could not move $old to $new"
+        fi
+    elif git rev-parse --is-inside-work-tree >/dev/null 2>&1 \
+         && git ls-files --error-unmatch "$old" >/dev/null 2>&1 \
+         && git mv "$old" "$new" 2>/dev/null; then
+        msg_step "git mv $old → $new (the project map)"
+    elif mv "$old" "$new" 2>/dev/null; then
+        msg_step "Moved $old → $new (the project map)"
+    else
+        msg_warning "Could not move $old to $new"
+    fi
+}
+# <<< SprintBias project-map migration
+
+sb_statusline_on() {
+    grep -qF "sprintbias/shell/statusline.sh" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" 2>/dev/null \
+        || grep -qF "sprintbias/shell/statusline.sh" "${GROK_HOME:-$HOME/.grok}/config.toml" 2>/dev/null
+}
+# Offerable: an AI tool's settings folder exists, python3 is here, the
+# installed shell_ai.py has its install mode, and the line is not set up yet.
+sb_statusline_offerable() {
+    { [ -d "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" ] || [ -d "${GROK_HOME:-$HOME/.grok}" ]; } \
+        && command -v python3 >/dev/null 2>&1 \
+        && grep -qF '"install":' "$TARGET_PATH/docs/sprintbias/scripts/shell_ai.py" 2>/dev/null \
+        && ! sb_statusline_on
+}
+# shell_ai.py keeps a status line the person already has and backs up each
+# settings file before its first change.
+sb_statusline_install() {
+    python3 "$TARGET_PATH/docs/sprintbias/scripts/shell_ai.py" install "$TARGET_PATH/docs/sprintbias/shell" || true
+    if sb_statusline_on; then
+        msg_success "AI status line set up — restart your AI session to see it"
+    else
+        msg_step "AI status line not added — re-run ./setup.sh to add it later"
+    fi
+}
+# A machine that has the line gets the framework's current statusline.sh and
+# reply-done.sh on every run; its settings files stay as they are.
+sb_statusline_refresh() {
+    grep -qF '"refresh":' "$TARGET_PATH/docs/sprintbias/scripts/shell_ai.py" 2>/dev/null || return 0
+    command -v python3 >/dev/null 2>&1 || return 0
+    python3 "$TARGET_PATH/docs/sprintbias/scripts/shell_ai.py" refresh "$TARGET_PATH/docs/sprintbias/shell" || true
+}
+
+# ============================================================================
+# SOURCED GUARD — `source setup.sh` stops here with every function defined and
+# nothing installed. Everything below has side effects and runs only when
+# setup.sh is executed.
+# ============================================================================
+# `return` succeeds only when sourced; executed or piped, it fails and we go on.
+if (return 0 2>/dev/null); then
+    return 0
+fi
+
+# If stdin is a pipe (e.g. `curl ... | bash setup.sh`), try to rebind it
+# to the controlling tty so interactive prompts still work. If no tty is
+# available (backgrounded process, Docker without -t, daemon, etc.) the
+# exec silently fails — bash leaves fd 0 intact, we keep reading from
+# the pipe, and prompt_yes_no's EOF fallback handles the empty case.
+# File redirection (`bash setup.sh < answers.txt`) is untouched: regular
+# files don't match `-p`, so scripted installs continue to work.
+if [ -p /dev/stdin ]; then
+    # Brace group + 2>/dev/null is required: `exec < /dev/tty 2>/dev/null`
+    # parses as exec-with-two-redirects, and bash prints the failure of
+    # the first redirect to the *original* fd 2 before the second redirect
+    # is applied — the error message leaks. Wrapping in `{ ...; } 2>/dev/null`
+    # gives the exec a temporary fd 2 pointing at /dev/null for the
+    # duration of the group, so the failure (if any) is silenced. The exec
+    # only modifies fd 0; the brace group's temporary fd 2 reverts after.
+    { exec < /dev/tty; } 2>/dev/null || true
+fi
+
+if $_sb_version_missing; then
+    echo "Warning: VERSION file not found, defaulting to 1.0.0"
+fi
+
+echo "================================================"
+echo "  SprintBias - Project Documentation Setup"
+echo "================================================"
+echo "  Version: $CURRENT_VERSION"
+echo ""
+
+# Target project path: $1, SPRINT_TARGET, or prompt (no answer installs nothing)
+if [ -n "${1:-}" ]; then
+    TARGET_PATH="$1"
+elif [ -n "${SPRINT_TARGET:-}" ]; then
+    TARGET_PATH="$SPRINT_TARGET"
+else
+    echo "Enter the path to your project where SprintBias should be installed"
+    echo "(type . for the current directory):"
+    TARGET_PATH=""
+    read -r TARGET_PATH || TARGET_PATH=""
+fi
+
+# Expand tilde and resolve relative paths
+TARGET_PATH="${TARGET_PATH/#\~/$HOME}"
+if [ -z "$TARGET_PATH" ]; then
+    msg_error "No path given — nothing installed"
+    msg_step "Run it again with the project folder: ./setup.sh /path/to/project (or ./setup.sh . for here)"
+    exit 1
+fi
+
+if [ ! -d "$TARGET_PATH" ]; then
+    msg_error "Path does not exist: $TARGET_PATH"
+    msg_step "Create the directory first, then run setup again"
+    exit 1
+fi
+
+TARGET_PATH="$(cd "$TARGET_PATH" 2>/dev/null && pwd)" || {
+    msg_error "Cannot access path: $TARGET_PATH"
+    msg_step "Check that you have read permissions for this directory"
+    exit 1
+}
+
+# The SprintBias source repo is never an install target: setup.sh would copy
+# the shipped src/ over the live framework in docs/ and wipe unshipped work.
+if is_sprintbias_source "$TARGET_PATH"; then
+    if [ "$SB_SOURCE_ROOT" = "$(cd "$TARGET_PATH" && pwd -P)" ]; then
+        msg_warning "$TARGET_PATH is the SprintBias source repo (it holds release.sh, src/VERSION and src/docs/sprintbias/, or it is where this setup.sh lives)."
+    else
+        msg_warning "$TARGET_PATH is inside the SprintBias source repo at $SB_SOURCE_ROOT (it holds release.sh, src/VERSION and src/docs/sprintbias/, or it is where this setup.sh lives)."
+    fi
+    msg_step "setup.sh installs into other projects only; nothing was written. Pass a project folder: ./setup.sh /path/to/project"
+    exit 1
+fi
+
+# A new project has nothing to map yet: only dotfiles, a README, or a LICENSE
+# before we install. It changes the wording of the profile offer at the end.
+SB_NEW_PROJECT=true
+if find "$TARGET_PATH" -mindepth 1 -maxdepth 1 ! -name '.*' ! -iname 'README*' ! -iname 'LICENSE*' 2>/dev/null | grep -q .; then
+    SB_NEW_PROJECT=false
+fi
+
+echo ""
+echo "Target directory: $TARGET_PATH"
+echo ""
+
+# Change to target directory
+cd "$TARGET_PATH" || exit 1
+
+
+# ============================================================================
+# DETECT INSTALLATION STATE
+# ============================================================================
+
+INSTALLED_VERSION=""
+UPDATE_MODE=false
+
+# Check if SprintBias is already installed. Product version lives only in
+# docs/sprintbias/DOC_STATE.md (written from src/VERSION). There is no separate
+# migration-epoch ladder — layout cleanups below are path-presence only.
+if [ -f "docs/sprintbias/DOC_STATE.md" ]; then
+    INSTALLED_VERSION=$(grep '^\*\*sprint_VERSION\*\*:' docs/sprintbias/DOC_STATE.md 2>/dev/null | sed 's/.*:[[:space:]]*//' | head -1)
+    [ -n "$INSTALLED_VERSION" ] || INSTALLED_VERSION="unknown"
+
+    UPDATE_MODE=true
+    echo "Existing SprintBias installation detected (version $INSTALLED_VERSION)"
+    echo "This will update to version $CURRENT_VERSION"
+    echo ""
+elif [ -f "docs/STATE.md" ]; then
+    # Older layout: STATE.md at docs/ root — will be moved to DOC_STATE.md below.
+    INSTALLED_VERSION=$(grep '^\*\*sprint_VERSION\*\*:' docs/STATE.md 2>/dev/null | sed 's/.*:[[:space:]]*//' | head -1)
+    [ -n "$INSTALLED_VERSION" ] || INSTALLED_VERSION="unknown"
+
+    UPDATE_MODE=true
+    echo "Existing SprintBias installation detected (version $INSTALLED_VERSION, older layout)"
+    echo "This will update to version $CURRENT_VERSION"
+    echo ""
+elif [ -d "docs/tasks" ] || [ -d "work/tasks" ] || [ -d "docs/work/tasks" ]; then
+    INSTALLED_VERSION="unknown"
+    UPDATE_MODE=true
+    echo "Existing project docs structure detected"
+    echo "This will install/update SprintBias to version $CURRENT_VERSION"
+    echo ""
+elif [ -f "DOCUMENTATION.md" ]; then
+    INSTALLED_VERSION="unknown"
+    UPDATE_MODE=true
+fi
+
+if $UPDATE_MODE; then
+    # Remember for the final summary only — never used as a migration gate.
+    ORIGINAL_VERSION="$INSTALLED_VERSION"
+    echo "Do you want to continue with the update? [Y/n]"
+    read -r CONFIRM
+    # Enter (or Y/yes) continues; only an explicit N cancels.
+    if [[ -n "$CONFIRM" && ! "$CONFIRM" =~ ^[Yy]([Ee][Ss])?$ ]]; then
+        echo "Update cancelled."
+        exit 0
+    fi
+fi
+
+
+# ============================================================================
+# PLATFORM CONFIGURATION
+# ============================================================================
+
+# Determine current platform (used as default during updates)
+CURRENT_PLATFORM=""
+if $UPDATE_MODE && [ -f "docs/.platform-config" ]; then
+    CURRENT_PLATFORM=$(grep '^PLATFORM=' docs/.platform-config | cut -d'"' -f2)
+fi
+
+# --- Two doors: the whole first impression --------------------------------
+# [Enter] Claude Code, [g] Grok Build. Both doors run the identical silent
+# scaffold batch below — the only difference is the agent CLI/provider written
+# into docs/sprintbias/config. No other rows, no other questions here.
+echo "Which coding agent will drive SprintBias?"
+echo "  [Enter]  Claude Code"
+echo "  [g]      Grok Build"
+echo ""
+printf "Choose [Enter=Claude / g=Grok]: "
+read -r DOOR_CHOICE
+case "$DOOR_CHOICE" in
+    g|G|grok|Grok|GROK) SELECTED_CLI="grok";   SELECTED_PROVIDER="grok-build"  ;;
+    *)                  SELECTED_CLI="claude"; SELECTED_PROVIDER="claude-code" ;;
+esac
+msg_success "Agent: $SELECTED_CLI (provider tier: $SELECTED_PROVIDER)"
+echo ""
+
+# GitHub Issues sync is opt-in behind "More options?" at the end. Default to no
+# sync; on update, keep whatever the project already had until the user changes
+# it there.
+if $UPDATE_MODE && [ -n "$CURRENT_PLATFORM" ]; then
+    PLATFORM="$CURRENT_PLATFORM"
+else
+    PLATFORM="none"
+fi
+
+# ============================================================================
+# CREATE DIRECTORY STRUCTURE
+# ============================================================================
+
+msg_header "Creating directory structure..."
+
+# Task pipeline
+ensure_task_folders
+retire_blocked_folder
+
+# Plans — a relational grouping over tasks (docs/plans/N-name.md lists task
+# IDs). A sibling of docs/tasks/, NOT a lifecycle stage. Created empty here; the
+# .TEMPLATE-plan.md lands via the src/ walk below.
+safe_mkdir "docs/plans"
+
+# History — one record per retired plan (plan done writes it). Created empty;
+# records already here are the project's and are never touched.
+safe_mkdir "docs/history"
+
+# Crew — one file per named AI session (role, what it may touch). Created
+# empty; .TEMPLATE-crew.md lands via the src/ walk below.
+safe_mkdir "docs/crew"
+
+# Other directories
+safe_mkdir "docs/ideas"
+safe_mkdir "docs/bugs"
+safe_mkdir "docs/designs"
+safe_mkdir "docs/examples"
+safe_mkdir "docs/data"
+safe_mkdir "docs/sprintbias/scripts"
+safe_mkdir "docs/sprintbias/ai"
+safe_mkdir "docs/features"
+safe_mkdir "docs/guides"
+safe_mkdir "docs/tests"
+safe_mkdir "docs/tmp"
+
+# Platform-specific directories
+if [ "$PLATFORM" != "none" ]; then
+    safe_mkdir ".github/workflows"
+    safe_mkdir ".github/ISSUE_TEMPLATE"
+fi
+
+# Add .gitkeep files to preserve empty directories
+find docs -type d -empty -exec touch {}/.gitkeep \; 2>/dev/null || true
+msg_step "Added .gitkeep files to empty directories"
+
+# ============================================================================
+# STATE.MD MANAGEMENT
+# ============================================================================
+
+msg_header "Managing state tracking..."
+
+safe_mkdir "docs/sprintbias"
+
+# Seed counters from every state file we know plus IDs already on disk.
+# A prior-docs overlay often writes TASK_ID 0 next to existing tasks — lifting
+# the counter here is what stops `newtask` colliding with them.
+SEED_TASK_ID=0
+SEED_BUG_ID=0
+SEED_PLAN_ID=0
+for _seed_file in docs/sprintbias/DOC_STATE.md docs/5day/DOC_STATE.md docs/STATE.md; do
+    [ -f "$_seed_file" ] || continue
+    _seed_from_state_file "$(cat "$_seed_file")"
+done
+unset _seed_file
+_nullglob_state=$(shopt -p nullglob)
+shopt -s nullglob
+SEED_TASK_ID=$(int_max "$SEED_TASK_ID" "$(highest_numeric_prefix docs/tasks/*/[0-9]*-*.md)")
+SEED_BUG_ID=$(int_max "$SEED_BUG_ID" "$(highest_numeric_prefix docs/bugs/[0-9]*-*.md)")
+SEED_PLAN_ID=$(int_max "$SEED_PLAN_ID" "$(highest_numeric_prefix docs/plans/[0-9]*-*.md)")
+eval "$_nullglob_state"
+unset _nullglob_state
+
+if [ ! -f "docs/sprintbias/DOC_STATE.md" ]; then
+    # Create new DOC_STATE.md
+    if cat > docs/sprintbias/DOC_STATE.md << STATE_EOF
+# SprintBias ID counters: scripts read the lines below, and the next ID is the counter + 1.
+
+**Last Updated**: $(date +%Y-%m-%d)
+**sprint_VERSION**: $CURRENT_VERSION
+**sprint_TASK_ID**: $SEED_TASK_ID
+**sprint_BUG_ID**: $SEED_BUG_ID
+**sprint_PLAN_ID**: $SEED_PLAN_ID
+STATE_EOF
+    then
+        if [ "$SEED_TASK_ID" != 0 ] || [ "$SEED_BUG_ID" != 0 ] || [ "$SEED_PLAN_ID" != 0 ]; then
+            msg_step "Created docs/sprintbias/DOC_STATE.md (seeded IDs: task=$SEED_TASK_ID, bug=$SEED_BUG_ID, plan=$SEED_PLAN_ID)"
+        else
+            msg_step "Created docs/sprintbias/DOC_STATE.md"
+        fi
+    else
+        msg_error "Failed to create docs/sprintbias/DOC_STATE.md"
+    fi
+else
+    # Update DOC_STATE.md in place: keep the file and its counters, take the new
+    # version and date, and lift a counter only to a higher ID found on disk or
+    # in a prior state file (SEED_* is max(file, prior-docs state, disk)).
+    if update_doc_state docs/sprintbias/DOC_STATE.md "$CURRENT_VERSION" "$(date +%Y-%m-%d)" \
+        "$SEED_TASK_ID" "$SEED_BUG_ID" "$SEED_PLAN_ID"; then
+        msg_step "Updated docs/sprintbias/DOC_STATE.md (version $CURRENT_VERSION; IDs: task=$SEED_TASK_ID, bug=$SEED_BUG_ID, plan=$SEED_PLAN_ID)"
+    else
+        msg_error "Failed to update docs/sprintbias/DOC_STATE.md"
+    fi
+fi
+
+# Store platform configuration
+cat > docs/.platform-config << CONFIG_EOF
+# SprintBias Platform Configuration
+# Generated: $(date +%Y-%m-%d)
+PLATFORM="$PLATFORM"
+CONFIG_EOF
+
+# ============================================================================
+# DETECTION + DECISION HELPERS
+# ============================================================================
+
+# Track counters
+FILES_COPIED=0
+
+# README.md — we don't ship one (the user owns theirs), so it takes the same
+# version-marked pointer-block treatment as CLAUDE.md / AGENTS.md. The block is
+# built by readme_block() in the scaffold section below, after $MANUAL_FILE is
+# resolved, so the pointer names our manual even when the user owns
+# DOCUMENTATION.md.
+
+
+
+# ============================================================================
+# COPY DISTRIBUTION FILES — single recursive walk of src/
+# ============================================================================
+#
+# src/ mirrors the deployed layout: every file's relative path under src/
+# matches its destination in the target project. The walk below copies each
+# file, with behavior determined by list membership, not per-file routing.
+#
+# Behavior lists (relative paths under src/):
+#   SKIP_FILES       — metadata, never copied (VERSION, .gitignore.template)
+#   USER_TERRITORY   — copy only on fresh install; skip if file already exists
+#   .github/**       — only copied when platform is github-based
+#   Everything else  — standard overwrite via safe_copy
+
+msg_header "Installing distribution files..."
+
+# Handled by the silent scaffold batch (marker-guarded), not the plain walk:
+# GETSTARTED.md, DOCUMENTATION.md, and the CLAUDE.md / AGENTS.md pointers.
+# Skipping them here keeps the walk from overwriting a user-owned copy.
+SKIP_FILES=(
+    "VERSION"
+    ".gitignore.template"
+    "GETSTARTED.md"
+    "DOCUMENTATION.md"
+    "CLAUDE.md"
+    "AGENTS.md"
+)
+
+# The AI dotfiles, written from pointer_block (src/ holds no copy): silently
+# prepended into pre-existing files, and push-created only under
+# "More options? → Add all AI instructions". CLAUDE.md and AGENTS.md are the
+# scaffold batch's (scaffold_pointer).
+AI_DOTFILES=(
+    ".cursorrules"
+    ".windsurfrules"
+    ".github/copilot-instructions.md"
+)
+
+USER_TERRITORY=(
+    "docs/sprintbias/config"
+)
+
 
 # --- Platform=none cleanup: remove sync workflows from prior installs ---
 if [ "$PLATFORM" = "none" ]; then
@@ -1329,7 +1454,6 @@ fi
 # --- Walk src/ and install each file by its relative path ---
 # Uses a FIFO on fd 3 for find output so stdin stays available for interactive
 # prompts inside setup_ai_file. (A plain pipe would steal stdin.)
-PENDING_PREPEND=()
 SRC_DIR="$SPRINTBIAS_SOURCE_DIR/src"
 _find_fifo="$(mktemp -d)/find_fifo"
 mkfifo "$_find_fifo"
@@ -1339,12 +1463,12 @@ while IFS= read -r -d '' src_file <&3; do
     rel_path="${src_file#"$SRC_DIR"/}"
 
     # Skip metadata files
-    if _in_list "$rel_path" "${SKIP_FILES[@]}"; then continue; fi
+    if _in_list "$rel_path" "${SKIP_FILES[@]}" "${AI_DOTFILES[@]}"; then continue; fi
 
     # Never install compiled Python artifacts. The learning demos are plain .py
     # run in place; bytecode is generated, and its bytes embed the source path
     # and brand it was compiled from (stale bytecode once carried a retired
-    # pre-rebrand framework path into every install). ship.sh already excludes
+    # pre-rebrand framework path into every install). release.sh already excludes
     # these from src/ — this is the second line of defence at install time.
     case "$rel_path" in
         *__pycache__/*|*.pyc|*.pyo) continue ;;
@@ -1355,13 +1479,6 @@ while IFS= read -r -d '' src_file <&3; do
         if [ "$PLATFORM" = "none" ]; then
             continue
         fi
-    fi
-
-    # Prepend files (AI instruction files) — defer to after the walk so
-    # interactive prompts are grouped together, not scattered among copies.
-    if _in_list "$rel_path" "${PREPEND_FILES[@]}"; then
-        PENDING_PREPEND+=("$src_file|$rel_path")
-        continue
     fi
 
     # User territory — preserve existing file on update, merge new config keys
@@ -1427,16 +1544,17 @@ if [ "$MANUAL_FILE" = "SPRINTDOCUMENTATION.md" ]; then
     [ "$MANUAL_FILE" = "DOCUMENTATION.md" ] && MANUAL_REPLACED="you chose Replace"
 fi
 
-# --- AI dotfiles (deferred from the walk above) ---------------------------
+# --- AI dotfiles (pointer_block) ------------------------------------------
 # Pre-existing dotfiles get a silent version-marked prepend; absent ones are
 # collected into NEED_CREATE and push-created only under "More options?".
+# .github/ files follow the platform: none skips them.
 NEED_CREATE=()
-for entry in "${PENDING_PREPEND[@]}"; do
-    rel_path="${entry#*|}"
+for rel_path in "${AI_DOTFILES[@]}"; do
+    if [[ "$rel_path" == .github/* ]] && [ "$PLATFORM" = "none" ]; then continue; fi
     if [ -f "$rel_path" ]; then
         setup_ai_file "" "$rel_path" "$rel_path"
     else
-        NEED_CREATE+=("$entry")
+        NEED_CREATE+=("$rel_path")
     fi
 done
 
@@ -1629,37 +1747,6 @@ if [ -d "docs/epics" ]; then
     fi
 fi
 
-# ── Project map → docs/project.md (the framework folder holds only the framework)
-# >>> SprintBias project-map migration
-migrate_project_map() {
-    local old="docs/sprintbias/project.md" new="docs/project.md"
-    [ -f "$old" ] || return 0
-    if [ -e "$new" ] || [ -L "$new" ]; then
-        msg_warning "Kept $new (the project map); $old is an older copy — compare and delete it"
-    elif [ -L "$old" ]; then
-        # a symlinked map: a relative target is re-based one folder up
-        local t; t="$(readlink "$old")"
-        case "$t" in /*) ;; *) t="sprintbias/$t" ;; esac
-        if ln -s "$t" "$new" 2>/dev/null; then
-            if git ls-files --error-unmatch "$old" >/dev/null 2>&1; then
-                git rm -q --cached "$old" >/dev/null 2>&1; git add "$new" >/dev/null 2>&1
-            fi
-            rm -f "$old"
-            msg_step "Moved $old → $new (the project map, still a link)"
-        else
-            msg_warning "Could not move $old to $new"
-        fi
-    elif git rev-parse --is-inside-work-tree >/dev/null 2>&1 \
-         && git ls-files --error-unmatch "$old" >/dev/null 2>&1 \
-         && git mv "$old" "$new" 2>/dev/null; then
-        msg_step "git mv $old → $new (the project map)"
-    elif mv "$old" "$new" 2>/dev/null; then
-        msg_step "Moved $old → $new (the project map)"
-    else
-        msg_warning "Could not move $old to $new"
-    fi
-}
-# <<< SprintBias project-map migration
 migrate_project_map
 
 # ── Retired framework files (safe to delete) ─────────────────────────
@@ -1729,6 +1816,85 @@ RETIRED_FRAMEWORK_FILES=(
     "docs/sprintbias/scripts/plan-polish.sh"
     "docs/sprintbias/ai/refine.md"
     "docs/sprintbias/ai/audit-excellence.md"
+    # align → plan think · newtest, deps → newtask · split → chat <id>
+    "docs/sprintbias/scripts/check-alignment.sh"
+    "docs/sprintbias/help/align.md"
+    "docs/sprintbias/scripts/create-test.sh"
+    "docs/sprintbias/help/newtest.md"
+    "docs/sprintbias/scripts/deps.sh"
+    "docs/sprintbias/help/deps.md"
+    "docs/sprintbias/scripts/split.sh"
+    "docs/sprintbias/help/split.md"
+    # shell → setup.sh (it offers the AI status line; shell_ai.py stays)
+    "docs/sprintbias/scripts/shell.sh"
+    "docs/sprintbias/shell/prompt.bash"
+    "docs/sprintbias/shell/prompt.zsh"
+    "docs/sprintbias/shell/tmux.conf"
+    "docs/sprintbias/help/shell.md"
+    # model, fast → config (show / set / models)
+    "docs/sprintbias/scripts/model.sh"
+    "docs/sprintbias/help/model.md"
+    "docs/sprintbias/scripts/fast.sh"
+    "docs/sprintbias/help/fast.md"
+    # agents → crew (bare crew shows who holds what and who is running)
+    "docs/sprintbias/scripts/agents.py"
+    "docs/sprintbias/scripts/agents.sh"
+    "docs/sprintbias/help/agents.md"
+    # 30 demos → one: learning/example.py (learn plays it)
+    "docs/sprintbias/learning/README.md"
+    "docs/sprintbias/learning/align.py"
+    "docs/sprintbias/learning/bug.py"
+    "docs/sprintbias/learning/chat.py"
+    "docs/sprintbias/learning/cleanup.py"
+    "docs/sprintbias/learning/crew.py"
+    "docs/sprintbias/learning/deps.py"
+    "docs/sprintbias/learning/feature-plan.py"
+    "docs/sprintbias/learning/gate.py"
+    "docs/sprintbias/learning/learn.py"
+    "docs/sprintbias/learning/newfeature.py"
+    "docs/sprintbias/learning/newidea.py"
+    "docs/sprintbias/learning/newplan.py"
+    "docs/sprintbias/learning/newtask.py"
+    "docs/sprintbias/learning/newtest.py"
+    "docs/sprintbias/learning/parallel.py"
+    "docs/sprintbias/learning/polish.py"
+    "docs/sprintbias/learning/profile.py"
+    "docs/sprintbias/learning/promote.py"
+    "docs/sprintbias/learning/search.py"
+    "docs/sprintbias/learning/session.py"
+    "docs/sprintbias/learning/speedrun.py"
+    "docs/sprintbias/learning/split.py"
+    "docs/sprintbias/learning/status.py"
+    "docs/sprintbias/learning/sync.py"
+    "docs/sprintbias/learning/team-landing.py"
+    "docs/sprintbias/learning/team-signoff.py"
+    "docs/sprintbias/learning/teamwork.py"
+    "docs/sprintbias/learning/validate.py"
+    "docs/sprintbias/learning/work.py"
+    # status --edges → status · bare chat menu, chat-sprint → chat-folder.sh next
+    "docs/sprintbias/scripts/edges.sh"
+    "docs/sprintbias/scripts/chat-menu.sh"
+    "docs/sprintbias/scripts/chat-sprint.sh"
+    # gate → work <id> (gates inline) · promote --audit → promote <id>
+    "docs/sprintbias/scripts/gate.sh"
+    "docs/sprintbias/help/gate.md"
+    "docs/sprintbias/ai/accept.md"
+    # maintainer checks → docs/tests/ (test-commands.sh, test-docs.sh) in the
+    # SprintBias repo · plan-why had no caller after plan check went passive
+    "docs/sprintbias/scripts/check-commands.sh"
+    "docs/sprintbias/scripts/check-docs.sh"
+    "docs/sprintbias/scripts/plan-why.sh"
+    "docs/sprintbias/ai/plan-why.md"
+    # promote → ship · promote-to-sprint → gate-to-next
+    "docs/sprintbias/scripts/promote.sh"
+    "docs/sprintbias/scripts/promote-to-sprint.sh"
+    "docs/sprintbias/help/promote.md"
+    # chat and alias guides → help/chat.md and the manual · provider matrix → guides/
+    "docs/sprintbias/guides/use_chat.md"
+    "docs/sprintbias/guides/sprint_command.md"
+    "docs/sprintbias/ai/provider-capabilities.md"
+    # newtest's test-loop template (newtest is retired)
+    "docs/tests/.TEMPLATE-test.md"
 )
 
 _retired_removed=0
@@ -1799,15 +1965,26 @@ if [ -f "docs/sprintbias/config" ]; then
     _dead_keys=(
         MODEL_TALK MODEL_DEFINE MODEL_TASKS BUDGET_TASKS
         MODEL_REVIEW_SPRINT
-        MODEL_PLAN
+        MODEL_PLAN MODEL_SPLIT MODEL_DEPS
+        MODEL_EXCELLENCE MODEL_POLISH MODEL_DRIFT
+        AGENT_HOSTS
+        MODEL_CODE_AUDIT MODEL_ACCEPT AUDIT_MAX_PASSES
+        MODEL_AUDIT
     )
     _cfg_tmp="$(mktemp "docs/sprintbias/config.XXXXXX")" || _cfg_tmp=""
     if [ -n "$_cfg_tmp" ]; then
-        _dead_re='^(MODEL_TALK|MODEL_DEFINE|MODEL_TASKS|BUDGET_TASKS|MODEL_REVIEW_SPRINT|MODEL_PLAN)='
+        _dead_re='^(MODEL_TALK|MODEL_DEFINE|MODEL_TASKS|BUDGET_TASKS|MODEL_REVIEW_SPRINT|MODEL_PLAN|MODEL_SPLIT|MODEL_DEPS|MODEL_EXCELLENCE|MODEL_POLISH|MODEL_DRIFT|AGENT_HOSTS|MODEL_CODE_AUDIT|MODEL_ACCEPT|AUDIT_MAX_PASSES|MODEL_AUDIT)='
         if grep -qE "$_dead_re" docs/sprintbias/config 2>/dev/null; then
-            if grep -vE "$_dead_re" docs/sprintbias/config > "$_cfg_tmp" 2>/dev/null \
+            # A retired key's shipped comment goes with it (exact lines only).
+            if grep -vE "$_dead_re" docs/sprintbias/config 2>/dev/null \
+               | grep -vxF \
+                   -e '# Servers for `./sprint.sh agents` to check over ssh, as ssh aliases,' \
+                   -e '# space-separated (e.g. AGENT_HOSTS=dev-box build-1). Personal, so it usually' \
+                   -e '# belongs in config.local. Empty = this machine only.' \
+                   -e '# Acceptance judge for `promote --audit` (Done when sign-off → done/).' \
+                   -e '# Code audit max iterative passes' > "$_cfg_tmp" \
                && mv -f "$_cfg_tmp" docs/sprintbias/config; then
-                msg_step "Removed retired model/budget keys from docs/sprintbias/config"
+                msg_step "Removed retired keys from docs/sprintbias/config"
             else
                 rm -f "$_cfg_tmp" 2>/dev/null
             fi
@@ -1899,7 +2076,7 @@ if [ -f "$CONFIG_FILE" ]; then
     # (or reverse) switch never leaves MODEL_GATE=opus against CLI=grok.
     # Runtime also coerces foreign ids (sprintbias_coerce_model); this cleans
     # the file so config stays honest.
-    _model_keys="MODEL_DEFAULT MODEL_FEATURE MODEL_IDEA MODEL_CHAT MODEL_GATE MODEL_SPLIT MODEL_WORK MODEL_PROFILE MODEL_CODE_AUDIT MODEL_BREAK MODEL_EXCELLENCE MODEL_POLISH MODEL_ACCEPT MODEL_AUDIT MODEL_DEPS MODEL_TRIAGE MODEL_PLAN_THINK MODEL_DRIFT"
+    _model_keys="MODEL_DEFAULT MODEL_FEATURE MODEL_IDEA MODEL_CHAT MODEL_GATE MODEL_WORK MODEL_PROFILE MODEL_BREAK MODEL_TRIAGE MODEL_PLAN_THINK MODEL_CREW"
     _cleared=0
     for _mk in $_model_keys; do
         _mv=""
@@ -1976,8 +2153,7 @@ if [ "$MORE_OPTIONS" = "yes" ]; then
         echo ""
         prompt_yes_no ADD_ALL_AI "Add all AI instructions (Cursor, Windsurf, Copilot)?" "no"
         if [ "$ADD_ALL_AI" = "yes" ]; then
-            for entry in "${NEED_CREATE[@]}"; do
-                rel_path="${entry#*|}"
+            for rel_path in "${NEED_CREATE[@]}"; do
                 setup_ai_file "" "$rel_path" "$rel_path" "yes"
             done
         else
@@ -2011,7 +2187,7 @@ msg_header "Running validation checks..."
 VALIDATION_PASSED=true
 
 # Check required directories
-for dir in docs/tasks/backlog docs/tasks/next docs/tasks/doing docs/tasks/blocked docs/tasks/review docs/tasks/done docs/bugs docs/plans docs/sprintbias/scripts docs/features docs/guides; do
+for dir in docs/tasks/backlog docs/tasks/next docs/tasks/doing docs/tasks/review docs/tasks/done docs/bugs docs/plans docs/sprintbias/scripts docs/features docs/guides; do
     if [ ! -d "$dir" ]; then
         VALIDATION_PASSED=false
         msg_error "Missing directory: $dir"
@@ -2045,9 +2221,8 @@ fi
 # purpose: it always runs the sprint.sh of whatever project you are standing in,
 # so it stays correct across multiple installs and versions. Strictly opt-in,
 # fresh installs only, and writes only to the user's own shell rc — nothing
-# global, nothing outside the project unless the user says yes. Full details
-# (including a subdirectory-aware variant) live in
-# docs/sprintbias/guides/sprint_command.md.
+# global, nothing outside the project unless the user says yes. The manual
+# (DOCUMENTATION.md, Commands) names the alias too.
 
 if ! $UPDATE_MODE; then
     case "$(basename "${SHELL:-}")" in
@@ -2059,21 +2234,21 @@ if ! $UPDATE_MODE; then
     SPRINT_ALIAS_LINE="alias sprint='./sprint.sh'"
 
     if [ -z "$SPRINT_SHELL_RC" ]; then
-        msg_step "To type 'sprint' instead of './sprint.sh', see docs/sprintbias/guides/sprint_command.md"
+        msg_step "To type 'sprint' instead of './sprint.sh', add alias sprint='./sprint.sh' to your shell rc"
     elif [ -f "$SPRINT_SHELL_RC" ] && grep -qF "$SPRINT_ALIAS_LINE" "$SPRINT_SHELL_RC" 2>/dev/null; then
         msg_step "'sprint' shortcut already present in $SPRINT_SHELL_RC"
     else
         echo ""
         prompt_yes_no SPRINT_ALIAS_CHOICE "Add a 'sprint' shortcut so you can type 'sprint <cmd>' instead of './sprint.sh <cmd>'? (adds an alias to $SPRINT_SHELL_RC)"
         if [ "$SPRINT_ALIAS_CHOICE" = "yes" ]; then
-            if printf '\n# SprintBias shortcut — runs ./sprint.sh from a project root (see docs/sprintbias/guides/sprint_command.md)\n%s\n' "$SPRINT_ALIAS_LINE" >> "$SPRINT_SHELL_RC" 2>/dev/null; then
+            if printf '\n# SprintBias shortcut — runs ./sprint.sh from a project root (see DOCUMENTATION.md)\n%s\n' "$SPRINT_ALIAS_LINE" >> "$SPRINT_SHELL_RC" 2>/dev/null; then
                 msg_success "Added 'sprint' shortcut to $SPRINT_SHELL_RC"
                 msg_step "Run 'source $SPRINT_SHELL_RC' (or open a new terminal), then use 'sprint help'"
             else
-                msg_warning "Could not write to $SPRINT_SHELL_RC — see docs/sprintbias/guides/sprint_command.md to add it manually"
+                msg_warning "Could not write to $SPRINT_SHELL_RC — add $SPRINT_ALIAS_LINE to it manually"
             fi
         else
-            msg_step "Skipped 'sprint' shortcut — see docs/sprintbias/guides/sprint_command.md to add it later"
+            msg_step "Skipped 'sprint' shortcut — add $SPRINT_ALIAS_LINE to $SPRINT_SHELL_RC any time"
         fi
     fi
 fi
@@ -2081,33 +2256,15 @@ fi
 # ============================================================================
 # OPTIONAL: AI status line (Claude Code / Grok Build)
 # ============================================================================
-# Offer the status line from `./sprint.sh shell install --statusline`: session,
-# machine, context used, cost, last reply time. It is per machine, so it is
-# offered only when an AI tool's settings folder exists and the line is not
-# already set up. Needs a terminal (no input never changes files) and python3.
-# --yes skips shell.sh's second "Go ahead?" and keeps a status line the person
-# already has; `./sprint.sh shell install --statusline` can replace it later.
+# Offer the status line (scripts/shell_ai.py): session, machine, context used,
+# cost, last reply time. It is per machine, so it is offered only when an AI
+# tool's settings folder exists and the line is not already set up. Needs a
+# terminal (no input never changes files) and python3. A status line the
+# person already has stays; DOCUMENTATION.md says how to swap or take it back.
+# A machine that has the line gets its scripts refreshed on every run.
 
-sb_statusline_on() {
-    grep -qF "sprintbias/shell/statusline.sh" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" 2>/dev/null \
-        || grep -qF "sprintbias/shell/statusline.sh" "${GROK_HOME:-$HOME/.grok}/config.toml" 2>/dev/null
-}
-# Offerable: an AI tool's settings folder exists, python3 is here, the
-# installed shell.sh knows --statusline, and the line is not set up yet.
-sb_statusline_offerable() {
-    { [ -d "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" ] || [ -d "${GROK_HOME:-$HOME/.grok}" ]; } \
-        && command -v python3 >/dev/null 2>&1 \
-        && grep -qF -- "--statusline" "$TARGET_PATH/docs/sprintbias/scripts/shell.sh" 2>/dev/null \
-        && ! sb_statusline_on
-}
-sb_statusline_install() {
-    (cd "$TARGET_PATH" && bash docs/sprintbias/scripts/shell.sh install --statusline --yes) || true
-    if sb_statusline_on; then
-        msg_success "AI status line set up — restart your AI session to see it"
-    else
-        msg_step "AI status line not added — to add or replace it later: ./sprint.sh shell install --statusline"
-    fi
-}
+if sb_statusline_on; then sb_statusline_refresh; fi
+
 
 if ! $UPDATE_MODE && [ -t 0 ]; then
     if sb_statusline_on; then
@@ -2120,7 +2277,7 @@ if ! $UPDATE_MODE && [ -t 0 ]; then
         if [ "$SB_STATUSLINE_CHOICE" = "yes" ]; then
             sb_statusline_install
         else
-            msg_step "Skipped AI status line — add it any time: ./sprint.sh shell install --statusline"
+            msg_step "Skipped AI status line — re-run ./setup.sh to add it any time"
         fi
     fi
 fi
@@ -2158,7 +2315,7 @@ if $UPDATE_MODE && [ -t 0 ]; then
                 esac
             done
         else
-            msg_step "Skipped — add them any time: ./sprint.sh shell install --statusline"
+            msg_step "Skipped — re-run ./setup.sh to add them any time"
         fi
     fi
 fi

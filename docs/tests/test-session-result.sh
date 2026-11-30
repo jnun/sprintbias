@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# test-session-result.sh — the one session-result reader (#684).
+# Every deciding AI step ends its session with one fenced JSON result
+# (build.md ## Session result); sprintbias_session_result reads it for every
+# provider. Proves the reader's cases (no fence, a fence that is not JSON, no
+# verdict, an unknown word, two fences) and one stub-output case per step:
+# gate and breaker. The worker's landing result is #694.
+# Dev-only (does not ship).
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+PASS=0; FAIL=0
+eq()   { if [ "$2" = "$3" ]; then echo "  PASS: $1"; PASS=$((PASS + 1)); else echo "  FAIL: $1 (expected '$3', got '$2')"; FAIL=$((FAIL + 1)); fi; }
+has()  { if grep -qF -- "$3" <<<"$2"; then echo "  PASS: $1"; PASS=$((PASS + 1)); else echo "  FAIL: $1 (expected '$3')"; FAIL=$((FAIL + 1)); fi; }
+TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+
+# read PROFILE TOKENS TEXT -> "verdict|summary" as the reader sees TEXT, wrapped
+# in that provider's result object (claude: "result"; grok: "text").
+read_as() {
+    local key=result; [ "$1" = grok ] && key=text
+    python3 -c 'import json,sys; print(json.dumps({"type":"result","subtype":"success",sys.argv[1]:sys.argv[2]}))' "$key" "$3" > "$TMP/log"
+    (cd "$ROOT" && SPRINTBIAS_CLI="$1" bash -c '
+        source docs/sprintbias/lib.sh
+        sprintbias_interpret_run "$1"; sprintbias_session_result "$2"
+        printf "%s|%s" "$SPRINTBIAS_RESULT_VERDICT" "$SPRINTBIAS_RESULT_SUMMARY"' _ "$TMP/log" "$2")
+}
+J='```json
+{"verdict": "pass", "summary": "All good."}
+```'
+echo "=== the reader, both providers ==="
+for p in claude grok; do
+    eq "$p: a JSON result reads" "$(read_as $p 'PASS|FAIL' "Notes.
+$J")" "PASS|All good."
+    eq "$p: no fence is no verdict" "$(read_as $p 'PASS|FAIL' 'VERDICT: PASS')" "|"
+    eq "$p: a fence that is not JSON" "$(read_as $p 'PASS|FAIL' '```
+VERDICT: PASS
+```')" "|"
+    eq "$p: JSON with no verdict" "$(read_as $p 'PASS|FAIL' '```json
+{"summary": "x"}
+```')" "|"
+    eq "$p: an unknown verdict word" "$(read_as $p 'PASS|FAIL' '```json
+{"verdict": "MAYBE"}
+```')" "|"
+    eq "$p: two fences, the last counts" "$(read_as $p 'PASS|FAIL' '```json
+{"verdict": "PASS"}
+```
+then
+```json
+{"verdict": "FAIL", "summary": "later"}
+```')" "FAIL|later"
+    eq "$p: a JSON fence followed by a non-JSON one" "$(read_as $p 'PASS|FAIL' "$J
+"'```sh
+echo hi
+```')" "|"
+done
+eq "tilde fence and any word when no list is given" "$(read_as claude '' '~~~
+{"verdict": "Landed", "summary": "s"}
+~~~')" "LANDED|s"
+eq "a longer fence holds a shorter one" "$(read_as claude 'PASS' '````json
+{"verdict": "PASS", "summary": "has ``` inside"}
+````')" "PASS|has \`\`\` inside"
+
+# A stub CLI whose result text is $STUB_RESULT (a JSON string body).
+cat > "$TMP/cli" <<'STUB'
+#!/usr/bin/env bash
+prompt=""; while [ $# -gt 0 ]; do case "$1" in -p) prompt="$2"; shift 2 ;; *) shift ;; esac; done
+printf '%s' "$prompt" > "$STUB_PROMPT"
+[ -n "${STUB_EDIT:-}" ] && eval "$STUB_EDIT"
+python3 -c 'import json,os; print(json.dumps({"type":"result","subtype":"success","num_turns":1,"total_cost_usd":0,"result":os.environ.get("STUB_RESULT","")}))'
+STUB
+chmod +x "$TMP/cli"
+B="$TMP/b"
+mkdir -p "$B/docs/tasks"/{backlog,next,doing,review,done,blocked} "$B/docs/tmp"
+cp -R "$ROOT/docs/sprintbias" "$B/docs/sprintbias"; cp "$ROOT/sprint.sh" "$B/"
+rm -f "$B/docs/sprintbias/config.local"
+(cd "$B" && git init -q)
+export SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$TMP/cli" NO_COLOR=1 STUB_PROMPT="$TMP/prompt" SPRINTBIAS_RUN_JOURNAL="$TMP/journal.jsonl"
+unset SPRINTBIAS_FAST SPRINTBIAS_CONFIG_FILE SPRINTBIAS_CONFIG_LOCAL_FILE
+res() { printf '```json\n{"verdict": "%s", "summary": "%s"%s}\n```' "$1" "$2" "${3:-}"; }
+
+echo "=== gate: routes by the JSON verdict ==="
+gate() {
+    printf '# Task 9: Thing\n\n## Done when (automated)\n\n- [ ] `bash t.sh`\n\n## Grounding\n\n**Sources:** a\n**Standards:** b\n**Terms:** None.\n**Conflicts:** None found.\n%s' "${1:-}" > "$B/docs/tasks/backlog/9-thing.md"
+    (cd "$B" && bash -c 'source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/gate-lib.sh
+        sprintbias_gate_init gate >/dev/null 2>&1
+        sprintbias_gate_review docs/tasks/backlog/9-thing.md >/dev/null 2>&1; echo "$SPRINTBIAS_GATE_VERDICT"')
+}
+eq "gate: the prompt asks for the JSON result" "$(STUB_RESULT='' gate >/dev/null; grep -c 'verdict is one of: READY, COMPLETE' "$TMP/prompt")" "1"
+eq "gate: READY from JSON with no stamp in the file" "$(STUB_RESULT="$(res READY ok)" gate $'\n## Questions\n')" "READY"
+eq "gate: the shell wrote the stamp from the JSON" "$(grep '^\*\*Status:' "$B/docs/tasks/backlog/9-thing.md")" "**Status: READY**"
+eq "gate: a stamp that disagrees is rewritten" "$(STUB_RESULT="$(res COMPLETE done)" gate $'\n## Questions\n\n**Status: READY**\n')/$(grep '^\*\*Status:' "$B/docs/tasks/review/9-thing.md")" "COMPLETE/**Status: COMPLETE**"
+rm -f "$B/docs/tasks/review/9-thing.md"
+eq "gate: a stamp with no JSON result is no verdict" "$(STUB_RESULT='Status: READY' gate $'\n## Questions\n\n**Status: READY**\n')" "NOSTAMP"
+has "journal: session_ended carries result and summary" "$(grep session_ended "$TMP/journal.jsonl" | sed -n 2p)" '"result":"READY","summary":"ok"'
+
+echo "=== breaker: the **Breaker**: line comes from the JSON ==="
+brk() {
+    printf '# Task 7: T\n\n## Completed\n\n**Summary**: x\n%s' "${1:-}" > "$B/docs/tasks/review/7-t.md"
+    (cd "$B" && bash -c 'source docs/sprintbias/lib.sh
+        sprintbias_break_run docs/tasks/review/7-t.md docs/tmp/brk.log >/dev/null 2>&1 || true')
+    grep '^\*\*Breaker\*\*:' "$B/docs/tasks/review/7-t.md"
+}
+has "breaker: no line written, JSON counts → the line" "$(STUB_RESULT="$(res FIXED 'fixed one' ', "cases": 4, "fixed": 1, "filed": 0')" brk)" "**Breaker**: 4 cases tried · 1 fixed · 0 filed — fixed one"
+has "breaker: the prompt asks for the JSON result" "$(cat "$TMP/prompt")" '"cases": <N>, "fixed": <N>, "filed": <N>'
+has "breaker: a matching line keeps its notes" "$(STUB_RESULT="$(res CLEAN c ', "cases": 2, "fixed": 0, "filed": 0')" brk $'**Breaker**: 2 cases tried · 0 fixed · 0 filed — my note\n')" "**Breaker**: 2 cases tried · 0 fixed · 0 filed — my note"
+eq "breaker: a line that disagrees is rewritten once" "$(STUB_RESULT="$(res FILED f ', "cases": 3, "fixed": 0, "filed": 1')" brk $'**Breaker**: 3 cases tried · 0 fixed · 0 filed\n' | wc -l | tr -d ' ')/$(grep -c '1 filed' "$B/docs/tasks/review/7-t.md")" "1/1"
+has "breaker: no JSON result reads not run" "$(STUB_RESULT='**Breaker**: 9 cases tried' brk $'**Breaker**: 9 cases tried · 0 fixed · 0 filed\n')" "**Breaker**: not run (no result,"
+
+echo ""
+echo "Results: $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]

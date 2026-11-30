@@ -6,7 +6,7 @@
 **Plan**: 36
 **From plan**: none
 **Depends on**: none
-**Held**: none
+**Held**: fix #697
 **Dependents**: 478
 **Parent**: none
 **Fixes**: none
@@ -113,10 +113,12 @@ docs/guides/running-tests.md (## Unit Script Contract)
 
 ## Test log
 
-- `bash docs/tests/run-all.sh` → `test-chat-folder.sh`: `FAIL: quit: no prefetch process left` (and `ctrl-c:` when run alone). Cause: another live suite's `sleep 29.17` stubs; see ### Other agents' files, #623.
+- `bash docs/tests/run-all.sh` → `test-chat.sh`: `FAIL: quit: no prefetch process left` (and `ctrl-c:` when run alone). Cause: another live suite's `sleep 29.17` stubs; see ### Other agents' files, #623.
 - 2026-11-18 · sent back: Done when: `.html` keeps lists — fail (`import-doc.py:334-335`): a block tag inside `<li>` calls `flush()`, which resets `kind` to `"p"`. So `<ul><li><p>Loose one</p></li></ul>`, the loose-list HTML that Markdown renderers, Notion and Confluence write, comes out as plain paragraphs with no `- ` marker. `<ol><li><div>Div step</div></li></ol>` loses its `1.` the same way. I reproduced both. → fix #624
 - 2026-11-18 · sent back: Done when: `.html` keeps headings and paragraphs; an unreadable file costs one line — fail (`import-doc.py:297`, `:312-316`): `head` is in `SKIP`, and only `</head>` ends the skip. HTML lets you leave out `</head>`, so `<html><head><meta charset="utf-8"><body><h1>No head close</h1><p>Body text</p>` drops the whole body. The output is header-only, yet it prints `converted` and counts as came in: silent content loss. I reproduced it. → fix #625
 - 2026-11-18 · sent back: `.docx` content survives once — fail (`import-doc.py:112-122`): `docx_text` walks `el.iter()`, which reads both `mc:Choice` and `mc:Fallback` of a Word text box. A text box holding "Box text" comes out as `Box textBox text`. I reproduced it. → fix #626
+- 2026-11-28 · sent back: human: import a real Word doc (with a multi-paragraph table cell and a text box) and a real Google Docs export and read the .md — only a person has those real files and can judge that nothing important is missing → fix #697
+
 
 
 
@@ -146,7 +148,9 @@ None — task is fully defined.
 Tests run: `bash docs/tests/test-import-doc.sh` (92 passed, 0 failed, on `/usr/bin/python3` 3.9.6), `./sprint.sh validate --commands` (clean), `bash docs/tests/run-all.sh` (stopped at its time limit with three suites live in this checkout; scripts it did not finish were run one by one), `./ship.sh --dry-run` lists `import-doc.py` as new and shipping.
 
 ### Decided
+- Decided: fixed .docx table cells with several paragraphs no longer fuse words (NameJason) and cells wrapped in a content control (w:sdt) are no longer dropped, because table rows read only bare w:tc children and cell text joined paragraphs with no space
 
+- Decided: fixed `.docx` table cells that hold several paragraphs (fused as `NameJason`) and cells wrapped in a content control (dropped), because a form or contact table lost words or whole cells while the run said `converted`.
 - Consequence: a person's brought-in files live under `docs/ideas/sources/<YYYY-MM-DD-HHMM>/`, was none, because they feed an idea and need no new starter folder (restated from ## Notes; holds).
 - Decided: the summary has one line per path (`converted  a.docx → a.docx.md`, `copied  x.pdf (read it yourself)`, `skipped  <path>: <reason>`), then `N of M came in.`, then the folder, because an agent reads the last line and a person scans the rest.
 - Decided: the header line is ``> Brought in from `<name>` on <YYYY-MM-DD>.``, because a quote line reads as a note, not as the document's title heading.
@@ -176,7 +180,7 @@ Tests run: `bash docs/tests/test-import-doc.sh` (92 passed, 0 failed, on `/usr/b
 
 ### Other agents' files
 
-- `docs/tests/test-chat-folder.sh` failed `quit/ctrl-c: no prefetch process left` while tasks 477 and 481 ran `run-all.sh` beside this one: its `pgrep -f "sleep 29.17"` is machine-wide and sees their stubs. That is a test-isolation problem unrelated to this change; filed as #623.
+- `docs/tests/test-chat.sh` failed `quit/ctrl-c: no prefetch process left` while tasks 477 and 481 ran `run-all.sh` beside this one: its `pgrep -f "sleep 29.17"` is machine-wide and sees their stubs. That is a test-isolation problem unrelated to this change; filed as #623.
 
 ### Files changed
 
@@ -204,3 +208,7 @@ Tests run: `bash docs/tests/test-import-doc.sh` (92 passed, 0 failed, on `/usr/b
 - CHANGELOG bullet under `## Unreleased` → `### Added` — pass (`CHANGELOG.md`, new bullet)
 
 **Proof**: 2026-11-18 · bash docs/tests/test-import-doc.sh · pass
+
+**Breaker**: 23 cases tried · polish
+
+**Polished**: 2026-11-28 · 8 fixed · 3 filed

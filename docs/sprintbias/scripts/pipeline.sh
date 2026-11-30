@@ -2,10 +2,11 @@
 # pipeline.sh — ./sprint.sh work: run everything forward until only the
 # person's sign-off is left. See: ./sprint.sh help work
 #
-#   1. resume doing/  2. start every READY plan (plan start: gate → next/)
+#   1. resume doing/  2. start every plan whose members are all in backlog/ (plan start: gate → next/)
 #   3. work all of next/ (work.sh)  4. look again: work what became workable
 #   (at most 3 more rounds)  5. polish what landed (polish.sh)  6. the
-#   sign-off list: what is ready, what needs the person and why, the commands.
+#   sign-off list: what is ready, what needs the person and why, the commands,
+#   and one cost line for the whole run (lib.sh sprintbias_cost_report).
 # `work N` and `work plan N` run the same stages on that scope. Bounds: 3
 # look-again rounds, a second CLI crash stops the run, --hours N caps the wall
 # clock (checked between stages). --safe: polish reports and files, changes no
@@ -38,7 +39,7 @@ while [ $# -gt 0 ]; do
     plan:[0-9]*) SCOPE_PLAN="${1#plan:}" ;;
     [0-9]*) SCOPE_TASK="$1" ;;
     --fast|--steady) POLISH_ARGS+=("$1") ;;
-    --jobs|--model) [ $# -ge 2 ] && { POLISH_ARGS+=("$1" "$2"); PASS+=("$1" "$2"); shift 2; continue; } ;;
+    --jobs) [ $# -ge 2 ] && { POLISH_ARGS+=("$1" "$2"); PASS+=("$1" "$2"); shift 2; continue; } ;;
   esac
   PASS+=("$1"); shift
 done
@@ -48,10 +49,15 @@ if [ "$DIRECT" -eq 1 ] || [ "$(sprintbias_ai_mode)" = emit ]; then
   exec bash "$SCRIPT_DIR/work.sh" ${PASS[@]+"${PASS[@]}"}
 fi
 
-NEXT_DIR="docs/tasks/next"; DOING_DIR="docs/tasks/doing"; BLOCKED_DIR="docs/tasks/blocked"
+NEXT_DIR="docs/tasks/next"; DOING_DIR="docs/tasks/doing"
 REVIEW_DIR="docs/tasks/review"
 START=$SECONDS
 mkdir -p docs/tmp
+# The run's own journal: plan start and polish write their sessions here, each
+# round's work.sh its own file; the run's cost sums every one (JOURNALS).
+_SB_JOURNAL="$PWD/docs/tmp/run-work-$(date +%Y%m%d-%H%M%S)-pipeline$$.jsonl"
+export SPRINTBIAS_RUN_JOURNAL="$_SB_JOURNAL"
+JOURNALS=("$_SB_JOURNAL")
 # Polish names each task it files here, for the sign-off list.
 export SPRINTBIAS_POLISH_FILED_LIST="docs/tmp/work-filed-$$.list"
 : > "$SPRINTBIAS_POLISH_FILED_LIST"
@@ -75,14 +81,16 @@ _in_scope() {
 
 time_up() { [ "$HOURS" -gt 0 ] && [ $((SECONDS - START)) -ge $((HOURS * 3600)) ]; }
 
-# _ready_plans -> each plan file whose **Status:** latch is READY (plan start's
-# record that it has not started), lowest id first.
+# _ready_plans -> each plan file with members, all in backlog/ (not started
+# yet), lowest id first; a plan this run already started is skipped, so a
+# plan whose members the gate keeps in backlog/ is tried once per run.
+_TRIED_PLANS=""
 _ready_plans() {
   local f
   while IFS= read -r f; do
     [ -n "$f" ] || continue
-    _sprintbias_plan_read "$f"
-    [ "$_sb_latch" = READY ] && printf '%s\n' "$f"
+    case " $_TRIED_PLANS " in *" $f "*) continue ;; esac
+    [ "$(sprintbias_plan_state "$f")" = backlog ] && printf '%s\n' "$f"
   done <<EOF
 $(sprintbias_plan_files 2>/dev/null)
 EOF
@@ -90,7 +98,7 @@ EOF
 
 # _workable -> how many tasks a work run would take now: in scope, agent work,
 # in next/ with every prerequisite landed, or in doing/ with no live run and
-# not held by this run; plus each READY plan (bare scope).
+# not held by this run; plus each plan work may start (bare scope).
 _HOLD=""
 _workable() {
   local f n=0
@@ -124,7 +132,8 @@ while :; do
   if [ -z "$_SCOPE_IDS" ]; then
     while IFS= read -r _rp; do
       [ -n "$_rp" ] || continue
-      echo "▸ Starting plan $(sprintbias_plan_file_id "$_rp") (READY): ${_rp##*/}"
+      _TRIED_PLANS="$_TRIED_PLANS $_rp"
+      echo "▸ Starting plan $(sprintbias_plan_file_id "$_rp") (all members in backlog/): ${_rp##*/}"
       bash "$SCRIPT_DIR/plan-start.sh" "$(sprintbias_plan_file_id "$_rp")" < /dev/null \
         || echo "  ⚠ plan start $(sprintbias_plan_file_id "$_rp") did not finish; its members stay where they are"
       echo ""
@@ -134,6 +143,7 @@ EOF
   fi
   [ "$ROUND" -eq 1 ] || echo "▸ Look again (round $ROUND of 4): $(_workable) task(s) became workable"
   _journal="docs/tmp/run-work-$(date +%Y%m%d-%H%M%S)-pipeline$$-$ROUND.jsonl"
+  JOURNALS+=("$_journal")
   _SPRINTBIAS_RUN_JOURNAL="$_journal" _SPRINTBIAS_RUN_HOLD="$_HOLD" _SPRINTBIAS_PIPELINE=1 \
     bash "$SCRIPT_DIR/work.sh" ${PASS[@]+"${PASS[@]}"} || true
   echo ""
@@ -189,7 +199,7 @@ while IFS= read -r _pf; do
   [ "$(sprintbias_plan_state "$_pf")" = review ] || continue
   if sprintbias_polish_fresh "plan-$_pid"; then
     _ht="$(sprintbias_plan_ensure_human_test "$_pf" 2>/dev/null || true)"
-    READY+=("plan $_pid: polished, suite green${_ht:+ — run the human test $_ht} → ./sprint.sh promote plan:$_pid")
+    READY+=("plan $_pid: polished, suite green${_ht:+ — run the human test $_ht} → ./sprint.sh ship plan:$_pid")
   else
     NEEDS+=("plan $_pid: polish left work open (read its ## Polish) → ./sprint.sh work plan $_pid")
   fi
@@ -202,16 +212,22 @@ for _f in "$REVIEW_DIR"/*.md; do
   if sprintbias_is_human_task "$_f"; then
     NEEDS+=("#$(task_id "$_f") is a person's step: $(task_title "$_f") → $(sprintbias_human_close "$_f")")
   elif sprintbias_has_proof "$_f"; then
-    READY+=("#$(task_id "$_f") $(task_title "$_f") → ./sprint.sh promote $(task_id "$_f")")
+    READY+=("#$(task_id "$_f") $(task_title "$_f") → ./sprint.sh ship $(task_id "$_f")")
   fi
 done
-for _f in "$NEXT_DIR"/*.md "$BLOCKED_DIR"/*.md; do
+for _f in "$NEXT_DIR"/*.md; do
   [ -f "$_f" ] && sprintbias_is_task_name "${_f##*/}" && _in_scope "${_f##*/}" || continue
   if sprintbias_is_human_task "$_f"; then
     NEEDS+=("#$(task_id "$_f") is a person's step: $(task_title "$_f") → $(sprintbias_human_close "$_f")")
-  elif [ "${_f#"$BLOCKED_DIR"/}" != "$_f" ]; then
-    NEEDS+=("#$(task_id "$_f") is blocked: it needs an answer (its ## Questions) → ./sprint.sh chat $(task_id "$_f")")
+    continue
   fi
+  # A next/ task held on the person's decision names the question and the close.
+  while IFS='|' read -r _did _q; do
+    [ -n "$_did" ] || continue
+    NEEDS+=("#$(task_id "$_f") is held on #$_did, a decision only you can make: $_q → answer it, then ./sprint.sh ship --accept $_did")
+  done <<EOF_HOLDS
+$(sprintbias_decision_holds "$_f")
+EOF_HOLDS
 done
 for _h in ${HELD_LINES[@]+"${HELD_LINES[@]}"}; do NEEDS+=("$_h"); done
 while IFS= read -r _f; do
@@ -226,6 +242,7 @@ done < "$SPRINTBIAS_POLISH_FILED_LIST"
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 _el=$((SECONDS - START))
 echo "▸ Sign-off${STOP:+ (stopped: $STOP)} — $((_el / 60))m $((_el % 60))s, $ROUND work round(s)"
+sprintbias_cost_report "$_el" "${JOURNALS[@]}"
 echo "  Ready for you:"
 [ ${#READY[@]} -gt 0 ] || echo "    (nothing yet)"
 for _l in ${READY[@]+"${READY[@]}"}; do echo "    $_l"; done

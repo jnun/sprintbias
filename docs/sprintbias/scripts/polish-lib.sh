@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# polish-lib.sh — the polish pass, sourced by polish.sh and promote.sh (which
+# polish-lib.sh — the polish pass, sourced by polish.sh and ship.sh (which
 # reads only its stamp). Not a command. See: ./sprint.sh help polish
 #
 # One polish pass over a scope (a plan, or the landed tasks in no plan), run
@@ -10,7 +10,7 @@
 # finding still failing after 2 repair rounds is reverted and filed as one
 # task; a person's step is filed as one task. --safe changes no code and files
 # each finding instead. A green pass stamps docs/tmp/polish-<scope>.pass with
-# the code fingerprint; promote plan:N signs off only on that stamp.
+# the code fingerprint; ship plan:N signs off only on that stamp.
 
 # sprintbias_suite_cmd — the TEST_SUITE command as a shell runs it: a CR from a
 # Windows editor and one pair of quotes around the whole value dropped.
@@ -76,7 +76,7 @@ sprintbias_member_paths() {
   {
     awk '/^### Files changed[[:space:]]*$/ { cap = 1; next } cap && /^#/ { cap = 0 } cap { print }' "$1"
     { grep -m1 -E '^\*\*Touching:?\*\*:?' "$1" || true; } | sed -E 's/\([^)]*\)//g'
-    sprintbias_meta_value "$1" "Tests"
+    sprintbias_task_tests "$1"; echo
   } | tr ',`' '  ' | tr ' \t' '\n\n' \
     | { grep -E '^[A-Za-z0-9_.][A-Za-z0-9_./-]*\.[A-Za-z0-9]+$' || true; } | awk '!seen[$0]++'
 }
@@ -154,9 +154,8 @@ EOF
     echo "- Change no file except the report: each defect is an open line."
   else
     cat <<'EOF'
-- Fix each real defect in place: change the code, run the touched task's
-  targeted tests, and add one line under that task's ### Decided in
-  ## Completed: - Decided: fixed <what>, because <why>
+- Fix each real defect in place: change the code and run the touched task's
+  targeted tests. Your fixed line becomes the task's - Decided: line.
 - A step only a person can take (access, credentials, hardware, a call on the
   goal) stays theirs: report it as a person line.
 - Leave each **Proof**: line as it is, and file nothing yourself.
@@ -218,7 +217,7 @@ _sb_polish_suite() {
       echo "  ⚠ Flaky: it failed $SB_FAILS of $SB_RUNS runs, then passed (${SB_FLAKY_BUG:-no bug filed})"; }
     echo "  ✓ Suite green"; return 0
   fi
-  SB_SUITE_FAIL="$({ grep -iE 'fail|error|✗|not ok|traceback|exception|assert' "$1" || tail -40 "$1"; } | head -40)"
+  SB_SUITE_FAIL="$(sprintbias_tail_block "$1")"
   [ -n "$SB_SUITE_FAIL" ] || SB_SUITE_FAIL="\`$suite\` exited $SB_RC with no output"
   echo "  ✗ Suite red (exit $SB_RC). Output: $1"
 }
@@ -249,6 +248,7 @@ _sb_polish_where() {
 # reports it fixed when there is no test).
 _sb_polish_repair() {
   local prompt="$1" log="$2" rep="$3" cmd="$4" round
+  local SPRINTBIAS_SESSION_STEP=repair
   for round in 1 2; do
     echo "    ↻ repair round $round of 2"
     rm -f "$rep"
@@ -270,7 +270,8 @@ Report file: $rep — write it last: fixed: <what> because <why>, or open: <why 
 # copy, else the snapshot commit, else (new since) removed.
 _sb_polish_restore() {
   local p="$1"
-  case "$p" in docs/tasks/*|docs/plans/*|docs/bugs/*|docs/tmp/*|"") return 0 ;; esac
+  # Only a path inside the project: a reported /abs or ../ path is left alone.
+  case "$p" in docs/tasks/*|docs/plans/*|docs/bugs/*|docs/tmp/*|""|/*|..|../*|*/../*) return 0 ;; esac
   if [ -f "$SB_POLISH_SNAP/$p" ]; then cmp -s "$SB_POLISH_SNAP/$p" "$p" || { cp -p "$SB_POLISH_SNAP/$p" "$p"; echo "    reverted $p"; }
   elif [ -n "$SB_POLISH_GIT" ] && git cat-file -e "$SB_POLISH_GIT:$p" 2>/dev/null; then
     git show "$SB_POLISH_GIT:$p" | cmp -s - "$p" || { git show "$SB_POLISH_GIT:$p" > "$p"; echo "    reverted $p"; }
@@ -311,8 +312,8 @@ _sb_polish_finding() {
 Task file: $where
 Finding: $text${cmd:+
 Its test: $cmd}
-Fix the code so it holds, run the test, and add under the task's ### Decided
-in ## Completed: - Decided: fixed <what>, because <why>." "$SB_POLISH_LOG.fix" "$SB_POLISH_LOG.fix.report" "$cmd"; then
+Fix the code so it holds and run the test; your fixed: line becomes the task's
+- Decided: line." "$SB_POLISH_LOG.fix" "$SB_POLISH_LOG.fix.report" "$cmd"; then
     why="$(sed -nE 's/^fixed:[[:space:]]*//p' "$SB_POLISH_LOG.fix.report" 2>/dev/null | head -1)"
     why="${why#* because }"; [ -n "$why" ] || why="a repair round fixed it and its test passes"
     sprintbias_polish_decided "$where" "fixed $text, because $why"
@@ -323,7 +324,9 @@ in ## Completed: - Decided: fixed <what>, because <why>." "$SB_POLISH_LOG.fix" "
   # Still failing: put back what this finding's fix touched (its files, else
   # its task's), file one task.
   [ -n "$files" ] || { [ -f "$where" ] && files="$(sprintbias_member_paths "$where")"; }
-  for p in $(printf '%s' "$files" | tr ',' ' '); do _sb_polish_restore "$p"; done
+  while IFS= read -r p; do
+    p="${p#"$PWD"/}"; _sb_polish_restore "${p#./}"
+  done <<<"$(printf '%s' "$files" | tr ', `\t' '\n\n\n\n')"
   _sb_polish_file "$id" "- $text${cmd:+ — fails: \`$cmd\`} (still failing after 2 repair rounds; the change was reverted)" \
     "Fix${id:+ #$id}: $(printf '%s' "$text" | cut -c1-60)" || true
 }
@@ -334,6 +337,7 @@ in ## Completed: - Decided: fixed <what>, because <why>." "$SB_POLISH_LOG.fix" "
 sprintbias_polish_pass() {
   local label="$1" plan="$2" jobs="${3:-1}" safe="${4:-0}" key lanes lane area k n=0 brk f id
   local tmp pids=() held=() slot rep fail line kind cmd files l at fp before after out="" ann
+  local SPRINTBIAS_SESSION_STEP="polish lane"
   shift 4
   [ $# -gt 0 ] || return 0
   SB_POLISH_LABEL="$label"; SB_POLISH_PLAN="$plan"; SB_POLISH_SAFE="$safe"

@@ -1,7 +1,7 @@
 # Crew: Checker
 
 **Role**: Pass member: audits each landing after its dependents start, and files the fixes
-**Orcha**: no
+**Lead**: no
 
 ## Job
 
@@ -16,14 +16,14 @@ unnecessary.
 ## Reads first
 
 docs/project.md (if it exists)
-The plan the orcha runs (its ## Decided)
+The plan the lead runs (its ## Decided)
 The landed task, its ### Files changed, and the tests its **Tests** names
 docs/sprintbias/guides/audit.md (the map's ## Policy may add an Audit doc)
 docs/sprintbias/guides/doc-style.md
 
 ## May touch
 
-- Runs, in order: the task's Tests; ./sprint.sh validate --commands --docs;
+- Runs, in order: the task's Tests; bash docs/tests/test-commands.sh and test-docs.sh;
   grep of each changed shipped file for ship.sh, src/, CONTRIBUTING and
   "this repo"; then ./sprint.sh polish --code on the changed files
 - Product, doc and test files belong to the builder lanes: read them, never
@@ -32,7 +32,7 @@ docs/sprintbias/guides/doc-style.md
 
 ## Reports
 
-After each landed task: tells the orcha in one line the task id and "passes",
+After each landed task: tells the lead in one line the task id and "passes",
 or the fix task ids it filed, each with file:line and the failing case.
 
 <!-- sb:hint

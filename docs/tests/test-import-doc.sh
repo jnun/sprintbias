@@ -180,6 +180,8 @@ is ".html empty loose item, paragraph after list" \
     "$(printf -- '- Kept\n\nAfter.')"
 is ".html tight list unchanged" "$(html_md '<ul><li>Apples</li><li>Pears</li></ul>')" \
     "$(printf -- '- Apples\n- Pears')"
+is ".html block inside a heading keeps it" "$(html_md '<h1><div>Wrapped</div></h1><p>Next.</p>')" \
+    "$(printf -- '# Wrapped\n\nNext.')"
 
 r="$(cat "$S/memo.rtf.md")"
 has ".rtf heading"     "$r" "# Big Heading"
@@ -280,6 +282,17 @@ body = ('<w:p>' + run("Before ") + alt("Box text") + run(" after") + '</w:p>'
         '<w:p>' + alt("Old box", choice=False) + '</w:p>'
         '<w:sdt><w:sdtContent><w:p>' + alt("Control box") + '</w:p></w:sdtContent></w:sdt>'
         '<w:tbl><w:tr><w:tc><w:p>' + alt("Cell box") + '</w:p></w:tc><w:tc><w:p>' + run("Plain cell") + '</w:p></w:tc></w:tr></w:tbl>')
+# paragraphs a cell, a text box or a wrapper hold (forms, repeating rows, w14 markup)
+def para(t): return '<w:p>' + run(t) + '</w:p>'
+tb2 = ('<w:r><mc:AlternateContent><mc:Choice Requires="wps"><w:drawing><wps:txbx><w:txbxContent>'
+       + para("Box line one") + para("Box line two") + '</w:txbxContent></wps:txbx></w:drawing></mc:Choice></mc:AlternateContent></w:r>')
+body += ('<w:tbl><w:tr><w:tc>' + para("Name") + para("Jason") + '</w:tc>'
+         '<w:sdt><w:sdtContent><w:tc>' + para("Form cell") + '</w:tc></w:sdtContent></w:sdt></w:tr></w:tbl>'
+         '<w:p>' + tb2 + '</w:p>'
+         '<mc:AlternateContent><mc:Choice Requires="w14">' + para("Body alt") + '</mc:Choice>'
+         '<mc:Fallback>' + para("Body alt") + '</mc:Fallback></mc:AlternateContent>'
+         '<w:sdt><w:sdtContent><w:tbl><w:tr><w:tc>' + para("Ctl A") + '</w:tc><w:tc>' + para("Ctl B")
+         + '</w:tc></w:tr></w:tbl></w:sdtContent></w:sdt>')
 with zipfile.ZipFile(os.path.join(sys.argv[1], "boxes.docx"), "w") as z:
     z.writestr("word/document.xml", '<w:document %s><w:body>%s</w:body></w:document>' % (NS, body))
 PY
@@ -296,6 +309,10 @@ once "Fallback-only box reads once" "Old box"
 once "box in a content control once" "Control box"
 once "box in a table cell once" "Cell box"
 has  "table cell keeps the row" "$c" "| Cell box | Plain cell |"
+has  "cell paragraphs stay separate words" "$c" "| Name Jason | Form cell |"
+has  "text-box paragraphs stay separate words" "$c" "Box line one Box line two"
+once "body-level AlternateContent reads once" "Body alt"
+has  "table in a content control stays a table" "$c" "| Ctl A | Ctl B |"
 
 # ── again: --into the same folder never overwrites ──────────────────
 echo "again: --into the same folder"

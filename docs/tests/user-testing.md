@@ -11,7 +11,7 @@ needs you.
 ## Sign-off: one real project, top to bottom
 
 Use a project you actually work on, with its framework current
-(`./ship.sh`, then `./setup.sh <project>`). Commit it first so `git diff` shows
+(`./release.sh`, then `./setup.sh <project>`). Commit it first so `git diff` shows
 exactly what the run changed. Each step sets up the next.
 
 **1. Start**
@@ -28,15 +28,15 @@ exactly what the run changed. Each step sets up the next.
 - [ ] Both tasks are in `review/`, each with `## Completed`, a `**Proof**:` line and its `- Decided:` calls.
 - [ ] `git diff` holds the change you asked for, and it works when you try it yourself.
 - [ ] Nothing filed a task you didn't need: anything polish fixed is a `- Decided: fixed …` line, and a new task exists only for a step that needs you.
-- [ ] Afterwards `./sprint.sh agents` shows no SprintBias session still running.
+- [ ] Afterwards `pgrep -fl 'claude|grok'` shows no SprintBias session still running.
 
 **4. Interruptions**
-- [ ] A third task: press Ctrl-C once the AI session starts → the run stops at once, says how to pick it up again, and `./sprint.sh agents` shows nothing left running.
+- [ ] A third task: press Ctrl-C once the AI session starts → the run stops at once, says how to pick it up again, and `pgrep -fl 'claude|grok'` shows nothing left running.
 - [ ] `./sprint.sh work` again → it resumes that task from `doing/` and lands it.
 - [ ] `./sprint.sh chat backlog` in a new terminal window, then close the window on the first card → `ps -ef | grep chat-folder` in another window shows no sweep left.
 
 **5. Sign off**
-- [ ] `./sprint.sh promote plan:<id>` → shows the plan's human test, takes your one approval, and moves the members to `done/`. If it refuses, it says why and what to run.
+- [ ] `./sprint.sh ship plan:<id>` → shows the plan's human test, takes your one approval, and moves the members to `done/`. If it refuses, it says why and what to run.
 - [ ] `./sprint.sh plan done <id>` → the plan is in `docs/history/`, and `./sprint.sh status` is clean.
 
 **6. The other provider** (if you use both)
@@ -57,8 +57,7 @@ to that area. Each line is an action and what you should see.
 - Install into a project that already has `CLAUDE.md` / `AGENTS.md` → the installer adds a pointer or asks first; your own text is untouched.
 - Re-run `./setup.sh` on an installed project with tasks in it → framework updates; your tasks, plans and ID counter are kept.
 - `.gitignore` gains the SprintBias entries; `docs/tasks/{backlog,next,doing,review,done,blocked}` exist and are empty.
-- `./sprint.sh learn example` → a 20-second demo plays and touches no project files (`git status` clean).
-- `./sprint.sh learn` with no name → lists every demo; each one plays to the end.
+- `./sprint.sh learn` → a 20-second demo of start → work → review → promote plays to the end and touches no project files (`git status` clean).
 - `GETSTARTED.md` walkthrough, followed word for word, works without guessing.
 
 ## Help and discovery
@@ -76,8 +75,8 @@ to that area. Each line is an action and what you should see.
 - `./sprint.sh chat <id>` → one question at a time, each with a `(suggested)` answer, until the task is clear.
 - `./sprint.sh work <id>` → gate moves it to `next/`, the AI builds and tests it, task lands in `review/` with `## Completed` and a `**Proof**:` line.
 - `git status` → the code change and the task move both show as git changes.
-- `./sprint.sh promote` → runs the task's **Tests**; green moves it to `done/`.
-- A task with no Tests → `promote --accept <id>` is the only way it reaches `done/`.
+- `./sprint.sh ship` → runs the task's **Tests**; green moves it to `done/`.
+- A task with no Tests → `ship --accept <id>` is the only way it reaches `done/`.
 
 ## Creating work
 
@@ -100,7 +99,7 @@ to that area. Each line is an action and what you should see.
 - `plan start <id>` → gates members into `next/`, Status becomes STARTED; an underdefined member stays in `blocked/` with its `chat <id>` line.
 - `plan check <id>` → STARTED / LANDED / SIGNED OFF and each member's standing; moves nothing.
 - `work plan <id>` → starts the plan if needed and works only its tasks; other `next/` tasks wait.
-- `promote plan:<id>` → signs off a plan polish left green: one approval moves its members to `done/`; it refuses, with the reason, until polish has run.
+- `ship plan:<id>` → signs off a plan polish left green: one approval moves its members to `done/`; it refuses, with the reason, until polish has run.
 - `plan done <id>` → retires the plan into `docs/history/`.
 - `history` lists it; `history --since <date>` prints release notes.
 
@@ -111,10 +110,9 @@ to that area. Each line is an action and what you should see.
 - Kill the AI CLI mid-task → task stays in `doing/` stamped `failed`, with a resume command; it does not go to `blocked/`.
 - Every run ends listing its `- Decided:` calls; `newtask "<the change you want>"` is offered to change one.
 - The breaker runs after each landing and the polish pass after the plan lands; `work --no-break` skips both. `work --safe` makes polish report and file instead of fixing.
-- `polish` sweeps `review/`; `polish <id>` deep-judges one task; `polish --code` audits code.
-- `promote --reject <id> "class: case"` → files a linked fix task, holds the original, adds a line to `## Known edges`.
-- `status --edges` → defects the agents caught vs defects you found.
-- `gate next` re-gates `next/`; `split <path>` splits a large task into subtasks.
+- `polish` sweeps `review/`; `polish <id>` polishes one landed task; `polish --break <id>` runs the breaker alone.
+- `ship --reject <id> "class: case"` → files a linked fix task, holds the original, adds a line to `## Known edges`.
+- `work <id>` on a `next/` task with no READY stamp gates it first, then works it.
 
 ## Parallel work
 
@@ -130,11 +128,11 @@ to that area. Each line is an action and what you should see.
 - `crew setup` → reads the project, builds the smallest crew, fills member files, lists its calls and the start commands.
 - `crew add dill "Finds and fixes bugs"` → `docs/crew/dill.md` from the template.
 - `crew` → lists members and the tasks each holds.
-- `crew <orcha> plan:<id>` → the orcha routes wave 1 at once, keeps the plan's `## Crew` board current, and runs members as subagents.
+- `crew <lead> plan:<id>` → the lead routes wave 1 at once, keeps the plan's `## Crew` board current, and runs members as subagents.
 - `crew <member>` in its own terminal → starts as that member and claims its routed task by moving it to `doing/` with its name.
 - Two members never edit the same file at once; the lower task id owns shared code.
-- A long orcha session → hands off by itself: writes `### Orcha notes`, a fresh orcha starts and continues from Next.
-- At plan close the orcha hands you exactly one command: `promote plan:<id>`.
+- A long lead session → hands off by itself: writes `### Lead notes`, a fresh lead starts and continues from Next.
+- At plan close the lead hands you exactly one command: `ship plan:<id>`.
 - `crew <name>` run inside an AI session → prints the startup prompt instead of opening a session.
 
 ## Look
@@ -150,7 +148,7 @@ to that area. Each line is an action and what you should see.
 - `fast on` / `fast off` → saved per machine; `--fast` / `--steady` before a command applies to one run.
 - `validate` flags a broken **Depends on**; `validate --fix` repairs it.
 - `cleanup` removes stale `docs/tmp/` files; `deps` files a dependency-audit task.
-- `shell install` → prompt shows machine, path, branch and clock; `shell remove` restores your prompt.
+- `./setup.sh` on a machine with Claude Code → answer yes to the status line; a new session shows machine, `ctx:N%` and `done HH:MM`.
 - `sync` → pushes task changes to GitHub issues (needs `gh` auth).
 
 ## Providers

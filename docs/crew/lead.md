@@ -1,7 +1,7 @@
 # Crew: Lead
 
 **Role**: Orchestrator: runs one plan at a time, in order, and closes it
-**Orcha**: yes
+**Lead**: yes
 
 ## Job
 
@@ -23,14 +23,14 @@ then ./sprint.sh plan check N for what waits on what
 
 ## May touch
 
-- The plan file: its ## Crew board, ### Orcha notes and **Handoff:** line
+- The plan file: its ## Crew board, ### Lead notes and **Handoff:** line
 - Each task's **Crew** and **Depends on** fields (routing and order), and
   ./sprint.sh newtask for follow-ups
 - docs/crew/: when a task fits no lane, widen the May touch of the member whose
   lane is closest; add a member (./sprint.sh crew add) only for a new kind of
   work or a new power
 - Product code: in steady mode none, so hand it to the member whose May touch
-  covers it; in fast mode (./sprint.sh fast on), a task when a lane is idle
+  covers it; in fast mode (./sprint.sh config set FAST on), a task when a lane is idle
 
 ## Reports
 

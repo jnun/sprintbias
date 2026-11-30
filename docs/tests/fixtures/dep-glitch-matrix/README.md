@@ -29,7 +29,7 @@ bash docs/tests/fixtures/dep-glitch-matrix/check-inventory.sh /tmp/dep-glitch
 - Depends on met / unmet across **all lifecycle stages**
 - **doing/** orphans: ## Completed, incomplete, hard-fail, crash
 - **backlog/** never lifted and **pushed back** with dependents still in next/
-- **blocked/** decision vs incomplete Outcome stamps
+- a person's decision (Owner: human + Safety hold) and a budget stop in next/
 - **Fold / replace / chat-remove** (tombstone + pure missing)
 - **Split** with parent deleted; children in next + backlog
 - One-way edges, **cycles**, self-deps, malformed tokens, hash ids, ranges

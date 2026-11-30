@@ -1,6 +1,6 @@
 # Project Profile
 
-**Language:** Bash (3.2-safe, macOS + Linux) with Python 3 stdlib helpers (`docs/sprintbias/scripts/agents.py`, `docs/sprintbias/scripts/prettydoc.py`, learn demos in `docs/sprintbias/learning/`) and Markdown
+**Language:** Bash (3.2-safe, macOS + Linux) with Python 3 stdlib helpers (`docs/sprintbias/scripts/handoff.py`, `docs/sprintbias/scripts/prettydoc.py`, learn demos in `docs/sprintbias/learning/`) and Markdown
 **Framework:** None: plain shell CLI, no packages or build step; AI runs through the Claude Code / Grok Build profiles in `docs/sprintbias/cli/`
 **Tests:** `docs/tests/` — test-*.sh bash suite (sandboxed mktemp project, stub AI CLI, ends `Results: N passed, M failed`); heavier smoke-*.sh run by the emit tier
 **Style:** `docs/sprintbias/guides/doc-style.md` for docs; scripts run `set -euo pipefail` and stay bash 3.2 safe
@@ -8,14 +8,14 @@
 **Patterns:** shared helpers in `docs/sprintbias/lib.sh`; folder = status, moved with move_file (git mv || mv); commands defined once in `docs/sprintbias/help/_registry`
 
 ## Code
-**Structure:** `docs/sprintbias/` live framework (scripts/, ai/ prompts, help/, cli/, guides/, learning/ demos, shell/ prompt + tmux) · `sprint.sh` launcher · `src/` ship mirror filled by `ship.sh` · `setup.sh` / `install.sh` installer · `docs/tests/` suite · `docs/guides/` maintainer guides · `docs/tasks/`, `docs/plans/`, `docs/bugs/`, `docs/ideas/`, `docs/features/`, `docs/crew/`, `docs/history/` our own work (never ships)
+**Structure:** `docs/sprintbias/` live framework (scripts/, ai/ prompts, help/, cli/, guides/, learning/ demo, shell/ AI status line) · `sprint.sh` launcher · `src/` ship mirror filled by `release.sh` · `setup.sh` / `install.sh` installer · `docs/tests/` suite · `docs/guides/` maintainer guides · `docs/tasks/`, `docs/plans/`, `docs/bugs/`, `docs/ideas/`, `docs/features/`, `docs/crew/`, `docs/history/` our own work (never ships)
 **New code goes:** command scripts in `docs/sprintbias/scripts/`, helpers in `docs/sprintbias/lib.sh`, prompts in `docs/sprintbias/ai/`, help in `docs/sprintbias/help/`, tests as test-*.sh in `docs/tests/`; edit `src/` only for the AI pointer files
 
 ## Commands
 **Run:** `./sprint.sh status`
 **Test:** `bash docs/tests/run-all.sh` — the full suite (tier 1; `--emit` adds the smoke tier 2); set the same command as TEST_SUITE in `docs/sprintbias/config` (currently empty)
-**Lint:** `./sprint.sh validate --commands` (tier 0; `--docs` for help flags)
-**Build:** `./ship.sh` fills `src/` (`./ship.sh --dry-run` previews)
+**Lint:** `./sprint.sh validate && bash docs/tests/test-commands.sh` (tier 0; `bash docs/tests/test-docs.sh` for help flags)
+**Build:** `./release.sh` fills `src/` (`./release.sh --dry-run` previews)
 
 ## Sources of truth
 **Contributing:** `CONTRIBUTING.md` — repo map (what ships) and change steps
@@ -32,7 +32,7 @@
 ## Environments
 **Local:** no setup beyond bash, git, python3 and claude or grok; personal overrides in `docs/sprintbias/config.local` (gitignored)
 **CI:** `.github/workflows/` — task↔issue and label↔status sync only; no test CI
-**Deploy:** `./ship.sh` → `src/`, then a fresh-install check — human-owned (maintainer), as are commit, push and `./sprint.sh sync`
+**Deploy:** `./release.sh` → `src/`, then a fresh-install check — human-owned (maintainer), as are commit, push and `./sprint.sh sync`
 
 **Checked:** 2026-11-11 @ 591fc0e
 
@@ -41,7 +41,7 @@
 - status line and Stop hook (`test-shell.sh`): tests clear `NO_COLOR`, `CLAUDE_CONFIG_DIR` and `GROK_HOME`; a session id must be a plain name (not `.`, `..`, `../x`); broken or non-finite status JSON, newlines and control characters in names drop out cleanly. (#395)
 - status line install round trips (`test-shell.sh`): two installs leave one line and one hook per tool; Grok inline `ui = { ... }` TOML stays valid; empty Claude `hooks`/`Stop`/`statusLine` survive remove; a settings file one tool refuses never stops the other tool's setup. (#395)
 - rules-checked parse (`test-rules-checked.sh`): em or ASCII dashes in a rule name, a dash inside evidence or a trailing note, and verdict-like words (`fail closed`, `pass-through`) all keep rule, verdict, evidence and the held fix id apart; `- Vague — passes mostly` is skipped. (#545, #564, #565)
-- fence classes (`test-proof-loop.sh`): plain, indented, tilde and info-string fences; a two-backtick run is text; a real fence still hides proof, and the task index counts the same. (#554)
+- fence classes (`test-proof.sh`): plain, indented, tilde and info-string fences; a two-backtick run is text; a real fence still hides proof, and the task index counts the same. (#554)
 - test harness: a test that evals a lib.sh function without loading lib.sh hits unbound variables under `set -u` (test-work-parallel.sh). (#554)
 - bash 3.2 parse: a case pattern inside $(...) breaks the substitution. (#562)
 - deleted items in a change report: inline (`4. **Deleted** — x`) or bulleted beneath both print; none prints `none`. (#454)
@@ -63,7 +63,7 @@
 - test harness: test-work-parallel.sh evals _declared_files without lib.sh, so the new variable was unbound (26 failures) until the test loaded it. (#554)
 - round trips: a sent-back report fence (````) holding a cut-off, unclosed ``` block hid the proof under ## Completed; fixed, sb_fence matches the closer to the opener (docs/sprintbias/lib.sh). (#554)
 - malformed: a ```bash line inside an open fence closed it, and a ``` line closed a ~~~ fence, so a proof line inside counted; fixed the same way. (#554)
-- neighbors: the task index (CRLF) and ./sprint.sh status <id> read the same report fence; both now count the proof (docs/tests/test-proof-loop.sh). (#554)
+- neighbors: the task index (CRLF) and ./sprint.sh status <id> read the same report fence; both now count the proof (docs/tests/test-proof.sh). (#554)
 - round trips: the Consequence named "a task whose `Check:` line", a line no task carries (`Check:` lives on policy rules); reworded to the rule's `Check:` command (plan 41:73) (#555)
 - neighbors that read the same data: the line left out promote's hold (promote.sh moves nothing while a check fails), the part a person meets; added (#555)
 - malformed: the task had no ### Files changed; added (#555)
@@ -111,15 +111,15 @@
 - again and after: a gate stub that stamps READY without ## Grounding got the new resume and appended a second READY stamp; fixed in the stub (test-person-only.sh). (#544)
 - malformed: a task that quotes the ## Grounding format in a fenced block counted as grounded, so the gate skipped its resume; sprintbias_grounding_missing now skips fences (lib.sh), with tests in te... (#544)
 - neighbors: sprintbias_grounding_conflicts read conflict bullets from a fenced example the same way; it now skips fences (lib.sh, test-profile.sh). (#544)
-- neighbors: ./sprint.sh edges labelled the new "no line written" not-run lines as "crash or timeout"; the label and promote's help now name all three (edges.sh, help/promote.md, test-edge-cases.sh). (#544)
+- neighbors: a not-run Breaker line reads crash, timeout or no line written; promote's help names all three (help/promote.md, test-edge-cases.sh). (#544)
 - round trips: the gate's resume prompt cited build.md ## Grounding without the build policy line, so the agent had no path to it; the resume now carries sprintbias_policy build (gate-lib.sh, test-po... (#544)
-- Empty, one, many, malformed: the order check's grep pipelines ran under set -e + pipefail, so a renamed or missing bullet (or call) aborted test-promote-hold.sh with no FAIL line and no Results lin... (#556)
+- Empty, one, many, malformed: the order check's grep pipelines ran under set -e + pipefail, so a renamed or missing bullet (or call) aborted test-promote.sh with no FAIL line and no Results lin... (#556)
 - Neighbors: `--audit --move` runs the Check: commands with no breaker, which "after the breaker" left out; the bullet now names it. (#556)
 - docs/sprintbias/lib.sh:876: sprintbias_open_rule_checks only reads titles starting '[Ww]rite the check for rule: ', but create-task.sh:57 accepts the prefix in any case with any leading space and k... (#580)
 - Neighbors (round trip, older plan): `sprintbias_plan_add_member` on a plan with no `## Member tasks` heading added the heading, so the reader switched to section mode and every earlier member dropp... (#557)
 - Neighbors (writer of the same data): `sprintbias_file_fix_task` put the fix's member line after the first `- #ORIG` line anywhere, so a `- #5 is the root cause` note under `## Why` took the fix out... (#557)
 - Round trips: `scripts/pytest.sh tests/test_api.py` (the help's own example) ran as two checks once `TEST_ROOTS` listed `tests/`; the test file is now the script's argument (lib.sh sprintbias_tests_... (#558)
-- Malformed: a closing period (`Run docs/tests/a.sh.`) made the path `docs/tests/a.sh.`, "file not found"; a trailing `.` or `:` now leaves a path (fixed). (#558)
+- Malformed: a closing period (`Run tests/a.sh.`) made the path `tests/a.sh.`, "file not found"; a trailing `.` or `:` now leaves a path (fixed). (#558)
 - Malformed: `(see (#12))` left `)` as an argument, and `none (manual check)` was reported as the prose "none"; notes now drop nested and before the none check (fixed). (#558)
 - Neighbors: promote kept one log per basename, so `scripts/test.sh` and `ios/scripts/test.sh` (or one script with two argument sets) overwrote each other and the Rework hint quoted the wrong run; th... (#558)
 - Round trips: `promote plan:N --test-later --dry-run` on a plan with checks but no human test yet said "no open human test to set aside" while the real run makes one and sets it aside (fixed, promot... (#559)
@@ -148,7 +148,7 @@
 - Neighbors: a double quote inside crew.sh's double-quoted member rule 4 broke the crew prompts for a few minutes during this work. Fixed by escaping it. Task #592's breaker saw this as a flaky `test... (#584)
 - Neighbors (breaker): `promote`'s send-back and a polish reopen leave the earlier pass's Proof line in the file, and the runner skipped any task that had one, so a task whose Tests had just failed l... (#584)
 - Round trips (breaker): reworked tasks carry a labeled `## Completed (round 2)`. The repair read it as a stray section, moved its `### Files changed` up into the first Completed, and left its summar... (#584)
-- Environment: this session exports `SPRINTBIAS_FAST=on`, which fails test-crew.sh's steady-orcha cases whether or not this change is present. Run the suite with it unset. (#584)
+- Environment: this session exports `SPRINTBIAS_FAST=on`, which fails test-crew.sh's steady-lead cases whether or not this change is present. Run the suite with it unset. (#584)
 - Malformed config: `abc`, `-1`, `2.5` each read 2 with one warning; `1 # comment` reads 1; empty reads 2. (#585)
 - Again and after: a second flake of the same command on another task adds a note and no bug; the same script with different arguments is a different command and gets its own bug. (#585)
 - Missing bug template: `newbug` fails, a `set -e` command substitution would have killed `proof`; it now warns once and keeps the proof. (#585)
@@ -166,7 +166,7 @@
 - Malformed: an empty member file had no row, so every later member's flag and Touching count shifted onto its neighbor (the field task's flag printed on the empty #N); `_sprintbias_shape_rows` now g... (#591)
 - Malformed: a member between two **Depends on** loops was named as looping and left out of the path; a cycle member must now reach itself. (#591)
 - Neighbors: overlap groups matched paths exactly while work's collision check holds `lib.sh` against `docs/sprintbias/lib.sh` and `db/migrations/` against a file in it; the Shape block now folds the... (#591)
-- Round trips: the `**Proof**:` line after `### Files changed` read its test scripts as changed files (on #591 itself, `docs/tests/test-work-plan.sh`), making false overlap groups; a bold field line ... (#591)
+- Round trips: the `**Proof**:` line after `### Files changed` read its test scripts as changed files (on #591 itself, `docs/tests/test-work-pipeline.sh`), making false overlap groups; a bold field line ... (#591)
 - Shell: a `case` pattern inside `<( … )` fails to parse under bash 3.2; rows are built in the function body first. (#589)
 - Errexit: a `while` loop whose last body command is a false `[ ] &&` returns non-zero under `set -e`; written as `if`. (#589)
 - Config: `SPRINTBIAS_FAST=on` in the environment makes a bare `work` run the pool; the sequential stub run passes `--steady`. (#589)
@@ -194,7 +194,7 @@
 - config: the repo config pins `PROVIDER=claude-code`, so `SPRINTBIAS_CLI=grok` alone still reads as Claude Code; the Grok case sets `SPRINTBIAS_PROVIDER=grok-build`, as `./sprint.sh -g` does. (#516)
 - round trips: a per-run `SPRINTBIAS_CLI=grok` under the shipped `PROVIDER=claude-code` read as Claude Code, so `grok.sh` forwarded `--settings '<hook json>'` to the grok binary; the hook now also ne... (#516)
 - round trips: `CREW_HANDOFF_TOKENS=0 # off` (or CRLF, quotes) fell back to 100000, turning the count on when the person meant off; one parser, `sprintbias_handoff_limit`, now reads the forms people ... (#516)
-- env: a shell carrying `SPRINTBIAS_FAST=on` fails four `test-crew.sh` steady-orcha checks and one `test-loop.sh` check; both pass with it unset, which is how the suite runs. (#516)
+- env: a shell carrying `SPRINTBIAS_FAST=on` fails four `test-crew.sh` steady-lead checks and one `test-loop.sh` check; both pass with it unset, which is how the suite runs. (#516)
 - Empty, one, many: no follow-on, one, two from one task (one in next/, one in backlog/), each run sequential and with `--jobs 2` (test-work-parallel.sh section 11). (#593)
 - Neighbors: a follow-on in another plan prints and waits; a plain `work` run's follow-on waits in next/; polish's handoff note gains no split. (#593)
 - Malformed: a **Parent** written `#311` or `311 (split)` still matches; non-numeric values are skipped (`_follow_ons`). (#593)
@@ -211,7 +211,7 @@
 - GNU `timeout` (no `--foreground`) signals its whole process group, which hides a broken tree kill during manual checks. (#627)
 - Signals: a background job of a non-interactive shell starts with SIGINT and SIGQUIT ignored, `trap -` in the subshell does not undo it, and it carries through `exec` into every script the job runs. (#627)
 - Signals: a `&` job starts with SIGINT ignored, and that carries through `script(1)` into the sweep, so Ctrl-C typed into the pseudo-terminal echoed `^C` and did nothing. `pty_run` resets it. (#628)
-- Signals: `test-chat-multi.sh`'s "interrupted" case (which does not use a pseudo-terminal) fails (rc 0) when the whole script is started as a background job of a non-interactive shell, for the same ... (#628)
+- Signals: `test-chat.sh`'s "interrupted" case (which does not use a pseudo-terminal) fails (rc 0) when the whole script is started as a background job of a non-interactive shell, for the same ... (#628)
 - Shell quoting: backticks inside a double-quoted test needle run as a command and empty the needle, so the check passes against almost anything. (#628)
 - Inherited environment: a targeted test run by a worker sees the worker's `SPRINTBIAS_*`, which `run-all.sh` scrubs but a direct run does not. (#628)
 - Process shape: GNU `timeout` (no `--foreground`) runs the CLI in its own process group; Claude Code's Bash tool shell is a session leader with no inherited fds. (#629)
@@ -230,17 +230,17 @@
 - Orphaned stdout: a descendant that keeps the CLI's stdout open after it exits no longer holds the attempt open. (#649)
 - Signals: INT/TERM/HUP pass on to the CLI; a signal the caller ignored (a background job's INT) stays ignored for the CLI. (#649)
 - Text output: a call with no `--output-format` sends nothing until it ends, so the limit acts as wall clock there, the same as before. (#649)
-- line cap: `test-proof-loop.sh` caps the proof rule at 10 lines, apart from the word cap; a new sentence must fit both. (#631)
-- wording: `test-proof-loop.sh` pins "build, test, adjust, resolve, fix, submit, in that order", so that phrase cannot be trimmed to save words. (#631)
+- line cap: `test-proof.sh` caps the proof rule at 10 lines, apart from the word cap; a new sentence must fit both. (#631)
+- wording: `test-proof.sh` pins "build, test, adjust, resolve, fix, submit, in that order", so that phrase cannot be trimmed to save words. (#631)
 - Process leftovers: two orphaned `bash -x .../work.sh --jobs 2` processes at full CPU and a `work.sh 200` with `sleep 2400` (ppid 1, more than 2 hours old, from a run before this task) were loading ... (#633)
-- Flaky under load: `test-heartbeat.sh` timed out twice in pty_run while those orphans ran. It then passed 4 of 4 runs and 2 of 3 in an earlier loop. Once under the old `run_with_timeout` path, the h... (#633)
+- Flaky under load: `test-live-progress.sh` timed out twice in pty_run while those orphans ran. It then passed 4 of 4 runs and 2 of 3 in an earlier loop. Once under the old `run_with_timeout` path, the h... (#633)
 - Heartbeat inside a capture: `out=$( _sprintbias_heartbeat_start >/dev/null 2>&1; CMD; _sprintbias_heartbeat_stop )` under a pty took 2 s for a 0.3 s CMD and hung on about the 7th to 15th call (`/tm... (#633)
 - ordering: a moved function called at a script's top level before that script loads gate-lib.sh dies with "command not found" (work.sh, `sprintbias_fast_parallel`). Fixed by loading gate-lib.sh righ... (#641)
 - quoting: under bash 3.2, `bash -c 'eval "$(sed -n "/^f() {/,/^}/p" file)"'` loads nothing. The variable form works. (#641)
 - again and after: 25 captures in a row — the old ticker added a full interval to every one (1.75 s at SECS=2), with no hang reproduced in 25 runs on this machine; the fix holds each to ~50 ms past CMD. (#642)
 - crash mid-run: ticker KILLed mid-sleep inside an unredirected capture — the orphan sleep held the pipe for the rest of its interval; now it holds /dev/null. (#642)
 - flake: against HEAD's lib.sh, Test 3 ("the run started a ticker") failed once — the old flake the Problem names; it passed in every run with the fix. (#642)
-- Reparented: a child whose parent exited and that ignores HUP outlived the old timeout path; the new path stops it (test-lib-pty.sh Test 4 "reparented"). (#643)
+- Reparented: a child whose parent exited and that ignores HUP outlived the old timeout path; the new path stops it (test-run-all.sh Test 4 "reparented"). (#643)
 - Own session: a reparented child in its own session (`os.setsid`) with no terminal open outlived the old timeout path; the new path stops it (Test 4 "own session"). (#643)
 - macOS: `ps -E` shows no environment for Apple-signed binaries, so a run mark alone cannot find `/bin/sleep`; recorded in lib-pty.sh's header. (#643)
 - A program that closes inherited fds and starts its own session, under an Apple binary on macOS, is still unreachable. No caller does this today. (#643)
@@ -262,7 +262,7 @@
 - signal: a window closed while a card's own verdict runs (no prefetch yet) left the ticker's `sprintbias-wait.*` capture file in `$TMPDIR`; the HUP kills the `$(…)` subshell before it removes it. Th... (#654)
 - shape: a released section (0.0.152) already carried a duplicate heading, so the check covers every section, not only Unreleased. (#663)
 - malformed: `### Fixed ` (trailing space) or `### Fixed` beside `### Fixed` passed as two headings though both render as Fixed; headings are now compared with blanks and CR normalized, and a CRLF fi... (#663)
-- many: a second `## Unreleased` (two parallel tasks each adding the section) passed, and `ship.sh`'s roll renames only the first; a repeated `## ` section now fails. (#663)
+- many: a second `## Unreleased` (two parallel tasks each adding the section) passed, and `release.sh`'s roll renames only the first; a repeated `## ` section now fails. (#663)
 - empty: output with no lines logs an empty block (no tail), as before. (#655)
 - many: 100 FAIL lines → 32 lines (30 + cut line + summary). (#655)
 - malformed: a failure line opening with a fence and ending in CR is escaped and stripped. (#655)
@@ -299,3 +299,19 @@
 - Malformed (mutation, under load): with the jobs' wake writes removed and three copies running at once, section 8's wake check passed (3 handoffs 22 s against a 9 s start-up, limit 33 s), so in the ... (#657)
 - round trips: a person's own `CLAUDE_CODE_SHELL_PREFIX` at a path with a space (as Claude Code runs it outside a run) was word-split by `tool-shell.sh` and every tool command failed with 126; a pref... (#639)
 - missing input: an unreadable file (mode 000) failed with a blank count and the advice to delete code, plus an awk error on stderr; `line_cap` now fails it as `<path> unreadable`. (#659)
+- C/POSIX locale: a multibyte character-class match on `✓`/`✗`/`⚠`/`·`/`?` eats one byte and misses the line (or leaves the mark); `work`'s Audit step and the landing test's STEPRE use alternation / one strip per mark (`test-work-landing.sh` Test 10). (#687)
+- bash 3.2 parse: an apostrophe in a heredoc inside `$(...)` breaks the parse; fixtures are written outside command substitution. (#700)
+- Word boundary: "Nevertheless" and "Avoidance" open with a negation's letters; the fixture proves they pass. (#700)
+- Malformed (heredoc parse): a `<<<"word"` here-string opened a false heredoc whose body swallowed the rest of the file, so printed messages were scanned; fixed by dropping `<<<` before the match (do... (#700)
+- Malformed (heredoc parse): a full-line comment naming `cat <<PROMPT` opened a false heredoc the same way; fixed: a full-line comment opens none. (#700)
+- Round trip (heredoc form): a `<<\WORD` heredoc, a form bash prompts use, was never opened, so its body went unscanned; fixed: a backslashed terminator counts. (#700)
+- Round trip (markdown form): a checkbox bullet (`- [ ] Never x`, the Done when shape) was not read as a bullet, so a prohibition list of checkboxes passed; fixed: the `[ ]`/`[x]` box is stripped bef... (#700)
+- again and after: the third and fourth `pstart` runs in one sandbox read a `run.lock` left by the earlier `work plan 7` runs; a reused live pid matching `*work.sh*` makes `work` exit 1 with no `Work... (#688)
+- busy machine: a 20s wait for the question can run out under a parallel suite, so the key arrives before start asks. (#688)
+- Malformed: an event with a field of an odd type (`message` a string, `text` null, `input` a string, a string cost) crashed the filter, dropped every later line on the sequential and parallel paths,... (#691)
+- Malformed: a shell step whose description is only spaces printed a bare `ran:`. Fixed in `docs/sprintbias/lib.sh`. (#691)
+- Round trips (locale): under `LC_ALL=C` the 100-column cut split a multibyte character and printed invalid UTF-8. Fixed with `_pulse_cut` in `docs/sprintbias/scripts/work.sh`. (#691)
+- Again and after: if `_pulse_read` ever failed to write its offset file, the next task picked up the previous task's offset from the shared file. The pulse now removes that file before each read. Fi... (#691)
+- Round trips: `source setup.sh` from zsh (macOS's login shell) hit the bash check's `exit 1` and closed the caller's shell; it now returns 1 and the shell keeps running. (#703)
+- Neighbors: a target inside the source repo (`./setup.sh src`, `./setup.sh docs`, or a symlink to one) passed the guard; `src` rewrote the mirror's pointer files and DOCUMENTATION.md and deleted `sr... (#703)
+- Malformed: piped to bash (`bash -s < setup.sh`), the sourced guard printed `return: can only return from a function or sourced script`; the `(return 0)` form is silent. (#703)

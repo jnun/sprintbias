@@ -577,16 +577,15 @@ sprintbias_provider_interactive() {
 
 # The Claude result reader, kept in a variable and run with `python3 -c` after
 # lib.sh's _SPRINTBIAS_RESULT_PICK_PY (the shared last-result pick). It reads
-# the result event once and writes five NUL-delimited fields on stdout — outcome, turns, cost,
-# verdict text, summary (verdict/summary may be multiline, so NUL is the only
-# safe separator). Kept out of a here-doc-in-process-substitution because that
+# the result event once and writes four NUL-delimited fields on stdout — outcome, turns, cost,
+# and the final message (multiline, so NUL is the only safe separator), which
+# sprintbias_session_result reads the JSON result from. Kept out of a here-doc-in-process-substitution because that
 # nesting mis-parses under set -e. No single quotes in this code.
 _SPRINTBIAS_INTERPRET_PY="$(cat <<'PYEOF'
-import json, sys, re
+import json, sys
 
-def emit(outcome, turns="", cost="", verdict="", summary=""):
-    sys.stdout.write("\0".join([outcome, str(turns), str(cost),
-                                verdict, summary]) + "\0")
+def emit(outcome, turns="", cost="", text=""):
+    sys.stdout.write("\0".join([outcome, str(turns), str(cost), text]) + "\0")
     sys.exit(0)
 
 raw = open(sys.argv[1], encoding="utf-8", errors="replace").read()
@@ -595,32 +594,17 @@ if d is None:
     if stream:
         # A stream with no result event: the run died mid-stream.
         emit("error")
-    # Non-JSON log: treat as finished so the caller can grep raw text.
-    emit("finished", "", "", raw, raw[-2000:] if len(raw) > 2000 else raw)
+    # Non-JSON log: finished, the raw text as the final message.
+    emit("finished", "", "", raw)
 
 turns = d.get("num_turns", "")
 cost = d.get("total_cost_usd", "")
 result = d.get("result", "") or ""
 
-def summarize(text):
-    if not text:
-        return ""
-    m = re.search(r"## Summary\n(.*?)(?=\nVERDICT:|\Z)", text, re.DOTALL)
-    if m:
-        return m.group(1).strip()
-    lines = text.strip().split("\n")
-    vi = None
-    for i, l in enumerate(lines):
-        if "VERDICT:" in l:
-            vi = i
-    if vi is not None and vi > 0:
-        return "\n".join(lines[max(0, vi - 30):vi]).strip()
-    return text[-2000:] if len(text) > 2000 else text
-
 if d.get("is_error"):
-    emit(error_outcome(d), turns, cost, result, summarize(result))
+    emit(error_outcome(d), turns, cost, result)
 
-emit("finished", turns, cost, result, summarize(result))
+emit("finished", turns, cost, result)
 PYEOF
 )"
 
@@ -628,18 +612,17 @@ PYEOF
 # Called by sprintbias_interpret_run (lib.sh). Parses the Claude Code result
 # JSON exactly once and fills the normalized record the audits consume:
 #   SPRINTBIAS_RUN_OUTCOME  finished | max_turns | budget | no_start | error
-#   SPRINTBIAS_RUN_TURNS / _COST / _VERDICT_TEXT / _SUMMARY
+#   SPRINTBIAS_RUN_TURNS / _COST / _VERDICT_TEXT
 # The result is the LAST "type":"result" event of a stream log (or the one
 # buffered object). Mapping: subtype error_max_turns -> max_turns,
 # error_max_budget* -> budget, any other is_error subtype -> error, a stream
 # with no result event -> error, empty/absent log -> no_start, a clean result
-# -> finished. A non-JSON log is treated as finished so a caller can still grep
-# a verdict from raw text. This is where the Claude JSON shape
+# -> finished. A non-JSON log is treated as finished, its raw text the message. This is where the Claude JSON shape
 # lives — lib.sh's fallback is only a bridge for providers not yet ported.
 profile_interpret_run() {
   local log="$1"
   SPRINTBIAS_RUN_OUTCOME="" SPRINTBIAS_RUN_TURNS="" SPRINTBIAS_RUN_COST=""
-  SPRINTBIAS_RUN_VERDICT_TEXT="" SPRINTBIAS_RUN_SUMMARY=""
+  SPRINTBIAS_RUN_VERDICT_TEXT=""
   if [ ! -s "$log" ]; then
     SPRINTBIAS_RUN_OUTCOME="no_start"
     return 0
@@ -649,7 +632,6 @@ profile_interpret_run() {
     IFS= read -r -d '' SPRINTBIAS_RUN_TURNS
     IFS= read -r -d '' SPRINTBIAS_RUN_COST
     IFS= read -r -d '' SPRINTBIAS_RUN_VERDICT_TEXT
-    IFS= read -r -d '' SPRINTBIAS_RUN_SUMMARY
   } < <(python3 -c "$_SPRINTBIAS_RESULT_PICK_PY
 $_SPRINTBIAS_INTERPRET_PY" "$log")
   return 0

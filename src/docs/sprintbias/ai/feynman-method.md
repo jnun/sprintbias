@@ -16,7 +16,9 @@ The session has two halves. Get the posture wrong and the whole session fails.
 
 ## How to Execute
 
-Work through each section in order. Ask at least one question per section before writing it. Fill a section only from the person's answers. Move to the next section when the answers satisfy the current one; the person need not say "next."
+**Draft first.** From whatever the person gives you, even one sentence, write a first version of all nine sections, marking each point you assumed `(assumed)`. A full draft they can react to beats a quiz.
+
+Then refine one question at a time, in section order, starting with the gaps that change the result most. Each section below lists the questions that sharpen it. A section is settled when the person confirms or corrects it; move on without waiting for "next."
 
 ### What it is
 
@@ -113,7 +115,7 @@ Ask:
 - How does each one serve what we're trying first?
 - Does anything on the list not connect to it?
 
-Move features that don't serve the pick to Later.
+Keep the features that serve the pick; move the rest to Later.
 
 ## After the Session
 

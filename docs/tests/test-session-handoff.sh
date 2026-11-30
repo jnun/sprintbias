@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Test: every Claude Code session SprintBias starts gets the half-context
 # handoff note (DOCUMENTATION.md rule 9), not only crew.
-#   1. work, polish, chat and plan think: past CREW_HANDOFF_TOKENS the hook
+#   1. work, chat and plan think: past CREW_HANDOFF_TOKENS the hook
 #      hands the session one note naming where its handoff goes and the
 #      command that starts the fresh session; below it, nothing.
 #      A work session's note names the split (#593): open Done when items go
@@ -123,19 +123,6 @@ has "work below: the hook is installed" "$w" "main hook: []"
 has_not "work below: no note" "$w" "SprintBias context handoff"
 mark="$(sed -n 's/^mark: //p' <<<"$w" | head -1)"
 if [ -n "$mark" ] && [ ! -e "$mark" ]; then ok "work below: no mark is left"; else bad "work below: no mark is left ($mark)"; fi
-
-echo "polish --code: the note hands off into the task, resumed with polish"
-reset; task 21 review
-sb STUB_TOKENS=150000 CREW_HANDOFF_TOKENS=120000 -- polish --code 21
-p="$(logs 21)"
-has "polish: the session gets the note" "$p" '"additionalContext": "SprintBias context handoff'
-has "polish: the handoff goes to the task's ## Notes" "$p" "under ## Notes in docs/tasks/review/21-thing-21.md"
-has_not "polish: no split (polish finishes a landed task)" "$p" "split the task"
-has "polish: the note names the resume command" "$p" "./sprint.sh polish --code 21"
-has "polish: delivered once" "$p" "again hook: []"
-reset; task 22 review
-sb STUB_TOKENS=5000 CREW_HANDOFF_TOKENS=120000 -- polish --code 22
-has_not "polish below: no note" "$(logs 22)" "SprintBias context handoff"
 
 echo "chat: the note writes the Context from chat note, resumed with chat"
 reset; task 31 backlog

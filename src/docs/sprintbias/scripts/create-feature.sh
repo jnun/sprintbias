@@ -60,13 +60,13 @@ _MODEL="$(sprintbias_tier_model FEATURE)"
 _model_args=()
 [ -n "$_MODEL" ] && _model_args=(--model "$_MODEL")
 
-_ORIENT="$(sprintbias_orient)"
+_ORIENT="$(sprintbias_orient session)"
 
 # Live multi-turn Q&A needs an interactive-capable CLI on a real TTY. When exec
 # cannot offer one, degrade to a single pass and say so (same contract as chat).
 if [ "$(sprintbias_ai_mode)" = "exec" ] && ! sprintbias_interactive_ok; then
   echo -e "${YELLOW}Note: a live feature Q&A needs an interactive-capable AI CLI (claude or grok) in a real terminal.${NC}"
-  echo -e "${YELLOW}Doing a single definition pass instead. For the full experience, see docs/sprintbias/guides/use_chat.md${NC}"
+  echo -e "${YELLOW}Doing a single definition pass instead. For the full experience, see ./sprint.sh help chat${NC}"
   echo ""
 fi
 
@@ -102,7 +102,7 @@ HOW TO CONDUCT THE SESSION:
    - Replace YYYY-MM-DD with today's date
    - Fill in What it is, Who uses it, What they can do, How we'll know it works, and Not in this version from the conversation
    - Write every \"What they can do\" and \"How we'll know it works\" line so a test could check it; tasks carry them into their Done when
-   - Remove placeholder content (the blank checkboxes, the \"A ___ can ___\" stub)
+   - Replace the placeholders in the sections you fill (the \"A ___ can ___\" stub, the blank checkbox under How we'll know it works, the empty - lines)
    - Leave Tasks and Notes with their template placeholders — tasks get linked as they are created
    - Stage the file with git add
 
@@ -110,7 +110,7 @@ HOW TO CONDUCT THE SESSION:
 
 RULES:
 - Ask ONE question at a time. Wait for the answer before asking the next.
-- Keep the conversation moving — don't repeat what the user said back to them.
+- Keep the conversation moving — build on what the user said with the next question.
 - Write in plain English throughout. Focus on what users experience, not implementation.
 - You may only create files under docs/features/. Do not modify any other files.
 - Do not write code or design the implementation — only define the feature."

@@ -26,8 +26,8 @@ call.
 The header stamps **Plan** (which `docs/plans/N-…` this belongs to),
 **Depends on** (prerequisite task IDs), **Dependents** (the reverse edge —
 task IDs that wait on this one), and **Tests** (suite scripts that prove
-Done when (automated) for `promote`), all defaulting to `none`.
+Done when (automated) for `ship`), all defaulting to `none`.
 
-**Dependents** is the reverse of **Depends on**, not the `blocked/` folder.
-**Docs** is what you read while building; **Tests** is what `promote` runs to
-close (`docs/tests/*.sh` only — not product `newtest` loops).
+**Dependents** is the reverse of **Depends on**: graph metadata; the folder is the status.
+**Tests** is what `ship` runs to close (`docs/tests/*.sh` only); guides to
+read while building go under `## References`.

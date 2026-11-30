@@ -5,9 +5,9 @@ set -euo pipefail
 # chat-bugs.sh — Fast sort of the bug inbox (docs/bugs/) into backlog tasks.
 # Reached via `./sprint.sh chat bugs` — chat.sh's dispatcher routes here. This is
 # the bug-shaped sibling of chat-folder.sh, completing chat's grammar:
-#   chat            → walk the whole sprint's structural health (chat-sprint.sh)
 #   chat <id>       → chat one task through (chat.sh)
-#   chat <folder>   → sweep a task stage folder: blocked/next/backlog (chat-folder.sh)
+#   chat <folder>   → sweep a task stage folder: next/backlog (chat-folder.sh;
+#                     bare `chat` is its next/ sweep, structural preflight first)
 #   chat bugs       → this: sort the bug inbox into backlog tasks
 #
 # A bug report is NOT a task and docs/bugs/ is NOT a task stage — it is flat, it
@@ -306,8 +306,8 @@ if [ "$AI_MODE" = "emit" ]; then
   _file_list=$(printf '%s\n' "${all_files[@]}")
   sprintbias_run -p "You are sorting the bug inbox ($BUGS_DIR/) into backlog tasks, fast. Rip through it; ask the developer nothing.
 
-$(sprintbias_orient)
-A bug report is NOT a task: it lives flat in $BUGS_DIR/, has no Depends-on/Status metadata. Handled reports leave the workspace by delete (git rm -qf <path> || rm -f <path>). No archived/ folder.
+$(sprintbias_orient session)
+A bug report is its own kind of file, apart from tasks: it lives flat in $BUGS_DIR/, has no Depends-on/Status metadata. Handled reports leave the workspace by delete (git rm -qf <path> || rm -f <path>). No archived/ folder.
 
 Bug reports, in order:
 $_file_list

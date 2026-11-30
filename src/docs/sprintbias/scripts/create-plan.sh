@@ -199,7 +199,7 @@ if [ "$#" -gt 0 ]; then
     bind_members "$@"
 elif [ -t 0 ] && [ -t 1 ]; then
     # Interactive: a plan is the defining period, so offer backlog/ — the tasks
-    # you choose before work starts. (next/blocked/doing/review/done are all
+    # you choose before work starts. (next/doing/review/done are all
     # post-start; you can still type any ID by hand.)
     echo -e "${CYAN}Tasks in backlog/ (the pool you plan from):${NC}"
     _any=0
@@ -256,12 +256,6 @@ sed_inplace "s/\[ID\]/$NEW_ID/g" "$DEST"
 sed_inplace "s/\[Plan Name\]/$(sed_escape "$NAME")/g" "$DEST"
 sed_inplace "s/YYYY-MM-DD/$CREATED_DATE/g" "$DEST"
 
-# Naming the members IS the approval: a plan created with members bound (ids,
-# parent:N, from:N, backlog) is READY, so plan start runs from an agent session too.
-# A plan created empty stays DRAFT until it is authored (chat plan).
-if [ "$PREBOUND" -eq 1 ] && [ "${#MEMBER_IDS[@]}" -gt 0 ]; then
-    sed_inplace 's/^\*\*Status:\*\* DRAFT$/**Status:** READY/' "$DEST"
-fi
 
 # ── Write the member list ────────────────────────────────────────────
 # Replace the template's single "- #ID — short title" placeholder with one
@@ -274,7 +268,7 @@ MEMBER_LINES="$(mktemp "${TMPDIR:-/tmp}/sprintbias-plan.XXXXXX")"
     for id in ${MEMBER_IDS[@]+"${MEMBER_IDS[@]}"}; do
         if hit=$(sprintbias_find_task "$id" \
                     docs/tasks/backlog docs/tasks/next docs/tasks/doing \
-                    docs/tasks/blocked docs/tasks/review docs/tasks/done); then
+                    docs/tasks/review docs/tasks/done); then
             fpath="${hit%%$'\t'*}"
             printf -- '- #%s — %s\n' "$id" "$(task_title "$fpath")"
         else
@@ -316,17 +310,17 @@ fi
 echo ""
 if [ "$PREBOUND" -eq 1 ] && [ "${#MEMBER_IDS[@]}" -gt 0 ]; then
     # Fast lane: members already known — skip authoring ceremony as the default next step.
-    echo "Next (fast lane — members bound, plan marked READY):"
-    echo "  ./sprint.sh plan start $NEW_ID     # gate members → next/ (latches STARTED)"
-    echo "  ./sprint.sh work                  # execute READY work from next/"
+    echo "Next (fast lane — members bound):"
+    echo "  ./sprint.sh plan start $NEW_ID     # readiness check, members → next/"
+    echo "  ./sprint.sh work                  # build what is in next/"
     echo ""
     echo "Optional: refine goal/members with ./sprint.sh chat plan $NEW_ID"
     echo "          or critique with ./sprint.sh plan think $NEW_ID"
-    echo "If members are already READY-stamped and you want a pure move (no AI gate):"
+    echo "If members are already READY-stamped and you want a pure move (no readiness check):"
     echo "  ./sprint.sh plan start $NEW_ID --commit-only"
 else
     echo "Next: author with ./sprint.sh chat plan $NEW_ID, optionally critique with"
     echo "./sprint.sh plan think $NEW_ID, then commit with ./sprint.sh plan start $NEW_ID"
-    echo "(or commit one member via: bash docs/sprintbias/scripts/promote-to-sprint.sh <task-file>)."
+    echo "(or commit one member via: bash docs/sprintbias/scripts/gate-to-next.sh <task-file>)."
 fi
-echo "The plan file itself never moves."
+echo "The plan file itself stays in docs/plans/."

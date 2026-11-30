@@ -175,7 +175,7 @@ assert_contains "Help lists --grok" "$output" "--grok"
 echo "Test 12b: help covers several agents at once"
 assert_contains "Help has the several-agents section" "$output" "Several agents at once:"
 assert_contains "Help names work N side by side" "$output" "work N in each terminal"
-assert_contains "Help names the server setup" "$output" "AGENT_HOSTS"
+assert_contains "Help names the server setup" "$output" "one tmux window per member running crew <name>"
 assert_contains "Help points to help crew" "$output" "help crew"
 
 # Test 13: -g exports Grok provider for child scripts
@@ -229,13 +229,13 @@ assert_contains "Unknown option message" "$output" "Unknown option: -x"
 # (a task's worker can edit sprint.sh while `work` runs it).
 echo "Test 17: mid-run edit to sprint.sh does not run"
 setup
-cat > "$TMPDIR/docs/sprintbias/scripts/fast.sh" << 'STUB'
+cat > "$TMPDIR/docs/sprintbias/scripts/config.sh" << 'STUB'
 #!/usr/bin/env bash
 echo 'echo EDIT-RAN' >> "$(dirname "$0")/../../../sprint.sh"
 STUB
-chmod +x "$TMPDIR/docs/sprintbias/scripts/fast.sh"
+chmod +x "$TMPDIR/docs/sprintbias/scripts/config.sh"
 rc=0
-output=$(bash "$TMPDIR/sprint.sh" fast 2>&1) || rc=$?
+output=$(bash "$TMPDIR/sprint.sh" config 2>&1) || rc=$?
 assert_exit_code "Mid-run edit exits 0" "0" "$rc"
 if grep -qF "EDIT-RAN" <<<"$output"; then
     echo "  FAIL: Mid-run edit was executed"

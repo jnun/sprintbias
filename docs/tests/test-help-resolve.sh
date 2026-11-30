@@ -56,19 +56,19 @@ check "SPRINTBIAS_HELP_TTY=0 never prompts" '[[ "$(cd "$B" && echo work | SPRINT
 echo "Resolve"
 out="$(sb help new idea)"
 check "new idea → newidea page"            '[[ "$out" == "./sprint.sh newidea"* ]]'
-check "page keeps its demo line"           '[[ "$out" == *"./sprint.sh newidea --demo"* ]]'
+check "page prints no Demo line"           '[[ "$out" != *"Demo:"* && "$out" != *"--demo"* ]]'
 check "NEW Idea is case-insensitive"       '[ "$(sb help NEW Idea)" = "$out" ]'
 check "idea → newidea (keyword)"           '[ "$(sb help idea)" = "$out" ]'
 check "an idea? ignores filler + punctuation" '[ "$(sb help "an idea?")" = "$out" ]'
 check "ideas → newidea (plural)"           '[ "$(sb help ideas)" = "$out" ]'
 check "single hit exits 0"                 '[ "$(rc help idea)" = 0 ]'
 out="$(sb help fix)"
-check "several hits → candidate list"      '[[ "$out" == *"Commands that match"* && "$out" == *"  promote "* && "$out" == *"  polish "* ]]'
-check "candidates carry the summary"       '[[ "$out" == *"After work (work runs it)"* ]]'
+check "several hits → candidate list"      '[[ "$out" == *"Commands that match"* && "$out" == *"  ship "* && "$out" == *"  polish "* ]]'
+check "candidates carry the summary"       '[[ "$out" == *"Suite, audit and breaker"* ]]'
 check "candidate list prints no page"      '! grep -q "^\./sprint\.sh " <<<"$out"'
 check "candidate list exits 0"             '[ "$(rc help review)" = 0 ]'
 out="$(sb help xyzzy frobnicate)"
-check "miss → one line"                    '[ "$(wc -l <<<"$out" | tr -d " ")" = 1 ]'
+check "miss → one line, then the hint"     '[ "$(wc -l <<<"$out" | tr -d " ")" = 2 ] && [[ "$out" == *"for helpful hints."* ]]'
 check "miss → points at ./sprint.sh help"  '[[ "$out" == *"No command matches"* && "$out" == *"./sprint.sh help"* ]]'
 check "miss exits 1"                       '[ "$(rc help xyzzy)" = 1 ]'
 check "filler only is a miss"              '[ "$(rc help what is it)" = 1 ]'
@@ -138,6 +138,19 @@ A="$TMP/grok.args"
 check "grok (-g): question reaches the CLI" 'grep -qF "how do I start?" "$A"'
 check "grok: plan permission mode"         'grep -A1 -x -- "--permission-mode" "$A" | grep -qx plan'
 check "grok: fast mode held off"           '! grep -qx -- "--always-approve" "$A"'
+
+echo "Test: a failed command ends with one help hint at a terminal, none when read by a script"
+# shellcheck source=lib-pty.sh
+. "$ROOT/docs/tests/lib-pty.sh"
+out="$(PTY_TIMEOUT=30 pty_run "cd '$B' && ./sprint.sh plan nosuchverb" 2>&1 || true)"
+check "terminal: failed command names its help page" '[[ "$out" == *"Type '"'"'./sprint.sh help plan'"'"' for helpful hints."* ]]'
+out="$(PTY_TIMEOUT=30 pty_run "cd '$B' && ./sprint.sh help zzzq" 2>&1 || true)"
+check "terminal: help miss shows the hint once" '[ "$(grep -c "for helpful hints" <<<"$out")" = 1 ]'
+out="$(sb plan nosuchverb)"
+check "script: no hint when output is read by a script" '[[ "$out" != *"for helpful hints"* ]]'
+out="$(PTY_TIMEOUT=30 pty_run "cd '$B' && ./sprint.sh help" 2>&1)"
+check "terminal: a passing command adds nothing" '[[ "$out" != *"for helpful hints"* ]]'
+pty_tally
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

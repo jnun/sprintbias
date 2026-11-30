@@ -7,7 +7,7 @@
 #   2. The breaker runs by default after a task lands in exec and both emit
 #      prompts; BREAK=off and work --no-break skip it. A breaker that cannot
 #      fix removes **Proof**, so the task lands unproven.
-#   3. promote --reject appends a ## Known edges line to the project map (none
+#   3. ship --reject appends a ## Known edges line to the project map (none
 #      without a map); orient points at it; profile check ignores its paths and
 #      warns past 15 lines.
 #
@@ -22,7 +22,7 @@ SRC="$REPO/docs/sprintbias"
 # shellcheck source=/dev/null
 source "$SRC/lib.sh"
 for _fn in sprintbias_lift_edges sprintbias_add_known_edge sprintbias_edge_text; do
-    _p="/^$_fn() {/,/^}/p"; eval "$(sed -n "$_p" "$SRC/scripts/promote.sh")"
+    _p="/^$_fn() {/,/^}/p"; eval "$(sed -n "$_p" "$SRC/scripts/ship.sh")"
 done
 
 ok()  { echo "  PASS: $1"; PASS=$((PASS + 1)); }
@@ -73,6 +73,7 @@ for f in docs/tasks/doing/*.md docs/tasks/review/*.md docs/tasks/done/*.md; do
         printf '\n## Test log\n\n- bash t.sh — imports twice — duplicate rows\n' >> "$f"
       else
         printf '**Breaker**: 4 cases tried · 1 fixed · 0 filed\n' >> "$f"
+        res=',"result":"```json\n{\"verdict\": \"CLEAN\", \"cases\": 4, \"fixed\": 1, \"filed\": 0}\n```"'
       fi ;;
     *"Test loop:"*)
       case "$f" in docs/tasks/doing/*) ;; *) continue ;; esac
@@ -85,7 +86,7 @@ for f in docs/tasks/doing/*.md docs/tasks/review/*.md docs/tasks/done/*.md; do
       [ "${STUB_MOVE:-0}" = "1" ] && mv "$f" docs/tasks/review/ ;;
   esac
 done
-printf '{"type":"result","subtype":"success","num_turns":1,"duration_ms":10,"total_cost_usd":%s}\n' "${STUB_COST:-0}"
+printf '{"type":"result","subtype":"success","num_turns":1,"duration_ms":10,"total_cost_usd":%s%s}\n' "${STUB_COST:-0}" "${res:-}"
 STUBEOF
     chmod +x "$STUB"
 }
@@ -179,7 +180,7 @@ out="$(cd "$SANDBOX" && STUB_BREAK=unfixed SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="
 has "unfixed failure: lands in review/" "$(ls "$SANDBOX/docs/tasks/review/")" "100-import.md"
 has "unfixed failure: lands unproven" "$out" "No **Proof**: line"
 has "unfixed failure: Test log kept" "$(cat "$SANDBOX/docs/tasks/review/100-import.md")" "imports twice"
-echo "Test 2b: a worker that moves its task to review/ itself still gets the breaker and --audit"
+echo "Test 2b: a worker that moves its task to review/ itself still gets the breaker"
 setup
 out="$(cd "$SANDBOX" && STUB_MOVE=1 SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$STUB" NO_COLOR=1 \
     bash docs/sprintbias/scripts/work.sh 2>&1 || true)"
@@ -191,13 +192,6 @@ setup
 out="$(cd "$SANDBOX" && STUB_MOVE=1 STUB_BREAK=unfixed SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$STUB" NO_COLOR=1 \
     bash docs/sprintbias/scripts/work.sh 2>&1 || true)"
 has "self-landed, unfixed: reported unproven" "$out" "No **Proof**: line"
-setup
-out="$(cd "$SANDBOX" && STUB_MOVE=1 SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$STUB" NO_COLOR=1 \
-    bash docs/sprintbias/scripts/work.sh --audit --no-break 2>&1 || true)"
-has "self-landed: --audit runs" "$out" "▸ Audit: running"
-setup
-out="$(run_exec --audit --no-break)"
-has "doing/ path: --audit runs" "$out" "▸ Audit: running"
 
 echo "Test 2c: an out-of-scope call with no filed task is listed as an unfiled gap"
 setup
@@ -229,19 +223,19 @@ P="$(cd "$SANDBOX" && SPRINTBIAS_BREAK=off SPRINTBIAS_MODE=emit SPRINTBIAS_PROVI
     bash docs/sprintbias/scripts/work.sh 2>&1 || true)"
 lacks "sequential emit BREAK=off: no breaker" "$P" "You are the breaker"
 
-echo "Test 3: promote --reject records a Known edge; profile check handles it"
+echo "Test 3: ship --reject records a Known edge; profile check handles it"
 setup
 printf '# Task 200: Import contacts\n\n**Tests**: none\n\n## Completed\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n' \
     > "$SANDBOX/docs/tasks/review/200-import.md"
 printf '# Task 201: Export\n\n**Tests**: none\n\n## Completed\n' > "$SANDBOX/docs/tasks/review/201-export.md"
 printf '# State\n**sprint_TASK_ID**: 300\n**Last Updated**: 2026-01-01\n' > "$SANDBOX/docs/sprintbias/DOC_STATE.md"
-out="$(cd "$SANDBOX" && bash docs/sprintbias/scripts/promote.sh --reject 201 "Exports drop the last row" 2>&1 || true)"
+out="$(cd "$SANDBOX" && bash docs/sprintbias/scripts/ship.sh --reject 201 "Exports drop the last row" 2>&1 || true)"
 has   "no map: fix task still filed" "$out" "Next: shape and run the fix"
 is    "no map: none created" "$([ -f "$SANDBOX/docs/project.md" ] && echo yes || echo no)" "no"
 printf '# Project Profile\n\n## Code\n**Structure:** `docs/` docs\n\n**Checked:** 2026-10-10\n' > "$SANDBOX/docs/project.md"
 O="$(cd "$SANDBOX" && bash -c 'source docs/sprintbias/lib.sh; sprintbias_orient')"
 lacks "orient: no Known edges sentence without the section" "$O" "Known edges"
-out="$(cd "$SANDBOX" && bash docs/sprintbias/scripts/promote.sh --reject 200 "Re-import: the same file imported twice duplicates contacts" 2>&1 || true)"
+out="$(cd "$SANDBOX" && bash docs/sprintbias/scripts/ship.sh --reject 200 "Re-import: the same file imported twice duplicates contacts" 2>&1 || true)"
 has   "reject says it added a Known edge" "$out" "Added to ## Known edges"
 MAP="$(cat "$SANDBOX/docs/project.md")"
 has   "map has the section" "$MAP" "## Known edges"
@@ -268,7 +262,7 @@ has "breaker: lists Edges found"     "$BR" "### Edges found"
 WK="$(tr '\n' ' ' < "$SRC/help/work.md")"
 has "help work: known bug fixed now, in any code reached" "$WK" "A known bug is fixed now, in any code the change reaches, as deep as a solid result needs"
 has "help work: cases listed under Edges found" "$WK" "listed under \`### Edges found\`"
-has "help work: joins Known edges at promote" "$WK" "joins the project map's \`## Known edges\` at promote"
+has "help work: joins Known edges at promote" "$WK" "joins the project map's \`## Known edges\` at ship"
 
 # sign-off lifts each task's ### Edges found into the map's ## Known edges, once
 LE="$(mktemp -d)"
@@ -327,7 +321,7 @@ pol() { (cd "$SANDBOX" && SPRINTBIAS_MODE="${M:-exec}" SPRINTBIAS_CLI="$STUB" NO
 out="$(pol 300 || true)"
 has "single id: breaker prompt for the task" "$(prompts)" "Task file: docs/tasks/review/300-parse.md"
 has "single id: prints the Breaker line" "$out" "#300  **Breaker**: 4 cases tried"
-has "single id: summary and next command" "$out" "▸ Breaker: 1 task(s) checked · 0 lost its proof — next: ./sprint.sh promote 300"
+has "single id: summary and next command" "$out" "▸ Breaker: 1 task(s) checked · 0 lost its proof — next: ./sprint.sh ship 300"
 lacks "single id: no worker prompt" "$(prompts)" "Test loop:"
 : > "$SANDBOX/docs/tmp/prompts.log"
 out="$(pol plan:9 || true)"
@@ -340,13 +334,13 @@ is  "plan: every member checked — no run" "$(prompts)" ""
 has "plan: names the single-task re-run" "$out" "Re-run one:  ./sprint.sh polish --break <id>"
 lacks "plan: human test skipped" "$(prompts)" "302-human-test.md"
 lacks "plan: unlanded member skipped" "$(prompts)" "303-later.md"
-has "plan: next is plan check, then promote plan:N" "$out" "next: ./sprint.sh plan check 9   # then sign off: ./sprint.sh promote plan:9"
+has "plan: next is plan check, then ship plan:N" "$out" "next: ./sprint.sh plan check 9   # then sign off: ./sprint.sh ship plan:9"
 out="$(cd "$SANDBOX" && STUB_BREAK=unfixed SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$STUB" NO_COLOR=1 \
     bash docs/sprintbias/scripts/polish.sh --break 300 2>&1 || true)"
 has "unfixed: counts the lost proof" "$out" "1 lost its proof"
 rc=0; out="$(pol 303)" || rc=$?
 is  "unlanded task: exits 1" "$rc" "1"
-has "unlanded task: says land it first" "$out" "has not landed"
+has "unlanded task: says land it first" "$out" "is not in review"
 : > "$SANDBOX/docs/tmp/prompts.log"
 out="$(M=emit pol plan:9 || true)"
 has "emit: breaker rule" "$out" "You are the breaker"
@@ -364,7 +358,7 @@ landed() {  # landed ID SLUG [EXTRA-LINE]
         "$1" "$2" "${3:-}" > "$SANDBOX/docs/tasks/review/$1-$2.md"
 }
 prom() { (cd "$SANDBOX" && SPRINTBIAS_MODE="${M:-exec}" SPRINTBIAS_CLI="$STUB" NO_COLOR=1 \
-    bash docs/sprintbias/scripts/promote.sh "$@" 2>&1 </dev/null); }
+    bash docs/sprintbias/scripts/ship.sh "$@" 2>&1 </dev/null); }
 landed 400 parse
 out="$(prom --dry-run 400 || true)"
 has "dry-run: lists the check" "$out" "#400  would be checked"
@@ -381,7 +375,7 @@ is  "a Breaker line already: not re-run" "$(prompts)" ""
 has "…and signed off" "$(ls "$SANDBOX/docs/tasks/done/")" "401-save.md"
 landed 402 load
 out="$(cd "$SANDBOX" && STUB_BREAK=unfixed SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$STUB" NO_COLOR=1 \
-    bash docs/sprintbias/scripts/promote.sh 402 2>&1 </dev/null)" && rc=0 || rc=$?
+    bash docs/sprintbias/scripts/ship.sh 402 2>&1 </dev/null)" && rc=0 || rc=$?
 is  "lost proof: exits 1" "$rc" "1"
 has "lost proof: says why and what to run" "$out" "the breaker found a failure it could not fix"
 has "lost proof: next command" "$out" "Next: ./sprint.sh work"
@@ -389,13 +383,13 @@ has "lost proof: back to next/" "$(ls "$SANDBOX/docs/tasks/next/")" "402-load.md
 has "lost proof: Rework points at the Test log" "$(cat "$SANDBOX"/docs/tasks/next/402-load.md)" "the failure under ## Test log is fixed"
 landed 403 crash
 out="$(cd "$SANDBOX" && STUB_BREAK=crash SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$STUB" NO_COLOR=1 \
-    bash docs/sprintbias/scripts/promote.sh 403 2>&1 </dev/null || true)"
+    bash docs/sprintbias/scripts/ship.sh 403 2>&1 </dev/null || true)"
 has "crash: warns, checked not run" "$out" "breaker did not finish — checked, not run"
 has "crash: never blocks sign-off" "$(ls "$SANDBOX/docs/tasks/done/")" "403-crash.md"
 has "crash: stamped so it is not re-run" "$(cat "$SANDBOX/docs/tasks/done/403-crash.md")" "**Breaker**: not run"
 : > "$SANDBOX/docs/tmp/prompts.log"
 landed 404 off
-out="$(cd "$SANDBOX" && SPRINTBIAS_BREAK=off SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$STUB" bash docs/sprintbias/scripts/promote.sh 404 2>&1 </dev/null || true)"
+out="$(cd "$SANDBOX" && SPRINTBIAS_BREAK=off SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$STUB" bash docs/sprintbias/scripts/ship.sh 404 2>&1 </dev/null || true)"
 is  "BREAK=off: no breaker" "$(prompts)" ""
 landed 405 nobreak
 out="$(prom --no-break 405 || true)"
@@ -411,7 +405,7 @@ out="$(prom --jobs 2 || true)"
 is  "batch: both checked in one run" "$(count_of "$(prompts)" "You are the breaker")" "2"
 has "batch: both signed off" "$(ls "$SANDBOX/docs/tasks/done/")" "408-two-b.md"
 
-echo "Test 7: promote plan:N is sign-off only: no breaker even under BREAK=on (polish breaks the plan)"
+echo "Test 7: ship plan:N is sign-off only: no breaker even under BREAK=on (polish breaks the plan)"
 export SPRINTBIAS_BREAK=on
 setup
 rm -f "$SANDBOX/docs/tasks/next/100-import.md"
@@ -427,7 +421,7 @@ is  "unpolished: no AI" "$(prompts)" ""
   fp=$(sprintbias_tree_fingerprint "$(sprintbias_suite_cmd)" code); mkdir -p docs/tmp
   printf "%s %s\n" "${fp:--}" "2026-11-27 10:00" > docs/tmp/polish-plan-12.pass')
 out="$(prom plan:12 --dry-run || true)"
-has "plan dry-run: ends with the sign-off command" "$out" "(dry-run) Nothing moved. Sign off:  ./sprint.sh promote plan:12"
+has "plan dry-run: ends with the sign-off command" "$out" "(dry-run) Nothing moved. Sign off:  ./sprint.sh ship plan:12"
 lacks "plan dry-run: lists no breaker check" "$out" "would be checked"
 has "plan dry-run: nothing moved" "$(ls "$SANDBOX/docs/tasks/review/")" "420-member.md"
 printf -- '- fail: the export button does nothing\n' >> "$SANDBOX/docs/tasks/review/421-human-test.md"
@@ -455,12 +449,12 @@ out="$(w 100 --no-break)"
 has "work 100 (task and plan 100): works the task" "$out" "100-import.md"
 lacks "work 100: never reads as the plan" "$out" "plan 100"
 has "work 77 (no task, no plan): the plain no-task error" "$(w 77 --no-break)" "No task 77 found"
-has "promote plan 31: plan mode" "$(prom plan 31 || true)" "promote plan:31"
+has "ship plan 31: plan mode" "$(prom plan 31 || true)" "ship plan:31"
 out="$(prom 31)" && rc=0 || rc=$?
-is  "promote 31 (no task): exits 1" "$rc" "1"
-is  "promote 31: Did you mean" "$out" "No task 31. Did you mean: ./sprint.sh promote plan:31?"
-lacks "promote 100 (both): no plan hint" "$(prom 100 || true)" "plan 100"
-has "polish --break plan 31: plan target" "$(pol plan 31 || true)" "Plan 31 has no landed members"
+is  "ship 31 (no task): exits 1" "$rc" "1"
+is  "ship 31: Did you mean" "$out" "No task 31. Did you mean: ./sprint.sh ship plan:31?"
+lacks "ship 100 (both): no plan hint" "$(prom 100 || true)" "plan 100"
+has "polish --break plan 31: plan target" "$(pol plan 31 || true)" "Plan 31 has no members in review"
 out="$(pol 31)" && rc=0 || rc=$?
 is  "polish --break 31 (no task): exits 1" "$rc" "1"
 is  "polish --break 31: Did you mean" "$out" "No task 31. Did you mean: ./sprint.sh polish plan:31?"
@@ -469,7 +463,7 @@ has "crew plan 31: plan target" "$(cd "$SANDBOX" && SPRINTBIAS_MODE=emit bash do
 has "crew 31 (no task): Did you mean, with the member's name" "$(cd "$SANDBOX" && SPRINTBIAS_MODE=emit bash docs/sprintbias/scripts/crew.sh lea 31 2>&1 || true)" "No task 31. Did you mean: ./sprint.sh crew lea plan:31?"
 has "polish 31 (no task): Did you mean" "$(cd "$SANDBOX" && SPRINTBIAS_MODE=emit bash docs/sprintbias/scripts/polish.sh 31 2>&1 || true)" "No task 31. Did you mean: ./sprint.sh polish plan:31?"
 
-echo "Test 9: breaker caps from config, cost on the Breaker line, status --edges"
+echo "Test 9: breaker caps from config, cost on the Breaker line, status --edges retired"
 setup
 rm -f "$SANDBOX/docs/tasks/next/100-import.md"
 printf 'BREAK_MAX_TURNS=40\nBREAK_TIMEOUT=1200\nBUDGET_BREAK=5.00\n' > "$SANDBOX/docs/sprintbias/config.local"
@@ -545,14 +539,6 @@ has "config.local BUDGET_BREAK reaches the breaker" "$args" "--max-budget-usd 2.
 args="$(run_capped 100 --max)"
 has "work --max still runs the worker" "$args" "--output-format"
 lacks "work --max: no budget sent to the CLI" "$args" "--max-budget-usd"
-# --max clears every cap for the run, including the audit it launches.
-printf 'BUDGET_WORK=5.00\nBUDGET_AUDIT=3.50\nBUDGET_BREAK=2.50\n' > "$SANDBOX/docs/sprintbias/config.local"
-echo 'echo ok' > "$SANDBOX/t.sh"   # the audit scopes to files that exist
-args="$(STUB_FILES=t.sh run_capped 100 --audit)"
-has "config.local BUDGET_AUDIT reaches work --audit" "$args" "--max-budget-usd 3.50"
-args="$(STUB_FILES=t.sh run_capped 100 --max --audit)"
-lacks "work --max --audit: no budget sent to the audit" "$args" "--max-budget-usd"
-if [ "$(count_of "$args" "--output-format")" -ge 3 ]; then ok "work --max --audit: worker, breaker and audit all ran"; else bad "work --max --audit: the audit never ran"; fi
 rm -f "$SANDBOX/docs/sprintbias/config.local"
 args="$(run_capped 100)"
 lacks "no config: no budget sent to the CLI" "$args" "--max-budget-usd"
@@ -591,39 +577,15 @@ printf '# Task 307: Free run\n\n## Completed\n\n**Proof**: 2026-10-10 · bash t.
     bash docs/sprintbias/scripts/polish.sh --break 307 >/dev/null 2>&1) || true
 is  "no cost reported: line left as written" "$(sprintbias_break_line "$SANDBOX/docs/tasks/review/307-free.md")" '4 cases tried · 1 fixed · 0 filed'
 rm -f "$SANDBOX/docs/tasks/review/307-free.md"
-# The board: #300 breaker-checked (plan 9), #301 unchecked, #303 breaker not run,
-# #302 plan 9's human test. Fix tasks: #304 rejects #300, #305 rejects #301,
-# #306 a human-test failure (plan 9 is checked).
+rm -f "$SANDBOX/docs/tasks/review/300-parse.md"
 printf '# Task 300: Parse input\n\n**Plan**: 9\n\n## Completed\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n**Breaker**: 10 cases tried · 3 fixed · 1 filed — trims input · $2.00\n' > "$SANDBOX/docs/tasks/review/300-parse.md"
-printf '# Task 301: Save input\n\n**Plan**: none\n' > "$SANDBOX/docs/tasks/done/301-save.md"
-printf '# Task 302: Human test\n\n**Owner**: human\n**Plan**: 9\n' > "$SANDBOX/docs/tasks/review/302-human-test.md"
-printf '# Task 303: Load input\n\n**Breaker**: not run (crashed or timed out, 2026-10-11) — re-run: ./sprint.sh polish --break 303\n' > "$SANDBOX/docs/tasks/done/303-load.md"
-printf '# Task 304: Fix #300: Parse input\n\n**Fixes**: #300\n**Plan**: 9\n' > "$SANDBOX/docs/tasks/backlog/304-fix.md"
-printf '# Task 305: Fix #301: Save input\n\n**Fixes**: #301\n' > "$SANDBOX/docs/tasks/backlog/305-fix.md"
-printf '# Task 306: Fix #302: empty file crashes\n\n**Fixes**: #302\n**Plan**: 9\n' > "$SANDBOX/docs/tasks/next/306-fix.md"
-edges() { (cd "$SANDBOX" && NO_COLOR=1 bash docs/sprintbias/scripts/edges.sh "$@" 2>&1); }
-out="$(edges || true)"
-has "landed split: 1 checked, 2 unchecked (not run counts unchecked)" "$out" "Tasks landed (review/ + done/)              1   2"
-has "escapes split: 2 past the breaker, 1 without" "$out" "Found by you (escaped)                      2   1"
-has "reject escapes" "$out" "via promote --reject                      1   1"
-has "human-test escapes count for a checked plan" "$out" "via a human test                          1   0"
-has "breaker totals" "$out" "Breaker on 1 task(s): 10 cases tried · 3 fixed · 1 filed"
-has "catch rate counts fixed + filed" "$out" "Catch rate: 67% — agents found 4, you found 2"
-has "cost and cost per defect" "$out" 'Breaker cost: $2.00 over 1 run(s) · $0.50 per defect caught'
-has "not-run count with the re-run command" "$out" "Breaker not run (crash, timeout or no line written): 1"
-has "lists the escape from a reject" "$out" "#304 (rejected #300, backlog)"
-has "lists the escape from a human test" "$out" "#306 (human test #302, next)"
-lacks "an unchecked escape is not in the learn list" "$out" "#305 ("
-has "no map: points at profile" "$out" "./sprint.sh profile"
-out="$(edges plan:9 || true)"
-has "plan scope" "$out" "Scope: plan 9"
-has "plan scope drops other tasks" "$out" "Tasks landed (review/ + done/)              1   0"
-printf '# Project map\n\n## Known edges\n\n- #300: empty file crashes\n- #301: BOM header\n\n## Commands\n\n- x\n' > "$SANDBOX/docs/project.md"
-has "counts known edges in the map" "$(edges || true)" "Known edges in docs/project.md: 2"
-rc=0; edges plan:x >/dev/null || rc=$?
-is  "bad plan id: exits 2" "$rc" "2"
-has "status --edges dispatches to the scorecard" "$(cd "$SANDBOX" && cp "$REPO/sprint.sh" . && NO_COLOR=1 bash sprint.sh status --edges 2>&1 || true)" "=== Edge cases: caught by agents vs found by you ==="
-has "status --edges plan:N still scopes (task 509)" "$(cd "$SANDBOX" && NO_COLOR=1 bash sprint.sh status --edges plan:9 2>&1 || true)" "Scope: plan 9"
+is  "the Breaker line stays readable" "$(sprintbias_break_line "$SANDBOX/docs/tasks/review/300-parse.md")" '10 cases tried · 3 fixed · 1 filed — trims input · $2.00'
+for _args in "--edges" "--edges plan:9"; do
+  rc=0; _o="$(cd "$SANDBOX" && cp "$REPO/sprint.sh" . && NO_COLOR=1 bash sprint.sh status $_args 2>&1)" || rc=$?
+  is  "status $_args: one retired line" "$_o" "status --edges is retired: use ./sprint.sh status"
+  is  "status $_args: exits 1" "$rc" "1"
+done
+[ -e "$REPO/docs/sprintbias/scripts/edges.sh" ] && bad "edges.sh is deleted" || ok "edges.sh is deleted"
 has "status <id> shows one task beside --edges" "$(cd "$SANDBOX" && NO_COLOR=1 bash sprint.sh status 300 2>&1 || true)" "▸ Task 300"
 for _bad in foo -5 "12 extra"; do
   rc=0; _o="$(cd "$SANDBOX" && NO_COLOR=1 bash sprint.sh status $_bad 2>&1)" || rc=$?

@@ -35,7 +35,7 @@ trap 'rm -rf "$BOARD"' EXIT
 bash "$SEED" "$BOARD" >/dev/null 2>&1
 # shellcheck source=/dev/null
 source "$REPO/docs/sprintbias/lib.sh"
-eval "$(sed -n '/^sprintbias_held_fixes() {/,/^}/p' "$REPO/docs/sprintbias/scripts/promote.sh")"
+eval "$(sed -n '/^sprintbias_held_fixes() {/,/^}/p' "$REPO/docs/sprintbias/scripts/ship.sh")"
 
 # Pull one function verbatim from a script: its `name() {` line to the first
 # column-0 `}`. Keeps the assert bound to the real source instead of a paste —
@@ -71,21 +71,21 @@ assert_eq() {
     fi
 }
 
-echo "=== test-dep-work.sh ==="
+echo "=== dep-graph ==="
 
 # ── Hold messaging names the stage AND the next action ─────────────────
 echo "_format_dep routes each prereq stage to its own action"
-# backlog/ and blocked/ → not vetted / needs a decision → ./sprint.sh chat <id>
+# backlog/ → not vetted → ./sprint.sh chat <id>; the person's decision (an
+# **Owner**: human task with a **Safety hold**) → ship --accept <id>
 assert_contains "backlog prereq → chat <id>" "$(_format_dep 9009)" "chat 9009"
-assert_contains "blocked prereq → chat <id>" "$(_format_dep 9008)" "chat 9008"
+assert_contains "decision prereq → your decision" "$(_format_dep 9008)" "your decision"
+assert_contains "decision prereq → ship --accept <id>" "$(_format_dep 9008)" "ship --accept 9008"
 # doing/ splits three ways off the file itself, no fake ownership check:
 assert_contains "doing incomplete → resume this run" "$(_format_dep 9006)" "resuming"
 assert_contains "doing + ## Completed → route to review/" "$(_format_dep 9005)" "review/"
 assert_contains "doing + failed Outcome → surfaces the result" "$(_format_dep 9007)" "failed"
-# A blocked prereq with an incomplete Outcome names the reason, not a bare stage.
-blk32="$(_format_dep 9032)"
-assert_contains "blocked incomplete → shows Outcome result" "$blk32" "incomplete"
-assert_contains "blocked incomplete → still offers chat" "$blk32" "chat 9032"
+# A budget stop stays in next/ READY: its dependents wait while it resumes.
+assert_contains "budget-paused prereq → next/, resumes" "$(_format_dep 9032)" "next/ — runs when its own deps clear"
 # A missing prereq is a loud broken ref, never a silent green.
 assert_contains "missing prereq → broken ref, not silent" "$(_format_dep 9010)" "broken ref"
 
@@ -185,7 +185,7 @@ assert_eq "BREAK=plan: a task in no plan with the same fail still holds" "no" "$
 assert_eq "BREAK=plan: its own sign-off hold is kept (sprintbias_held_fixes)" "9191" \
     "$(export SPRINTBIAS_BREAK=plan; sprintbias_held_fixes docs/tasks/review/9190-audited.md | tr -d '#\n')"
 printf '# Task 9193: Held\n\n**Plan**: 9777\n**Held**: fix #9191\n\n## Completed\n\n**Proof**: 2026-08-01 · true · pass\n' > docs/tasks/review/9193-held.md
-assert_eq "BREAK=plan: a **Held**: fix line (promote --reject) still holds" "no" "$(landed plan 9193)"
+assert_eq "BREAK=plan: a **Held**: fix line (ship --reject) still holds" "no" "$(landed plan 9193)"
 rm -f docs/tasks/review/919[0-3]-*.md docs/tasks/backlog/9191-fix.md docs/plans/9777-audit-probe.md
 
 echo "sprintbias_unmet_deps releases on landed work and holds on unproven review/"
@@ -196,7 +196,7 @@ assert_eq "dependent on unproven review/ (9090) holds on 9021" "9021" \
     "$(sprintbias_unmet_deps docs/tasks/next/9090-*.md)"
 assert_contains "hold line says in review, unproven" "$(_format_dep 9021)" "in review, unproven"
 
-# ── `## Outcome` stamp on an incomplete / failed / blocked route ───────
+# ── `## Outcome` stamp on an incomplete / failed / decision route ──────
 echo "_stamp_outcome writes a durable, idempotent Outcome block a hold line can read"
 stamp_probe() {  # RESULT REASON
     local f="$BOARD/docs/tasks/doing/9999-outcome-probe.md"
@@ -204,7 +204,7 @@ stamp_probe() {  # RESULT REASON
     _stamp_outcome "$f" "$1" "$2"
     printf '%s' "$f"
 }
-for res in incomplete failed blocked; do
+for res in incomplete failed decision budget; do
     f="$(stamp_probe "$res" "synthetic $res reason")"
     body="$(cat "$f")"
     assert_contains "$res: writes the ## Outcome heading" "$body" "## Outcome"
@@ -262,7 +262,10 @@ assert_contains "the chain is walked through each prereq's own prereqs" "$out" "
 out="$(bash "$WORK" 9060 --dry-run 2>&1)"
 assert_contains "a backlog/ prereq comes in through the gate" "$out" "prerequisites 9009, then #9060"
 out="$(bash "$WORK" 9062 --dry-run 2>&1)"
-assert_contains "a blocked/ prereq holds N" "$out" "held, waiting on: 9008 (blocked/"
+assert_contains "a decision prereq holds N" "$out" "held, waiting on: 9008 (yours"
+assert_contains "…naming ship --accept" "$out" "ship --accept 9008"
+out="$(bash "$WORK" 9063 --dry-run 2>&1)"
+assert_contains "a budget-paused next/ prereq resumes ahead of N" "$out" "prerequisites 9032, then #9063"
 out="$(bash "$WORK" 9076 --dry-run 2>&1)"
 assert_contains "a cycle holds N and names only the cycle" "$out" "a cycle: 9018 ↔ 9019;"
 set +e
@@ -277,7 +280,7 @@ out="$(bash "$WORK" 9090 2>&1)"; rc=$?
 set -e
 assert_eq "a next/ task on an unproven review/ prereq exits 0 (held)" "0" "$rc"
 assert_contains "…and the hold line says in review, unproven" "$out" "9021 (in review, unproven)"
-assert_contains "…with one note: promote it or add a proof line" "$out" "./sprint.sh promote <id>"
+assert_contains "…with one note: promote it or add a proof line" "$out" "./sprint.sh ship <id>"
 assert_eq "…and the note prints once" "1" "$(printf '%s\n' "$out" | grep -c 'Note: review/')"
 
 # ── work: a run that stops short twice is held in doing/ (task 382) ────
@@ -289,7 +292,7 @@ LOOPBOX=$(mktemp -d)
 trap 'rm -rf "$BOARD" "$LOOPBOX"' EXIT
 loop_setup() {
     rm -rf "$LOOPBOX"; mkdir -p "$LOOPBOX"
-    mkdir -p "$LOOPBOX"/docs/tasks/{next,doing,review,blocked,backlog,done} "$LOOPBOX/docs/tmp" "$LOOPBOX/docs/plans"
+    mkdir -p "$LOOPBOX"/docs/tasks/{next,doing,review,backlog,done} "$LOOPBOX/docs/tmp" "$LOOPBOX/docs/plans"
     cp -R "$REPO/docs/sprintbias" "$LOOPBOX/docs/sprintbias"
     rm -f "$LOOPBOX/docs/sprintbias/config.local" "$LOOPBOX/docs/project.md"
     local id
@@ -324,7 +327,7 @@ assert_contains "incomplete once: the next round resumes it" "$out" "Look again 
 assert_contains "incomplete twice: held in doing/ for the person" "$out" "#100 stopped short twice (incomplete)"
 assert_contains "…with its resume command" "$out" "./sprint.sh work 100"
 assert_eq "held task stays in doing/" "1" "$(ls "$LOOPBOX"/docs/tasks/doing/100-*.md 2>/dev/null | wc -l | tr -d ' ')"
-assert_eq "never swept to blocked/" "0" "$(ls "$LOOPBOX"/docs/tasks/blocked/*.md 2>/dev/null | wc -l | tr -d ' ')"
+assert_eq "never moved out of doing/ to backlog/" "0" "$(ls "$LOOPBOX"/docs/tasks/backlog/100-*.md 2>/dev/null | wc -l | tr -d ' ')"
 assert_contains "stamped incomplete" "$(cat "$LOOPBOX"/docs/tasks/doing/100-item.md)" "**Result**: incomplete"
 assert_eq "worked twice, each with one nudge (4 calls), then left alone" "4" "$(grep -c '^100$' "$LOOPBOX/docs/tmp/stub-calls")"
 if grep -qF "crashed twice" <<<"$out"; then
@@ -348,7 +351,7 @@ echo "work launches the ready task with the longest chain behind it first"
 ORDERBOX=$(mktemp -d)
 trap 'rm -rf "$BOARD" "$LOOPBOX" "$ORDERBOX"' EXIT
 order_setup() {
-    rm -rf "$ORDERBOX"; mkdir -p "$ORDERBOX"/docs/tasks/{next,doing,review,blocked,backlog,done} "$ORDERBOX/docs/tmp"
+    rm -rf "$ORDERBOX"; mkdir -p "$ORDERBOX"/docs/tasks/{next,doing,review,backlog,done} "$ORDERBOX/docs/tmp"
     cp -R "$REPO/docs/sprintbias" "$ORDERBOX/docs/sprintbias"
     rm -f "$ORDERBOX/docs/sprintbias/config.local" "$ORDERBOX/docs/project.md"
     cat > "$ORDERBOX/stub-cli" <<'STUBEOF'
@@ -485,6 +488,194 @@ assert_eq "no AI audit on a plan member" "0" "$(printf '%s\n' "$out" | grep -c '
 assert_eq "20 lands, then 21 launches" "yes" \
     "$([ -n "$(lno 'Launched 2/2: 21-item.md')" ] && [ "$(lno 'Complete → docs/tasks/review/20-item.md')" -lt "$(lno 'Launched 2/2: 21-item.md')" ] && echo yes || echo no)"
 assert_eq "both land in review/" "2" "$(ls "$ORDERBOX/docs/tasks/review" | grep -c '^2[01]-item' || true)"
+
+# ══════════════════════════════════════════════════════════════════════
+# Test: dependency-graph helpers (task 332 / plan 15, theme B).
+#
+# Hard asserts over the finished #328/#329/#331 surface so fold rewrite and
+# stage classification cannot regress quietly. Runs against a throwaway seeding
+# of the glitch matrix (docs/tests/fixtures/dep-glitch-matrix, IDs 9000–9099),
+# never the real docs/tasks/. Sources the *repo* lib.sh so the asserts hit real
+# product helpers, not copies. No live AI.
+#
+# Covers:
+#   - sprintbias_classify_dep — missing vs folded vs archived-complete (never a
+#     silent "unmet empty"), and its divergence from the older sprintbias_unmet_deps
+#     walk (lib.sh: a missing prereq reads as satisfied there — asserted, not fixed)
+#   - sprintbias_dependents_of — forward (Depends on) + reverse (Dependents/Blocks)
+#   - sprintbias_ensure_reciprocal — adds the missing back-edge, idempotent
+#   - sprintbias_rewrite_dep_id — fold A→B rewrites both ends, notes the kept file
+#   - sprintbias_plan_index_drift — Plan reverse-index drift, both directions
+#
+# Discovered by run-all.sh (test-*.sh). Pure shell.
+# ══════════════════════════════════════════════════════════════════════
+echo "=== dep-graph ==="
+_counts="$(mktemp)"; _rc=0
+(
+PASS=0; FAIL=0
+set -euo pipefail
+
+PASS=0
+FAIL=0
+# REPO comes from the top of the file.
+SEED="$REPO/docs/tests/fixtures/dep-glitch-matrix/seed.sh"
+
+# Deterministic fold-note date so the kept-file marker asserts exactly.
+export SPRINTBIAS_TODAY=2026-08-01
+
+# Fresh throwaway board seeded from the fixture; helpers read docs/tasks/ from
+# CWD, so we cd in after sourcing the repo lib.sh (the check-inventory pattern).
+BOARD=$(mktemp -d)
+trap 'rm -rf "$BOARD"' EXIT
+bash "$SEED" "$BOARD" >/dev/null 2>&1
+# shellcheck source=/dev/null
+source "$REPO/docs/sprintbias/lib.sh"
+cd "$BOARD"
+
+assert_eq() {
+    local desc="$1" expected="$2" actual="$3"
+    if [ "$expected" = "$actual" ]; then
+        echo "  PASS: $desc"; PASS=$((PASS + 1))
+    else
+        echo "  FAIL: $desc (expected '$expected', got '$actual')"; FAIL=$((FAIL + 1))
+    fi
+}
+
+assert_contains() {
+    local desc="$1" haystack="$2" needle="$3"
+    if grep -qF "$needle" <<<"$haystack"; then
+        echo "  PASS: $desc"; PASS=$((PASS + 1))
+    else
+        echo "  FAIL: $desc (expected to contain '$needle'; got '$haystack')"; FAIL=$((FAIL + 1))
+    fi
+}
+
+assert_empty() {
+    local desc="$1" actual="$2"
+    if [ -z "$actual" ]; then
+        echo "  PASS: $desc"; PASS=$((PASS + 1))
+    else
+        echo "  FAIL: $desc (expected empty, got '$actual')"; FAIL=$((FAIL + 1))
+    fi
+}
+
+echo "=== dep-graph ==="
+
+# ── classify_dep: one honest token per class, never silent unmet-empty ──
+echo "sprintbias_classify_dep distinguishes missing / folded / archived-complete"
+# 9010 has no file anywhere. Default policy names it 'missing' (not '' → the
+# old silent green); the archived-is-complete reading is opt-in via the arg.
+assert_eq "missing id → 'missing' by default"        "missing" "$(sprintbias_classify_dep 9010)"
+assert_eq "missing id → override to 'done' on request" "done"    "$(sprintbias_classify_dep 9010 done)"
+# 9011 sits in backlog/ but carries a **Folded into**: 9012 marker — it must
+# report 'folded', never its stale backlog stage (kept-but-folded ≠ open work).
+assert_eq "folded tombstone → 'folded' (not its backlog stage)" "folded" "$(sprintbias_classify_dep 9011)"
+assert_eq "fold target of 9011 is 9012" "9012" "$(sprintbias_fold_target "$(sprintbias_task_path 9011)")"
+# Archived-complete prereqs report their real stage.
+assert_eq "done prereq → 'done'"     "done"   "$(sprintbias_classify_dep 9001)"
+assert_eq "review prereq → 'review'" "review" "$(sprintbias_classify_dep 9002)"
+
+# Divergence from the older walk is real and in scope to pin (not to change):
+# sprintbias_unmet_deps drops a missing id (9010) as satisfied so a stale ref can
+# never wedge the queue, while classify_dep names it 'missing' for the human.
+echo "the older sprintbias_unmet_deps walk still reads a missing prereq as met"
+assert_empty  "9055's only dep (missing 9010) is dropped by unmet_deps" \
+    "$(sprintbias_unmet_deps docs/tasks/next/9055-*.md)"
+assert_eq     "…but classify_dep still flags that same id" "missing" \
+    "$(sprintbias_classify_dep 9010)"
+
+# sprintbias_deps_not_sprint_ready: only backlog/ counts as "outside
+# sprint". next/doing are in-sprint (frontier); review/done/missing/folded are
+# finished. Distinct from unmet_deps, which also treats next/doing as unmet.
+echo "sprintbias_deps_not_sprint_ready names only backlog/ prereqs"
+# 9055 → missing 9010: archived-complete → empty (may enter next/).
+assert_empty "missing prereq is sprint-ready (archived-complete)" \
+    "$(sprintbias_deps_not_sprint_ready docs/tasks/next/9055-*.md)"
+# 9060 → backlog 9009: outside sprint → must name 9009.
+assert_eq "backlog prereq is NOT sprint-ready" "9009" \
+    "$(sprintbias_deps_not_sprint_ready docs/tasks/next/9060-*.md)"
+# 9051 → next peer 9003: in-sprint frontier → empty (may share next/).
+assert_empty "next/ peer prereq is sprint-ready (frontier)" \
+    "$(sprintbias_deps_not_sprint_ready docs/tasks/next/9051-*.md)"
+
+# ── dependents_of: forward edges ∪ declared reverse edges ──────────────
+echo "sprintbias_dependents_of unions forward (Depends on) and reverse edges"
+# 9017: 9016 depends on it (forward only — 9017's Blocks omits 9016, the one-way
+# case); 9075 is on both ends. Both must surface.
+dep17="$(sprintbias_dependents_of 9017 | tr '\n' ' ')"
+assert_contains "forward-only dependent 9016 found for 9017" "$dep17" "9016"
+assert_contains "reverse+forward dependent 9075 found for 9017" "$dep17" "9075"
+# 9001 (done): named by several Depends on lines and lists them back in Blocks.
+dep01="$(sprintbias_dependents_of 9001 | tr '\n' ' ')"
+assert_contains "9050 depends on 9001" "$dep01" "9050"
+assert_contains "9085 depends on 9001" "$dep01" "9085"
+
+# ── ensure_reciprocal: add the missing back-edge, then no-op ───────────
+echo "sprintbias_ensure_reciprocal closes a one-way edge and is idempotent"
+# 9016 depends on 9017 but 9017's reverse field omits 9016. Make it reciprocal.
+changed="$(sprintbias_ensure_reciprocal 9017 9016)"
+assert_contains "reports the file it changed" "$changed" "9017-"
+assert_contains "9017's reverse edge now lists 9016" \
+    "$(grep -m1 '^\*\*Blocks\*\*' docs/tasks/next/9017-*.md)" "9016"
+assert_empty "second call is a no-op (already reciprocal)" \
+    "$(sprintbias_ensure_reciprocal 9017 9016)"
+
+# ── rewrite_dep_id: fold A→B rewrites both ends, notes the kept file ────
+echo "sprintbias_rewrite_dep_id folds an id across dependents and marks the kept file"
+# Fixture fold 9011→9012: the stale dependent 9056 must now point at 9012.
+out="$(sprintbias_rewrite_dep_id 9011 9012)"
+assert_contains "rewrite touched the stale dependent 9056" "$out" "9056-"
+assert_contains "9056 Depends on now names 9012" \
+    "$(grep -m1 '^\*\*Depends on\*\*' docs/tasks/next/9056-*.md)" "9012"
+
+# A clean fold on fresh ids proves the kept-file note (9011 already carried one).
+# 9090 stays on disk and is folded into 9092; 9091 depends on 9090.
+cat > docs/tasks/backlog/9090-fold-source-kept.md <<'EOF'
+# Task 9090: Fold source, kept on disk
+
+**Depends on**: none
+**Dependents**: none
+EOF
+cat > docs/tasks/next/9091-fold-dependent.md <<'EOF'
+# Task 9091: Depends on the folded id
+
+**Depends on**: 9090
+**Dependents**: none
+EOF
+sprintbias_rewrite_dep_id 9090 9092 >/dev/null
+assert_contains "dependent 9091 rewritten 9090→9092" \
+    "$(grep -m1 '^\*\*Depends on\*\*' docs/tasks/next/9091-fold-dependent.md)" "9092"
+assert_contains "kept file 9090 gains a dated fold note to 9092" \
+    "$(cat docs/tasks/backlog/9090-fold-source-kept.md)" \
+    "<!-- folded into #9092 2026-08-01 -->"
+
+# ── plan_index_drift: task **Plan** field vs plan member list, both ways ─
+echo "sprintbias_plan_index_drift catches Plan reverse-index drift in both directions"
+drift="$(sprintbias_plan_index_drift)"
+# 9081: plan 90 lists it, task says Plan: none  (member without the back-index)
+assert_contains "9081 drift: listed by plan, field says none" "$drift" \
+    "$(printf '9081\tnone\t90')"
+# 9082: task says Plan: 90, plan omits it        (back-index claims a non-member)
+assert_contains "9082 drift: field says 90, plan omits it" "$drift" \
+    "$(printf '9082\t90\tnone')"
+# 9083: task points Plan: 99 at a plan that does not exist
+assert_contains "9083 drift: field points at a stale plan id" "$drift" "9083"
+
+# ── CRLF task files: the readers strip CR (task 506) ─────────────────
+echo "CRLF Depends on reads every id, no CR left"
+printf '# Task 9097: crlf\r\n\r\n**Depends on**: 5, 6\r\n**Plan**: none\r\n' > docs/tasks/backlog/9097-crlf.md
+assert_eq "meta_value carries no CR" "5, 6" "$(sprintbias_meta_value docs/tasks/backlog/9097-crlf.md "Depends on")"
+assert_eq "CRLF Depends on: 5, 6 yields both ids" "id 5|id 6" \
+    "$(sprintbias_iter_id_list "$(sprintbias_meta_value docs/tasks/backlog/9097-crlf.md "Depends on")" | paste -sd'|' -)"
+assert_eq "a raw CR value still parses (no bad token)" "id 5|id 6" \
+    "$(sprintbias_iter_id_list $'5, 6\r' | paste -sd'|' -)"
+assert_eq "CRLF task title has no CR" "crlf" "$(task_title docs/tasks/backlog/9097-crlf.md)"
+rm -f docs/tasks/backlog/9097-crlf.md
+echo "$PASS $FAIL" > "$_counts"
+) || _rc=$?
+read -r _p _f < "$_counts" || { _p=0; _f=0; }; rm -f "$_counts"
+PASS=$((PASS + ${_p:-0})); FAIL=$((FAIL + ${_f:-0}))
+[ "$_rc" -ne 0 ] && [ "${_f:-0}" -eq 0 ] && { echo "  FAIL: section exited $_rc"; FAIL=$((FAIL + 1)); }
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

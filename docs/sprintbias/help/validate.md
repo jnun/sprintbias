@@ -2,13 +2,10 @@ Integrity checks for task files (IDs + dependency references).
 
 Usage:
   ./sprint.sh validate              # integrity check all tasks, report issues
-  ./sprint.sh validate --fix        # auto-fix safe issues (title ID, review/ structure, Plan reverse index)
+  ./sprint.sh validate --fix        # auto-fix safe issues (title ID, review/ structure, Plan reverse index, old blocked/ files)
   ./sprint.sh validate --fix --dry-run  # show what --fix would change
-  ./sprint.sh validate --docs       # check help/*.md for flag drift vs scripts
-  ./sprint.sh validate --commands   # check every command is fully surfaced
 
-Default path (no flags) checks what the runtime actually needs — not
-template-stamped presence:
+Default path (no flags) checks what the runtime needs:
 
   - numeric filename ID
   - title ID matches filename (`# Task N:` == `N-*.md`)
@@ -23,11 +20,16 @@ template-stamped presence:
     task id, and prose that names no script is reported once per task
 
 **Dependents** is the reverse of **Depends on**: if A depends on B, then B
-lists A under **Dependents**. It is graph metadata, not the `blocked/` folder.
+lists A under **Dependents**. It is graph metadata; the folder stays the status.
 
-`Depends on` gates `work`; **Tests** gates `promote` (`help promote`). A broken
-**Tests** path is reported here with its task id but never changes the exit
-code. Template sections and dependency cycles are not checked.
+`Depends on` gates `work`; **Tests** gates `ship` (`help ship`). A broken
+**Tests** path is reported here with its task id and leaves the exit code as
+it is. Validate checks IDs and links; template sections and dependency cycles
+are outside it.
+
+An old `docs/tasks/blocked/` folder (task states are five: backlog, next,
+doing, review, done) gets a warning; --fix moves its files to backlog/ and
+removes the folder.
 
 --fix rewrites three safe classes only: a mismatched or missing `# Task N:`
 title line (to match the filename ID), a drifted **Plan** field (to the
@@ -35,12 +37,6 @@ primary plan that lists the task, or `none`), and a review/ task's structure:
 a second `## Completed` merges into the first, and a `##` section caught
 inside `## Completed` moves after it, every line kept, one `Repaired:` line
 each. Plain validate reports the structure issue; a doing/ task is left to its
-worker. It does not invent Depends on /
-Dependents values or sections.
+worker. Depends on / Dependents values and sections stay as written.
 
---docs compares the flags each command's script parses with the flags its
-help/*.md documents and reports drift either way. Exit 1 on drift.
-
---commands checks that every command appears in the registry
-(docs/sprintbias/help/_registry), the sprint.sh dispatch table, its
-help/<cmd>.md page, and the DOCUMENTATION.md command list. Exit 1 on drift.
+An option it does not know stops validate with exit 1 and the usage line.

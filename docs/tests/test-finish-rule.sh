@@ -2,8 +2,9 @@
 # Test: the finishing rule (plan 32). One rule, stated once in lib.sh
 # (sprintbias_assume_rule) and carried by every prompt that can stop work or
 # ask the person: decide, record `- Decided: X, because Y`, keep going; ask only
-# goal questions in a live conversation; blocked/ only for work that cannot
-# start. Fast mode adds reach only (sprintbias_fast_rules).
+# goal questions in a live conversation; a call only the person can make holds
+# the task in next/ on their decision task (task 715 retired blocked/). Fast
+# mode adds reach only (sprintbias_fast_rules).
 #
 # Pure text checks plus prompt renders in a sandbox; no live AI. Discovered by
 # run-all.sh. Later plan-32 tasks add their surfaces below.
@@ -45,9 +46,10 @@ has   "rule: one-keystroke form"           "$R" "1/2/3 with one marked (suggeste
 has   "rule: go on with the suggested option" "$R" "Go on
   with the suggested option meanwhile"
 has   "rule: headless decides"             "$R" "Without a conversation, decide."
-has   "rule: blocked/ = no reasonable reading" "$R" "blocked/ is for work with no reasonable reading"
-has   "rule: missing access builds to a stub" "$R" "Missing access: build to a stub"
-has   "rule: person work holds only with a Safety hold" "$R" "it holds work only with a **Safety hold**: <why> line"
+has   "rule: within policy, fix and keep going" "$R" "Within policy and permission, fix it and keep going"
+has   "rule: missing access builds to a stub" "$R" "missing access is built to a stub,
+  the person's step filed as an **Owner**: human task"
+lacks "rule: no blocked/ route"            "$R" "blocked/"
 has   "rule: tool idea → newtask"          "$R" 'A tool or process idea becomes ./sprint.sh newtask'
 lines="$(printf '%s\n' "$R" | wc -l | tr -d ' ')"
 # 22: task 443 added the build-in-class / filed-scope-out lines.
@@ -100,8 +102,10 @@ has   "gate: carries the finishing rule"   "$GC" "$(rule | sed -n 1p)"
 has   "gate: literal Decided format"       "$GC" "Decided: X, because Y"
 has   "gate: decide each question"         "$GC" "Questions in the gate: decide each one."
 has   "gate: READY needs the None line"    "$GC" "None — task is fully defined."
-has   "gate: BLOCKED = cannot start"       "$GC" "BLOCKED — the task cannot start"
-has   "gate: BLOCKED ends in chat command" "$GC" "Run ./sprint.sh chat <task-number>."
+has   "gate: person-only call = decision task" "$GC" "A decision only the person can make (it changes the goal or the result, and no
+reasonable default exists)"
+has   "gate: decision holds the task in next/" "$GC" "person's decision task in this plan, and this task waits on it in next/."
+lacks "gate: no BLOCKED verdict"           "$GC" "BLOCKED —"
 for gone in "GET the answer" "Bar for an open question" "(Suggestion: [pick and why])" \
             "needs a decision or clarification before work can start"; do
     lacks "gate: no \"$gone\"" "$GC" "$gone"
@@ -117,7 +121,7 @@ if [ "$glines" -le 210 ]; then ok "gate: contract at least 30 lines shorter ($gl
 echo "Work prompts (work.sh)"
 W_SB="$(mktemp -d)"
 trap 'rm -rf "$W_SB"' EXIT
-mkdir -p "$W_SB"/docs/tasks/{next,doing,review,blocked,backlog,done} "$W_SB/docs/tmp"
+mkdir -p "$W_SB"/docs/tasks/{next,doing,review,backlog,done} "$W_SB/docs/tmp"
 cat > "$W_SB/stub" <<'STUB'
 #!/usr/bin/env bash
 while [ $# -gt 0 ]; do case "$1" in -p) printf '%s' "$2" > docs/tmp/prompt.txt; shift 2 ;; *) shift ;; esac; done
@@ -142,14 +146,14 @@ for pair in "exec:$WX" "orchestrated emit:$WO" "sequential emit:$WS"; do
         lacks "work $label: no \"$gone\"" "$body" "$gone"
     done
 done
-has   "work emit: blocked/ only for cannot-start" "$WO" "**Result**: blocked (the task cannot
-      start) → keep that Outcome"
+has   "work emit: a decision returns to next/" "$WO" "**Result**: decision (a call only the
+      person can make) → keep that Outcome and git mv it to docs/tasks/next/"
 for pair in "exec:$WX" "orchestrated emit:$WO" "sequential emit:$WS"; do
-    lacks "work ${pair%%:*}: no person's-decision stop" "$(printf '%s' "${pair#*:}" | tr -s ' \n' '  ')" "person's decision"
+    lacks "work ${pair%%:*}: no blocked/ route" "${pair#*:}" "docs/tasks/blocked"
 done
 lacks "work nudge: no person's-decision stop" "$(sed -n '/^_NUDGE=/,/"$/p' "$SB/scripts/work.sh")" "person's decision"
 has   "work emit: stopped short stays in doing/" "$WO" "leave it in docs/tasks/doing/"
-has   "proof rule: cannot start = no reading or access" "$(cd "$ROOT" && bash -c 'source docs/sprintbias/lib.sh; sprintbias_proof_rule')" "no reasonable reading, or access or credentials"
+has   "proof rule: a person-only call ends in a decision Outcome" "$(cd "$ROOT" && bash -c 'source docs/sprintbias/lib.sh; sprintbias_proof_rule')" "A call only the person can make: ## Outcome, **Result**: decision, **Reason**: <the question>. Stop."
 
 # Breaker (426): many tasks and fast mode still carry the rule and its one
 # stop once; no spelling of a person-decision stop in any work prompt,
@@ -161,7 +165,7 @@ for fast in off on; do
     for prov in claude-code generic; do
         body="$(cd "$W_SB" && SPRINTBIAS_FAST=$fast SPRINTBIAS_MODE=emit SPRINTBIAS_PROVIDER=$prov NO_COLOR=1 bash "$SB/scripts/work.sh" </dev/null 2>&1 || true)"
         n="$(printf '%s\n' "$body" | grep -cxF -- "$HEAD1" || true)"
-        s="$(printf '%s\n' "$body" | grep -c '^Cannot start' || true)"
+        s="$(printf '%s\n' "$body" | grep -c '^A call only the person can make' || true)"
         if [ "$n" = 1 ] && [ "$s" = 1 ]; then ok "work emit 3 tasks fast=$fast $prov: rule and stop once"; else bad "work emit 3 tasks fast=$fast $prov: rule and stop once (rule $n, stop $s)"; fi
         if _flat "$body" | grep -qiE "$STOPRE"; then bad "work emit fast=$fast $prov: no person-decision stop"; else ok "work emit fast=$fast $prov: no person-decision stop"; fi
     done
@@ -196,9 +200,8 @@ has   "conversation: recap ends with the next command" "$CV" "end with
 the exact next command"
 TC="$(cat "$SB/ai/task-creation.md")"
 has   "task-creation: questions become instructions" "$TC" "### Questions become instructions"
-has   "task-creation: blocked = cannot start" "$TC" "means *this* task cannot start"
-has   "task-creation: Q&A waits for answers" "$TC" "Wait for answers."
-has   "task-creation: confirm understanding" "$TC" "### 5. Confirm Understanding"
+has   "task-creation: dependent is not blocked" "$TC" "A task waiting on them is dependent, not blocked"
+lacks "task-creation: no Q&A interview (decide and record wins)" "$TC" "## The Q&A Process"
 has   "task-creation: open question never holds work" "$TC" "work\` takes the
 suggestion as the answer"
 lacks "task-creation: no open-questions-block" "$TC" "Open questions keep the task **BLOCKED**"
@@ -208,7 +211,7 @@ lacks "task-creation: no open-questions-block" "$TC" "Open questions keep the ta
 echo "Interactive prompts (chat, chat plan, chat sprint, plan think, crew)"
 IB="$(mktemp -d)"
 trap 'rm -rf "$W_SB" "$IB"' EXIT
-mkdir -p "$IB/docs/tasks"/{backlog,next,doing,review,done,blocked} "$IB/docs/plans" "$IB/docs/crew" "$IB/docs/tmp"
+mkdir -p "$IB/docs/tasks"/{backlog,next,doing,review,done} "$IB/docs/plans" "$IB/docs/crew" "$IB/docs/tmp"
 cp -R "$SB" "$IB/docs/sprintbias"; cp "$ROOT/sprint.sh" "$IB/"
 cp "$ROOT/docs/crew/.TEMPLATE-crew.md" "$IB/docs/crew/"
 rm -f "$IB/docs/sprintbias/config.local"
@@ -220,16 +223,16 @@ iemit() {  # iemit ARGS… → the emitted prompt (fast off)
     (cd "$IB" && env -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID -u AI_AGENT -u SPRINTBIAS_IN_AGENT \
         SPRINTBIAS_FAST=off SPRINTBIAS_MODE=emit SPRINTBIAS_CLI=claude ./sprint.sh "$@" </dev/null 2>&1) || true
 }
-(cd "$IB" && ./sprint.sh crew add dill "Finds and fixes bugs" >/dev/null 2>&1; ./sprint.sh crew add orcha "Orchestrates" --orcha >/dev/null 2>&1) || true
+(cd "$IB" && ./sprint.sh crew add dill "Finds and fixes bugs" >/dev/null 2>&1; ./sprint.sh crew add lead "Orchestrates" --lead >/dev/null 2>&1) || true
 PCHAT="$(iemit chat 100)"
 PPLAN="$(iemit chat plan 1)"
 PSPRINT="$(iemit chat)"
 PTHINK="$(iemit plan think 1)"
 PMEM="$(iemit crew dill 100)"
-PORCHA="$(iemit crew orcha plan:1)"
+PORCHA="$(iemit crew lead plan:1)"
 PSETUP="$(iemit crew setup)"
 # work-side sessions make best-practice calls: they carry the finishing rule.
-for pair in "plan think:$PTHINK" "crew member:$PMEM" "crew orcha:$PORCHA" "crew setup:$PSETUP"; do
+for pair in "plan think:$PTHINK" "crew member:$PMEM" "crew lead:$PORCHA" "crew setup:$PSETUP"; do
     label="${pair%%:*}"; body="${pair#*:}"
     has "$label: carries the finishing rule" "$body" "$HEAD1"
 done
@@ -238,41 +241,40 @@ for pair in "chat:$PCHAT" "chat plan:$PPLAN" "chat sprint:$PSPRINT"; do
     label="${pair%%:*}"; body="${pair#*:}"
     lacks "$label: no finishing rule (chat asks)" "$body" "$HEAD1"
 done
-has   "chat: one question, wait"            "$PCHAT" "One question at a time; wait for the answer."
+has   "chat: one question, wait"            "$PCHAT" "One message, one issue"
 has   "chat: done changes read Fixed:"       "$PCHAT" "Fixed: <what changed>"
 has   "chat plan: done changes read Fixed:"  "$PPLAN" "Fixed: <what changed>"
-has   "crew orcha: starts without waiting"     "$PORCHA" "this message is the go-ahead"
+has   "crew lead: starts without waiting"     "$PORCHA" "this message is the go-ahead"
 has   "crew member: starts without waiting"   "$PMEM" "this message is the go-ahead"
-has   "chat: questions become instructions" "$PCHAT" "Questions become instructions:"
-has   "chat: chat is where questions get dug into" "$PCHAT" "This is the time to dig into questions and decisions with the person"
-has   "chat: closes with the next command"  "$PCHAT" "End with the exact next command (usually ./sprint.sh work 100)"
-has   "chat: open question keeps its suggestion" "$PCHAT" "work takes the suggestion as the answer"
-has   "chat: demote only when it cannot start" "$PCHAT" "Demote
-only when the task cannot start at all"
+has   "chat: questions become instructions" "$PCHAT" "write the answer into the body at once, delete the question it answers"
+has   "chat: chat is where questions get dug into" "$PCHAT" "talking a task through with the colleague who wrote it"
+has   "chat: closes with the next command"  "$PCHAT" "end with the next command, usually ./sprint.sh work 100"
+has   "chat: open question keeps its suggestion" "$PCHAT" "that work takes as the answer"
+has   "chat: demote only when it cannot start" "$(cat "$SB/scripts/chat.sh")" "RETURN TO BACKLOG only when the task has no reasonable reading yet"
 has   "chat plan: focused Q&A"              "$PPLAN" "Through focused Q&A"
 has   "chat plan: one question, wait"       "$PPLAN" "One question at a time; wait for the answer."
 has   "chat plan: ends with plan start"     "$PPLAN" "end with the next command: './sprint.sh plan start 1'"
-has   "chat sprint: user answers or decides" "$PSPRINT" "Let the user ANSWER or DECIDE"
-has   "chat sprint: ends with work"         "$PSPRINT" "End with the next command: ./sprint.sh work."
+has   "chat sprint: the person answers"     "$PSPRINT" "An open question: let the person answer"
+has   "chat sprint: ends with next commands" "$PSPRINT" "its next command in full"
 lacks "chat sprint: no keep-BLOCKED-while-open" "$PSPRINT" "remains open, keep the task BLOCKED"
 has   "plan think: records calls in the plan" "$PTHINK" "under a ## Decided heading in"
 has   "plan think: holds only goal questions" "$PTHINK" "HOLD a finding only when its answer changes the plan's goal"
 lacks "plan think: no hold-for-the-human list" "$PTHINK" "genuinely their call"
-lacks "crew orcha: no one-at-a-time decisions" "$PORCHA" "Raise decisions for the human one at a time"
-has   "crew orcha: closes with the calls"   "$PORCHA" 'then the crew'"'"'s calls (each - Decided: line; ./sprint.sh newtask "<the change you want>" changes one)'
-has   "crew orcha: closes with the plan's sign-off" "$PORCHA" "ending in one sign-off: ./sprint.sh promote plan:1."
+lacks "crew lead: no one-at-a-time decisions" "$PORCHA" "Raise decisions for the human one at a time"
+has   "crew lead: closes with the calls"   "$PORCHA" 'then the crew'"'"'s calls (each - Decided: line; ./sprint.sh newtask "<the change you want>" changes one)'
+has   "crew lead: closes with the plan's sign-off" "$PORCHA" "ending in one sign-off: ./sprint.sh ship plan:1."
 lacks "crew: no ask-the-human for a target" "$(cat "$SB/scripts/crew.sh")" "ask the human which plan to lead"
 
-# ── 436: blocked/ means cannot start on every surface ─────────────────
+# ── 436/715: unready work is UNDEFINED, a person-only call is a decision ──
 echo ""
-echo "blocked/ = cannot start (436)"
+echo "Five states: undefined → backlog, a person's call holds next/ (436, 715)"
 CF="$(cat "$SB/scripts/chat-folder.sh")"
-has   "sweep: BLOCKED = cannot start"       "$CF" "BLOCKED = THIS task cannot start: no reasonable reading of it. Access or credentials only the person holds is not BLOCKED"
-has   "sweep: open choice is decided"       "$CF" "An open choice with a reasonable pick is not BLOCKED: decide it, record it in the task's ## Notes as '- Decided: X, because Y'"
-has   "sweep verdict: BLOCKED = cannot start" "$CF" "- BLOCKED: THIS task cannot start — no reasonable reading of it"
-has   "sweep verdict: open choice → READY + Decided" "$CF" "is NOT blocked: decide it and say READY"
+has   "sweep: UNDEFINED = no reasonable reading" "$CF" "UNDEFINED = too thin to act on yet, or no reasonable reading of it; name the next step: ./sprint.sh chat <id>."
+has   "sweep: open choice is decided"       "$CF" "An open choice with a reasonable pick is READY: decide it and record it in the task's ## Notes as '- Decided: X, because Y'"
+has   "sweep: missing access builds to a stub" "$CF" "Access or credentials only the person holds: build to a stub and file the person's step as an **Owner**: human task."
+has   "sweep verdict: UNDEFINED = too thin" "$CF" "- UNDEFINED: Too thin to act on yet"
+has   "sweep verdict: open choice → READY + Decided" "$CF" "An open choice, open question or contradiction with a reasonable pick: decide it and say READY"
 lacks "sweep: no unresolved-choice block"   "$CF" "unresolved choice, open question, contradiction"
-has   "sweep: BLOCKED line names chat <id>" "$CF" 'cannot start (not merely waiting on a dep); ./sprint.sh chat $(task_id "$file")'
 # [w] writes the sweep's Decided call into ## Notes before the gate runs.
 eval "$(sed -n '/^record_decided()/,/^}/p' "$SB/scripts/chat-folder.sh")"
 _rd="$IB/rd-task.md"
@@ -282,20 +284,20 @@ has   "sweep [w]: records the Decided line" "$(cat "$_rd")" "- Decided: use the 
 has   "sweep [w]: line sits in ## Notes"    "$(awk '/^## Notes/{f=1} /^## Questions/{f=0} f' "$_rd")" "- Decided: use the blue"
 record_decided "$_rd" "Move it to next/ via the gate." >/dev/null
 has   "sweep [w]: no Decided, file unchanged" "$(grep -c 'Decided' "$_rd")" "1"
-has   "status: cannot start + chat <id>"    "$(cat "$ROOT/sprint.sh")" 'Blocked (cannot start):'
-has   "status: per-task chat line"          "$(cat "$ROOT/sprint.sh")" 'echo "    ./sprint.sh chat $_bid"'
-GT="$(cat "$SB/scripts/gate.sh")"
-has   "gate: per-task label"                "$GT" '⊘ Blocked (cannot start) → $BLOCKED_DIR/$TASK_NAME'
-has   "gate: summary label above chat queue" "$GT" "⊘ Blocked (cannot start) — each file's ## BLOCKED section says why:"
+has   "status: next counts the held tasks"  "$(cat "$ROOT/sprint.sh")" 'ready to work (%s held on your decision)'
+lacks "status: no Blocked row"              "$(cat "$ROOT/sprint.sh")" 'Blocked (cannot start):'
+GT="$(cat "$SB/scripts/gate-lib.sh")"
+has   "gate: held label names the decision and its sign-off" "$GT" '— held on #$SPRINTBIAS_GATE_HELD, a decision only you can make → answer it, then ./sprint.sh ship --accept $SPRINTBIAS_GATE_HELD'
+has   "gate: no test → backlog/ names chat <id>" "$GT" '⊘ backlog/: $name — Done when names no test or command → ./sprint.sh chat ${name%%-*}'
 LP="$(cat "$SB/scripts/pipeline.sh")"
 has   "work: a hold names its reason and work <id>" "$LP" 'stopped short twice ($_strike) — read its log, then: ./sprint.sh work $(task_id "$_name")'
-has   "help/status: cannot start"           "$(cat "$SB/help/status.md")" "**Blocked** — \`./sprint.sh chat <id>\` answers"
+has   "help/status: next names the held count" "$(cat "$SB/help/status.md")" "next (ready to work; K held on your decision)"
 has   "help/chat: cannot start"             "$(cat "$SB/help/chat.md")" "means *this* task cannot start"
 HW="$(cat "$SB/help/work.md")"
 has   "help/work: finish-first decides"     "$HW" 'decide each open call, record it as `- Decided: X, because Y` under `### Decided` in `## Completed`, and finish.'
-has   "help/work: blocked/ = cannot start"   "$HW" "blocked/ holds work that cannot start"
+has   "help/work: a decision waits in next/" "$HW" "**Result**: decision → next/, waiting on your decision task"
 lacks "help/work: no human-decision stop"   "$HW" "human decision"
-has   "use_chat: BLOCKED = cannot start"    "$(cat "$SB/guides/use_chat.md")" "*This* task cannot start"
+has   "help/chat: piped run is one pass"     "$(cat "$SB/help/chat.md")" "Piped, CI, or another CLI: one refinement pass"
 # Guard: the old meaning of blocked/ stays gone from every shipped surface.
 # Each file is read with whitespace collapsed, so a phrase wrapped across lines
 # is caught too.

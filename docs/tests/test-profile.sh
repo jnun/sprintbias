@@ -118,7 +118,7 @@ else
     echo "  FAIL: hand-written preamble in: $_hand"
     FAIL=$((FAIL + 1))
 fi
-for _s in create-idea create-feature work gate-lib chat chat-plan polish promote split; do
+for _s in create-idea create-feature work gate-lib chat chat-plan polish; do
     if grep -q 'sprintbias_orient' "$SPRINTBIAS_SRC/scripts/$_s.sh"; then
         echo "  PASS: $_s uses sprintbias_orient"
         PASS=$((PASS + 1))
@@ -379,7 +379,7 @@ touch "$TMPDIR/docs/guides/build.md"
 
 # Two edges, added before and after a Known edges section exists.
 ( cd "$TMPDIR" && source docs/sprintbias/lib.sh && SPRINTBIAS_PROJECT_MAP=docs/project.md \
-    && eval "$(sed -n '/^sprintbias_edge_text() {/,/^}/p; /^sprintbias_add_known_edge() {/,/^}/p' "$SPRINTBIAS_SRC/scripts/promote.sh")" \
+    && eval "$(sed -n '/^sprintbias_edge_text() {/,/^}/p; /^sprintbias_add_known_edge() {/,/^}/p' "$SPRINTBIAS_SRC/scripts/ship.sh")" \
     && sprintbias_add_known_edge 5 "empty ledger posts a zero entry" \
     && sprintbias_add_known_edge 6 "tenant id dropped on export" )
 _map=$(cat "$TMPDIR/docs/project.md")
@@ -461,7 +461,7 @@ docs/sprintbias/project.md
 docs/plans/38-x.md (## Decided)
 CLAUDE.md#rules docs/build.md:1374, `docs/build.md`. (docs/tests/) docs/plans/38-x.md: docs/build.md#top
 docs/untracked-new.md docs/tests/
-help/promote.md test-crew.sh lib.sh:1374
+help/ship.md test-crew.sh lib.sh:1374
 <path> [name] docs/{id}.md docs/... path/to/x docs/*.md https://x.io/docs/a.md
 ```
 docs/fenced/gone.md
@@ -481,7 +481,7 @@ _n=$(grep -o 'docs/gone-policy.md' <<<"$output" | wc -l | tr -d ' ')
 assert_contains "A ../ link resolves from its file: dead one flagged" "$output" "../rel-gone.md (docs/crew/a.md)"
 assert_not_contains "A ../ link resolves from its file: live one silent" "$output" "../build.md ("
 assert_exit_code "Missing Policy doc: reported once" "1" "$_n"
-for _x in docs/plans/38-x.md docs/build.md docs/tests docs/untracked-new.md CLAUDE.md help/promote.md test-crew.sh lib.sh "<path>" "[name]" "{id}" "docs/..." path/to/x "docs/*.md" x.io docs/fenced/gone.md docs/newone.md docs/template/gone.md; do
+for _x in docs/plans/38-x.md docs/build.md docs/tests docs/untracked-new.md CLAUDE.md help/ship.md test-crew.sh lib.sh "<path>" "[name]" "{id}" "docs/..." path/to/x "docs/*.md" x.io docs/fenced/gone.md docs/newone.md docs/template/gone.md; do
     assert_not_contains "Silent: $_x" "$output" "$_x ("
 done
 output2=$(_dp)

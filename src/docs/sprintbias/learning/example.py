@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
 """
-SprintBias — twenty seconds: newtask → chat → work, then git status shows the change.
+SprintBias in twenty seconds: start → work → review → ship.
 
-The product in one breath. Capture a bug, sharpen it, run it to review/, and
-the proof is `git status`: a code diff plus a task file that moved. Folders
-are status, so git already knows. Pure theater: it touches nothing in your
-project — no files written, no tasks moved, no network.
+Say what you want, and the AI files a first small plan and builds it. Each
+task moves backlog → next → doing → review as a file between folders, so git
+already knows the status. You review the change, then ship signs it off
+into done/. A recording: your project stays exactly as it is.
 
-Want the why behind each step? Watch  ./sprint.sh learn session  instead.
-
-No dependencies. Just:  python3 example.py
+No dependencies. Just:  ./sprint.sh learn
 Flags:  --fast (no delays)   --no-color   -h/--help
 """
 
@@ -25,7 +23,7 @@ if "-h" in sys.argv or "--help" in sys.argv:
     print(__doc__)
     sys.exit(0)
 
-# Stable jitter so a recording of this demo lands near 20s every time.
+# Stable jitter so a recording lands near 20s every time.
 random.seed(42)
 
 # ── ansi palette ──────────────────────────────────────────────────────────────
@@ -39,7 +37,6 @@ GREEN  = _c("\033[38;5;42m")
 CYAN   = _c("\033[38;5;44m")
 BLUE   = _c("\033[38;5;39m")
 YELLOW = _c("\033[38;5;220m")
-RED    = _c("\033[38;5;203m")
 GREY   = _c("\033[38;5;245m")
 PURPLE = _c("\033[38;5;177m")
 WHITE  = _c("\033[97m")
@@ -47,8 +44,6 @@ WHITE  = _c("\033[97m")
 WIDTH = min(shutil.get_terminal_size((80, 24)).columns, 78)
 
 # ── timing helpers ────────────────────────────────────────────────────────────
-# Twenty-second register: no narrator asides. The git status at the end is
-# the point — everything before it is setup for that beat.
 def nap(seconds):
     if not FAST:
         time.sleep(seconds)
@@ -77,36 +72,36 @@ def prompt_and_type(cmd):
     type_out(cmd, color=WHITE)
     nap(0.22)
 
-def spinner(label, ticks=8, done="done", tone=GREEN, mark="✓"):
+def spinner(label, ticks=8, done="done"):
     frames = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
     if FAST:
-        line(f"  {GREY}{label}… {tone}{done}{RESET}")
+        line(f"  {GREY}{label}… {GREEN}{done}{RESET}")
         return
     for i in range(ticks):
         sys.stdout.write(f"\r  {PURPLE}{frames[i % len(frames)]}{RESET} {GREY}{label}…{RESET}")
         sys.stdout.flush()
         time.sleep(0.09)
-    sys.stdout.write(f"\r  {tone}{mark}{RESET} {GREY}{label} — {tone}{done}{RESET}        \n")
+    sys.stdout.write(f"\r  {GREEN}✓{RESET} {GREY}{label} — {GREEN}{done}{RESET}        \n")
     sys.stdout.flush()
 
 def rule(char="─"):
     line(f"{GREY}{char * WIDTH}{RESET}")
 
-# ── output atoms (fake SprintBias responses) ───────────────────────────────────
+# ── output atoms (recorded SprintBias responses) ──────────────────────────────
 def ok(text):    line(f"  {GREEN}✓{RESET} {text}")
 def moved(a, b): line(f"    {GREY}{a}{RESET} {DIM}→{RESET} {BLUE}{b}{RESET}")
 def note(text):  line(f"  {YELLOW}› {text}{RESET}")
 
-def claude(text):
-    """A streamed line from the assistant in a chat session."""
-    sys.stdout.write(f"  {PURPLE}claude{RESET} {DIM}│{RESET} ")
+def ai(text):
+    """A streamed line from the AI in the start conversation."""
+    sys.stdout.write(f"  {PURPLE}ai{RESET}  {DIM}│{RESET} ")
     sys.stdout.flush()
     type_out(text, color=WHITE, cps=(0.010, 0.022))
     nap(0.18)
 
 def you(text):
-    """The user's reply in a chat session."""
-    sys.stdout.write(f"  {GREEN}you{RESET}    {DIM}│{RESET} ")
+    """The person's reply in the start conversation."""
+    sys.stdout.write(f"  {GREEN}you{RESET} {DIM}│{RESET} ")
     sys.stdout.flush()
     nap(random.uniform(0.45, 0.70))
     type_out(text, color=CYAN, cps=(0.014, 0.028))
@@ -114,61 +109,59 @@ def you(text):
 
 # ── the run ───────────────────────────────────────────────────────────────────
 def banner():
-    # Clean stage for a TTY watch (and for the README GIF). --fast and
-    # non-TTY skip it so tests and pipes don't get an ANSI wipe.
+    # Clean stage for a TTY watch. --fast and non-TTY skip it so tests and
+    # pipes get plain output.
     if not FAST and sys.stdout.isatty():
         sys.stdout.write("\033[2J\033[H")
         sys.stdout.flush()
     print()
     line(f"   {BOLD}{WHITE}Sprint{BLUE}Bias{RESET}   {DIM}twenty seconds{RESET}", delay=0)
-    line(f"   {GREEN}▪{RESET} {WHITE}This demo touches nothing in your project.{RESET}")
+    line(f"   {GREEN}▪{RESET} {WHITE}A recording: your project stays exactly as it is.{RESET}")
     print()
     nap(1.1)
 
 def go():
-    prompt_and_type('./sprint.sh newtask "Reject empty password on login"')
-    ok(f"{BLUE}docs/tasks/backlog/42-reject-empty-password-on-login.md{RESET}")
-    nap(0.65)
+    prompt_and_type('./sprint.sh start "a booking page for my salon"')
+    ai("Drafted: a page that lists open slots and books one. Email confirmation? (suggested: yes)")
+    you("yes")
+    ok(f"outline, 2 features, plan 1 with 3 tasks  {DIM}docs/plans/1-first-booking-page.md{RESET}")
+    line(f"  {WHITE}Build it now? [Y/n]{RESET} {CYAN}y{RESET}", delay=0.5)
 
-    prompt_and_type("./sprint.sh chat 42")
-    claude("Empty only, or whitespace too? What should the API return?")
-    you("both — 400 with \"password required\".")
-    spinner("gate: judging workability", ticks=8, done="READY")
-    moved("backlog/42", "next/42   · READY ✓")
-    nap(0.6)
-
-    prompt_and_type("./sprint.sh work")
-    note("1 task READY in next/ — working it")
-    moved("next/42", "doing/42")
-    spinner(f"working 42  {DIM}reject empty password on login{RESET}",
-            ticks=16, done="changes made")
-    line(f"    {GREEN}+ reject empty / whitespace-only → 400 \"password required\"{RESET}")
-    moved("doing/42", "review/42")
-    ok(f"{BOLD}1 task worked.{RESET}  Waiting on you: review the diff.")
+    note("work plan 1 — 3 tasks READY in next/")
+    moved("next/1", "doing/1")
+    spinner(f"working 1  {DIM}list open slots{RESET}", ticks=10, done="tests pass")
+    moved("doing/1", "review/1")
+    spinner(f"working 2  {DIM}book a slot{RESET}", ticks=10, done="tests pass")
+    moved("doing/2", "review/2")
+    spinner(f"working 3  {DIM}email the confirmation{RESET}", ticks=10, done="tests pass")
+    moved("doing/3", "review/3")
+    ok(f"{BOLD}3 tasks in review/.{RESET}  Ready for you: look at the change.")
     nap(0.8)
 
-    prompt_and_type("git status")
-    line(f"{WHITE}On branch main{RESET}", delay=0.08)
-    line(f"{WHITE}Changes to be committed:{RESET}", delay=0.10)
-    line(f"{GREEN}        renamed:    docs/tasks/doing/42-reject-empty-password-on-login.md{RESET}", delay=0.12)
-    line(f"{GREEN}                    -> docs/tasks/review/42-reject-empty-password-on-login.md{RESET}", delay=0.16)
-    print()
-    line(f"{WHITE}Changes not staged for commit:{RESET}", delay=0.10)
-    line(f"{RED}        modified:   src/auth/login.py{RESET}", delay=0.18)
-    nap(1.4)
+    prompt_and_type("git status --short")
+    line(f"{GREEN}R  docs/tasks/next/1-list-open-slots.md -> docs/tasks/review/1-list-open-slots.md{RESET}", delay=0.10)
+    line(f"{GREEN}A  src/booking/slots.py{RESET}", delay=0.10)
+    line(f"{GREEN}A  src/booking/confirm.py{RESET}", delay=0.10)
+    line(f"{GREY}   …the task files moved and the code changed: one git diff to review{RESET}", delay=0.10)
+    nap(1.0)
+
+    prompt_and_type("./sprint.sh ship plan:1")
+    spinner("each task's Tests", ticks=10, done="green")
+    moved("review/1 2 3", "done/1 2 3")
+    ok(f"{BOLD}plan 1 signed off.{RESET}  The booking page is done.")
+    nap(0.8)
 
 def outro():
     print()
     rule("═")
-    line(f"{BOLD}{GREEN}  the change is a git change.{RESET}")
-    line(f"  {DIM}spine:{RESET} {CYAN}newtask → chat → work → review/{RESET}"
-         f"  {DIM}proof:{RESET} {WHITE}git status{RESET}")
+    line(f"  {DIM}the loop:{RESET} {CYAN}start → work → review → ship{RESET}")
+    line(f"  {DIM}status is a folder, so git always knows where work stands.{RESET}")
     print()
-    line(f"  {DIM}want the why?{RESET} {CYAN}./sprint.sh learn session{RESET}")
+    line(f"  {DIM}your turn:{RESET} {CYAN}./sprint.sh start{RESET}")
     print()
     rule("═")
     print()
-    nap(2.4)
+    nap(2.0)
 
 def main():
     try:
@@ -176,7 +169,7 @@ def main():
         go()
         outro()
     except KeyboardInterrupt:
-        sys.stdout.write(RESET + "\n" + DIM + "  …demo interrupted.\n" + RESET)
+        sys.stdout.write(RESET + "\n" + DIM + "  …demo stopped.\n" + RESET)
         sys.exit(130)
 
 if __name__ == "__main__":

@@ -60,16 +60,16 @@ sprintbias_provider_exec() {
 #   empty / absent log     -> no_start  (the CLI produced nothing at all)
 #   rc given and non-zero  -> error     (the run exited badly, when a caller
 #                                        threads the rc through as $2)
-#   otherwise              -> finished  (caller greps its VERDICT token from
-#                                        the raw text below)
-# The raw stdout becomes the verdict text so the shared VERDICT grep still
-# works, and its tail becomes the summary. There is no structured result here,
+#   otherwise              -> finished  (sprintbias_session_result reads the
+#                                        JSON result from the raw text below)
+# The raw stdout becomes the final message (a result object's text when it
+# prints one). There is no structured result here,
 # so cost/turns have no honest source — they stay empty (unknown), never a
 # faked 0. This is the first-class no-JSON case, not a Claude-shape assumption.
 profile_interpret_run() {
   local log="$1" rc="${2:-}"
   SPRINTBIAS_RUN_OUTCOME="" SPRINTBIAS_RUN_TURNS="" SPRINTBIAS_RUN_COST=""
-  SPRINTBIAS_RUN_VERDICT_TEXT="" SPRINTBIAS_RUN_SUMMARY=""
+  SPRINTBIAS_RUN_VERDICT_TEXT=""
   if [ ! -s "$log" ]; then
     SPRINTBIAS_RUN_OUTCOME="no_start"
     return 0
@@ -79,8 +79,16 @@ profile_interpret_run() {
   else
     SPRINTBIAS_RUN_OUTCOME="finished"
   fi
-  SPRINTBIAS_RUN_VERDICT_TEXT="$(cat "$log")"
-  SPRINTBIAS_RUN_SUMMARY="$(tail -c 2000 "$log")"
+  # A CLI that does print a result object: its message is the final text.
+  SPRINTBIAS_RUN_VERDICT_TEXT="$(python3 -c "$_SPRINTBIAS_RESULT_PICK_PY
+import sys
+raw = open(sys.argv[1], errors=\"replace\").read()
+t = raw
+for d in [last_result(raw)[0]] + [last_result(l)[0] for l in raw.splitlines()]:
+    if isinstance(d, dict) and isinstance(d.get(\"result\") or d.get(\"text\"), str):
+        t = d.get(\"result\") or d.get(\"text\")
+print(t)" "$log" 2>/dev/null)" \
+    || SPRINTBIAS_RUN_VERDICT_TEXT="$(cat "$log")"
   return 0
 }
 

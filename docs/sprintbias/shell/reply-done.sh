@@ -3,7 +3,7 @@
 # finishes a reply (the Stop event), note the time for this session, so the
 # status line (statusline.sh) can show "done <time>" and a quiet window
 # stands out. Uses jq when present, plain sed otherwise; no network.
-# Installed by `./sprint.sh shell install --statusline`.
+# Installed by `./setup.sh` (scripts/shell_ai.py install).
 
 export LC_ALL=C
 input="$(cat 2>/dev/null)"

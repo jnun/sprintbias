@@ -61,7 +61,7 @@ plan() {   # plan ID MEMBER_IDS... (plan-level checks via $PLAN_CHECKS)
     } > "$B/docs/plans/$id-walk.md"
 }
 lib() { (cd "$B" && source docs/sprintbias/lib.sh && source docs/sprintbias/scripts/gate-lib.sh \
-    && eval "$(sed -n '/^_*sprintbias_[a-z_]*() {/,/^}/p' docs/sprintbias/scripts/promote.sh)" && "$@") 2>&1 || true; }
+    && eval "$(sed -n '/^_*sprintbias_[a-z_]*() {/,/^}/p' docs/sprintbias/scripts/ship.sh)" && "$@") 2>&1 || true; }
 ensure() { lib sprintbias_plan_ensure_human_test "docs/plans/$1-walk.md"; }
 signoff() { awk '/^## Signoff \(human\)/{s=1;next} s&&/^## /{exit} s' "$B/$1"; }
 items() { lib _sprintbias_items "$1" signoff; }
@@ -283,7 +283,7 @@ landed() {  # landed ID SIGNOFF — a member in review/ with a proof line
     printf '# Task %s: Landed\n\n**Depends on**: none\n**Tests**: none\n\n## Problem\n\nx\n\n## Signoff (human)\n\n%s\n\n## Completed\n\n**Proof**: 2026-10-25 · bash t.sh · pass\n' \
         "$1" "$2" > "$B/docs/tasks/review/$1-m.md"
 }
-promote() { (cd "$B" && bash docs/sprintbias/scripts/promote.sh "$@" 2>&1) || true; }
+ship() { (cd "$B" && bash docs/sprintbias/scripts/ship.sh "$@" 2>&1) || true; }
 # stamp N — polish left plan N green (no git here: any stamp holds).
 stamp() { mkdir -p "$B/docs/tmp"; echo "- 2026-10-25 10:00" > "$B/docs/tmp/polish-plan-$1.pass"; }
 humans() { grep -l '^\*\*Owner\*\*: human' "$B"/docs/tasks/*/*.md 2>/dev/null | grep -c . || true; }
@@ -292,7 +292,7 @@ plan 9 71
 ht="$(ensure 9)"
 hid="${ht##*/}"; hid="${hid%%-*}"
 stamp 9
-out="$(promote plan:9 --test-later <<< "y")"
+out="$(ship plan:9 --test-later <<< "y")"
 has "--test-later says the test is set aside" "$out" "Human test #$hid set aside for later"
 lacks "the test is off the plan's member list" "$(lib sprintbias_plan_member_ids docs/plans/9-walk.md)" "$hid"
 dht="docs/tasks/review/${ht##*/}"
@@ -319,54 +319,54 @@ lacks "plan start does not name it as the plan's test" "$out" "Human test: $dht"
 lacks "it is no follow-up of plan 9" "$(lib sprintbias_plan_followups 9)" "$hid"
 out="$(cd "$B" && bash docs/sprintbias/scripts/plan-check.sh 9 2>&1 || true)"
 lacks "plan check does not ask to run it" "$out" "Run the human test"
-has "promote <id> names the close" "$(promote "$hid")" "promote --accept $hid"
+has "ship <id> names the close" "$(ship "$hid")" "ship --accept $hid"
 printf -- '- fail: c is broken\n' >> "$B/$dht"
-has "--accept --dry-run counts the fix tasks" "$(promote --accept "$hid" --dry-run)" "1 failure(s) under ## Results would become fix tasks"
-out="$(promote --accept "$hid")"
+has "--accept --dry-run counts the fix tasks" "$(ship --accept "$hid" --dry-run)" "1 failure(s) under ## Results would become fix tasks"
+out="$(ship --accept "$hid")"
 has "--accept files each failure" "$out" "Filed 1 fix task(s)"
 is "…and the test stays open" "$([ -f "$B/$dht" ] && echo yes)" "yes"
 has "…marked filed" "$(cat "$B/$dht")" "- filed #"
 fix="$(grep -l '^\*\*Fixes\*\*: #'"$hid" "$B"/docs/tasks/*/*.md | head -1)"
 [ -n "$fix" ] && ok "a fix task names the test" || bad "a fix task names the test"
-has "--accept waits while the fix is open" "$(promote --accept "$hid")" "held"
+has "--accept waits while the fix is open" "$(ship --accept "$hid")" "held"
 mv "$fix" "$B/docs/tasks/done/"
-has "--accept closes it once the fix is done" "$(promote --accept "$hid")" "deferred human test → done/"
+has "--accept closes it once the fix is done" "$(ship --accept "$hid")" "deferred human test → done/"
 is "…in done/" "$([ -f "$B/docs/tasks/done/${ht##*/}" ] && echo yes)" "yes"
 board
 landed 75 "- [ ] e works"
 plan 11 75
 ht="$(ensure 11)"; hid="${ht##*/}"; hid="${hid%%-*}"
-promote plan:11 --test-later <<< "y" >/dev/null
-has "--accept with no failures moves it straight to done/" "$(promote --accept "$hid")" "deferred human test → done/"
-has "--test-later needs plan:N" "$(promote --test-later)" "--test-later applies to plan:N only"
+ship plan:11 --test-later <<< "y" >/dev/null
+has "--accept with no failures moves it straight to done/" "$(ship --accept "$hid")" "deferred human test → done/"
+has "--test-later needs plan:N" "$(ship --test-later)" "--test-later applies to plan:N only"
 
 echo "10. breaker: a deferred human test across previews, re-runs and hand edits"
 board
 landed 91 "- [ ] g works"
 plan 13 91
-out="$(promote --test-later plan:13 --dry-run)"
+out="$(ship --test-later plan:13 --dry-run)"
 has "--dry-run with no test yet previews the one it would set aside" "$out" "would be made from the plan's checks and set aside"
 is "…and makes nothing" "$(humans)" "0"
-out="$(promote --test-later plan:13 <<< "n")"
+out="$(ship --test-later plan:13 <<< "n")"
 has "flag before plan:N works" "$out" "set aside for later"
 dht="$(grep -l '^\*\*Owner\*\*: human' "$B"/docs/tasks/review/*.md | head -1)"; dht="${dht#"$B/"}"
 hid="${dht##*/}"; hid="${hid%%-*}"
-has "a second --test-later says it is already set aside" "$(promote plan:13 --test-later <<< "n")" "already set aside"
+has "a second --test-later says it is already set aside" "$(ship plan:13 --test-later <<< "n")" "already set aside"
 is "…still one human test" "$(humans)" "1"
-promote >/dev/null
+ship >/dev/null
 is "bulk promote leaves it in review/" "$([ -f "$B/$dht" ] && echo yes)" "yes"
 mkdir -p "$B/docs/tasks/next"; mv "$B/$dht" "$B/docs/tasks/next/"
-is "work names --accept as its close" "$(lib sprintbias_human_close "docs/tasks/next/${dht##*/}")" "./sprint.sh promote --accept $hid"
+is "work names --accept as its close" "$(lib sprintbias_human_close "docs/tasks/next/${dht##*/}")" "./sprint.sh ship --accept $hid"
 printf -- '- fail: g is broken\n' >> "$B/docs/tasks/next/${dht##*/}"
-out="$(promote --accept "$hid")"
+out="$(ship --accept "$hid")"
 lacks "a hand-moved test with a failure never closes unfiled" "$(ls "$B/docs/tasks/done")" "${dht##*/}"
 has "…its failure is filed" "$(cat "$B"/docs/tasks/*/"${dht##*/}")" "- filed #"
-has "--accept --dry-run says held while a fix is open" "$(promote --accept "$hid" --dry-run)" "held"
+has "--accept --dry-run says held while a fix is open" "$(ship --accept "$hid" --dry-run)" "held"
 board
 landed 95 "- [ ] h works"
 plan 14 95
 stamp 14
-promote plan:14 --test-later <<< "y" >/dev/null
+ship plan:14 --test-later <<< "y" >/dev/null
 rec="$(cat "$B"/docs/history/*14* 2>/dev/null || true)"
 lacks "the history record lists no follow-up for it" "$rec" "## Follow-ups"
 has "…it names the deferred human test" "$rec" "Human test for plan 14"
@@ -514,7 +514,7 @@ has "the dry-run preview at sign-off lists only agent checks" \
 lacks "…never the person-only steps" "$(lib sprintbias_plan_human_checks docs/plans/32-walk.md)" "(121)"
 
 echo "7. prompts and manual"
-has "task-creation names the layout" "$(cat "$SRC/ai/task-creation.md")" "**Before you start.**"
+lacks "task-creation leaves the layout to the human test builder" "$(cat "$SRC/ai/task-creation.md")" "**Before you start.**"
 has "task-creation puts go-live steps in the person-only task" "$(tr '\n' ' ' < "$SRC/ai/task-creation.md")" "nothing in a person-only task joins the human test"
 has "manual glossary says walkthrough" "$(grep -A1 -F '**human test**' "$REPO/DOCUMENTATION.md")" "walkthrough"
 

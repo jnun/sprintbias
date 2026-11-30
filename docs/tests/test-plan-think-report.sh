@@ -40,7 +40,7 @@ trap 'rm -rf "$TMP"' EXIT
 # #103 and #104 dirtied before the run (the pass touches only #104 further).
 setup() {
     rm -rf "$TMP"; TMP="$(mktemp -d)"; P="$TMP/proj"
-    mkdir -p "$P/docs/tasks"/{backlog,next,doing,review,done,blocked} "$P/docs/plans" "$P/docs/tmp"
+    mkdir -p "$P/docs/tasks"/{backlog,next,doing,review,done} "$P/docs/plans" "$P/docs/tmp"
     printf '# Plan 1: P\n\n**Status:** DRAFT\n\n## Goal\n\nG\n\n## Member tasks\n\n- #100 — A\n- #101 — B\n- #102 — C\n- #103 — D\n- #104 — E\n' > "$P/docs/plans/1-p.md"
     for n in 100 101 102 103 104; do
         printf '# Task %s: T\n\n**Touching:** src/t%s.sh\n\n## Problem\n\nX\n' "$n" "$n" > "$P/docs/tasks/backlog/$n-t$n.md"
@@ -124,7 +124,7 @@ STUBEOF
 
 # shape_fixture -> make #100 field-shaped (migration + rule change + UI + a
 # sweep of all suites), give #100 and #103 a shared Touching file, and put a
-# flagged member #105 in blocked/. Only the prompt cases use it.
+# flagged member #105 in doing/. Only the prompt cases use it.
 shape_fixture() {
     cat > "$P/docs/tasks/backlog/100-t100.md" <<'T100'
 # Task 100: Add a nickname field
@@ -143,7 +143,7 @@ Users need a nickname column with a validation rule shown on the profile screen.
 - [ ] Update all existing suites for the new field
 T100
     printf '# Task 103: T\n\n**Touching:** app/models/user.rb\n\n## Problem\n\nX\n' > "$P/docs/tasks/backlog/103-t103.md"
-    sed 's/^# Task 100:.*/# Task 105: Blocked nickname/' "$P/docs/tasks/backlog/100-t100.md" > "$P/docs/tasks/blocked/105-t105.md"
+    sed 's/^# Task 100:.*/# Task 105: Doing nickname/' "$P/docs/tasks/backlog/100-t100.md" > "$P/docs/tasks/doing/105-t105.md"
     printf -- '- #105 — F\n' >> "$P/docs/plans/1-p.md"
 }
 
@@ -240,7 +240,7 @@ has   "held: Next is chat plan"               "$(printf '%s\n' "$OUT" | grep . |
 _order="$(printf '%s\n' "$OUT" | grep -nE '▸ Changes|goal question\(s\) held' | cut -d: -f2- | tr '\n' '|')"
 has   "report prints before the hand-off"     "$_order" "▸ Changes|"
 ok    "script prints the report before exec chat-plan" \
-      awk '/print_change_report "complete"/ { r=NR } /exec "\$_CHAT_PLAN"/ { e=NR } END { exit !(r && e && r < e) }' "$SCRIPT"
+      awk '/print_change_report "complete"/ { r=NR } /exec (bash )?"\$_CHAT_PLAN"/ { e=NR } END { exit !(r && e && r < e) }' "$SCRIPT"
 
 echo "Shape facts: a field-shaped member"
 setup; shape_fixture
@@ -253,24 +253,23 @@ ok    "prompt carries the Shape block plan check prints, byte for byte" \
       grep -qF -- "$SHAPE_OUT" <<<"$PROMPT"
 has   "counts and critical path"              "$PROMPT" "Shape:       6 members · critical path"
 has   "flag line for the split + sweep member" "$PROMPT" "#100   split, sweep: migration + rule change + UI + suite sweep (all suites)"
-has   "flag line for the blocked member"      "$PROMPT" "#105   split, sweep:"
+lacks "no flag line for the doing member"    "$PROMPT" "#105   split"
 has   "overlap group names both members"      "$PROMPT" "Overlap:     #100 #103 #105  app/models/user.rb"
 has   "rule: split into one-session tasks"    "$PROMPT" "split it into tasks that each fit one worker session (for example a migration, a rule change, a screen)"
 has   "rule: parts wired with Depends on"     "$PROMPT" "wire the parts in order with **Depends on**"
 has   "rule: sweep into its own task after the change" "$PROMPT" "into its own task that **Depends on** the change"
 has   "rule: each recorded as Decided"        "$PROMPT" "Record each split and each sweep as a - Decided: line"
 has   "rule: only backlog/next split"         "$PROMPT" "A \`split\` member in **(backlog/)** or **(next/)**"
-has   "rule: other folders stay as they are"  "$PROMPT" "A flagged member in **(blocked/)**, **(doing/)**, **(review/)** or **(done/)** stays as it is"
+has   "rule: other folders stay as they are"  "$PROMPT" "A flagged member in **(doing/)**, **(review/)** or **(done/)** stays as it is; its flag is advice"
 has   "rule: overlap order left to the runner" "$PROMPT" "leave their order to work's shared-file rule"
 has   "rule: no waves"                        "$PROMPT" "add no waves and no **Depends on** for overlap alone"
 
-echo "Breaker: split order, blocked flags, banner, shell-looking paths, run twice"
+echo "Breaker: split order, in-flight flags, banner, shell-looking paths, run twice"
 has   "banner keeps its space"                "$OUT" "▸ Plan: 1-p.md"
 has   "rule: original keeps the last part, so its dependents wait for all of it" "$PROMPT" "keep the last part in the original task, which **Depends on** the part before it, so every task that waits on the original still waits for the whole change"
 lacks "rule: original is not the first part"  "$PROMPT" "Keep the first part in the original task"
-has   "blocked flag says it waits for blocked/ to clear" "$PROMPT" "plan think splits it and moves the sweep out once it leaves blocked/"
+lacks "the prompt names no blocked/ folder"   "$PROMPT" "blocked/"
 _f100="$(grep -F '#100   split' <<<"$PROMPT" || true)"
-lacks "backlog flag promises the split now"   "$_f100" "once it leaves blocked/"
 has   "backlog flag names plan think"         "$_f100" "plan think splits it and moves the sweep out"
 # A Touching path that reads as shell runs nothing: the path parser keeps
 # only path text, and the facts reach the prompt as the helper printed them.
@@ -343,7 +342,7 @@ _words="$(wc -w <<<"$PROMPT_BODY" | tr -d ' ')"
 ok    "prompt stays at or under 1800 words ($_words)" [ "$_words" -le 1800 ]
 has   "solve the problem before judging the plan" "$PROMPT_BODY" "Solve it before you judge the plan"
 has   "the agent checks its own analysis"     "$PROMPT_BODY" "**Check before you finish.**"
-for _w in "this repo" "ship.sh" "src/" "CONTRIBUTING" "jnun"; do
+for _w in "this repo" "release.sh" "src/" "CONTRIBUTING" "jnun"; do
     lacks "prompt is project-neutral: no '$_w'" "$PROMPT_BODY" "$_w"
 done
 CHAT_PLAN_SRC="$(cat "$ROOT/docs/sprintbias/scripts/chat-plan.sh")"

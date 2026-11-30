@@ -1,165 +1,288 @@
 #!/usr/bin/env bash
-# config.sh — interactive configurator for docs/sprintbias/config. No AI is
-# invoked; this is pure config plumbing over sprintbias_cfg_set. It walks the
-# user through the choices that matter most day to day — AI provider and the
-# default model — and writes them into the tracked config file.
-# See: ./sprint.sh help config
+# config.sh — the one settings command: provider, models and fast mode. No AI
+# is invoked. See: ./sprint.sh help config
 #
-# The provider picker mirrors setup.sh's two doors (Claude Code / Grok Build);
-# the model picker offers that provider's common ids plus a custom escape hatch.
-# For fine-grained, per-command models use `./sprint.sh model set`; for a
-# personal override (gitignored), edit docs/sprintbias/config.local.
+#   config                    interactive walk: provider + default model (terminal)
+#   config show               each effective value and where it comes from
+#   config set <KEY> <value>  write one key (FAST → config.local, the rest → config)
+#   config models             model ids the current provider offers
+#
+# Precedence: the environment (a run's --model, --fast, --steady, -c, -g, or an
+# env SPRINTBIAS_<KEY>), then config.local, then config, key by key; a
+# MODEL_<ROLE> pin beats MODEL_DEFAULT, and the tier default fills an empty result.
 
 set -euo pipefail
 
-# ── Config ───────────────────────────────────────────────────────────
+# The environment as this run received it, before lib.sh fills CLI/PROVIDER
+# from the config files: `show` names the environment only when it was set.
+_ENV_CLI="${SPRINTBIAS_CLI:-${SPRINTMD_CLI:-}}"
+_ENV_PROVIDER="${SPRINTBIAS_PROVIDER:-${SPRINTMD_PROVIDER:-}}"
+
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$(cd "$SCRIPTS_DIR/.." && pwd)/lib.sh"
+
+# The role suffixes, one per MODEL_<ROLE> key in docs/sprintbias/config: the
+# roles the code resolves (docs/tests/test-policy.sh keeps them equal). `set`
+# accepts only these keys, so a typo never invents a key no script reads.
+KNOWN_ROLES="WORK CHAT GATE FEATURE IDEA PROFILE BREAK TRIAGE PLAN_THINK CREW"
+
+valid_keys() {
+  local r out="CLI PROVIDER FAST MODEL_DEFAULT"
+  for r in $KNOWN_ROLES; do out="$out MODEL_$r"; done
+  printf '%s' "$out"
+}
 
 usage() {
   cat <<'EOF'
 Usage:
-  ./sprint.sh config           # interactive: pick provider + default model
-  ./sprint.sh config --help    # this help
+  ./sprint.sh config                    # walk through provider + default model
+  ./sprint.sh config show               # each setting, its value and its source
+  ./sprint.sh config set <KEY> <value>  # write one setting
+  ./sprint.sh config models             # model ids this provider offers
 
-Walks you through the everyday settings in docs/sprintbias/config:
-  • AI provider   — Claude Code or Grok Build (CLI + provider tier)
-  • Default model — the model every command uses unless a per-role pin or a
-                    per-run --model flag overrides it
+Keys: CLI PROVIDER FAST MODEL_DEFAULT MODEL_WORK MODEL_CHAT MODEL_GATE
+      MODEL_FEATURE MODEL_IDEA MODEL_PROFILE MODEL_BREAK MODEL_TRIAGE
+      MODEL_PLAN_THINK MODEL_CREW
 
-Related:
-  ./sprint.sh model show                 # see the effective model per role
-  ./sprint.sh model set <role> <model>   # pin one command
-  docs/sprintbias/config.local           # personal overrides (gitignored)
+Examples:
+  ./sprint.sh config set FAST on          # fast mode for this machine
+  ./sprint.sh config set MODEL_WORK opus  # pin the model work uses
+  ./sprint.sh config set MODEL_WORK ""    # clear the pin
+
+See: ./sprint.sh help config
 EOF
 }
 
-case "${1:-}" in
-  --help|-h) usage; exit 0 ;;
-  "") : ;;
-  *)  echo -e "${RED}Unknown argument: $1${NC}" >&2; usage >&2; exit 1 ;;
-esac
-
-# Interactive only — needs a real terminal to read answers.
-if [ ! -t 0 ]; then
-  echo -e "${YELLOW}config is interactive and needs a terminal.${NC}" >&2
-  echo "Edit docs/sprintbias/config directly, or use ./sprint.sh model set <role> <model>." >&2
-  exit 1
-fi
-
-# ── Current state (effective — includes any config.local overlay) ────
-cur_cli="$(sprintbias_cfg CLI)"
-cur_provider="$(sprintbias_cfg PROVIDER)"
-cur_model="$(sprintbias_cfg MODEL_DEFAULT)"
-
-echo -e "${BOLD}SprintBias configuration${NC}"
-echo    "  Provider:       ${cur_provider:-(unset)}  (CLI=${cur_cli:-unset})"
-echo    "  Default model:  ${cur_model:-(none — tier default applies)}"
-if [ -f "$SPRINTBIAS_CONFIG_LOCAL_FILE" ]; then
-  echo -e "  ${DIM}Note: docs/sprintbias/config.local may override these locally.${NC}"
-fi
-echo ""
-
-# ── 1. Provider ──────────────────────────────────────────────────────
-# Default to the current provider so a bare Enter is a no-op.
-default_provider_key="c"; [ "$cur_provider" = "grok-build" ] && default_provider_key="g"
-
-echo -e "${BOLD}AI provider${NC}"
-echo    "  [c] Claude Code"
-echo    "  [g] Grok Build"
-printf  'Provider [%s]: ' "$default_provider_key"
-read -r provider_ans || provider_ans=""
-provider_ans="${provider_ans:-$default_provider_key}"
-
-case "$(printf '%s' "$provider_ans" | tr '[:upper:]' '[:lower:]')" in
-  c|claude|claude-code) new_cli="claude"; new_provider="claude-code" ;;
-  g|grok|grok-build)    new_cli="grok";   new_provider="grok-build" ;;
-  *) echo -e "${RED}Unrecognized choice '$provider_ans' — pick c or g.${NC}" >&2; exit 1 ;;
-esac
-
-provider_changed=0; [ "$new_provider" != "$cur_provider" ] && provider_changed=1
-echo ""
-
-# ── 2. Default model ─────────────────────────────────────────────────
-# Provider-specific menus. Keep the id lists short and current; the custom
-# entry is the escape hatch for anything not listed (and for models that ship
-# after this menu was written). Update these as the model lineups change.
-echo -e "${BOLD}Default model${NC}  ($new_provider)"
-declare -a model_ids
-if [ "$new_provider" = "claude-code" ]; then
-  model_ids=(opus claude-opus-5-5 claude-sonnet-5-5 claude-haiku-4-5)
-  echo "  [1] opus                latest Opus — floating alias (tier default)"
-  echo "  [2] claude-opus-5-5     pinned Opus 5.5"
-  echo "  [3] claude-sonnet-5-5   balanced speed/quality"
-  echo "  [4] claude-haiku-4-5    fastest, cheapest"
-else
-  model_ids=(grok-4.5 grok-4)
-  echo "  [1] grok-4.5          strong default for Grok Build"
-  echo "  [2] grok-4            prior generation"
-  echo -e "  ${DIM}(run \`grok models\` for the authoritative live list)${NC}"
-fi
-custom_num=$(( ${#model_ids[@]} + 1 ))
-echo "  [$custom_num] custom id…"
-
-# Offer "keep current" only when the provider did not change — a kept model from
-# the other provider would be a foreign pin the runtime has to coerce.
-keep_offered=0
-if [ "$provider_changed" -eq 0 ] && [ -n "$cur_model" ]; then
-  echo "  [k] keep current ($cur_model)"
-  keep_offered=1
-  printf 'Model [k]: '
-  default_model_choice="k"
-else
-  printf 'Model [1]: '
-  default_model_choice="1"
-fi
-read -r model_ans || model_ans=""
-model_ans="${model_ans:-$default_model_choice}"
-
-new_model=""
-case "$model_ans" in
-  k|K)
-    if [ "$keep_offered" -eq 1 ]; then new_model="$cur_model"
-    else echo -e "${RED}'keep' is not available when the provider changed.${NC}" >&2; exit 1; fi
-    ;;
-  ''|*[!0-9]*)
-    echo -e "${RED}Unrecognized choice '$model_ans'.${NC}" >&2; exit 1 ;;
-  *)
-    if [ "$model_ans" -ge 1 ] && [ "$model_ans" -le "${#model_ids[@]}" ]; then
-      new_model="${model_ids[$((model_ans - 1))]}"
-    elif [ "$model_ans" -eq "$custom_num" ]; then
-      printf 'Custom model id: '
-      read -r new_model || new_model=""
-      new_model="$(printf '%s' "$new_model" | tr -d '[:space:]')"
-      [ -n "$new_model" ] || { echo -e "${RED}No model id entered.${NC}" >&2; exit 1; }
-    else
-      echo -e "${RED}Choice '$model_ans' is out of range.${NC}" >&2; exit 1
-    fi
-    ;;
-esac
-echo ""
-
-# ── 3. Write ─────────────────────────────────────────────────────────
-sprintbias_cfg_set CLI "$new_cli"
-sprintbias_cfg_set PROVIDER "$new_provider"
-sprintbias_cfg_set MODEL_DEFAULT "$new_model"
-
-echo -e "${GREEN}✓${NC} Saved to docs/sprintbias/config"
-echo    "  Provider:       $new_provider  (CLI=$new_cli)"
-echo    "  Default model:  ${new_model:-(none — tier default applies)}"
-
-# config.local wins over what was just saved; say so when it pins one of these
-# keys to something else, or the choice above silently has no effect.
-for key in CLI PROVIDER MODEL_DEFAULT; do
-  if local_val="$(_sprintbias_cfg_read_file "$key" "$SPRINTBIAS_CONFIG_LOCAL_FILE")"; then
-    case "$key" in CLI) saved="$new_cli" ;; PROVIDER) saved="$new_provider" ;; *) saved="$new_model" ;; esac
-    if [ "$local_val" != "$saved" ]; then
-      echo -e "${YELLOW}⚠ docs/sprintbias/config.local sets ${key}=${local_val}, which still wins.${NC}"
-      echo    "  Edit or remove that line there to use ${saved:-the tier default}."
-    fi
+# The file a key's value comes from: config.local when it holds the key,
+# else config when it does, else "default".
+file_source() {
+  if _sprintbias_cfg_read_file "$1" "$SPRINTBIAS_CONFIG_LOCAL_FILE" >/dev/null; then
+    printf 'config.local'
+  elif _sprintbias_cfg_read_file "$1" "$SPRINTBIAS_CONFIG_FILE" >/dev/null; then
+    printf 'config'
+  else
+    printf 'default'
   fi
-done
-echo ""
-echo -e "${DIM}Verify:            ./sprint.sh model show${NC}"
-echo -e "${DIM}Per-command model: ./sprint.sh model set <role> <model>${NC}"
-echo -e "${DIM}Personal override: docs/sprintbias/config.local (wins, gitignored)${NC}"
+}
+
+# "<effective model>\t<source>" for a role suffix, in sprintbias_resolve_model's order.
+role_line() {
+  local sfx="$1" env_var="SPRINTBIAS_MODEL_$1" model source
+  model="$(sprintbias_tier_model "$sfx")"
+  if [ "${!env_var+set}" = "set" ]; then
+    source="environment $env_var"
+  elif [ -n "${SPRINTBIAS_MODEL_DEFAULT:-}" ]; then
+    source="environment (--model)"
+  elif [ -n "$(sprintbias_cfg "MODEL_$sfx")" ]; then
+    source="$(file_source "MODEL_$sfx") MODEL_$sfx"
+  elif [ -n "$(sprintbias_cfg MODEL_DEFAULT)" ]; then
+    source="$(file_source MODEL_DEFAULT) MODEL_DEFAULT"
+  elif [ -n "$model" ]; then
+    source="tier default"
+  else
+    source="CLI default"
+  fi
+  printf '%s\t%s' "$model" "$source"
+}
+
+row() { printf '  %-18s %-18s %s%s%s\n' "$1" "${2:-(empty)}" "$DIM" "$3" "$NC"; }
+
+cmd_show() {
+  local src v sfx line
+  if [ -n "$_ENV_CLI" ]; then src="environment"; else src="$(file_source CLI)"; fi
+  row CLI "$SPRINTBIAS_CLI" "$src"
+  if [ -n "$_ENV_PROVIDER" ]; then src="environment"
+  elif [ -n "$(sprintbias_cfg PROVIDER)" ]; then src="$(file_source PROVIDER)"
+  else src="inferred from CLI"; fi
+  row PROVIDER "$(sprintbias_ai_tier)" "$src"
+  if [ -n "${SPRINTBIAS_FAST:-}" ]; then src="environment (--fast / --steady)"
+  else src="$(file_source FAST)"; fi
+  row FAST "$(sprintbias_fast_state)" "$src"
+  if [ -n "${SPRINTBIAS_MODEL_DEFAULT:-}" ]; then
+    v="$SPRINTBIAS_MODEL_DEFAULT"; src="environment (--model)"
+  else
+    v="$(sprintbias_cfg MODEL_DEFAULT)"; src="$(file_source MODEL_DEFAULT)"
+  fi
+  row MODEL_DEFAULT "$v" "$src"
+  for sfx in $KNOWN_ROLES; do
+    line="$(role_line "$sfx")"
+    row "MODEL_$sfx" "${line%%$'\t'*}" "${line#*$'\t'}"
+  done
+  echo ""
+  echo -e "${DIM}Change one: ./sprint.sh config set <KEY> <value>${NC}"
+}
+
+cmd_models() {
+  local tier; tier="$(sprintbias_ai_tier)"
+  echo -e "${BOLD}Models on this provider${NC} ($tier)"
+  case "$tier" in
+    grok-build)
+      if command -v "$SPRINTBIAS_CLI" >/dev/null 2>&1 && "$SPRINTBIAS_CLI" models 2>/dev/null; then
+        :
+      else
+        echo "  grok-4.5     strong default for grok-build (used when nothing is pinned)"
+        echo "  grok-4       prior generation"
+        echo "Run \`$SPRINTBIAS_CLI models\` for the live list."
+      fi
+      ;;
+    claude-code)
+      echo "  opus         strongest, the tier default for claude-code"
+      echo "  sonnet       balanced speed and quality"
+      echo "  haiku        fastest, cheapest"
+      echo "Full ids and the latest lineup: https://docs.anthropic.com/en/docs/about-claude/models"
+      ;;
+    *)
+      echo "Use a model id your CLI ($SPRINTBIAS_CLI) understands; see its own docs."
+      ;;
+  esac
+  echo -e "${DIM}Pin one: ./sprint.sh config set MODEL_DEFAULT <model>${NC}"
+}
+
+cmd_set() {
+  if [ "$#" -ne 2 ]; then
+    echo -e "${RED}Usage: ./sprint.sh config set <KEY> <value>  (quote a value with spaces; \"\" clears)${NC}" >&2
+    exit 1
+  fi
+  local key="$1" value="$2" file name local_val
+  case " $(valid_keys) " in
+    *" $key "*) ;;
+    *)
+      echo -e "${RED}Unknown key: $key${NC}" >&2
+      echo "Valid keys: $(valid_keys)" >&2
+      exit 1
+      ;;
+  esac
+  case "$value" in
+    *$'\n'*|*$'\r'*) echo -e "${RED}A value is one line.${NC}" >&2; exit 1 ;;
+  esac
+  file="$SPRINTBIAS_CONFIG_FILE"; name="config"
+  case "$key" in
+    FAST)
+      case "$value" in
+        on|off) ;;
+        *) echo -e "${RED}FAST is on or off (got '${value}').${NC}" >&2; exit 1 ;;
+      esac
+      file="$SPRINTBIAS_CONFIG_LOCAL_FILE"; name="config.local"
+      ;;
+    PROVIDER)
+      case "$value" in
+        ""|claude-code|grok-build|cursor|openai|generic) ;;
+        *) echo -e "${RED}PROVIDER is one of: claude-code grok-build cursor openai generic (or \"\" to infer from CLI).${NC}" >&2; exit 1 ;;
+      esac
+      ;;
+  esac
+  sprintbias_cfg_set "$key" "$value" "$file"
+  if [ -n "$value" ]; then
+    echo -e "${GREEN}✓${NC} $key=$value saved to docs/sprintbias/$name"
+  else
+    echo -e "${GREEN}✓${NC} $key cleared in docs/sprintbias/$name (the next layer applies)"
+  fi
+  # config.local wins over config: say so when it holds this key, or the
+  # change above has no effect here.
+  if [ "$name" = config ] && local_val="$(_sprintbias_cfg_read_file "$key" "$SPRINTBIAS_CONFIG_LOCAL_FILE")" \
+     && [ "$local_val" != "$value" ]; then
+    echo -e "${YELLOW}⚠ docs/sprintbias/config.local sets ${key}=${local_val}, which still wins here.${NC}"
+  fi
+}
+
+# ── Interactive walk: provider + default model ───────────────────────
+cmd_walk() {
+  if [ ! -t 0 ]; then
+    echo -e "${YELLOW}The config walk needs a terminal.${NC}" >&2
+    echo "Use ./sprint.sh config set <KEY> <value>, or ./sprint.sh config show." >&2
+    exit 1
+  fi
+
+  local cur_cli cur_provider cur_model
+  cur_cli="$(sprintbias_cfg CLI)"
+  cur_provider="$(sprintbias_cfg PROVIDER)"
+  cur_model="$(sprintbias_cfg MODEL_DEFAULT)"
+
+  echo -e "${BOLD}SprintBias configuration${NC}"
+  echo    "  Provider:       ${cur_provider:-(unset)}  (CLI=${cur_cli:-unset})"
+  echo    "  Default model:  ${cur_model:-(none — tier default applies)}"
+  echo ""
+
+  # ── 1. Provider (a bare Enter keeps the current one) ──
+  local default_provider_key="c" provider_ans new_cli new_provider
+  [ "$cur_provider" = "grok-build" ] && default_provider_key="g"
+  echo -e "${BOLD}AI provider${NC}"
+  echo    "  [c] Claude Code"
+  echo    "  [g] Grok Build"
+  printf  'Provider [%s]: ' "$default_provider_key"
+  read -r provider_ans || provider_ans=""
+  provider_ans="${provider_ans:-$default_provider_key}"
+  case "$(printf '%s' "$provider_ans" | tr '[:upper:]' '[:lower:]')" in
+    c|claude|claude-code) new_cli="claude"; new_provider="claude-code" ;;
+    g|grok|grok-build)    new_cli="grok";   new_provider="grok-build" ;;
+    *) echo -e "${RED}Unrecognized choice '$provider_ans' — pick c or g.${NC}" >&2; exit 1 ;;
+  esac
+  local provider_changed=0; [ "$new_provider" != "$cur_provider" ] && provider_changed=1
+  echo ""
+
+  # ── 2. Default model (short, current id lists; custom is the escape hatch) ──
+  echo -e "${BOLD}Default model${NC}  ($new_provider)"
+  local -a model_ids
+  if [ "$new_provider" = "claude-code" ]; then
+    model_ids=(opus claude-opus-5-5 claude-sonnet-5-5 claude-haiku-4-5)
+    echo "  [1] opus                latest Opus — floating alias (tier default)"
+    echo "  [2] claude-opus-5-5     pinned Opus 5.5"
+    echo "  [3] claude-sonnet-5-5   balanced speed/quality"
+    echo "  [4] claude-haiku-4-5    fastest, cheapest"
+  else
+    model_ids=(grok-4.5 grok-4)
+    echo "  [1] grok-4.5          strong default for Grok Build"
+    echo "  [2] grok-4            prior generation"
+    echo -e "  ${DIM}(run \`grok models\` for the authoritative live list)${NC}"
+  fi
+  local custom_num=$(( ${#model_ids[@]} + 1 ))
+  echo "  [$custom_num] custom id…"
+
+  # "keep current" only when the provider is unchanged: a kept model from the
+  # other provider would be a foreign pin the runtime has to coerce.
+  local keep_offered=0 default_model_choice="1" model_ans new_model=""
+  if [ "$provider_changed" -eq 0 ] && [ -n "$cur_model" ]; then
+    echo "  [k] keep current ($cur_model)"
+    keep_offered=1; default_model_choice="k"
+  fi
+  printf 'Model [%s]: ' "$default_model_choice"
+  read -r model_ans || model_ans=""
+  model_ans="${model_ans:-$default_model_choice}"
+  case "$model_ans" in
+    k|K)
+      if [ "$keep_offered" -eq 1 ]; then new_model="$cur_model"
+      else echo -e "${RED}'keep' is not available when the provider changed.${NC}" >&2; exit 1; fi
+      ;;
+    ''|*[!0-9]*)
+      echo -e "${RED}Unrecognized choice '$model_ans'.${NC}" >&2; exit 1 ;;
+    *)
+      if [ "$model_ans" -ge 1 ] && [ "$model_ans" -le "${#model_ids[@]}" ]; then
+        new_model="${model_ids[$((model_ans - 1))]}"
+      elif [ "$model_ans" -eq "$custom_num" ]; then
+        printf 'Custom model id: '
+        read -r new_model || new_model=""
+        new_model="$(printf '%s' "$new_model" | tr -d '[:space:]')"
+        [ -n "$new_model" ] || { echo -e "${RED}No model id entered.${NC}" >&2; exit 1; }
+      else
+        echo -e "${RED}Choice '$model_ans' is out of range.${NC}" >&2; exit 1
+      fi
+      ;;
+  esac
+  echo ""
+
+  # ── 3. Write ──
+  cmd_set CLI "$new_cli"
+  cmd_set PROVIDER "$new_provider"
+  cmd_set MODEL_DEFAULT "$new_model"
+  echo ""
+  echo -e "${DIM}See every setting: ./sprint.sh config show${NC}"
+}
+
+case "${1:-}" in
+  --help|-h) usage ;;
+  "")        cmd_walk ;;
+  show)      shift; cmd_show ;;
+  set)       shift; cmd_set "$@" ;;
+  models)    shift; cmd_models ;;
+  *)         echo -e "${RED}Unknown argument: $1${NC}" >&2; usage >&2; exit 1 ;;
+esac

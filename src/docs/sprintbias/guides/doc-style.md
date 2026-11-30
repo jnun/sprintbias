@@ -12,7 +12,7 @@ pipe tables.
 
 Concern		Standard
 Structure	`##` headings only. Nothing nested deeper than a heading.
-Grouping	A table, never a bulleted or numbered outline.
+Grouping	A table, in place of a bulleted or numbered outline.
 Prose		One or two short lines between tables. Say the point, stop.
 Length		Cut every word the reader already knows.
 
@@ -34,7 +34,7 @@ Alignment lives in the file, not the viewer, so it takes one command and one
 setting.
 
 Step	How
-Write	Put a single tab between cells. Do not hand-count padding.
+Write	Put a single tab between cells; the Align step does the padding.
 Align	Run `./docs/sprintbias/scripts/prettydoc.py <file>` — it repads every stop.
 Set		Tab width 4 in your editor. Vim: `:set tabstop=4`. VS Code is 4 already.
 
@@ -46,7 +46,7 @@ cell shears, so keep the editor at 4.
 
 Trait		Meaning
 Common		Plain words that read the same to people and agents.
-Positive	State the path as the rule. Name the thing to do.
+Positive	State the path as the rule: an explicit, simple direction to follow. Use a negation only for a rule that has no positive form.
 Flat		One idea per line. A line that needs a sub-point needs its own line.
 Short		A doc is context cost. Every extra line taxes the next reader.
 
@@ -70,7 +70,7 @@ decides without opening the file.
 Part	Rule
 Header	First line: position, name, then the facts the shell reads.
 Fields	One labeled line each, label first (`Solves:`). One sentence.
-Missing	Print `?` in the value's place. Never an empty line.
+Missing	Print `?` in the value's place, so every field keeps its line.
 Status	Status words in capitals: READY, OUTDATED, NEEDS UPDATE.
 Actions	The key row comes last. Mark one key `(suggested)`, or none when unsure.
 Choices	A pick list is one line per option, `N  title  STATUS`, then `n  new …`. Enter cancels.

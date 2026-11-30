@@ -9,7 +9,7 @@
 # in-cap script keeps its exit code; no watchdog sleep lingers; RUN_ALL_TIMEOUT=0
 # runs no watchdog; a script can trap SIGINT; each result line carries its
 # time and --slowest lists the slowest after the totals; -j 4 prints the same
-# blocks, totals and exit as -j 1; bad job counts exit 2; SIGINT stops every
+# blocks, totals and exit as -j 1 and runs two scripts at once; bad job counts exit 2; SIGINT stops every
 # slot; a run-alone script starts after the batch and every list entry is
 # real; --help names the default cap. Fixtures: docs/tests/fixtures/run-all/. Each case runs a
 # copy of run-all.sh in a mktemp sandbox suite; a sleep linked under a unique
@@ -225,9 +225,7 @@ ra="$(suite t9 hang-tree pass fail sleep2)"
 strip() { sed -E 's/ · [0-9]+s$//; s/  jobs=[0-9]+$//'; }
 run_suite "$ra" RUN_ALL_TIMEOUT=3 -- -j 1
 one="$(printf '%s\n' "$OUT" | strip)"; rc1=$RC
-t0=$SECONDS
 run_suite "$ra" RUN_ALL_TIMEOUT=3 -- -j 4
-dt=$((SECONDS - t0))
 four="$(printf '%s\n' "$OUT" | strip)"; rc4=$RC
 if [ "$one" = "$four" ] && [ "$rc1" -eq 1 ] && [ "$rc4" -eq 1 ]; then
     pass "same blocks, order, totals, failed list and exit (1) at -j 1 and -j 4"
@@ -236,8 +234,21 @@ if printf '%s\n' "$four" | grep -qF "script FAIL (test-01-hang-tree.sh) timed ou
    && printf '%s\n' "$four" | grep -qF "script OK (test-02-pass.sh)" && marker_gone; then
     pass "-j 4: the hang times out by name, the others finish, nothing left behind"
 else fail "-j 4: the hang times out by name, the others finish" "$OUT"; fi
-if [ "$dt" -lt 8 ]; then pass "-j 4 runs at once (${dt}s, under the 3s cap plus 2s sleep in a row)"
-else fail "-j 4 runs at once (${dt}s)" "$OUT"; fi
+# Two scripts that each wait for the other to start: both pass only when
+# their run windows overlap, however busy the machine is.
+rm -rf "$WORK/meet"; mkdir -p "$WORK/meet"
+run_suite "$(suite t9m meet meet)" RUN_ALL_TIMEOUT=40 RA_MEET="$WORK/meet" -- -j 4
+if [ "$RC" -eq 0 ] && [ "$(printf '%s\n' "$OUT" | grep -c 'script OK (test-0[12]-meet\.sh)')" -eq 2 ]; then
+    pass "-j 4 runs at once (two scripts' run windows overlap)"
+else fail "-j 4 runs at once (rc=$RC)" "$OUT"; fi
+# The same pair one at a time must fail the check: the first gives up before
+# the second starts (only the alone retry passes), so a serial pool is caught.
+rm -rf "$WORK/meet"; mkdir -p "$WORK/meet"
+run_suite "$(suite t9s meet meet)" RUN_ALL_TIMEOUT=40 RA_MEET="$WORK/meet" RA_MEET_TRIES=10 -- -j 1
+if [ "$(printf '%s\n' "$OUT" | grep -c 'script OK (test-0[12]-meet\.sh)')" -lt 2 ] \
+   && printf '%s\n' "$OUT" | grep -qF "script FAIL (test-01-meet.sh)"; then
+    pass "-j 1: the meet pair does not both pass (the overlap check has teeth)"
+else fail "-j 1: the meet pair does not both pass (rc=$RC)" "$OUT"; fi
 run_suite "$ra" RUN_ALL_TIMEOUT=3 RUN_ALL_JOBS=1 --
 if printf '%s\n' "$OUT" | grep -qE "jobs=1$"; then pass "RUN_ALL_JOBS sets the job count"
 else fail "RUN_ALL_JOBS sets the job count" "$OUT"; fi
@@ -333,6 +344,106 @@ else fail "--help names the default cap (${def:-none})"; fi
 if grep -qF "\`RUN_ALL_TIMEOUT\` seconds (${def:-none};" "$ROOT/docs/guides/running-tests.md"; then
     pass "running-tests.md states the same cap ($def s)"
 else fail "running-tests.md states the same cap (${def:-none})"; fi
+
+# ══════════════════════════════════════════════════════════════════════
+# Test: docs/tests/lib-pty.sh — the one pseudo-terminal runner the tests share.
+#   limit  → a command waiting on a key that never comes is stopped at
+#            PTY_TIMEOUT: status 124, a line naming the timeout, no process left,
+#            and pty_tally counts it as a fail
+#   pass   → a command that ends keeps its status and output; a typist's keys
+#            reach it; pty_wait sees the terminal's output
+#   ctrl-c → a typed \003 is a SIGINT the command can trap
+#   grep   → no `script -q` in docs/tests/*.sh outside lib-pty.sh
+#   leftover → past the limit, a $(pty_run … | tr) capture ends within 5 s and
+#            nothing is left: a command that never ends, a child that left its
+#            parent, one that left its parent and its session, a typist that
+#            never ends
+# Skips without script(1).
+# ══════════════════════════════════════════════════════════════════════
+echo "=== lib-pty ==="
+_counts="$(mktemp)"; _rc=0
+(
+PASS=0; FAIL=0
+set +e -uo pipefail
+ROOT="$(cd "$HERE/../.." && pwd)"
+PASS=0; FAIL=0
+ok()  { PASS=$((PASS + 1)); echo "  PASS: $1"; }
+bad() { FAIL=$((FAIL + 1)); echo "  FAIL: $1"; }
+has() { if grep -qF -- "$3" <<<"$2"; then ok "$1"; else bad "$1 (missing: $3)"; fi; }
+
+if ! command -v script >/dev/null 2>&1; then echo "  SKIP: no script(1)"; echo "Results: 0 passed, 0 failed"; exit 0; fi
+
+TMP="$(mktemp -d)"
+MARK="41.$$7"   # a sleep argument only this run uses
+LEFT="43.$$9"   # Test 4's leftovers: sleep $LEFT, sleep 9$LEFT
+trap 'pkill -f "sleep 3?$MARK\$" 2>/dev/null; pkill -f "sleep 9?$LEFT\$" 2>/dev/null; rm -rf "$TMP"' EXIT
+export TMPDIR="$TMP"
+# shellcheck source=docs/tests/lib-pty.sh
+source "$ROOT/docs/tests/lib-pty.sh"
+
+echo "Test 1: a typist that sends no key is stopped at the limit"
+t0=$SECONDS
+out="$(PTY_TIMEOUT=3 pty_run "sleep $MARK & read -r k; echo got=\$k" "sleep 3$MARK" 2>"$TMP/err")"; rc=$?
+took=$((SECONDS - t0))
+[ "$rc" -eq 124 ] && ok "limit: status 124" || bad "limit: status 124 (got $rc)"
+[ "$took" -lt 30 ] && ok "limit: ends in under 30 s (${took}s)" || bad "limit: ends in under 30 s (${took}s)"
+has "limit: output names the timeout" "$out" "pty_run: timed out after 3s"
+has "limit: FAIL line names the timeout" "$(cat "$TMP/err")" "FAIL: pty_run timed out after 3s"
+sleep 0.5
+pgrep -f "sleep $MARK\$" >/dev/null && bad "limit: no process left" || ok "limit: no process left"
+pgrep -f "sleep 3$MARK\$" >/dev/null && bad "limit: typist stopped" || ok "limit: typist stopped"
+F0=$FAIL; pty_tally
+[ $((FAIL - F0)) -eq 1 ] && { FAIL=$F0; ok "tally: one timeout counts one fail"; } || { FAIL=$F0; bad "tally: one timeout counts one fail"; }
+PTY_TIMEOUTS="$(mktemp)"; export PTY_TIMEOUTS
+
+echo "Test 2: a command that ends keeps its status, output and keys"
+out="$(pty_run 'read -r k; echo got=$k; [ -t 0 ] && echo tty=yes; exit 3' 'sleep 1; printf "hello\n"; sleep 1')"; rc=$?
+[ "$rc" -eq 3 ] && ok "pass: status kept" || bad "pass: status kept (got $rc)"
+has "pass: the key arrives" "$out" "got=hello"
+has "pass: stdin is a terminal" "$out" "tty=yes"
+out="$(pty_run 'echo ready; read -r k; echo got=$k' 'pty_wait ready 10 && printf "after\n"; sleep 1')"
+has "pty_wait: key sent once the prompt shows" "$out" "got=after"
+t0=$SECONDS
+out="$(PTY_TIMEOUT=20 pty_run 'echo never; read -r k; echo got=$k' 'pty_wait nope 1 || printf "gaveup\n"; sleep 1')"
+has "pty_wait: gives up at its own limit" "$out" "got=gaveup"
+[ $((SECONDS - t0)) -lt 10 ] && ok "pty_wait: limit is short" || bad "pty_wait: limit is short"
+out="$(pty_run 'trap "echo caught; exit 5" INT; echo ready; read -r k; echo no-signal' 'pty_wait ready 10; printf "\003"; sleep 1')"
+has "ctrl-c: the typed byte is a SIGINT the command can trap" "$out" "caught"
+out="$(pty_run 'echo none')"; rc=$?
+[ "$rc" -eq 0 ] && has "pass: no typist runs" "$out" "none" || bad "pass: no typist runs (rc $rc)"
+pty_tally
+[ "$FAIL" -eq 0 ] && ok "tally: no timeouts, no fails" || bad "tally: no timeouts, no fails"
+
+echo "Test 3: every script -q in the tests goes through lib-pty.sh"
+stray="$(grep -nE 'script -q' "$ROOT"/docs/tests/*.sh | grep -v "^$ROOT/docs/tests/lib-pty.sh:" \
+    | grep -v "^$ROOT/docs/tests/test-run-all.sh:" | grep -vE '^[^:]*:[0-9]+:[[:space:]]*#' || true)"
+[ -z "$stray" ] && ok "grep: no script -q outside the helper" || bad "grep: no script -q outside the helper:
+$stray"
+
+echo "Test 4: past the limit, the capture ends and nothing the run started is left"
+SETSID="python3 -c 'import os,sys; os.setsid(); os.execvp(\"sleep\", [\"sleep\", sys.argv[1]])' $LEFT"
+leftover() {  # leftover NAME CMD [TYPIST] — CMD outlives a 3 s limit
+    local t0=$SECONDS took
+    out="$(PTY_TIMEOUT=3 pty_run "$2" "${3:-}" 2>/dev/null | tr -d '\r')"
+    took=$((SECONDS - t0))
+    [ "$took" -le 8 ] && ok "leftover $1: capture ends within 5 s of the limit (${took}s)" \
+        || bad "leftover $1: capture ends within 5 s of the limit (${took}s)"
+    has "leftover $1: output names the timeout" "$out" "pty_run: timed out after 3s"
+    if pgrep -f "sleep 9?$LEFT\$" >/dev/null; then bad "leftover $1: no process left"; else ok "leftover $1: no process left"; fi
+    pkill -f "sleep 9?$LEFT\$" 2>/dev/null
+}
+leftover "never ends" "sleep 9$LEFT"
+# The subshell ignores HUP and exits at once: its sleep is reparented to init
+# and outlives the terminal's hangup.
+leftover "reparented" "( trap '' HUP; sleep $LEFT </dev/null >/dev/null 2>&1 & ); sleep 9$LEFT"
+leftover "own session" "( $SETSID </dev/null >/dev/null 2>&1 & ); sleep 9$LEFT"
+leftover "typist never ends" "echo ended" "sleep 9$LEFT"
+PTY_TIMEOUTS="$(mktemp)"; export PTY_TIMEOUTS
+echo "$PASS $FAIL" > "$_counts"
+) || _rc=$?
+read -r _p _f < "$_counts" || { _p=0; _f=0; }; rm -f "$_counts"
+PASS=$((PASS + ${_p:-0})); FAIL=$((FAIL + ${_f:-0}))
+[ "$_rc" -ne 0 ] && [ "${_f:-0}" -eq 0 ] && { echo "  FAIL: section exited $_rc"; FAIL=$((FAIL + 1)); }
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

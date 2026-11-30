@@ -60,12 +60,13 @@ echo ""
 # **Sources:** line, when that folder exists) takes the new files instead.
 _SOURCES="" _INTO=""
 if [ -n "$_IDEA" ]; then
-  _INTO="$(grep -m1 '^\*\*Sources:\*\*' "$_ROOT/$_IDEA" | grep -oE 'docs/ideas/sources/[^][ `,;()"'"'"']+' | head -n 1 || true)"
-  _INTO="${_INTO%/}"
+  # Only the session folder itself (one level under sources/), so a line that
+  # names a file inside it, or ends in a Windows CR, still finds the folder.
+  _INTO="$(grep -m1 '^\*\*Sources:\*\*' "$_ROOT/$_IDEA" | tr -d '\r' | grep -oE 'docs/ideas/sources/[^][/ `,;()"'"'"']+' | head -n 1 || true)"
   { [ -n "$_INTO" ] && [ -d "$_ROOT/$_INTO" ]; } || _INTO=""
 fi
 _sb_kept_as_is() {  # copy the paths into the sources folder; prints its path
-  local base="$_ROOT/docs/ideas/sources" stamp dest n=1 src name target m came=0
+  local base="$_ROOT/docs/ideas/sources" stamp dest n=1 src name target m came=0 rs rd
   if [ -n "$_INTO" ]; then
     dest="$_ROOT/$_INTO"
   else
@@ -81,6 +82,12 @@ _sb_kept_as_is() {  # copy the paths into the sources folder; prints its path
     name="$(basename "$src")"
     if [ ! -e "$src" ] && [ ! -L "$src" ]; then
       echo "  skipped    $src: no such file or folder" >&2; continue
+    fi
+    # A folder that holds dest (`start .`) would copy into itself.
+    if [ -d "$src" ] && rs="$(cd "$src" 2>/dev/null && pwd -P)" && rd="$(cd "$dest" && pwd -P)"; then
+      case "$rd/" in "${rs%/}"/*)
+        echo "  skipped    $src: it holds the folder files are copied into" >&2; continue ;;
+      esac
     fi
     target="$name"; m=1
     while [ -e "$dest/$target" ] || [ -L "$dest/$target" ]; do
@@ -124,7 +131,7 @@ _model_args=()
 [ -n "$_MODEL" ] && _model_args=(--model "$_MODEL")
 
 APPEND_PROMPT="You help a person go from what they want to a first small win they can see. They may know nothing about software.
-$(sprintbias_orient)
+$(sprintbias_orient session)
 
 Read docs/sprintbias/ai/start.md and follow it: take in what they have, outline it, plan the smallest win, offer to build. Draft first, then ask one multiple-choice question at a time with a (suggested) pick.
 $(sprintbias_consequence_rule)"
@@ -149,7 +156,7 @@ fi
 # cannot offer one, run the one pass in ai/start.md and say so (same contract as chat).
 if [ "$(sprintbias_ai_mode)" = "exec" ] && ! sprintbias_interactive_ok; then
   echo -e "${YELLOW}Note: a live conversation needs an interactive-capable AI CLI (claude or grok) in a real terminal.${NC}"
-  echo -e "${YELLOW}Drafting everything in one pass instead. For the full experience, see docs/sprintbias/guides/use_chat.md${NC}"
+  echo -e "${YELLOW}Drafting everything in one pass instead. For the full experience, see ./sprint.sh help chat${NC}"
   echo ""
   APPEND_PROMPT="$APPEND_PROMPT
 

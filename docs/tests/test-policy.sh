@@ -52,7 +52,7 @@ has "audit.md: before review/" "$AUDIT" "## Before review"
 has "audit.md: before a release" "$AUDIT" "## Before release"
 
 # ── Code line caps: the big scripts stop growing by default ───────────
-# Caps are the size on the day the check landed, rounded up. Over a cap,
+# Caps are fixed ceilings, set below the size they replaced. Over a cap,
 # delete or move code out; the cap is not the thing to change.
 echo "Code line caps"
 line_cap() {   # line_cap FILE CAP: 0 at or under, 1 over, missing or unreadable (message on stdout)
@@ -62,7 +62,7 @@ line_cap() {   # line_cap FILE CAP: 0 at or under, 1 over, missing or unreadable
     if [ "$n" -le "$2" ]; then echo "$n/$2"; return 0; fi
     echo "$1 is $n lines, over its cap of $2: delete or move code out instead of raising the cap"; return 1
 }
-for pair in "lib.sh:6500" "scripts/work.sh:2900"; do
+for pair in "lib.sh:6000" "scripts/work.sh:2750"; do
     f="$SB/${pair%%:*}"; cap="${pair##*:}"
     if msg="$(line_cap "$f" "$cap")"; then ok "${pair%%:*} at most $cap lines ($msg)"; else bad "$msg"; fi
 done
@@ -73,6 +73,47 @@ msg="$(line_cap "$LC" 3)" && bad "line cap: one over fails" || has "line cap: on
 printf 'x\nx\nx\nx' > "$LC"   # one over, last line unterminated
 msg="$(line_cap "$LC" 3)" && bad "line cap: one over without a final newline fails" || has "line cap: one over without a final newline fails" "$msg" "4 lines, over its cap of 3"
 msg="$(line_cap "$SBX/nope.sh" 3)" && bad "line cap: a missing file fails" || has "line cap: a missing file fails, path named" "$msg" "$SBX/nope.sh missing"
+
+# lib.sh comments are 1-3 line contracts: a run of more than 3 full-line
+# comments past the file header fails, named file:line (heredoc bodies skipped).
+echo "Comment contracts"
+comment_runs() {   # comment_runs FILE -> "FILE:LINE N" for each run of 4+ comment lines
+    awk -v f="$1" '
+        function flush() { if (r > 3 && hdr) print f ":" s " " r; r = 0 }
+        doc != "" { t = $0; sub(/^[\t ]+/, "", t); if (t == doc) doc = ""; next }
+        /^[[:space:]]*#/ { if (!r) s = NR; r++; next }
+        { if (!hdr) { hdr = 1; r = 0 } else flush()
+          if (match($0, /<<-?[ ]*["\047]?[A-Za-z_]+/)) { d = substr($0, RSTART, RLENGTH); gsub(/<<-?[ ]*|["\047]/, "", d); doc = d } }
+        END { flush() }' "$1"
+}
+CR="$(comment_runs "$SB/lib.sh")"
+eq "lib.sh comment blocks are 1-3 line contracts" "${CR:-none}" "none"
+CF="$SBX/comments.sh"
+printf '# header\n# header\n# header\n# header\nx=1\n# a\n# b\n# c\ny=2\n' > "$CF"
+eq "comment runs: a header and a 3-line block pass" "$(comment_runs "$CF")" ""
+printf '# header\nx=1\n# a\n# b\n# c\n# d\ny=2\n' > "$CF"
+eq "comment runs: a 4-line block fails, named" "$(comment_runs "$CF")" "$CF:3 4"
+printf '# header\nx=1\ncat <<EOF\n# a\n# b\n# c\n# d\nEOF\ny=2\n' > "$CF"
+eq "comment runs: heredoc lines are not comments" "$(comment_runs "$CF")" ""
+
+# One parse, one reader (task 719): `--model` is read in sprintbias_plan_args
+# and a task's Tests in sprintbias_task_tests, both in lib.sh. A copy outside
+# lib.sh drifts, so a code line holding a `--model)` arm or a Tests/Proven by
+# reader fails here, named file:line.
+one_home() {   # one_home FILE… -> the code lines (comments skipped) holding a copy
+    grep -HnE -- '(^|[[:space:]|])--model\)|sprintbias_meta_value[^|;]*[" ](Tests|Proven by)"?([[:space:]);|]|$)|\\\*\\\*(Tests|Proven by)\\\*\\\*:' "$@" 2>/dev/null \
+        | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' || true
+}
+OH="$(one_home "$ROOT/sprint.sh" "$SB"/scripts/*.sh)"
+eq "one --model parse and one Tests reader, in lib.sh" "${OH:-none}" "none"
+printf '  --jobs|--model) shift ;;\n' > "$SBX/arm.sh"
+printf 'v=$(grep -m1 %s "$1")\n' "'^\\*\\*Tests\\*\\*:'" > "$SBX/grep.sh"
+printf 'v="$(sprintbias_meta_value "$f" "Proven by")"\n' > "$SBX/meta.sh"
+printf '# --model) in a comment\nsprintbias_task_tests "$f"\n' > "$SBX/fine.sh"
+for f in arm grep meta; do
+    [ -n "$(one_home "$SBX/$f.sh")" ] && ok "one-home guard catches a $f copy" || bad "one-home guard catches a $f copy"
+done
+eq "one-home guard passes a comment and the shared reader" "$(one_home "$SBX/fine.sh")" ""
 if [ "$(id -u)" != 0 ]; then   # root reads a mode-000 file, so the case only holds for a normal user
     printf 'x\n' > "$SBX/noread.sh"; chmod 000 "$SBX/noread.sh"
     msg="$(line_cap "$SBX/noread.sh" 3 2>&1)" && bad "line cap: an unreadable file fails" || eq "line cap: an unreadable file fails, path named, no delete advice" "$msg" "$SBX/noread.sh unreadable"
@@ -255,7 +296,7 @@ for frag in "past half your context window" "With Done when items open, finish t
 done
 # The full-suite rule (#631): a plan member's full-suite Done when line is met
 # at plan close; a task in no plan runs it. Named generally, never run-all.sh.
-for frag in "A Done when line naming the project's full suite: in a plan, plan close (promote plan:N) meets it" \
+for frag in "A Done when line naming the project's full suite: in a plan, plan close (ship plan:N) meets it" \
     "run the task's **Tests** and targeted tests" "In no plan, run it."; do
     if grep -qF -- "$frag" <<<"$W0"; then ok "work prompt: full-suite rule ($frag)"
     else bad "work prompt: full-suite rule ($frag)"; fi
@@ -273,19 +314,17 @@ seed next
 expect "work emit (generic)" "$(cd "$P" && SPRINTBIAS_BREAK=off SPRINTBIAS_FAST=off SPRINTBIAS_MODE=emit SPRINTBIAS_PROVIDER=generic NO_COLOR=1 bash docs/sprintbias/scripts/work.sh </dev/null 2>&1 || true)" 1 1 0
 
 printf '# Plan 1: P\n\n**Status:** ACTIVE\n\n## Goal\n\nG\n\n## Member tasks\n\n- #100 — Thing\n' > "$P/docs/plans/1-p.md"
-(cd "$P" && ./sprint.sh crew add dill "Finds and fixes bugs" >/dev/null 2>&1; ./sprint.sh crew add orcha "Orchestrates" --orcha >/dev/null 2>&1) || true
+(cd "$P" && ./sprint.sh crew add dill "Finds and fixes bugs" >/dev/null 2>&1; ./sprint.sh crew add lead "Orchestrates" --lead >/dev/null 2>&1) || true
 seed backlog
 expect "crew member" "$(emit crew dill 100)" 1 1 0
-expect "crew orcha"  "$(emit crew orcha plan:1)" 0 0 1
-FASTV=on expect "crew orcha (fast)" "$(FASTV=on emit crew orcha plan:1)" 1 1 1
+expect "crew lead"  "$(emit crew lead plan:1)" 0 0 1
+FASTV=on expect "crew lead (fast)" "$(FASTV=on emit crew lead plan:1)" 1 1 1
 
 seed review
 echo 'x' > "$P/thing.sh"
 printf '\n## Completed\n\n**Summary**: did it\n\n### Files changed\nthing.sh\n\n**Proof**: 2026-11-12 · bash t.sh · pass\n' >> "$P/docs/tasks/review/100-thing.md"
-expect "promote --audit emit" "$(emit promote --audit)" 0 0 1
 expect "polish pass emit"     "$(emit polish)" 0 1 1
 expect "polish <id> emit"     "$(emit polish 100)" 0 1 1
-expect "polish --code emit" "$(emit polish --code 100)" 0 0 1
 
 # The breaker carries the test and audit lines itself (#545), so a sign-off
 # run before promote adds no second audit line.
@@ -296,14 +335,6 @@ rm -f "$P"/docs/tmp/p.*.txt
 (cd "$P" && SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$P/stub" bash -c 'source docs/sprintbias/lib.sh; sprintbias_break_run docs/tasks/review/100-thing.md docs/tmp/b.log' >/dev/null 2>&1) || true
 expect "break run (work, polish --break)" "$(cat "$P/docs/tmp/p.0.txt" 2>/dev/null || true)" 0 1 1
 has "sign-off passes audit to the breaker" "$(sed -n '/^sprintbias_break_signoff()/,/^}/p' "$SB/lib.sh")" ')" audit </dev/null'
-
-# Exec-only prompts (polish verifier, auditor, salvage; promote
-# --audit exec): each prompt body splices the audit line once.
-for site in 'PROMPT="Code verifier (READ-ONLY).' 'PROMPT="Code auditor with FRESH EYES.' 'SALVAGE_PROMPT="Code verifier (READ-ONLY).'; do
-    body="$(awk -v s="$site" 'index($0, s) { f=1 } f { print } f && /^\$\(sprintbias_policy/ { exit }' "$SB/scripts/polish.sh" | head -6)"
-    eq "polish $site carries audit once" "$(count "$body" 'sprintbias_policy audit')" "1"
-done
-eq "promote accept prompt carries audit" "$(sed -n '/_accept_prompt() {/,/^  }/p' "$SB/scripts/promote.sh" | grep -c 'sprintbias_policy audit')" "1"
 
 # ── Baseline (task 546): audit.md states it; profile and chat offer it once ──
 echo "Baseline audit"
@@ -383,7 +414,7 @@ case "$prompt" in
     [ "${STUB_G:-}" = none ] || printf '\n## Grounding\n\n**Sources:** a\n**Standards:** b\n**Terms:** None.\n**Conflicts:** None found.\n' >> "$f" ;;
   *) printf '\n## Questions\n\n**Status: READY**\n' >> "$f" ;;
 esac
-echo '{"type":"result","subtype":"success"}'
+echo '{"type":"result","subtype":"success","result":"```json\n{\"verdict\": \"READY\"}\n```"}'
 STUB
 chmod +x "$GP/cli"
 gate() {
@@ -422,7 +453,7 @@ cat > "$GP/cli2" <<'STUB'
 #!/usr/bin/env bash
 echo call >> docs/tmp/calls
 printf '\n## Questions\n\n**Status: READY**\n' >> docs/tasks/next/9-thing.md
-echo '{"type":"result","subtype":"success"}'
+echo '{"type":"result","subtype":"success","result":"```json\n{\"verdict\": \"READY\"}\n```"}'
 STUB
 chmod +x "$GP/cli2"
 rm -f "$GP/docs/tmp/calls"
@@ -433,9 +464,16 @@ out="$(cd "$GP" && SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$GP/cli2" NO_COLOR=1 bas
     sprintbias_gate_review docs/tasks/next/9-thing.md; echo "verdict=$SPRINTBIAS_GATE_VERDICT"' _ "$ROOT" 2>&1 || true)"
 eq "already grounded: one run, no resume" "$(wc -l < "$GP/docs/tmp/calls" | tr -d ' ')" "1"
 lacks "already grounded: no warning" "$out" "still lacks"
+# A question with no suggestion is the person's decision (task 715): filed as
+# an Owner: human task the task Depends on, the verdict READY.
+mkdir -p "$GP/docs/tasks/backlog" "$GP/docs/sprintbias"
+cp "$ROOT/docs/tasks/.TEMPLATE-task.md" "$GP/docs/tasks/"
+printf '# State\n**sprint_TASK_ID**: 40\n**sprint_PLAN_ID**: 1\n**Last Updated**: 2026-01-01\n' > "$GP/docs/sprintbias/DOC_STATE.md"
 out="$(gate question)"
-has "resume adds a question: verdict BLOCKED" "$out" "verdict=BLOCKED"
-has "resume adds a question: overridden" "$out" "overriding stamp to BLOCKED"
+has "resume adds a question: verdict READY" "$out" "verdict=READY"
+has "resume adds a question: held on the decision" "$out" "held on #41"
+eq "resume adds a question: the decision task is the person's" "$(grep -c '^\*\*Owner\*\*: human' "$GP"/docs/tasks/backlog/41-*.md 2>/dev/null)" "1"
+has "resume adds a question: the task Depends on it" "$(cat "$GP/docs/tasks/next/9-thing.md")" "**Depends on**: 41"
 
 # Only whole stamp lines count: prose that quotes the stamp stays as written (#571).
 echo "Stamp rewrite"
@@ -446,6 +484,121 @@ eq "stamp mid-line above: one stamp line" "$(grep -cE '^\*\*Status: [A-Z]+\*\*[[
 eq "stamp mid-line above: reads the new status" "$(source "$SB/lib.sh"; sprintbias_review_verdict "$T571")" "COMPLETE"
 has "prose with the stamp mid-line kept" "$(cat "$T571")" "Earlier round: **Status: READY** was the stamp."
 has "prose that begins with the stamp kept" "$(cat "$T571")" "**Status: READY** was right; kept."
+
+# The settable model roles are the roles the code resolves (#705): config.sh's
+# KNOWN_ROLES, config's MODEL_* keys and setup.sh's _model_keys each equal it.
+echo "Model roles"
+resolved="$(grep -rhoE 'sprintbias_(tier|resolve)_model [A-Z_]+' "$SB/lib.sh" "$SB/scripts" \
+    | awk '{print $2}' | sort -u | tr '\n' ' ')"
+known="$(grep -m1 '^KNOWN_ROLES=' "$SB/scripts/config.sh" | sed 's/^KNOWN_ROLES="//; s/"$//' | tr ' ' '\n' | sort -u | tr '\n' ' ')"
+cfg="$(grep -oE '^MODEL_[A-Z_]+=' "$SB/config" | sed 's/^MODEL_//; s/=$//' | grep -vx DEFAULT | sort -u | tr '\n' ' ')"
+keys="$(grep -m1 '_model_keys="' "$ROOT/setup.sh" | sed 's/.*_model_keys="//; s/".*//' | tr ' ' '\n' \
+    | sed 's/^MODEL_//' | grep -vx DEFAULT | sort -u | tr '\n' ' ')"
+if [ -n "$resolved" ]; then ok "resolved roles found ($resolved)"; else bad "resolved roles found"; fi
+eq "config.sh KNOWN_ROLES = resolved roles" "$known" "$resolved"
+eq "config MODEL_* keys = resolved roles" "$cfg" "$resolved"
+eq "setup.sh _model_keys = DEFAULT + resolved roles" "$keys" "$resolved"
+# help/config.md's role list and config.sh's Keys: usage.
+help_roles="$(awk '/MODEL_<ROLE> .*roles:/,/^$/' "$SB/help/config.md" | sed 's/.*roles://' \
+    | tr ' ' '\n' | grep -E '^[A-Z_]+$' | sort -u | tr '\n' ' ')"
+usage_roles="$(awk '/^Keys:/,/^$/' "$SB/scripts/config.sh" | tr ' ' '\n' | grep -E '^MODEL_' \
+    | sed 's/^MODEL_//' | grep -vx DEFAULT | sort -u | tr '\n' ' ')"
+eq "help/config.md roles = resolved roles" "$help_roles" "$resolved"
+eq "config.sh usage roles = resolved roles" "$usage_roles" "$resolved"
+# One rule per call (task 704). Missing access is built to a stub (build.md
+# ## Every change), so no prompt gives it as a reason to block; the orient line
+# keeps each source of truth accurate; idea prompts draft first.
+access_hits="$(grep -rnE ', or (it )?needs? (your )?access|reading, or access' "$SB" || true)"
+if [ -z "$access_hits" ]; then ok "no prompt gives missing access as a blocked reason"
+else bad "no prompt gives missing access as a blocked reason (found: $access_hits)"; fi
+has "build.md ## Every change: the missing-access rule" "$(cat "$SB/guides/build.md")" "Missing access or credentials: build to a stub"
+ORIENT="$(lib sprintbias_orient)"
+lacks "orient: sources of truth kept accurate, not frozen" "$ORIENT" "never change one"
+has "orient: points to build.md ## Docs in step" "$ORIENT" "build.md ## Docs in step"
+idea_hits="$(grep -rnF 'at least one question per section' "$SB" || true)"
+if [ -z "$idea_hits" ]; then ok "idea prompts draft first"; else bad "idea prompts draft first (found: $idea_hits)"; fi
+
+# ── Shorter prompts (task 712): one home per rule, a word budget, and the
+# handoff line only where a session runs long ─────────────────────────────
+echo "Prompt budgets and homes"
+# The chat <id> prompt, as emitted in a project with a map, for a next/ task
+# (the longest form): at most 1,100 words besides the shared Conversation
+# Method (ai/conversation.md, loaded by every chat session).
+CH="$SBX/chat"; mkdir -p "$CH/docs/tasks"/{backlog,next,doing,review,done} "$CH/docs/tmp"
+cp -R "$SB" "$CH/docs/sprintbias"; rm -f "$CH/docs/sprintbias/config.local"; git -C "$CH" init -q
+printf '# Project map\n\n## Known edges\n\n- a case\n' > "$CH/docs/project.md"
+printf '# Task 12: login\n\n**Refined**: 0\n\n## Problem\n\nUsers cannot log in.\n' > "$CH/docs/tasks/next/12-login.md"
+CHAT_OUT="$(cd "$CH" && env -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID -u AI_AGENT -u SPRINTBIAS_IN_AGENT \
+    SPRINTBIAS_CLI=claude SPRINTBIAS_MODE=emit NO_COLOR=1 bash docs/sprintbias/scripts/chat.sh 12 </dev/null 2>&1 || true)"
+chat_words="$(CHAT_OUT="$CHAT_OUT" python3 -c '
+import os, sys
+out = os.environ["CHAT_OUT"]; m = open(sys.argv[1]).read().strip()
+if m not in out or "── SprintBias: run" not in out: print(0); sys.exit()
+out = out[out.index("── SprintBias: run"):].replace(m, "")
+print(len(" ".join(l for l in out.split("\n") if not l.startswith("──")).split()))' "$SB/ai/conversation.md")"
+if [ "${chat_words:-0}" -gt 0 ] && [ "$chat_words" -le 1100 ]; then ok "chat <id> prompt at most 1,100 words besides the method ($chat_words)"
+else bad "chat <id> prompt at most 1,100 words besides the method (${chat_words:-none})"; fi
+has "chat <id> prompt: the four modes" "$(grep -c '═══ MODE: ' <<<"$CHAT_OUT")" "4"
+
+# The gate carries the shared finishing rule once and no copy of its lines.
+GO="$(cd "$LP" && bash -c 'source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/gate-lib.sh
+    sprintbias_gate_init gate >/dev/null 2>&1; sprintbias_gate_contract T.md' 2>/dev/null)"
+AR="$(lib sprintbias_assume_rule)"
+gate_dup=""
+while IFS= read -r l; do
+    l="${l#"${l%%[![:space:]]*}"}"; [ -n "$l" ] || continue
+    [ "$(count "$GO" "$l")" = 1 ] || gate_dup="$gate_dup [$l: $(count "$GO" "$l")]"
+done <<<"$AR"
+eq "gate prompt: each finishing-rule line once" "$gate_dup" ""
+for frag in "Within policy and permission" "Decided: X, because Y" "Consequence: <what changes for people>" "Commit, push"; do
+    eq "gate prompt: '$frag' once" "$(count "$GO" "$frag")" "1"
+done
+
+# One home: the Consequence rule's text lives in lib.sh alone; other files point.
+CR_LINE="A call is a Consequence when it adds, renames or changes the meaning of a"
+cr_homes="$(cd "$ROOT" && grep -rlF --exclude-dir=tmp -- "$CR_LINE" docs/sprintbias DOCUMENTATION.md GETSTARTED.md sprint.sh docs/*/.TEMPLATE-* 2>/dev/null | tr '\n' ' ')"
+eq "Consequence rule: one home (lib.sh)" "$cr_homes" "docs/sprintbias/lib.sh "
+eq "Consequence rule: lib.sh states it once" "$(grep -cF -- "$CR_LINE" "$SB/lib.sh")" "1"
+# The doc-sync pointer reaches the work prompt once (orient carries it).
+eq "work prompt, no map: one build.md ## Docs in step pointer" "$(count "$W0" "build.md ## Docs in step")" "1"
+DSM="$(cd "$LP" && bash -c "source docs/sprintbias/lib.sh; eval \"\$(sed -n '/^sprintbias_doc_sync_rule() {/,/^}/p' docs/sprintbias/scripts/work.sh)\"; sprintbias_orient work; sprintbias_doc_sync_rule")"
+eq "work prompt, with a map: one build.md ## Docs in step pointer" "$(count "$DSM" "build.md ## Docs in step")" "1"
+
+# The handoff line rides only long sessions (chat, plan, crew, work); one-shot
+# headless passes carry neither it nor the split rule.
+HO="past half your context window"
+has   "handoff: chat <id>"        "$CHAT_OUT" "$HO"
+has   "handoff: plan think"       "$(grep -F 'sprintbias_orient' "$SB/scripts/plan-think.sh")" "sprintbias_orient session"
+has   "handoff: crew setup"       "$(grep -F 'sprintbias_orient' "$SB/scripts/crew.sh")" "sprintbias_orient session"
+has   "handoff: chat plan"        "$(grep -F 'sprintbias_orient' "$SB/scripts/chat-plan.sh")" "sprintbias_orient session"
+has   "handoff: work exec (split rule)" "$W0" "$HO"
+lacks "no handoff: gate"          "$GO" "$HO"
+lacks "no handoff: polish emit"   "$(emit polish 100)" "$HO"
+rm -f "$P"/docs/tmp/p.*.txt
+(cd "$P" && SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$P/stub" bash -c 'source docs/sprintbias/lib.sh; sprintbias_break_run docs/tasks/review/100-thing.md docs/tmp/b.log audit' >/dev/null 2>&1) || true
+lacks "no handoff: audit (breaker sign-off)" "$(cat "$P/docs/tmp/p.0.txt" 2>/dev/null || echo "$HO")" "$HO"
+sed -n '/^glean_bug() {/,/^}/p' "$SB/scripts/chat-bugs.sh" > "$SBX/glean.sh"
+(cd "$LP" && GF="$SBX/glean.sh" GO_OUT="$SBX/glean.txt" bash -c 'source docs/sprintbias/lib.sh
+    sprintbias_run_bounded() { shift 2; "$@"; }; sprintbias_run() { printf "%s" "$2" > "$GO_OUT"; }
+    source "$GF"; glean_bug docs/bugs/1-b.md docs/tasks/backlog/1-b.md' >/dev/null 2>&1) || true
+GLEAN="$(cat "$SBX/glean.txt" 2>/dev/null || true)"
+has   "glean prompt rendered"     "$GLEAN" "Bug report: docs/bugs/1-b.md"
+lacks "no handoff: chat bugs glean" "$GLEAN" "$HO"
+lacks "orient bare: no handoff"   "$(lib sprintbias_orient)" "$HO"
+has   "orient session: handoff"   "$(lib 'sprintbias_orient session')" "$HO"
+# ── Help budgets (task 711) ───────────────────────────────────────────
+# Each registry summary is one line of 12 words or fewer; the four longest
+# pages stay at 1,100 words each; help/*.md plus _registry stay at 11,000.
+echo "Help budgets"
+REG="$SB/help/_registry"
+long="$(awk -F'|' '!/^[[:space:]]*#/ && NF >= 4 { n = split($4, w, " "); if (n > 12) { c = $1; gsub(/ /, "", c); printf "%s(%d) ", c, n } }' "$REG")"
+eq "registry: every summary 12 words or fewer" "$long" ""
+for pg in work plan chat ship; do
+    n="$(wc -w < "$SB/help/$pg.md" | tr -d ' ')"
+    if [ "$n" -le 1100 ]; then ok "help/$pg.md at most 1100 words ($n)"; else bad "help/$pg.md at most 1100 words ($n)"; fi
+done
+n="$(cat "$SB"/help/*.md "$REG" | wc -w | tr -d ' ')"
+if [ "$n" -le 11000 ]; then ok "help/*.md + _registry at most 11000 words ($n)"; else bad "help/*.md + _registry at most 11000 words ($n)"; fi
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

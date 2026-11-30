@@ -12,5 +12,4 @@ through each section (What it is → Who it's for → The problem today →
 What already exists → Ways we could do it → What we'll try first →
 What could go wrong → First version / Later → Pieces to build) and
 creates the file at the end.
-Leading `-g` / `-c` pick the AI provider for the Q&A path only (they do not
-rewrite config).
+Leading `-g` / `-c` pick the AI provider for the Q&A path, this run only.

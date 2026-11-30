@@ -12,7 +12,7 @@
 #   5. promote runs them once before any Tests: a failure moves nothing, a pass
 #      rewrites **Checks:** failing to pass, --dry-run lists them.
 #   6. Breaker cases: the test.md example form, a re-landed CRLF task, a long
-#      rule with quotes, a stale state file, and promote --audit --move.
+#      rule with quotes, and a stale state file.
 #
 # Sandboxed in a temp dir with a stub CLI; no live AI. Discovered by run-all.sh.
 
@@ -22,7 +22,7 @@ PASS=0
 FAIL=0
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 WORK="$REPO/docs/sprintbias/scripts/work.sh"
-PROMOTE="$REPO/docs/sprintbias/scripts/promote.sh"
+PROMOTE="$REPO/docs/sprintbias/scripts/ship.sh"
 # shellcheck source=/dev/null
 source "$REPO/docs/sprintbias/lib.sh"
 TAB=$'\t'
@@ -287,29 +287,29 @@ add_task 100 review
 sed -i.bak 's|^\*\*Tests\*\*: t.sh|**Tests**: docs/tests/t.sh|' "$SANDBOX/docs/tasks/review/100-work.md"
 rm -f "$SANDBOX/docs/tasks/review/100-work.md.bak"
 printf '\n## Completed\n\n**Checks:** failing — #9\n\n**Proof**: 2026-11-12 · bash t.sh · pass\n' >> "$SANDBOX/docs/tasks/review/100-work.md"
-promote() { (cd "$SANDBOX" && NO_COLOR=1 SPRINTBIAS_BREAK=off bash "$PROMOTE" "$@" 2>&1); }
+ship() { (cd "$SANDBOX" && NO_COLOR=1 SPRINTBIAS_BREAK=off bash "$PROMOTE" "$@" 2>&1); }
 guide build.md '- Fixed file exists.
   Check: `test -f fixed.txt`
 '
-out="$(promote --dry-run || true)"
+out="$(ship --dry-run || true)"
 assert_contains "Dry run lists the checks" "$out" "(dry-run) Checks would run:"
 assert_contains "Dry run names the command" "$out" "test -f fixed.txt"
 assert_missing "Dry run runs nothing" "$out" "Checks failing"
-if out="$(promote)"; then rc=0; else rc=1; fi
+if out="$(ship)"; then rc=0; else rc=1; fi
 assert_eq "A failure exits non-zero" "$rc" "1"
 assert_contains "A failure prints the rule and command" "$out" '- Fixed file exists. (docs/sprintbias/guides/build.md): `test -f fixed.txt` exited 1'
 assert_true "A failure keeps the task in review/" test -f "$SANDBOX/docs/tasks/review/100-work.md"
-if out="$(promote 100)"; then rc=0; else rc=1; fi
+if out="$(ship 100)"; then rc=0; else rc=1; fi
 assert_eq "One task: a failure exits non-zero" "$rc" "1"
 touch "$SANDBOX/fixed.txt"
-out="$(promote 100 || true)"
+out="$(ship 100 || true)"
 assert_contains "A pass: one line" "$out" "✓ Checks: 1 passed"
 assert_true "A pass: the task closes" test -f "$SANDBOX/docs/tasks/done/100-work.md"
 assert_contains "A pass rewrites the failing line" "$(cat "$SANDBOX/docs/tasks/done/100-work.md" 2>/dev/null)" "**Checks:** pass"
 rm -f "$SANDBOX"/docs/sprintbias/guides/*.md
 add_task 101 review
 printf '\n## Completed\n\n**Proof**: 2026-11-12 · bash t.sh · pass\n' >> "$SANDBOX/docs/tasks/review/101-work.md"
-out="$(promote || true)"
+out="$(ship || true)"
 assert_missing "No checks: promote output unchanged" "$out" "Checks"
 
 echo "Test 6: breaker cases"; DEBUG6=1
@@ -356,25 +356,6 @@ printf -- '- Old rule. (a.md): `false` exited 1. Output:\n' > "$SANDBOX/docs/tmp
 out="$(run_exec)"
 assert_eq "Stale state, no checks: no fix task filed" "$(ls "$SANDBOX"/docs/tasks/backlog/*.md 2>/dev/null | wc -l | tr -d ' ')" "0"
 assert_missing "Stale state, no checks: no failing line" "$(cat "$SANDBOX/docs/tasks/review/100-work.md")" "**Checks:**"
-
-# promote --audit --move closes tasks too: a failing check moves nothing.
-setup
-mkdir -p "$SANDBOX/docs/sprintbias/ai"; cp "$REPO/docs/sprintbias/ai/accept.md" "$SANDBOX/docs/sprintbias/ai/"
-add_task 100 review
-printf '\n## Completed\n\n**Proof**: 2026-11-12 · bash t.sh · pass\n' >> "$SANDBOX/docs/tasks/review/100-work.md"
-cat > "$STUB" <<'STUBEOF'
-#!/usr/bin/env bash
-printf '{"type":"result","subtype":"success","num_turns":1,"duration_ms":10,"total_cost_usd":0,"result":"## Acceptance\\nok\\nVERDICT: DONE"}\n'
-STUBEOF
-guide build.md '- Fixed file exists.
-  Check: `test -f fixed.txt`
-'
-out="$( (cd "$SANDBOX" && SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$STUB" NO_COLOR=1 SPRINTBIAS_BREAK=off bash "$PROMOTE" --audit --move 2>&1) || true)"
-assert_true "audit --move, check failing: the task stays in review/" test -f "$SANDBOX/docs/tasks/review/100-work.md"
-assert_contains "audit --move, check failing: says why" "$out" "Checks failing"
-touch "$SANDBOX/fixed.txt"
-out="$( (cd "$SANDBOX" && SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$STUB" NO_COLOR=1 SPRINTBIAS_BREAK=off bash "$PROMOTE" --audit --move 2>&1) || true)"
-assert_true "audit --move, checks pass: the task closes" test -f "$SANDBOX/docs/tasks/done/100-work.md"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

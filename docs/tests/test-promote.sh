@@ -13,7 +13,7 @@
 #   - plan fully in done/        → prints the plan-retire hint
 #   - --reject <id> "report"     → linked fix task (**Fixes**, Crew, Plan),
 #     original Held in review/, dependent trace, hold until the fix closes
-#   - promote plan:N             → sign-off only: a plan that reads review and that
+#   - ship plan:N             → sign-off only: a plan that reads review and that
 #     polish left green on this code; it runs no suite or breaker; combined
 #     Signoff (human) checklist; one y moves every member to done/; a held
 #     original reads "held: fix #N" once
@@ -55,6 +55,15 @@ assert_contains "Rework names the failing test" "$_rw" '- [ ] **Tests pass: red.
 assert_contains "summary says sent back" "$OUT" "1 sent back to work"
 assert_contains "next command is work" "$OUT" "Next: ./sprint.sh work"
 
+echo "Test 2b: the rework Hint names the failure, never a PASS line that says fail"
+setup
+printf '#!/usr/bin/env bash\necho "  PASS: a FAIL line is kept"\necho "  PASS: Error named"\necho "  FAIL: the real one"\nexit 1\n' > "$BOARD/docs/tests/mixed.sh"
+make_review 703 tests-mixed "**Tests**: docs/tests/mixed.sh"
+run_promote
+_rw=$(cat "$BOARD/docs/tasks/next/703-tests-mixed.md" 2>/dev/null || true)
+assert_eq "Hint names the real failure" "1" "$(grep -c 'Hint:.*FAIL: the real one' <<<"$_rw" || true)"
+assert_eq "Hint carries no PASS line" "0" "$(grep -c 'Hint:.*PASS' <<<"$_rw" || true)"
+
 # --- Test 3: none / missing → skipped, does not fail the run ---
 echo "Test 3: **Tests: none** is skipped for human sign-off and does not fail"
 setup
@@ -62,7 +71,7 @@ make_review 702 tests-none "**Tests**: none"
 run_promote
 assert_eq "exit 0 — a skip is not a failure" "0" "$RC"
 assert_eq "stays in review/ for a human" "true" "$(in_review 702-tests-none.md)"
-assert_contains "reports the skip with its one-line close" "$OUT" "./sprint.sh promote --accept 702"
+assert_contains "reports the skip with its one-line close" "$OUT" "./sprint.sh ship --accept 702"
 
 # --- Test 3b: --accept <id> is the person's sign-off ---
 echo "Test 3b: --accept <id> closes a no-Tests task; named Tests still gate; holds apply"
@@ -86,8 +95,8 @@ assert_eq "an open Depends on still holds" "true" "$(in_review 709-accept-held.m
 assert_contains "names the open prereq" "$OUT" "#708 → backlog"
 run_promote --accept
 assert_eq "--accept without an id prints usage" "2" "$RC"
-assert_contains "usage names the id" "$OUT" "promote --accept <id>"
-run_promote --accept 706 --audit
+assert_contains "usage names the id" "$OUT" "ship --accept <id>"
+run_promote --accept 706 --reject
 assert_eq "--accept refuses other modes" "2" "$RC"
 
 # --- Test 4: out-of-tree path → stays in review/ with the guardrail message ---
@@ -205,7 +214,7 @@ assert_eq "member moved to done/" "true" "$(in_done 720-plan-member.md)"
 assert_contains "names the plan for retirement" "$OUT" "plan done 80"
 
 # --- Test 8: --reject files a linked fix task and holds the original ---------
-echo "Test 8: promote --reject files a linked fix task, holds the original, traces dependents"
+echo "Test 8: ship --reject files a linked fix task, holds the original, traces dependents"
 setup
 cp "$SPRINTBIAS_SRC/../tasks/.TEMPLATE-task.md" "$BOARD/docs/tasks/.TEMPLATE-task.md"
 write_pass_test rej-green.sh
@@ -267,11 +276,17 @@ fi
 
 # --- Test 9: Held holds dependents until the fix lands, the original until done/ ---
 echo "Test 9: a Held original releases nothing until its fix lands, and closes after the fix is in done/"
+# Bare ship leaves a started plan's members to ship plan:N (#721).
+run_promote
+assert_contains "bare ship lists a plan member for its plan" "$OUT" "#730  plan 81:  ./sprint.sh ship plan:81"
+assert_eq "bare ship leaves the plan member in review/" "true" "$(in_review 731-dep-landed.md)"
+# Plan 81 retires; its tasks now close one by one.
+rm -f "$BOARD/docs/plans/81-throwaway.md"
 run_promote
 assert_eq "held original stays in review/" "true" "$(in_review 730-rejected.md)"
 assert_contains "hold names the open fix" "$OUT" "fix #734 → backlog"
 assert_eq "landed dependent of a held original stays in review/" "true" "$(in_review 731-dep-landed.md)"
-assert_contains "dependent hold names the held prereq" "$OUT" "#730 → held (fix #734 not landed)"
+assert_contains "dependent hold names the held prereq" "$OUT" "#730 → held (fix #734 not in review)"
 # The fix lands (review/ + proof): dependents release, the original still waits.
 mv "$FIX" "$BOARD/docs/tasks/review/"
 FIX="$BOARD/docs/tasks/review/$(basename "$FIX")"
@@ -288,12 +303,12 @@ assert_eq "original closes once its fix is in done/" "true" "$(in_done 730-rejec
 echo "Test 10: --reject refuses a non-review/ task and an empty report"
 run_promote --reject 733 "broken"
 assert_eq "an unlanded id is refused" "1" "$RC"
-assert_contains "names why" "$OUT" "reject works on landed work (review/ or done/)"
+assert_contains "names why" "$OUT" "reject works on work in review (review/ or done/)"
 # Found broken after sign-off: a linked fix task is filed; the original stays done.
 run_promote --reject 730 "breaks on an empty file"
 assert_eq "a done/ task can be reported broken" "0" "$RC"
 assert_contains "says the original stays signed off" "$OUT" "#730 stays in done/ (signed off)"
-assert_not_contains "no close-later promise for a done/ task" "$OUT" "promote closes #730"
+assert_not_contains "no close-later promise for a done/ task" "$OUT" "ship closes #730"
 assert_eq "original stays in done/" "true" "$(in_done 730-rejected.md)"
 _sfix=$(grep -l '^\*\*Fixes\*\*: #730$' "$BOARD"/docs/tasks/backlog/*.md 2>/dev/null | tail -1)
 assert_eq "the fix task links the original" "true" "$([ -n "$_sfix" ] && echo true || echo false)"
@@ -301,7 +316,7 @@ assert_contains "the fix says it broke after sign-off" "$(cat "$_sfix" 2>/dev/nu
 assert_contains "the original's test log links the fix" "$(cat "$BOARD/docs/tasks/done/730-rejected.md")" "found broken after sign-off: breaks on an empty file"
 run_promote --reject 731
 assert_eq "missing report prints usage" "2" "$RC"
-assert_contains "usage names the report" "$OUT" 'promote --reject <id> "what is wrong"'
+assert_contains "usage names the report" "$OUT" 'ship --reject <id> "what is wrong"'
 
 # --- Test 10a: --reject edges (breaker for #402) ---------------------------
 echo "Test 10a: --reject keeps pasted fences, odd titles and repeat rejections intact"
@@ -371,9 +386,9 @@ _fx=$(grep -l '^\*\*Fixes\*\*: #761$' "$BOARD"/docs/tasks/backlog/*.md 2>/dev/nu
 assert_contains "fix task proof uses the project's runner" "$(cat "$_fx")" '`scripts/pytest.sh red_check.py`'
 assert_not_contains "never bash on a .py" "$(cat "$_fx")" 'bash docs/tests/red_check.py'
 
-# --- Test 11-15: promote plan:N — the sign-off batch ------------------------
+# --- Test 11-15: ship plan:N — the sign-off batch ------------------------
 
-echo "Test 11: promote plan:N on a plan that is not review names what is open and runs nothing"
+echo "Test 11: ship plan:N on a plan that is not review names what is open and runs nothing"
 plan_board
 set_suite 0 "all green"
 mv "$BOARD/docs/tasks/review/743-ui.md" "$BOARD/docs/tasks/doing/743-ui.md"
@@ -437,7 +452,7 @@ polish_stamp 90
 printf -- '- Decided: a later note\n' >> "$BOARD/docs/tasks/review/741-api.md"
 run_promote plan:90 --dry-run </dev/null
 assert_contains "a task-file edit keeps the stamp" "$OUT" "✓ Polished"
-assert_contains "--dry-run names the sign-off" "$OUT" "(dry-run) Nothing moved. Sign off:  ./sprint.sh promote plan:90"
+assert_contains "--dry-run names the sign-off" "$OUT" "(dry-run) Nothing moved. Sign off:  ./sprint.sh ship plan:90"
 
 echo "Test 15: a held original and its open fix read once each; plan:N takes no other arguments"
 plan_board
@@ -470,7 +485,7 @@ assert_eq "a refresh with nothing new adds no line" "1" "$(grep -c 'phone uprigh
 run_promote --dry-run </dev/null
 assert_not_contains "promote leaves the human test alone" "$OUT" "#$HTID "
 run_promote "$HTID" </dev/null
-assert_contains "promote <id> on the human test points at the plan batch" "$OUT" "promote plan:90"
+assert_contains "ship <id> on the human test points at the plan batch" "$OUT" "ship plan:90"
 printf -- '- fail: the save button does nothing on the tablet\n' >> "$HT"
 run_promote plan:90 <<< "y"
 assert_eq "a reported failure exits 1" "1" "$RC"
@@ -489,6 +504,9 @@ polish_stamp 90
 run_promote plan:90 </dev/null
 HT=$(ls "$BOARD"/docs/tasks/review/*-human-test-for-plan-90-*.md 2>/dev/null | head -1)
 run_promote </dev/null
+assert_eq "bare ship leaves a started plan's members in review/" "true" "$(in_review 741-api.md)"
+assert_contains "bare ship names the plan close" "$OUT" "#741  plan 90:  ./sprint.sh ship plan:90"
+run_promote 742 </dev/null; run_promote 741 </dev/null; run_promote 743 </dev/null
 assert_eq "the members closed on their tests" "true" "$(in_done 741-api.md)"
 run_promote plan:90 <<< "y"
 assert_contains "the plan still asks for the human test" "$OUT" "Close plan 90: move 1 task(s) to done/ and retire the plan? [y/N]"
@@ -525,6 +543,177 @@ ORDER=$(printf '%s\n' "$OUT" | grep -oE '^    #74[0-9]' | tr -d ' #' | tr '\n' '
 assert_contains "the fix orders before its original" "$ORDER" "744 742"
 assert_eq "the original reaches done/" "true" "$(in_done 742-store.md)"
 assert_eq "its fix reaches done/" "true" "$(in_done 744-fix-742.md)"
+
+echo "Test 24: create-task.sh printing no path warns once and the caller goes on (#705)"
+setup
+printf '#!/usr/bin/env bash\necho "no task for you"\n' > "$BOARD/docs/sprintbias/scripts/create-task.sh"
+make_review 745 noted "**Tests**: none"
+printf '\n## Completed\n\n### Doc follow-ups\n- `README.md` — say the new thing\n' >> "$BOARD/docs/tasks/review/745-noted.md"
+OUT=$(cd "$BOARD" && bash -c 'set -euo pipefail; source docs/sprintbias/lib.sh
+    sprintbias_file_doc_followups; echo "after doc tracker"
+    sprintbias_file_fix_task 745 "- it broke" || echo "fix task warned"; echo "after fix task"' 2>&1) || true
+assert_contains "doc tracker goes on" "$OUT" "after doc tracker"
+assert_contains "doc tracker: one-line warning" "$OUT" "Could not file 1 doc follow-up(s): task creation failed"
+assert_contains "fix task: create-task output shown" "$OUT" "no task for you"
+assert_contains "fix task caller goes on" "$OUT" "after fix task"
+assert_eq "no task file made" "0" "$(find "$BOARD/docs/tasks/backlog" -name '*.md' | wc -l | tr -d ' ')"
+
+# ══════════════════════════════════════════════════════════════════════
+# Test: promote's one hold rule (task 485). A review/ task closes only when
+# every Depends on prerequisite has landed (review/ with a **Proof**: line, or
+# done/) and every fix its **Held** line names is in done/. The page states the
+# rule once, and each run ends with a result line, then Next: ./sprint.sh ….
+#
+# Sandboxed board, breaker off, no AI. Discovered by run-all.sh.
+# ══════════════════════════════════════════════════════════════════════
+echo "=== promote-hold ==="
+_counts="$(mktemp)"; _rc=0
+(
+PASS=0; FAIL=0
+set -euo pipefail
+export SPRINTBIAS_BREAK=off NO_COLOR=1
+
+PASS=0
+FAIL=0
+ROOT="$(cd "$SPRINTBIAS_SRC/../.." && pwd)"
+SB="$ROOT/docs/sprintbias"
+
+ok()  { echo "  PASS: $1"; PASS=$((PASS + 1)); }
+bad() { echo "  FAIL: $1"; FAIL=$((FAIL + 1)); }
+has()   { if grep -qF -- "$3" <<<"$2"; then ok "$1"; else bad "$1 (missing: $3)"; fi; }
+lacks() { if grep -qF -- "$3" <<<"$2"; then bad "$1 (found: $3)"; else ok "$1"; fi; }
+in_dir() { if [ -f "$B/docs/tasks/$2/$3" ]; then ok "$1"; else bad "$1 (not in $2/: $3)"; fi; }
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+B="$TMP/b"
+mkdir -p "$B/docs/tasks"/{backlog,next,doing,review,done,blocked} "$B/docs/plans" "$B/docs/tests" "$B/docs/tmp"
+cp -R "$SB" "$B/docs/sprintbias"
+rm -f "$B/docs/sprintbias/config.local"
+git -C "$B" init -q
+printf '#!/usr/bin/env bash\nexit 0\n' > "$B/docs/tests/green.sh"
+pr() { (cd "$B" && bash docs/sprintbias/scripts/ship.sh "$@" </dev/null 2>&1) || true; }
+PROOF='\n## Completed\n\n**Proof**: 2026-10-25 · bash docs/tests/green.sh · pass\n'
+dep() {  # dep ID DEPENDS [DIR] [EXTRA] → a task with green Tests
+    printf '# Task %s: t\n\n**Tests**: docs/tests/green.sh\n**Depends on**: %s\n%s' "$1" "$2" "${4:-}" \
+        > "$B/docs/tasks/${3:-review}/$1-t.md"
+}
+last_two() { printf '%s\n' "$1" | grep -v '^[[:space:]]*$' | tail -2; }
+
+echo "A prerequisite in review/ with proof releases its dependent"
+dep 1 none review; printf "$PROOF" >> "$B/docs/tasks/review/1-t.md"
+dep 2 1
+out="$(pr 2)"
+in_dir "dependent of a landed prerequisite closes" done 2-t.md
+has "it says proven green" "$out" "#2  proven green → done/"
+
+echo "A noted proof below a later heading lands its prerequisite (#451)"
+dep 21 none review; printf '\n## Completed\n\n## Test log\n\nran\n\n**Proof**: 2026-10-25 · bash docs/tests/green.sh · pass (90)\n' >> "$B/docs/tasks/review/21-t.md"
+printf '# Plan 7: p\n\n**Status:** STARTED\n\n## Goal\n\nx\n\n## Member tasks\n\n- #21\n' > "$B/docs/plans/7-p.md"
+out="$(cd "$B" && bash docs/sprintbias/scripts/plan-check.sh 7 </dev/null 2>&1 || true)"
+lacks "plan check: not unproven" "$out" "unproven"
+has "plan check: counts it landed" "$out" "in review 1"
+dl="$(cd "$B" && bash -c 'source docs/sprintbias/lib.sh 2>/dev/null; sprintbias_dep_landed 21 && echo yes || echo no')"
+dli="$(cd "$B" && bash -c 'source docs/sprintbias/lib.sh 2>/dev/null; sprintbias_task_index_build; sprintbias_dep_landed 21 && echo yes || echo no')"
+has "work's readiness check: landed (live)" "$dl" "yes"
+has "work's readiness check: landed (index)" "$dli" "yes"
+dep 22 21
+out="$(pr 22)"
+in_dir "promote releases its dependent" done 22-t.md
+
+echo "A prerequisite in review/ without proof holds its dependent"
+dep 3 none review
+dep 4 3
+out="$(pr 4)"
+in_dir "dependent stays in review/" review 4-t.md
+has "the hold names the unproven prerequisite" "$out" "#3 → in review, unproven"
+has "the Held line states the rule" "$out" "Held = a **Depends on** prerequisite is not in review (review/ with a"
+lacks "no 'not yet in review/ or done/' wording" "$out" "not yet in review/ or"
+
+echo "A prerequisite still open holds; one in done/ releases"
+dep 5 none backlog
+dep 6 5
+out="$(pr 6)"
+in_dir "open prerequisite holds" review 6-t.md
+has "the hold names its stage" "$out" "#5 → backlog"
+mv "$B/docs/tasks/backlog/5-t.md" "$B/docs/tasks/done/5-t.md"
+pr 6 >/dev/null
+in_dir "prerequisite in done/ releases" done 6-t.md
+
+echo "A Held original waits for its fix in done/, not just landed"
+dep 7 none review "**Held**: fix #8
+$(printf "$PROOF")"
+dep 8 none review; printf "$PROOF" >> "$B/docs/tasks/review/8-t.md"
+out="$(pr 7)"
+in_dir "fix landed but not in done/: original held" review 7-t.md
+has "the hold names the fix" "$out" "fix #8 → review"
+mv "$B/docs/tasks/review/8-t.md" "$B/docs/tasks/done/8-t.md"
+pr 7 >/dev/null
+in_dir "fix in done/: original closes" done 7-t.md
+
+echo "--accept obeys the same rule"
+printf '# Task 9: t\n\n**Tests**: none\n**Depends on**: 3\n' > "$B/docs/tasks/review/9-t.md"
+out="$(pr --accept 9)"
+in_dir "--accept holds on an unproven prerequisite" review 9-t.md
+has "--accept says held" "$out" "#9  held in review/ — waits for:"
+
+echo "Each run ends with a result line, then Next"
+out="$(pr 4)"
+has "held run: result line" "$(last_two "$out")" "▸ 0 shipped, 0 sent back to work, 1 held, 0 skipped (no **Tests**)"
+case "$(last_two "$out" | tail -1)" in "Next: ./sprint.sh "*) ok "held run: last line is Next" ;; *) bad "held run: last line is Next" ;; esac
+out="$(pr --dry-run)"
+case "$(last_two "$out" | tail -1)" in "Next: ./sprint.sh ship"*"run it for real") ok "dry run: Next is the real run" ;; *) bad "dry run: Next is the real run ($(last_two "$out" | tail -1))" ;; esac
+
+echo "The page states the rule once"
+P="$(cat "$SB/help/ship.md")"
+is_n() { if [ "$2" -eq "$3" ]; then ok "$1"; else bad "$1 (expected $3, got $2)"; fi; }
+is_n "one '**The hold rule.**' paragraph" "$(grep -c '^\*\*The hold rule\.\*\*' <<<"$P")" 1
+lacks "no 'are already closed'" "$P" "are already closed"
+lacks "no 'not yet in review/'/'done/'" "$P" "not yet in \`review/\`/\`done/\`"
+has "the rule names landed as review/ with proof, or done/" "$P" 'prerequisite is in review (in `review/` with a `**Proof**:` line, or in `done/`)'
+
+# #556: the help lists the breaker before the Check: commands, as promote.sh runs them.
+# A missing heading or call reports a FAIL (|| true keeps pipefail from aborting).
+_hb=$(grep -n '^- \*\*The breaker first\*\*' "$SB/help/ship.md" | cut -d: -f1 || true)
+_hc=$(grep -n '^- \*\*Checks next\*\*' "$SB/help/ship.md" | cut -d: -f1 || true)
+_cb=$(grep -n '^sprintbias_break_signoff ' "$SB/scripts/ship.sh" | cut -d: -f1 || true)
+_cc=$(grep -n '^promote_checks ' "$SB/scripts/ship.sh" | cut -d: -f1 || true)
+is_n "help: breaker bullet above the Checks bullet" "$([ -n "$_hb" ] && [ -n "$_hc" ] && [ "$_hb" -lt "$_hc" ] && echo 1 || echo 0)" 1
+is_n "promote.sh: breaker runs before the checks" "$([ -n "$_cb" ] && [ -n "$_cc" ] && [ "$_cb" -lt "$_cc" ] && echo 1 || echo 0)" 1
+# plan:N is sign-off only: one breaker call (task sign-off), none in the plan batch.
+is_n "promote.sh plan:N runs no breaker (polish breaks the plan)" "$(grep -c 'sprintbias_break_signoff "\$BREAK_JOBS"' "$SB/scripts/ship.sh" || true)" 1
+echo "$PASS $FAIL" > "$_counts"
+) || _rc=$?
+read -r _p _f < "$_counts" || { _p=0; _f=0; }; rm -f "$_counts"
+PASS=$((PASS + ${_p:-0})); FAIL=$((FAIL + ${_f:-0}))
+[ "$_rc" -ne 0 ] && [ "${_f:-0}" -eq 0 ] && { echo "  FAIL: section exited $_rc"; FAIL=$((FAIL + 1)); }
+
+# --- Run lock: who holds the checkout (#721) ---------------------------------
+# A live ship run, or one under the old script name, holds it; the maintainer's
+# root ./release.sh holding a reused pid reads stale and is taken over.
+echo "Run lock: a live scripts/ship.sh or old promote.sh run holds; a root release.sh is stale"
+setup
+_lk="$(mktemp -d)"
+mkdir -p "$_lk/docs/sprintbias/scripts"
+for _s in "docs/sprintbias/scripts/ship.sh" "docs/sprintbias/scripts/promote.sh" "release.sh"; do
+    printf '#!/usr/bin/env bash\nsleep 30\n' > "$_lk/$_s"
+    bash "$_lk/$_s" & _holder=$!
+    mkdir -p "$BOARD/docs/tmp"; echo "$_holder ship 09:00:00" > "$BOARD/docs/tmp/run.lock"
+    set +e
+    OUT=$(cd "$BOARD" && env -u SPRINTBIAS_RUN_LOCK bash docs/sprintbias/scripts/ship.sh --no-break </dev/null 2>&1)
+    RC=$?
+    set -e
+    kill "$_holder" 2>/dev/null; wait "$_holder" 2>/dev/null || true
+    case "$_s" in
+        release.sh) assert_not_contains "root release.sh holding the pid reads stale" "$OUT" "is live in this checkout"
+                 assert_eq "root release.sh: the run goes on" "0" "$RC"
+                 assert_eq "a finished ship removes its own lock" "gone" "$([ -f "$BOARD/docs/tmp/run.lock" ] && echo kept || echo gone)" ;;
+        *)       assert_contains "a live $_s run holds the checkout" "$OUT" "A ship run (pid $_holder, started 09:00:00) is live in this checkout"
+                 assert_eq "a live $_s run stops the second run" "1" "$RC" ;;
+    esac
+done
+rm -rf "$_lk"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

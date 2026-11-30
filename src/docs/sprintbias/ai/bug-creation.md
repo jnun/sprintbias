@@ -65,7 +65,7 @@ follows it, and the next report improves it.
 
 ## After Documenting
 
-When the report is real work, **convert** it — do not keep a parallel bug file:
+When the report is real work, **convert** it, so the work lives in one file:
 
 1. Prefer `./sprint.sh chat bugs`. It sorts every report: already fixed →
    **deleted**; a clear defect → gleaned into a fix task in `backlog/`

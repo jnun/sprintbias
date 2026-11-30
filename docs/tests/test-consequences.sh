@@ -11,8 +11,8 @@
 #      Rework item's call, a call repeated in one file listed once.
 #   3. End reports print it first: plan think exec (stub run), work exec (stub
 #      run), plan think emit and crew plan close (prompt text).
-#   4. Readers of recorded calls keep it: _task_calls, the currency block,
-#      plan done's ## Decided carry.
+#   4. Readers of recorded calls keep it: _task_calls and plan done's
+#      ## Decided carry.
 #
 # Sandboxed in temp dirs with stub CLIs; no live AI. Discovered by run-all.sh.
 
@@ -24,7 +24,9 @@ REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 SB="$REPO/docs/sprintbias"
 # shellcheck source=/dev/null
 source "$SB/lib.sh"
-eval "$(sed -n '/^sprintbias_currency_block() {/,/^}/p' "$SB/scripts/polish.sh")"
+# _task_calls (work.sh) reads the grounding conflicts through gate-lib.sh.
+# shellcheck source=/dev/null
+source "$SB/scripts/gate-lib.sh"
 
 has() {
     if grep -qF -- "$3" <<<"$2"; then echo "  PASS: $1"; PASS=$((PASS + 1))
@@ -201,21 +203,6 @@ C="$(cd "$W" && _task_calls docs/tasks/review/100-holder.md)"
 has "_task_calls: Decided line" "$C" "- Decided: a flush order, because speed"
 has "_task_calls: Consequence line" "$C" '- Consequence: "Holder" names the person with a unit, was'
 
-# Currency block: a later task on the same file shows its Consequence line.
-CU="$TMP/cur"
-mkdir -p "$CU/docs/tasks/review" "$CU/docs/tasks/done"
-printf '# Task 10: Early\n\n**Created**: 2026-01-01\n\n## Completed\n\n### Files changed\napp.sh\n\n**Proof**: 2026-01-02 · t · pass\n' > "$CU/docs/tasks/done/10-early.md"
-printf '# Task 11: Later\n\n## Notes\n\n- Decided: keep it, because simple\n- Consequence: action Return, was Release,\n  because people return\n\n## Completed\n\n### Files changed\napp.sh\n\n**Proof**: 2026-02-01 · t · pass\n' > "$CU/docs/tasks/review/11-later.md"
-CB="$(cd "$CU" && sprintbias_currency_block docs/tasks/done/10-early.md "app.sh")"
-has "currency block: Decided line" "$CB" "- Decided: keep it, because simple"
-has "currency block: Consequence line joined" "$CB" "- Consequence: action Return, was Release, because people return"
-# Breaker (#451): the proof date reads from every form sprintbias_has_proof counts.
-printf '# Task 10: Early\n\n**Created**: 2026-01-01\n\n## Completed\n\n### Files changed\napp.sh\n\n- **PROOF:** 2026-03-01 · t · pass\n' > "$CU/docs/tasks/done/10-early.md"
-CB="$(cd "$CU" && sprintbias_currency_block docs/tasks/done/10-early.md "app.sh")"
-lacks "currency block: its own variant proof date counts (#451)" "$CB" "Decided: keep it"
-sed -i.bak 's/^\*\*Proof\*\*: 2026-02-01/- **Proof:** 2026-04-01/' "$CU/docs/tasks/review/11-later.md"; rm -f "$CU"/docs/tasks/*/*.bak
-CB="$(cd "$CU" && sprintbias_currency_block docs/tasks/done/10-early.md "app.sh")"
-has "currency block: a later task's variant proof date counts (#451)" "$CB" "Decided: keep it"
 has "plan done carries ## Decided as written" "$(cat "$SB/scripts/plan-done.sh")" 'decided=$(plan_section "$plan" "Decided")'
 
 echo "plan think and crew"

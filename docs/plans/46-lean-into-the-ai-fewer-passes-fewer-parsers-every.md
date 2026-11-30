@@ -1,7 +1,7 @@
 # Plan 46: Lean into the AI: fewer passes, fewer parsers, every run measured
 
 **Created**: 2026-11-27
-**Status:** READY
+**Status:** STARTED
 **Crew**: none
 
 ## Goal
@@ -10,8 +10,9 @@
      the theme that makes these tasks one plan. Aim for well-defined,
      non-conflicting work, ordered so dependencies run first. -->
 
-Lean into what the AI does well and cut the harness around it. Every run
-reports what it cost, so each change below proves itself with a number. The
+Lean into what the AI does well and cut the harness around it. Every AI
+session writes one uniform record to the run's journal, so any agent on
+either provider can read what ran. Every run reports what it cost, so each change below proves itself with a number. The
 shell reads one JSON result per AI session instead of regex over free text.
 A plan is reviewed once, as a whole, instead of once per task and again at
 the end. Small tasks that share files share one session. The suite shrinks,
@@ -30,8 +31,12 @@ every run and context for every agent.
 
 ## Decided
 
-- Decided: #683 (the cost line) goes first, and #684, #685, #686 and #617
-  depend on it, because each proves its result with its numbers.
+- Decided: #689 (the run journal) goes first and #683 (the cost line) reads
+  it, because in SprintBias the file system is the source of truth: one
+  uniform journal lets any agent on either provider see what ran, and the
+  cost line, `agents` and handoffs all read it.
+- Decided: #684, #685, #686 and #617 depend on #683, because each proves its
+  result with its numbers.
 - Decided: #684 before #685, because the single review pass should read its
   verdict through the one JSON reader rather than add another parser.
 - Decided: #524 retires align, newtest, deps and split in one task, because
@@ -47,12 +52,18 @@ every run and context for every agent.
 <!-- One "- #ID — short title" line per task; [x] means the task is in done/.
      IDs are references — resolve each against docs/tasks/*/ for location. -->
 
+- #689 — One run journal every command writes, in one shape for every provider
 - #683 — Every work run ends with one cost line: wall time, AI-minutes, sessions, reruns and waits
 - #684 — Each AI session ends with one JSON result that one reader parses, replacing the regex readers
 - #685 — One review pass per plan (break, audit, fix) replaces the per-task read-only audit
 - #686 — Small tasks that share files run in one worker session
 - #617 — The test suite is audited top to bottom and cut to fewer, simpler scripts
 - #524 — Retire align, newtest, deps and split from every surface
+- #693 — Retire the orphaned test-loop template now that newtest is gone
+- #694 — The worker's landing routes by the session's JSON result
+- #690 — Human test for plan 46
+
+Touched by plan 47: #701 — moved to plan 47 with #702; a first-run front door is its own small goal, not part of making the harness leaner.
 
 ## Signoff (human)
 

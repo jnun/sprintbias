@@ -31,17 +31,8 @@ for arg in "$@"; do
         --dry-run)
             DRY_RUN=true
             ;;
-        --docs)
-            # Delegate to the doc-drift checker (help/*.md vs script flags).
-            exec bash "$SCRIPT_DIR/check-docs.sh"
-            ;;
-        --commands)
-            # Delegate to the command-surface completeness checker
-            # (registry ↔ dispatch ↔ help pages ↔ manual).
-            exec bash "$SCRIPT_DIR/check-commands.sh"
-            ;;
         --help|-h)
-            echo "Usage: $0 [--fix] [--dry-run] [--docs] [--commands]"
+            echo "Usage: $0 [--fix] [--dry-run]"
             echo ""
             echo "Default: integrity checks on every task file under docs/tasks/*/"
             echo "  — numeric filename ID"
@@ -52,12 +43,15 @@ for arg in "$@"; do
             echo "  — **Tests** scripts exist and live under a test root (docs/tests/ + TEST_ROOTS; report only)"
             echo ""
             echo "Options:"
-            echo "  --fix       Auto-fix safe issues (title-line ID, review/ task structure, Plan reverse-index drift)"
+            echo "  --fix       Auto-fix safe issues (title-line ID, review/ task structure, Plan reverse-index drift, retired blocked/ files → backlog/)"
             echo "  --dry-run   Show what --fix would change without writing"
-            echo "  --docs      Check help/*.md for flag drift against scripts"
-            echo "  --commands  Check every command is fully surfaced (registry/dispatch/help/manual)"
             echo "  --help      Show this help message"
             exit 0
+            ;;
+        *)
+            echo -e "${RED}Unknown option: $arg${NC}" >&2
+            echo "Usage: ./sprint.sh validate [--fix] [--dry-run]" >&2
+            exit 1
             ;;
     esac
 done
@@ -70,6 +64,19 @@ FIXED_FILES=0
 REMAINING_INVALID=0
 echo "🔍 Validating task integrity..."
 echo ""
+
+# The retired blocked/ folder: --fix moves its files to backlog/; a plain run
+# names them so the fix is one command away.
+if [ -d docs/tasks/blocked ] && [ -n "$(ls -A docs/tasks/blocked 2>/dev/null | grep -v '^\.gitkeep$' || true)" ]; then
+    if [ "$FIX_MODE" = true ]; then
+        if [ "$DRY_RUN" = true ]; then sprintbias_retire_blocked --dry-run; else sprintbias_retire_blocked; fi
+    else
+        echo -e "${YELLOW}⚠ docs/tasks/blocked/ is retired; its files belong in backlog/: ./sprint.sh validate --fix${NC}"
+    fi
+    echo ""
+elif [ -d docs/tasks/blocked ] && [ "$FIX_MODE" = true ] && [ "$DRY_RUN" = false ]; then
+    sprintbias_retire_blocked
+fi
 
 # ── Collect every task file (skip folder docs) ─────────────────────────
 # Build a flat list of paths and an "id path" index for duplicate detection.
@@ -120,10 +127,8 @@ paths_for_id() {
 # are treated as archived/gone (OK). Malformed tokens are reported. Cycle
 # detection is out of scope.
 #
-# Optional third arg is a legacy fallback field: if $field is absent, read it
-# instead (used so **Dependents** falls back to the old **Blocks** spelling for
-# one compatibility window). Issues are reported under whichever spelling was
-# actually found, so the message names the field the file really uses.
+# Optional third arg is a fallback field read when $field is absent (**Dependents**
+# falls back to **Blocks**); issues name the field the file really uses.
 check_id_list_field() {
     local file="$1" field="$2" fallback="${3:-}"
     local raw kind tok label="$2"
@@ -145,7 +150,7 @@ EOF
 }
 
 # check_tests_field FILE — Tests-field integrity (report-only, close-path).
-# promote closes a review/ task only when every **Tests** check (legacy alias
+# ship closes a review/ task only when every **Tests** check (legacy alias
 # **Proven by**) runs green. A script that is a typo, missing or outside the
 # test roots never promotes and never says why — the task strands in review/
 # forever. Surface each here instead, one "path → reason" line per problem, and
@@ -153,15 +158,14 @@ EOF
 # `none`/empty/missing field is fine (human sign-off). Pure shell, no AI.
 check_tests_field() {
     local file="$1" raw kind p args
-    raw=$(sprintbias_meta_value "$file" "Tests")
-    [ -z "$raw" ] && raw=$(sprintbias_meta_value "$file" "Proven by")
+    raw=$(sprintbias_task_tests "$file")
     [ -z "$raw" ] && return 0
-    # sprintbias_tests_entries reads the field the way promote runs it: one
+    # sprintbias_tests_entries reads the field the way ship runs it: one
     # check per script path, prose reported once for the whole field.
     while IFS=$'\t' read -r kind p args; do
         case "$kind" in
             prose)
-                printf '"%s" → prose, not a runnable check (promote skips it; name a script, or write none)\n' "$p" ;;
+                printf '"%s" → prose, not a runnable check (ship skips it; name a script, or write none)\n' "$p" ;;
             check)
                 if ! sprintbias_test_in_root "$p"; then
                     printf '%s → not under a test root (%s; add more with TEST_ROOTS in config)\n' "$p" "$(sprintbias_test_roots | tr '\n' ' ' | sed 's/ $//')"
@@ -375,11 +379,11 @@ if [ -s "$ID_INDEX.plan" ]; then
 fi
 rm -f "$ID_INDEX.plan"
 
-# ── Tests-field integrity (report-only, promote close-path) ──────────
+# ── Tests-field integrity (report-only, ship close-path) ──────────
 # The dependency edge is only half the graph; the **Tests** path is the other
-# gate promote runs. A path that is a typo, missing, out-of-tree, or not runnable
+# gate ship runs. A path that is a typo, missing, out-of-tree, or not runnable
 # silently strands a task in review/ — report each with its task id so it never
-# becomes a silent never-promote. Report-only: it never flips the exit code.
+# becomes a silent never-ship. Report-only: it never flips the exit code.
 TESTS_ISSUES=0
 TESTS_REPORT=""
 for file in "${TASK_FILES[@]+"${TASK_FILES[@]}"}"; do
@@ -397,7 +401,7 @@ EOF
 done
 if [ "$TESTS_ISSUES" -gt 0 ]; then
     echo ""
-    echo "Tests-field integrity (promote close-path — report only):"
+    echo "Tests-field integrity (ship close-path — report only):"
     printf '%s' "$TESTS_REPORT"
 fi
 

@@ -9,7 +9,7 @@ plus a fresh breaker pass after each task, find most defects before a person
 does, at a cost per defect worth paying.
 
 **Primary measure: escaped defects.** Escaped defects are the defects you find
-(`promote --reject`, human-test failures, and defects found later in done/
+(`ship --reject`, human-test failures, and defects found later in done/
 work). Caught defects are what the breaker found (Breaker lines).
 `./sprint.sh status --edges` computes both, with no AI.
 
@@ -21,7 +21,7 @@ work). Caught defects are what the breaker found (Breaker lines).
 | Breaker not run (crash / timeout) | ~0 | same |
 
 The numbers are honest only if **every defect you find goes through
-`promote --reject <id> "class: case"`**, including bugs you find weeks later
+`ship --reject <id> "class: case"`**, including bugs you find weeks later
 in `done/` work. The No-breaker column then gives the baseline going forward.
 
 ## Setup (once, about 15 minutes)
@@ -29,7 +29,7 @@ in `done/` work. The No-breaker column then gives the baseline going forward.
 In this repo:
 
 ```bash
-./ship.sh                       # release with today's changes
+./release.sh                    # release with today's changes
 ```
 
 In the product (heavymetal is the first trial):
@@ -47,12 +47,12 @@ BUDGET_BREAK=5.00
 BREAK_MAX_TURNS=80
 BREAK_TIMEOUT=3600
 EOF
-./sprint.sh fast on             # optional: 4 parallel lanes, fewer prompts
+./sprint.sh config set FAST on  # optional: 4 parallel lanes, fewer prompts
 ```
 
 Start the local stack before any breaker run (`./server.sh` or
 `docker-compose.dev.yml`). The breaker runs the task's own tests, such as
-`scripts/pytest.sh <file>`, so they must run. `TEST_RUN` lets `promote <id>`
+`scripts/pytest.sh <file>`, so they must run. `TEST_RUN` lets `ship <id>`
 run heavymetal's `.py` Tests on the app's venv, and `TEST_SUITE` runs the
 whole suite once at plan sign-off. Move both to the tracked config once they
 prove out.
@@ -64,7 +64,7 @@ Plan 67 (bulk upload for vendors) reads review and is unchecked: 11 tasks in
 migration and web UI, the same class as the CSV demo the model was tuned on.
 
 ```bash
-./sprint.sh promote plan 67 --dry-run   # what will be checked; moves nothing
+./sprint.sh ship plan 67 --dry-run   # what will be checked; moves nothing
 ./sprint.sh polish --break plan:67      # 5 lanes, the API+web chain in turn
 ./sprint.sh status --edges plan:67      # what the agents caught
 ```
@@ -75,7 +75,7 @@ each failure as `- fail: …` under `## Results`. The order matters: the human
 test runs after the breaker, so it counts what got past it.
 
 ```bash
-./sprint.sh promote plan 67             # files a fix task per failure, signs off the rest
+./sprint.sh ship plan 67             # files a fix task per failure, signs off the rest
 ./sprint.sh status --edges plan:67      # caught vs escaped for this plan
 ```
 
@@ -89,7 +89,7 @@ lands:
 ```bash
 ./sprint.sh plan start N && ./sprint.sh work plan N
 # human test, then:
-./sprint.sh promote plan N && ./sprint.sh status --edges plan:N
+./sprint.sh ship plan N && ./sprint.sh status --edges plan:N
 ```
 
 Compare with experiment 1. The difference is roughly the effect of building
@@ -100,7 +100,7 @@ with the edge-case classes versus checking after the fact.
 Any defect found later, in any done/ task:
 
 ```bash
-./sprint.sh promote --reject <id> "class: the case"   # e.g. "csv import: Excel BOM header"
+./sprint.sh ship --reject <id> "class: the case"   # e.g. "csv import: Excel BOM header"
 ```
 
 It files a linked fix task and adds a Known edges line, and the original
@@ -129,7 +129,7 @@ Paste into the agent session in the product:
 We are trialing SprintBias's edge-case model on this product. Goal: agents find
 and fix defects before a person sees the work, and we measure how often they do.
 
-- Build through ./sprint.sh (plan start, work, polish --break, promote). The
+- Build through ./sprint.sh (plan start, work, polish --break, ship). The
   breaker runs after each task lands; keep it on.
 - For every input your change accepts, test its class: every form the docs,
   UI and real tools produce (Excel/Numbers/Google CSV exports, BOM, CRLF,
@@ -142,7 +142,7 @@ and fix defects before a person sees the work, and we measure how often they do.
 - Push hard: start from real use, then extremes. Run the project's tests for
   real (local stack up), not by reading code.
 - When the person reports a defect, file it with
-  ./sprint.sh promote --reject <id> "class: case", even for done/ work.
+  ./sprint.sh ship --reject <id> "class: case", even for done/ work.
 - Git is the person's (CLAUDE.md Rule 0): edit files, never commit.
 - Report with ./sprint.sh status --edges.
 ```

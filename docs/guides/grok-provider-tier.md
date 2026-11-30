@@ -2,13 +2,13 @@
 
 How SprintBias runs when the AI provider is **Grok Build** — a peer to the
 Claude tier, not a generic passthrough. Capability matrix:
-`docs/sprintbias/ai/provider-capabilities.md`. Claude peer:
+`docs/sprintbias/guides/provider-capabilities.md`. Claude peer:
 `docs/guides/claude-provider-tier.md`. Living KK/KU inventory (tools, emit,
 models, install): `docs/guides/provider-reality.md`.
 
 Ship truth for flags and gates lives in code; this guide is the human/agent map.
 
-**Language:** live command surface (`chat` / `work` / `gate` / …).
+**Language:** live command surface (`chat` / `work` / `polish` / …).
 
 ## Identity
 
@@ -29,7 +29,7 @@ Ship truth for flags and gates lives in code; this guide is the human/agent map.
 | One switch | Pick Grok at setup the same way you pick Claude |
 | Live chat | `./sprint.sh chat` opens a Grok TUI from a plain terminal |
 | Emit in-session | Inside Grok Build, prompts land here — no nested CLI |
-| Parallel cycles | `work` / `gate` / `polish` / `plan start` / `promote --audit` use fresh subagents |
+| Parallel cycles | `work` / `polish` / `plan start` use fresh subagents |
 | Honest maps | Flags and tool names match real `grok --help`, or are dropped with a warning |
 
 ## Two modes (same product rule as Claude)
@@ -76,17 +76,18 @@ names fail open (omit allowlist).
 |--------------|--------------|
 | Read | `read_file` |
 | Edit / Write | `search_replace` / `write` |
-| Bash | `run_terminal_command` |
+| Bash | `bash` |
 | Grep | `grep` |
 | Glob | `list_dir` |
 | Task / Agent (subagent) | prompt language `spawn_subagent` (not a `--tools` entry) |
 
-**Verified shell id:** live `grok` **0.2.117** registers the shell tool as
-`run_terminal_command` in its `available_commands` tool registry, and accepts
-**both** `run_terminal_command` and `run_terminal_cmd` as `--tools` input
-(exit 0). We emit `run_terminal_command`; the map accepts either. Headless docs
-still say `run_terminal_cmd` (Grok-side doc drift). Verified 2026-07-30;
-re-check on next Grok minor.
+**Verified shell id:** Grok Build **1.0.92** takes `bash` for the shell in
+`--tools`. It warns `--tools "run_terminal_command" names no tool, so other
+tools stay available` for the old ids and then drops the whole allowlist, so
+the session gets every tool. We emit `bash`; the map turns `Bash`,
+`run_terminal_command` and `run_terminal_cmd` into it. Verified 2026-11-27 (the
+full work list `read_file,search_replace,write,bash,grep,list_dir` runs with no
+warning); re-check on the next Grok minor.
 
 ## Subagents (Grok native)
 
@@ -107,17 +108,16 @@ seam, `sprintbias_subagent_type_for <role>`. Every role resolves to
 | `work` | `work.sh` | `general-purpose` | implements product code — full toolset |
 | `gate` | `gate-lib.sh` | `general-purpose` | must Edit/Write the task file **and** `git mv` it (shell); no restricted mode grants both (read-write = edits, no shell; execute = shell, no edits), so `explore` / `read-write` / `execute` all break the contract |
 | `polish` | `polish.sh` | `general-purpose` | reads and rewrites the task file only; the one role where `capability_mode: read-write` would be a safe future restriction — its entry in the seam is where to add it |
-| `accept` | `promote.sh --audit` | `general-purpose` | acceptance judge — read-only (no Edit tool); the shell owns the `git mv` to `done/`, so a future `capability_mode: read-only`/`explore` restriction would fit here cleanly |
 | `chain` | `chat.sh`, `sprintbias_next_blocked_resolution` | `general-purpose` | hands a task toward READY in a fresh context — defines/edits task files |
 
 A future specialization is a one-line change in `sprintbias_subagent_type_for`, not
-edits across the four call sites.
+edits across the call sites.
 
 Emit prompts get wording from `sprintbias_subagent_*` helpers in `lib.sh` so Claude
 says "Task tool" and Grok says `spawn_subagent`. Because nesting is depth-one,
 every spawned worker's instruction carries `sprintbias_subagent_no_nest` — a
 tier-worded line telling the worker it is a worker, not an orchestrator, and must
-not re-spawn. It rides in the `work`, `gate`, `polish`, and `promote --audit`
+not re-spawn. It rides in the `work`, `plan start` (gate) and `polish`
 emit fan-outs.
 
 ## Orchestration
@@ -159,7 +159,7 @@ shipping pointer file.
 
 ## Capability matrix row
 
-See `docs/sprintbias/ai/provider-capabilities.md` (single source of truth).
+See `docs/sprintbias/guides/provider-capabilities.md` (single source of truth).
 
 ## Out of scope (follow-ups)
 
@@ -176,4 +176,4 @@ profiles.
 | `docs/guides/command-matrix.md` | Live command names |
 | `docs/plans/5-grok-build-first-class-provider.md` | Plan + member tasks |
 | `docs/sprintbias/cli/grok.sh` | Profile |
-| `docs/sprintbias/guides/use_chat.md` | chat modes |
+| `docs/sprintbias/help/chat.md` | chat modes |

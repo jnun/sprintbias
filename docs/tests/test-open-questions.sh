@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Test: open-question detector, accept-suggestions, demote READY+openQ invariant
+# Test: open-question detector, accept-suggestions, hold READY+openQ on a decision task
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -32,7 +32,10 @@ assert_false() {
 
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
-mkdir -p "$TMP/docs/tasks/next" "$TMP/docs/tasks/blocked"
+mkdir -p "$TMP/docs/tasks/next" "$TMP/docs/tasks/backlog" "$TMP/docs/sprintbias"
+# create-task (the decision task) reads the template and the ID counter.
+cp "$ROOT/docs/tasks/.TEMPLATE-task.md" "$TMP/docs/tasks/"
+cp "$SPRINTBIAS/DOC_STATE.md" "$TMP/docs/sprintbias/"
 cd "$TMP"
 
 echo "=== test-open-questions.sh ==="
@@ -70,9 +73,11 @@ assert_false "no open questions after accept" sprintbias_has_open_questions docs
 assert_true "Notes has a Decided line" grep -q -- '- Decided: .*because it was the suggested answer' docs/tasks/next/1-sample.md
 assert_true "None line written" grep -q 'None — task is fully defined' docs/tasks/next/1-sample.md
 
-echo "Test 3: demote READY + open Q out of next/"
+echo "Test 3: hold READY + open Q on the person's decision"
 cat > docs/tasks/next/2-open.md <<'EOF'
 # Task 2: Open
+
+**Depends on**: None
 
 ## Questions
 
@@ -82,13 +87,21 @@ cat > docs/tasks/next/2-open.md <<'EOF'
 
 1. Needs a human with no suggestion at all?
 EOF
-assert_true "demote returns 0" sprintbias_demote_open_questions docs/tasks/next/2-open.md docs/tasks/blocked
-assert_true "moved to blocked/" test -f docs/tasks/blocked/2-open.md
-assert_false "gone from next/" test -f docs/tasks/next/2-open.md
-assert_eq "stamp is BLOCKED" "BLOCKED" "$(sprintbias_review_verdict docs/tasks/blocked/2-open.md)"
-assert_true "BLOCKED section present" grep -q '^## BLOCKED' docs/tasks/blocked/2-open.md
+assert_true "hold returns 0" sprintbias_hold_open_questions docs/tasks/next/2-open.md
+assert_true "stays in next/" test -f docs/tasks/next/2-open.md
+assert_eq "stamp stays READY" "READY" "$(sprintbias_review_verdict docs/tasks/next/2-open.md)"
+did="$(sprintbias_decision_holds docs/tasks/next/2-open.md | head -1 | cut -d'|' -f1)"
+assert_true "decision task filed" test -n "$did"
+dfile="$(ls docs/tasks/backlog/"$did"-*.md 2>/dev/null | head -1)"
+assert_true "decision task in backlog/" test -f "$dfile"
+assert_true "decision title names the task" grep -q '^# .*Decide for #2: Needs a human' "$dfile"
+assert_true "decision is Owner: human" grep -q '^\*\*Owner\*\*: human' "$dfile"
+assert_true "decision carries the question as its Safety hold" \
+  grep -q '^\*\*Safety hold\*\*: .*Needs a human with no suggestion' "$dfile"
+assert_true "task Depends on the decision" grep -q "^\*\*Depends on\*\*: $did\$" docs/tasks/next/2-open.md
+assert_false "question now held, not open" sprintbias_has_open_questions docs/tasks/next/2-open.md
 
-echo "Test 4: sweep takes suggested answers, demotes only the rest"
+echo "Test 4: sweep takes suggested answers, holds only the rest"
 cat > docs/tasks/next/3-a.md <<'EOF'
 # Task 3
 
@@ -113,15 +126,16 @@ cat > docs/tasks/next/5-clean.md <<'EOF'
 ### Questions for the developer
 None — task is fully defined.
 EOF
-sprintbias_sweep_ready_open_questions docs/tasks/next docs/tasks/blocked
-assert_eq "sweep demoted count" "1" "${SPRINTBIAS_SWEEP_DEMOTED:-}"
+sprintbias_sweep_ready_open_questions docs/tasks/next 2>/dev/null
+assert_eq "sweep held count" "1" "${SPRINTBIAS_SWEEP_HELD:-}"
 assert_true "clean READY stays in next/" test -f docs/tasks/next/5-clean.md
 assert_true "3 (suggested answer) stays in next/" test -f docs/tasks/next/3-a.md
-assert_false "4 demoted" test -f docs/tasks/next/4-b.md
-assert_true "4 in blocked" test -f docs/tasks/blocked/4-b.md
+assert_eq "3 waits on no decision" "" "$(sprintbias_decision_holds docs/tasks/next/3-a.md)"
+assert_true "4 stays in next/" test -f docs/tasks/next/4-b.md
+assert_true "4 held on a decision" test -n "$(sprintbias_decision_holds docs/tasks/next/4-b.md)"
+assert_false "nothing in a retired blocked/" test -d docs/tasks/blocked
 
-echo "Test 5: demote takes each suggestion and demotes only what is left"
-# put a suggestion task back in next/
+echo "Test 5: hold takes each suggestion and holds only what is left"
 cat > docs/tasks/next/6-sug.md <<'EOF'
 # Task 6
 
@@ -138,23 +152,23 @@ Optional hint.
 1. Draw the meter line? (Suggestion: draw it; criteria already require it.)
 2. Human only — no suggestion here?
 EOF
-# settle (retired in plan 32) did this by hand; the gate, work and the demote
+# settle (retired in plan 32) did this by hand; the gate, work and the hold
 # helper now take each suggestion on their own. Same outcome, one path.
-demote_out="$(sprintbias_demote_open_questions docs/tasks/next/6-sug.md docs/tasks/blocked 2>&1 || true)"
-# Q1 had a suggestion → taken; Q2 had none → task demoted to blocked
-assert_true "6 demoted to blocked (remaining human Q)" test -f docs/tasks/blocked/6-sug.md
-assert_true "human Q still open on demoted file" sprintbias_has_open_questions docs/tasks/blocked/6-sug.md
-assert_true "Notes got a Decided line" grep -q -- '- Decided: ' docs/tasks/blocked/6-sug.md
-assert_true "Q1 suggestion folded (not only still in a question)" \
-  grep -q -- '- Decided: .*draw it' docs/tasks/blocked/6-sug.md \
-  && grep -q 'draw it' docs/tasks/blocked/6-sug.md
-assert_true "Demote message names chat <id>" grep -q './sprint.sh chat 6' <<<"$demote_out"
-assert_true "Demote message names work <id>" grep -q './sprint.sh work 6' <<<"$demote_out"
-assert_false "Demote message names no settle" grep -q 'sprint.sh settle' <<<"$demote_out"
-assert_true "BLOCKED section ends in the next commands" \
-  grep -q './sprint.sh chat 6 — then run it: ./sprint.sh work 6' docs/tasks/blocked/6-sug.md
+hold_out="$(sprintbias_hold_open_questions docs/tasks/next/6-sug.md 2>&1 || true)"
+# Q1 had a suggestion → taken; Q2 had none → held on a decision task
+assert_true "6 stays in next/" test -f docs/tasks/next/6-sug.md
+held6="$(sprintbias_decision_holds docs/tasks/next/6-sug.md | head -1)"
+assert_true "6 held on the remaining human Q" grep -q 'Human only' <<<"$held6"
+assert_false "6 hold does not carry the suggested Q" grep -q 'meter line' <<<"$held6"
+assert_true "Notes got a Decided line" grep -q -- '- Decided: ' docs/tasks/next/6-sug.md
+assert_true "Q1 suggestion folded into Notes" grep -q -- '- Decided: .*draw it' docs/tasks/next/6-sug.md
+did6="${held6%%|*}"
+assert_true "hold message names ship --accept <decision>" \
+  grep -q "./sprint.sh ship --accept $did6" <<<"$hold_out"
+assert_false "hold message names no settle" grep -q 'sprint.sh settle' <<<"$hold_out"
+assert_false "hold message names no blocked/" grep -q 'blocked/' <<<"$hold_out"
 
-echo "Test 6: a suggested answer never holds a task (demote takes it)"
+echo "Test 6: a suggested answer never holds a task"
 cat > docs/tasks/next/7-fast.md <<'EOF'
 # Task 7
 
@@ -166,9 +180,10 @@ cat > docs/tasks/next/7-fast.md <<'EOF'
 
 1. Lucide or emoji? (Suggestion: Lucide; the design standard picks it.)
 EOF
-assert_false "not demoted when every Q has a suggestion" \
-  sprintbias_demote_open_questions docs/tasks/next/7-fast.md docs/tasks/blocked 2>/dev/null
+assert_false "not held when every Q has a suggestion" \
+  sprintbias_hold_open_questions docs/tasks/next/7-fast.md 2>/dev/null
 assert_true "7 stays in next/" test -f docs/tasks/next/7-fast.md
+assert_eq "7 waits on no decision" "" "$(sprintbias_decision_holds docs/tasks/next/7-fast.md)"
 assert_false "7 has no open questions left" sprintbias_has_open_questions docs/tasks/next/7-fast.md
 assert_true "7 records the call in Notes" grep -q 'Lucide; the design standard' docs/tasks/next/7-fast.md
 

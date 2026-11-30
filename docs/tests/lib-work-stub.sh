@@ -25,7 +25,8 @@ check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 # running STUB_LINGER_<id> seconds (default 0). As the breaker it sleeps
 # STUB_BREAK_PAUSE_<id> (default 0), then waits (60 s at most) until the events
 # log has the line STUB_BREAK_UNTIL_<id> names ("work-start 103") and 1 s more,
-# and adds a **Breaker**: line.
+# and adds a **Breaker**: line. A worker prompt naming several Task files (a
+# batch) works each in turn and logs "session <ids>" once.
 STUB="$TMP/stub"
 cat > "$STUB" <<'STUB'
 #!/usr/bin/env bash
@@ -35,6 +36,16 @@ while [ $# -gt 0 ]; do
 done
 f="$(printf '%s\n' "$prompt" | sed -n 's/^Task file: \([^ ]*\.md\).*/\1/p' | head -1)"
 id="${f##*/}"; id="${id%%-*}"
+# As the gate it stamps STUB_GATE (READY by default) and ends with that verdict.
+g="$(printf '%s\n' "$prompt" | sed -n 's/^The task file is at: \(.*\) — read it first\.$/\1/p' | head -1)"
+if [ -n "$g" ] && [ -f "$g" ]; then
+  gid="${g##*/}"; echo "gate $gid $(date +%s)" >> "$STUB_EVENTS"
+  v="${STUB_GATE:-READY}"
+  sed -i.b '/^\*\*Status: [A-Z ]*\*\*$/d' "$g" && rm -f "$g.b"
+  printf '\n**Status: %s**\n\n### Questions for the developer\nNone — task is fully defined.\n' "$v" >> "$g"
+  printf '{"type":"result","subtype":"success","result":"```json\\n{\\"verdict\\": \\"%s\\"}\\n```"}\n' "$v"
+  exit 0
+fi
 case "$prompt" in
   *"You are the breaker"*)
     echo "break-start $id $(date +%s) ${SPRINTBIAS_SLOT:-}" >> "$STUB_EVENTS"
@@ -46,14 +57,21 @@ case "$prompt" in
     fi
     printf '\n**Breaker**: 1 cases tried · 0 fixed · 0 filed\n' >> "$f"
     echo "break-end $id $(date +%s)" >> "$STUB_EVENTS"
+    printf '{"type":"result","subtype":"success","result":"```json\\n{\\\"verdict\\\": \\\"CLEAN\\\", \\\"cases\\\": 1, \\\"fixed\\\": 0, \\\"filed\\\": 0}\\n```"}\n'; exit 0
     ;;
   *)
+    fs="$(printf '%s\n' "$prompt" | sed -n 's/^Task file: \([^ ]*\.md\).*/\1/p')"
+    echo "session $(for f in $fs; do b="${f##*/}"; printf '%s ' "${b%%-*}"; done)" >> "$STUB_EVENTS"
+    one() {
+    id="${f##*/}"; id="${id%%-*}"
     echo "work-start $id $(date +%s) ${SPRINTBIAS_SLOT:-}" >> "$STUB_EVENTS"
     eval "sleep \${STUB_PAUSE_$id:-${STUB_PAUSE:-1}}"
     # A failing worker (STUB_FAIL_<id>) writes no ## Completed: one that did
     # lands whatever its exit (#630).
     if [ -n "$(eval "printf '%s' \"\${STUB_FAIL_$id:-}\"")" ]; then
       :
+    elif [ -n "$(eval "printf '%s' \"\${STUB_SKIP_$id:-}\"")" ]; then
+      :   # ends clean with no ## Completed (STUB_SKIP_<id>), so work resumes it
     elif [ -n "$(eval "printf '%s' \"\${STUB_NOPROOF_$id:-}\"")" ]; then
       printf '\n## Completed\n\n**Summary**: did it\n' >> "$f"
     else
@@ -69,19 +87,26 @@ case "$prompt" in
     # STUB_FAIL_<id> then ends the run with an error, no ## Completed written.
     for sp in $(eval "printf '%s' \"\${STUB_SPLIT_$id:-}\""); do
       m="${sp%%:*}"; r="${sp#*:}"; pl="${r%%:*}"; fo="${r#*:}"
-      printf '# Task %s: Rest of %s\n\n**Plan**: %s\n**Depends on**: %s\n**Parent**: %s\n\n## Done when (automated)\n\n- [ ] `true`\n\n## Questions\n\n**Status: READY**\n' \
+      own=""; [ -n "${STUB_OWNER_HUMAN:-}" ] && own="**Owner**: human\n"
+      printf "# Task %s: Rest of %s\n\n${own}**Plan**: %s\n**Depends on**: %s\n**Parent**: %s\n\n## Done when (automated)\n\n- [ ] \`true\`\n\n## Questions\n\n**Status: READY**\n" \
         "$m" "$id" "$pl" "$id" "$id" > "docs/tasks/$fo/$m-rest-$m.md"
       [ -n "${STUB_UNREADY:-}" ] && sed -i.b 's/^\*\*Status: READY\*\*$/**Status: NEEDS INPUT**/' "docs/tasks/$fo/$m-rest-$m.md" && rm -f "docs/tasks/$fo/$m-rest-$m.md.b"
     done
     if [ -n "$(eval "printf '%s' \"\${STUB_FAIL_$id:-}\"")" ]; then
       echo "work-end $id $(date +%s)" >> "$STUB_EVENTS"
-      printf '{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":1,"duration_ms":1,"total_cost_usd":0}\n'
-      exit 1
+      return 1
     fi
     case " ${STUB_SELF_MOVE:-} " in
       *" $id "*) mv "$f" "docs/tasks/review/${f##*/}"; eval "sleep \${STUB_LINGER_$id:-0}" ;;
     esac
     echo "work-end $id $(date +%s)" >> "$STUB_EVENTS"
+    }
+    rc=0
+    for f in $fs; do one || rc=1; done
+    if [ "$rc" -ne 0 ]; then
+      printf '{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":1,"duration_ms":1,"total_cost_usd":0}\n'
+      exit 1
+    fi
     ;;
 esac
 printf '{"type":"result","subtype":"success","num_turns":1,"duration_ms":1,"total_cost_usd":0}\n'

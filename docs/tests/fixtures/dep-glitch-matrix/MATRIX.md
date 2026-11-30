@@ -40,7 +40,7 @@ bash docs/tests/fixtures/dep-glitch-matrix/check-inventory.sh
 | `DO` doing incomplete | orphan / mid-session |
 | `DC` doing + ## Completed | finished but not routed |
 | `DF` doing + fail residue | hard fail left in doing/ |
-| `BK` blocked | decision / incomplete route |
+| `DE` decision | an **Owner**: human task with a **Safety hold** |
 | `RV` review | prereq satisfied for dependents |
 | `DN` done | prereq satisfied |
 | `MS` missing | no file in any stage |
@@ -71,7 +71,7 @@ bash docs/tests/fixtures/dep-glitch-matrix/check-inventory.sh
 | 9005 | Completed orphan | DC | has `## Completed`, still in doing/ | **auto-route → review/** then release dependents |
 | 9006 | Incomplete orphan | DO | no Completed; mid-work | **resume this run** (re-run in place) |
 | 9007 | Hard-fail residue | DF | no Completed; log pointer in Outcome | **resume or surface Outcome**; do not treat as met |
-| 9032 | Incomplete → blocked | BK | routed incomplete, Outcome stamp | **hold** + chat 9032; show Outcome reason |
+| 9032 | Budget stop | NX | stays in next/ READY, Outcome budget | **resume** ahead of its dependents |
 | 9033 | Crash left in doing | DO | partial edit note only | **resume**; no false complete |
 
 ### C — backlog / never lifted / pushed back
@@ -82,12 +82,12 @@ bash docs/tests/fixtures/dep-glitch-matrix/check-inventory.sh
 | 9030 | Pushed back to backlog | BL | once had next/ dependents; demoted | **hold** + chat; Dependents still list next/ waiters |
 | 9031 | Never lifted with dependents | BL | Blocks lists next/ canaries | same as 9009; reciprocal edge must remain |
 
-### D — blocked /
+### D — decision / paused
 
 | ID | Case | Notes | Expected |
 |----|------|-------|----------|
-| 9008 | Decision blocked | Status BLOCKED + Questions | hold + `chat 9008` |
-| 9032 | Incomplete blocked | Outcome incomplete | hold + show Outcome |
+| 9008 | Decision pending | backlog/, Owner: human + Safety hold | hold + `ship --accept 9008` |
+| 9032 | Budget stop | next/, Outcome budget | resumes first |
 
 ### E — fold / remove / ID rewrite failures
 
@@ -136,8 +136,8 @@ bash docs/tests/fixtures/dep-glitch-matrix/check-inventory.sh
 | 9059 | Split parent gone | 9013 | broken; children 9014/9015 exist |
 | 9060 | Backlog never lifted | 9009 | chat 9009 |
 | 9061 | Pushed-back prereq | 9030 | chat 9030 |
-| 9062 | Blocked decision | 9008 | chat 9008 |
-| 9063 | Incomplete blocked | 9032 | chat 9032 + Outcome |
+| 9062 | Held on a decision | 9008 | ship --accept 9008 |
+| 9063 | Budget-paused prereq | 9032 | work 9032 first |
 | 9064 | Hard-fail doing | 9007 | resume/surface fail |
 | 9065 | Mixed: met + backlog | 9001, 9009 | partial: still hold on 9009 |
 | 9066 | Mixed: review + doing-complete | 9002, 9005 | route 9005; then runnable |
@@ -176,7 +176,7 @@ bash docs/tests/fixtures/dep-glitch-matrix/check-inventory.sh
 | ID | Stamp | Expected dependents messaging |
 |----|-------|-------------------------------|
 | 9007 | Result failed | needs 9007 (doing/ — failed: …) |
-| 9032 | Result incomplete | needs 9032 (blocked/ — incomplete: …) |
+| 9032 | Result budget | needs 9032 (next/ — runs when its own deps clear) |
 
 ### L — Other glitches
 
@@ -203,7 +203,7 @@ prints a dense, realistic hold report:
 - doing complete: 9005  
 - doing incomplete: 9006  
 - fail doing: 9007  
-- blocked: 9008  
+- decision: 9008  
 - backlog: 9009, 9030  
 - missing: 9010  
 - fold stale: 9011  

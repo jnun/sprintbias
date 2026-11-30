@@ -9,5 +9,5 @@ Usage:
 Without a name, starts a live interactive session that asks who uses it,
 what they can do, and how you'll know it works, then writes the feature (same
 interactive contract as chat / newidea). With a name, creates a blank template
-you fill in yourself. Leading `-g` / `-c` pick the AI provider for the Q&A path
-only (they do not rewrite config).
+you fill in yourself. Leading `-g` / `-c` pick the AI provider for the Q&A path,
+this run only.

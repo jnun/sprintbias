@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Test: plan lifecycle — plan start STARTED latch + plan done audit/delete
-# Covers task 290 SC1:
-#   - plan start stamps **Status:** STARTED (one-way, no duplicate line on re-run)
+# Test: plan lifecycle — plan state from the members' folders + plan done audit/delete
+# Covers task 290 SC1 and task 716:
+#   - plan start writes no status line; a plan's state reads from its members'
+#     folders, and an old **Status:** line (DRAFT, READY, STARTED) is ignored
 #   - plan done refuses (exit 1, plan intact) when any member is not in done/
 #   - plan done retires the plan file into a docs/history/ record when every
 #     member is in done/ (task 421: record shape, summaries, refusal, failure)
@@ -18,19 +19,23 @@ unset SPRINTBIAS_FAST
 
 echo "=== test-plan-lifecycle.sh ==="
 
-# --- Test 1: plan start stamps STARTED (one-way, idempotent) ---
-echo "Test 1: plan start stamps STARTED and never duplicates the status line"
+# --- Test 1: plan start leaves the plan file's lines as they are (task 716) ---
+echo "Test 1: plan start writes no status line; an old one is left as it is"
 setup
 make_plan 100 READY "- [ ] #500 — member" >/dev/null
 make_task 500 backlog
-(cd "$TMPDIR" && bash docs/sprintbias/scripts/plan.sh start 100 --commit-only >/dev/null 2>&1)
 plan="$TMPDIR/docs/plans/100-throwaway.md"
-assert_contains "Status flipped to STARTED" "$(cat "$plan")" '**Status:** STARTED'
+before="$(cat "$plan")"
+(cd "$TMPDIR" && bash docs/sprintbias/scripts/plan.sh start 100 --commit-only >/dev/null 2>&1)
 assert_eq "Member promoted into next/" "true" "$([ -f "$TMPDIR/docs/tasks/next/500-member.md" ] && echo true || echo false)"
-# The latch is a set-or-replace of the single status line, so it replaces the
-# prior READY line rather than appending — exactly one **Status:** line remains.
-count=$(grep -c '^\*\*Status:\*\*' "$plan" || true)
-assert_eq "Exactly one **Status:** line (replaced, not appended)" "1" "$count"
+assert_eq "Plan file untouched by start (old **Status:** line ignored, not migrated)" "$before" "$(cat "$plan")"
+# A plan with no status line at all (today's template) starts the same way.
+make_plan 99 READY "- [ ] #499 — member" >/dev/null
+grep -v '^\*\*Status:\*\*' "$TMPDIR/docs/plans/99-throwaway.md" > "$TMPDIR/p99" && mv "$TMPDIR/p99" "$TMPDIR/docs/plans/99-throwaway.md"
+make_task 499 backlog
+(cd "$TMPDIR" && bash docs/sprintbias/scripts/plan.sh start 99 --commit-only >/dev/null 2>&1)
+assert_eq "Plan with no status line starts" "true" "$([ -f "$TMPDIR/docs/tasks/next/499-member.md" ] && echo true || echo false)"
+assert_eq "No status line written" "0" "$(grep -c '^\*\*Status:\*\*' "$TMPDIR/docs/plans/99-throwaway.md" || true)"
 
 # --- Test 2: plan done refuses when a member is not in done/ ---
 echo "Test 2: plan done exits non-zero and leaves the plan intact when a member is outside done/"
@@ -70,39 +75,42 @@ else
 fi
 assert_eq "Plan file removed after dedup pass" "true" "$([ -f "$plan" ] && echo false || echo true)"
 
-# --- Test 5: STARTED re-run demotes unstamped next/ → backlog (self-heal) ---
+# --- Test 5: a started plan's re-run demotes unvetted next/ → backlog (self-heal) ---
 echo "Test 5: unstamped next/ member is demoted to backlog on plan start"
 setup
 make_plan 104 STARTED "- [ ] #506 — member" >/dev/null
 make_task 506 next
 out=$(cd "$TMPDIR" && bash docs/sprintbias/scripts/plan.sh start 104 --commit-only 2>&1) || {
-    echo "  FAIL: plan start on STARTED should exit 0 non-interactively"
+    echo "  FAIL: plan start on a started plan should exit 0 non-interactively"
     echo "$out"
     FAIL=$((FAIL + 1))
     out=""
 }
 if [ -n "$out" ]; then
-    assert_contains "Mentions already STARTED" "$out" "already STARTED"
-    assert_contains "Demotes not-READY next/ to backlog" "$out" "not READY → backlog/"
+    assert_contains "A member in next/ reads started" "$out" "already started"
+    assert_contains "Demotes unvetted next/ to backlog" "$out" "in next/ unvetted → backlog/"
     assert_eq "File left next/" "false" \
       "$([ -f "$TMPDIR/docs/tasks/next/506-member.md" ] && echo true || echo false)"
     assert_eq "File now in backlog/" "true" \
       "$([ -f "$TMPDIR/docs/tasks/backlog/506-member.md" ] && echo true || echo false)"
-    assert_eq "Still STARTED after re-run" "STARTED" \
-      "$(grep -m1 '^\*\*Status:\*\*' "$TMPDIR/docs/plans/104-throwaway.md" | sed 's/.*\*\*Status:\*\*[[:space:]]*//' | tr -d '[:space:]')"
 fi
 
-# --- Test 6: non-interactive DRAFT still refuses ---
-echo "Test 6: non-interactive plan start refuses DRAFT plans"
+# --- Test 6: an old **Status:** DRAFT line reads as no line (task 716) ---
+echo "Test 6: non-interactive plan start starts an all-backlog plan with an old DRAFT line"
 setup
 make_plan 105 DRAFT "- [ ] #507 — member" >/dev/null
 make_task 507 backlog
-if (cd "$TMPDIR" && bash docs/sprintbias/scripts/plan.sh start 105 --commit-only >/dev/null 2>&1); then
-    echo "  FAIL: non-interactive DRAFT start should exit non-zero"; FAIL=$((FAIL + 1))
+if out=$(cd "$TMPDIR" && bash docs/sprintbias/scripts/plan.sh start 105 --commit-only 2>&1); then
+    echo "  PASS: non-interactive start of an old DRAFT plan exits zero"; PASS=$((PASS + 1))
 else
-    echo "  PASS: non-interactive DRAFT start exits non-zero"; PASS=$((PASS + 1))
+    echo "  FAIL: an old DRAFT line should not stop plan start"; echo "$out"; FAIL=$((FAIL + 1))
 fi
-assert_eq "DRAFT plan left unstarted" "DRAFT" \
+assert_eq "Member moved to next/" "true" "$([ -f "$TMPDIR/docs/tasks/next/507-member.md" ] && echo true || echo false)"
+assert_not_contains "First start, not a re-run" "$out" "already started"
+# A re-run of plan start on the now-started plan reads started and moves nothing back.
+out=$(cd "$TMPDIR" && bash docs/sprintbias/scripts/plan.sh start 105 --commit-only 2>&1) || true
+assert_contains "Re-run on a started plan reads started" "$out" "already started"
+assert_eq "Re-run writes no status line either" "DRAFT" \
   "$(grep -m1 '^\*\*Status:\*\*' "$TMPDIR/docs/plans/105-throwaway.md" | sed 's/.*\*\*Status:\*\*[[:space:]]*//' | tr -d '[:space:]')"
 
 # --- Test 7: stamped READY next/ member stays put ---
@@ -117,7 +125,7 @@ out=$(cd "$TMPDIR" && bash docs/sprintbias/scripts/plan.sh start 106 --commit-on
     out=""
 }
 if [ -n "$out" ]; then
-    assert_contains "Notices already READY in next/" "$out" "already in next/ (READY)"
+    assert_contains "Notices a vetted member in next/" "$out" "already in next/: "
     assert_eq "Stamped READY stays in next/" "true" \
       "$([ -f "$TMPDIR/docs/tasks/next/508-member.md" ] && echo true || echo false)"
     assert_eq "Stamped READY not demoted to backlog/" "false" \
@@ -163,7 +171,7 @@ out=$(cd "$TMPDIR" && bash docs/sprintbias/scripts/plan.sh start 108 --commit-on
   out=""
 }
 if [ -n "$out" ]; then
-  assert_contains "Hold message names deps not in sprint" "$out" "held (deps not in sprint)"
+  assert_contains "Hold message names deps not in sprint" "$out" "held (deps not in next/)"
   assert_contains "Hold message names the outside dep" "$out" "#630 (backlog/)"
   assert_eq "Dependent left in backlog/" "true" \
     "$([ -f "$TMPDIR/docs/tasks/backlog/620-member.md" ] && echo true || echo false)"
@@ -253,8 +261,8 @@ out=$(cd "$TMPDIR" && bash docs/sprintbias/scripts/plan.sh start 111 --commit-on
 assert_eq "--model without id exits non-zero" "1" "$rc"
 assert_contains "--model needs a model id" "$out" "--model needs a model id"
 
-# --- newplan backlog: every unplanned backlog task, plan READY ---
-echo "Test: newplan <name> backlog binds unplanned backlog tasks and marks READY"
+# --- newplan backlog: every unplanned backlog task, no status line ---
+echo "Test: newplan <name> backlog binds unplanned backlog tasks; the plan reads backlog"
 setup
 cp "$SPRINTBIAS_SRC/../plans/.TEMPLATE-plan.md" "$TMPDIR/docs/plans/"
 printf '# State\n**sprint_TASK_ID**: 12\n**sprint_PLAN_ID**: 4\n**Last Updated**: 2026-01-01\n' \
@@ -267,15 +275,18 @@ assert_contains "binds unplanned members lowest first" "$out" "Members: 3 10"
 assert_eq "skips a task already in a plan" "0" "$(grep -c '#12' "$_pf" || true)"
 assert_eq "member lines sit under ## Member tasks, before ## Signoff" "- #3 — thing" \
   "$(awk '/^## Member tasks/ { m = 1 } /^## Signoff/ { m = 0 } m && /^- #/ { print; exit }' "$_pf")"
-assert_eq "plan with bound members is READY" "READY" \
-  "$(grep -m1 '^\*\*Status:\*\*' "$_pf" | sed 's/.*\*\*Status:\*\*[[:space:]]*//' | tr -d '[:space:]')"
+assert_eq "plan with bound members carries no status line" "0" "$(grep -c '^\*\*Status:\*\*' "$_pf" || true)"
+assert_eq "plan with all members in backlog/ reads backlog (work may start it)" "backlog" \
+  "$(cd "$TMPDIR" && . docs/sprintbias/lib.sh && sprintbias_plan_state "$_pf")"
 rc=0
 out=$(cd "$TMPDIR" && bash docs/sprintbias/scripts/create-plan.sh "Again" backlog </dev/null 2>&1) || rc=$?
 assert_eq "nothing unplanned left exits non-zero" "1" "$rc"
 assert_contains "says why" "$out" "no tasks outside a plan"
 out=$(cd "$TMPDIR" && bash docs/sprintbias/scripts/create-plan.sh "Empty" </dev/null 2>&1) || true
-assert_eq "plan created empty stays DRAFT" "DRAFT" \
-  "$(grep -m1 '^\*\*Status:\*\*' "$TMPDIR"/docs/plans/6-*.md | sed 's/.*\*\*Status:\*\*[[:space:]]*//' | tr -d '[:space:]')"
+assert_eq "plan created empty carries no status line" "0" \
+  "$(cat "$TMPDIR"/docs/plans/6-*.md | grep -c '^\*\*Status:\*\*' || true)"
+assert_eq "an empty plan reads empty (nothing for work to start)" "empty" \
+  "$(cd "$TMPDIR" && . docs/sprintbias/lib.sh && sprintbias_plan_state "$(ls docs/plans/6-*.md)")"
 
 # --- follow-ups: plan done names them, newplan from:N groups them ---
 echo "Test: plan done points at follow-ups; newplan from:N groups only those"
@@ -286,7 +297,7 @@ printf '# State\n**sprint_TASK_ID**: 22\n**sprint_PLAN_ID**: 24\n**Last Updated*
 printf '# Plan 24: Tighten login\n\n**Status:** STARTED\n\n## Members\n- [x] #5 — a\n' > "$TMPDIR/docs/plans/24-tighten-login.md"
 printf '# Task 5: a\n\n**Plan**: 24\n' > "$TMPDIR/docs/tasks/done/5-a.md"
 printf '# Task 21: rework\n\n**Plan**: none\n**From plan**: 24\n' > "$TMPDIR/docs/tasks/backlog/21-rework.md"
-printf '# Task 22: enh\n\n**Plan**: none\n**From plan**: 24\n' > "$TMPDIR/docs/tasks/blocked/22-enh.md"
+printf '# Task 22: enh\n\n**Plan**: none\n**From plan**: 24\n' > "$TMPDIR/docs/tasks/next/22-enh.md"
 printf '# Task 23: other\n\n**Plan**: 30\n**From plan**: 24\n' > "$TMPDIR/docs/tasks/backlog/23-other.md"
 printf '# Task 9: unrelated\n\n**Plan**: none\n' > "$TMPDIR/docs/tasks/backlog/9-unrelated.md"
 out=$(cd "$TMPDIR" && bash docs/sprintbias/scripts/plan-done.sh 24 </dev/null 2>&1) || true
@@ -308,8 +319,8 @@ before=$(cat "$plan")
 land_task 820; land_task 821
 out=$(plan_check 120)
 assert_contains "plan check reads review" "$out" "Plan state:  review "
-assert_contains "plan check prints the three counts" "$out" "open 0 · landed 2 · signed off 0  (of 2)"
-assert_contains "plan check points at sign-off" "$out" "reads review: every member landed"
+assert_contains "plan check prints the three counts" "$out" "open 0 · in review 2 · signed off 0  (of 2)"
+assert_contains "plan check points at sign-off" "$out" "reads review: every member in review"
 out=$(plan_status)
 assert_contains "status reads review" "$out" "plan 120  review   Throwaway"
 assert_eq "state is computed, latch unchanged" "STARTED" "$(latch_of "$plan")"
@@ -329,7 +340,7 @@ printf '\n## Outcome\n**Result**: review\n**Reason**: session ended crashed (exi
     >> "$TMPDIR/docs/tasks/review/826-member.md"
 out=$(plan_check 126)
 assert_contains "early-end member: plan reads review" "$out" "Plan state:  review "
-assert_contains "early-end member: counted landed" "$out" "open 0 · landed 1 · signed off 0  (of 1)"
+assert_contains "early-end member: counted landed" "$out" "open 0 · in review 1 · signed off 0  (of 1)"
 if grep -q "failed" <<<"$out"; then
     echo "  FAIL: early-end member must not read failed"; FAIL=$((FAIL + 1))
 else
@@ -337,7 +348,7 @@ else
 fi
 assert_contains "early-end member: status reads review" "$(plan_status)" "plan 126  review   Throwaway"
 
-echo "Test: review/ without proof → blocked and flagged in review, unproven"
+echo "Test: review/ without proof → the folder word plus the cause, flagged in review, unproven"
 setup
 cp "$SPRINTBIAS_SRC/../../sprint.sh" "$TMPDIR/sprint.sh"
 make_plan 121 STARTED "- [ ] #830 — a" "- [ ] #831 — b" "- [ ] #832 — c" >/dev/null
@@ -345,11 +356,11 @@ land_task 830
 make_task 831 review
 make_task 832 backlog
 out=$(plan_check 121)
-assert_contains "unproven member makes the plan read blocked" "$out" "Plan state:  blocked (#831 in review/ with no proof)"
-assert_contains "counts: open / landed / signed off + unproven" "$out" "open 1 · landed 1 · signed off 0  (of 3) · in review, unproven 1"
+assert_contains "unproven member: the plan keeps its folder word and names the cause" "$out" "Plan state:  doing (#831 in review/ with no proof)"
+assert_contains "counts: open / landed / signed off + unproven" "$out" "open 1 · in review 1 · signed off 0  (of 3) · in review, unproven 1"
 assert_contains "plan check flags the unproven member" "$out" "in review, unproven (review/, no **Proof**: line): #831"
 out=$(plan_status)
-assert_contains "status reads blocked on the unproven member" "$out" "plan 121  blocked  Throwaway  (#831 in review/ with no proof)"
+assert_contains "status names the unproven member as the cause" "$out" "plan 121  doing    Throwaway  (#831 in review/ with no proof)"
 
 echo "Test: every member in done/ → done"
 setup
@@ -358,7 +369,7 @@ make_plan 122 STARTED "- [x] #840 — a" "- [x] #841 — b" >/dev/null
 make_task 840 done; make_task 841 done
 out=$(plan_check 122)
 assert_contains "plan check reads done" "$out" "Plan state:  done "
-assert_contains "signed-off counts" "$out" "open 0 · landed 0 · signed off 2  (of 2)"
+assert_contains "signed-off counts" "$out" "open 0 · in review 0 · signed off 2  (of 2)"
 assert_contains "status reads done" "$(plan_status)" "plan 122  done     Throwaway"
 
 echo "Test: an open fix task (**Fixes**: #N) is flagged and holds the plan out of review"
@@ -390,8 +401,8 @@ assert_eq "proof, no hold → landed" "landed" "$(standing 872)"
 assert_eq "held label names the open fix" "held: fix #880" \
     "$(cd "$TMPDIR" && source docs/sprintbias/lib.sh && sprintbias_held_label 870)"
 out=$(plan_check 125)
-assert_contains "held and unproven members: the plan reads blocked" "$out" "Plan state:  blocked (#871 in review/ with no proof)"
-assert_contains "counts: held apart from unproven" "$out" "open 0 · landed 1 · signed off 0  (of 3) · held 1 · in review, unproven 1"
+assert_contains "held and unproven members: doing, with the unproven cause" "$out" "Plan state:  doing (#871 in review/ with no proof)"
+assert_contains "counts: held apart from unproven" "$out" "open 0 · in review 1 · signed off 0  (of 3) · held 1 · in review, unproven 1"
 assert_contains "member table shows held: fix #N" "$out" "held: fix #880"
 assert_contains "plan check lists held apart" "$out" "#870 held: fix #880"
 assert_contains "plan check still flags the unproven member" "$out" "in review, unproven (review/, no **Proof**: line): #871"
@@ -401,7 +412,7 @@ else
     echo "  PASS: held member is not called unproven"; PASS=$((PASS + 1))
 fi
 out=$(plan_status)
-assert_contains "status names the unproven member as the block" "$out" "plan 125  blocked  Throwaway  (#871 in review/ with no proof)"
+assert_contains "status names the unproven member as the cause" "$out" "plan 125  doing    Throwaway  (#871 in review/ with no proof)"
 assert_not_contains "status prints no member rows" "$out" "#870"
 # Every fix lands → the original reads landed again (sprintbias_dep_landed).
 rm "$TMPDIR/docs/tasks/backlog/880-fix.md"; land_task 880
@@ -434,11 +445,12 @@ done
 assert_contains "landed members make the plan read review while the human test waits" "$(plan_check 127)" "Plan state:  review "
 assert_contains "plan check points at the human test" "$(plan_check 127)" "1. Run the human test #"
 
-echo "Test: a DRAFT plan with nothing moved reads backlog (draft)"
+echo "Test: an all-backlog plan with an old DRAFT line reads backlog, as one without it"
 setup
 make_plan 124 DRAFT "- [ ] #860 — a" >/dev/null
 make_task 860 backlog
-assert_contains "backlog (draft) while the record is DRAFT" "$(plan_check 124)" "Plan state:  backlog (draft)"
+assert_contains "old DRAFT line: reads backlog" "$(plan_check 124)" "Plan state:  backlog"
+assert_not_contains "old DRAFT line adds no draft note" "$(plan_check 124)" "(draft)"
 
 echo "Test: bare plan check prints one line per plan; all and --why are gone"
 make_plan 125 DRAFT "- [ ] #861 — b" >/dev/null
@@ -450,9 +462,10 @@ make_plan 128 STARTED "- [ ] #863 — d
 make_task 863 doing
 make_task 864 review
 out=$( (cd "$TMPDIR" && bash docs/sprintbias/scripts/plan-check.sh </dev/null 2>&1) ; echo "rc=$?")
-assert_contains "bare check: a DRAFT plan reads backlog (draft)" "$out" "plan 124  backlog  Throwaway  (draft)"
+assert_contains "bare check: an old DRAFT plan reads backlog" "$out" "plan 124  backlog  Throwaway"
+assert_not_contains "bare check: no draft note" "$out" "(draft)"
 assert_contains "bare check: a READY plan reads backlog" "$out" "plan 126  backlog  Throwaway"
-assert_contains "bare check: an unproven member reads blocked" "$out" "plan 128  blocked  Throwaway  (#864 in review/ with no proof)"
+assert_contains "bare check: an unproven member reads doing with its cause" "$out" "plan 128  doing    Throwaway  (#864 in review/ with no proof)"
 assert_not_contains "bare check prints no full report" "$out" "health —"
 assert_contains "bare check points at the incomplete plan" "$out" "Next: ./sprint.sh plan check 128"
 assert_contains "bare check exits 3: #864 sits in review/ with no proof" "$out" "rc=3"
@@ -498,7 +511,7 @@ rm -f "$TMPDIR/docs/plans/18446744073709551740-wrap.md"
 echo "Test: plan check is passive: no AI, no file changed"
 pc="$SPRINTBIAS_SRC/scripts/plan-check.sh"
 assert_eq "plan-check.sh names no AI caller" "" \
-    "$(grep -nE 'plan-why|claude|grok|sprintbias_provider_|sprintbias_run_' "$pc" | grep -v 'sprintbias_run_live' || true)"
+    "$(grep -nE 'claude|grok|sprintbias_provider_|sprintbias_run_' "$pc" | grep -v 'sprintbias_run_live' || true)"
 before=$(cd "$TMPDIR" && find docs -type f -exec cksum {} + | sort)
 (cd "$TMPDIR" && bash docs/sprintbias/scripts/plan-check.sh </dev/null >/dev/null 2>&1) || true
 (cd "$TMPDIR" && bash docs/sprintbias/scripts/plan-check.sh 128 </dev/null >/dev/null 2>&1) || true
@@ -666,18 +679,18 @@ assert_eq "plan gone from the index, not left as AD" "" "$(git -C "$TMPDIR" stat
 
 # --- Breaker (task 401): plan states, counts and flags at the edges ---
 
-echo "Test: breaker — a missing member makes the plan read blocked and is named as the hold"
+echo "Test: breaker — a missing member is the plan's cause, named after its folder word"
 setup
 cp "$SPRINTBIAS_SRC/../../sprint.sh" "$TMPDIR/sprint.sh"
 make_plan 130 STARTED "- [ ] #900 — a" "- [ ] #901 — gone" >/dev/null
 land_task 900
 out=$(plan_check 130)
-assert_contains "missing member makes the plan read blocked" "$out" "Plan state:  blocked (#901 no task file)"
-assert_contains "missing counted apart" "$out" "open 0 · landed 1 · signed off 0  (of 2) · missing 1"
+assert_contains "missing member: doing, with the missing-file cause" "$out" "Plan state:  doing (#901 no task file)"
+assert_contains "missing counted apart" "$out" "open 0 · in review 1 · signed off 0  (of 2) · missing 1"
 assert_not_contains "no held-fix wording without a held member" "$out" "held member's fix"
 assert_contains "result names the missing member" "$out" "#901"
 out=$(plan_status)
-assert_contains "status names the missing member" "$out" "plan 130  blocked  Throwaway  (#901 no task file)"
+assert_contains "status names the missing member" "$out" "plan 130  doing    Throwaway  (#901 no task file)"
 assert_not_contains "status never reads a missing member as review" "$out" "plan 130  review"
 
 echo "Test: breaker — hand-written **Fixes:** #N (colon inside the bold) is an open fix"
@@ -705,13 +718,13 @@ echo "Test: breaker — one plan with every standing at once counts each in its 
 setup
 cp "$SPRINTBIAS_SRC/../../sprint.sh" "$TMPDIR/sprint.sh"
 make_plan 133 STARTED "- [ ] #930 — a" "- [ ] #931 — b" "- [ ] #932 — c" "- [ ] #933 — d" "- [ ] #934 — e" "- [ ] #935 — f" >/dev/null
-make_task 930 backlog; make_task 931 doing; make_task 932 blocked
+make_task 930 backlog; make_task 931 doing; make_task 932 next
 land_task 933; make_task 934 done
 printf '# Task 935: member\n\n## Completed\n\n**Proof**: 2026-10-08 · bash t.sh · fail\n' > "$TMPDIR/docs/tasks/review/935-member.md"
 out=$(plan_check 133)
-assert_contains "mixed counts" "$out" "open 3 · landed 1 · signed off 1  (of 6) · in review, unproven 1"
+assert_contains "mixed counts" "$out" "open 3 · in review 1 · signed off 1  (of 6) · in review, unproven 1"
 assert_contains "a failing proof line is unproven" "$out" "no **Proof**: line): #935"
-assert_contains "status names the first cause" "$(plan_status)" "plan 133  blocked  Throwaway  (#932 in blocked/, +1 more)"
+assert_contains "status names the first cause" "$(plan_status)" "plan 133  doing    Throwaway  (#935 in review/ with no proof)"
 
 echo "Test: breaker — hand-written proof variants still land"
 setup
@@ -719,14 +732,14 @@ make_plan 134 STARTED "- [ ] #940 — a" >/dev/null
 printf '# Task 940: member\n\n## Completed\n\n- **Proof:** 2026-10-08 · bash t.sh · PASS.\n' > "$TMPDIR/docs/tasks/review/940-member.md"
 assert_contains "**Proof:** bullet, PASS. → review" "$(plan_check 134)" "Plan state:  review "
 
-echo "Test: breaker — check and status twice leave a READY plan byte-identical"
+echo "Test: breaker — check and status twice leave a plan byte-identical; one member in next/ reads started"
 setup
 cp "$SPRINTBIAS_SRC/../../sprint.sh" "$TMPDIR/sprint.sh"
 plan=$(make_plan 135 READY "- [ ] #950 — a" "- [ ] #951 — b")
 make_task 950 backlog; make_task 951 next
 before=$(cksum <"$plan")
 out=$(plan_check 135); plan_check 135 >/dev/null; plan_status >/dev/null; plan_status >/dev/null
-assert_contains "nothing moved → backlog" "$out" "Plan state:  backlog   ("
+assert_contains "one member in next/ → next (started, old READY line ignored)" "$out" "Plan state:  next"
 assert_eq "plan file unchanged after two runs of each" "$before" "$(cksum <"$plan")"
 
 echo "Test: breaker — a plan whose only member is its human test reads as no agent work"
@@ -743,8 +756,9 @@ setup
 make_plan 140 STARTED "- [ ] #900 — a" "- [ ] #901 — b" "- [ ] #902 — c" "- [ ] #903 — d" "- [ ] #904 — e" \
     "- [ ] #905 — f" "- [ ] #906 — g" "- [ ] #907 — h" "- [ ] #908 — i" "- [ ] #909 — j" >/dev/null
 done_when='## Done when (automated)\n\n- [ ] The thing works `bash t.sh`\n'
-printf "# Task 900: q\n\n**Depends on**: none\n\n$done_when\n### Questions for the developer\n\n- Which port does the server use?\n" > "$TMPDIR/docs/tasks/blocked/900-member.md"
-printf "# Task 901: limbo\n\n**Depends on**: none\n\n$done_when" > "$TMPDIR/docs/tasks/blocked/901-member.md"
+printf "# Task 900: q\n\n**Depends on**: 911\n\n$done_when" > "$TMPDIR/docs/tasks/next/900-member.md"
+printf "# Task 911: Decide for #900\n\n**Depends on**: none\n**Owner**: human\n**Safety hold**: Which port does the server use?\n**Dependents**: 900\n" > "$TMPDIR/docs/tasks/backlog/911-decide.md"
+printf "# Task 901: defined\n\n**Depends on**: none\n\n$done_when" > "$TMPDIR/docs/tasks/backlog/901-member.md"
 printf '# Task 902: raw\n\n**Depends on**: none\n\n## Done when (automated)\n\n- [ ]\n' > "$TMPDIR/docs/tasks/backlog/902-member.md"
 printf "# Task 903: waits\n\n**Depends on**: 904\n\n$done_when" > "$TMPDIR/docs/tasks/next/903-member.md"
 printf "# Task 904: stalled\n\n**Depends on**: none\n**Crew**: dill\n\n$done_when" > "$TMPDIR/docs/tasks/doing/904-member.md"
@@ -755,9 +769,10 @@ printf "# Task 907: loop\n\n**Depends on**: none\n**Reworked**: 2\n\n$done_when\
 printf "# Task 908: fresh\n\n**Depends on**: none\n\n$done_when" > "$TMPDIR/docs/tasks/doing/908-member.md"
 land_task 909
 out=$(plan_check 140)
-assert_contains "A question names the block" "$out" "#900   blocked: open question: Which port does the server use?"
-assert_contains "Its fix is a chat" "$out" "→ ./sprint.sh chat 900"
-assert_contains "blocked/ with no reason says so" "$out" "#901   blocked: no open question and no stamp saying why"
+assert_contains "A decision names its task and question" "$out" "#900   held: #911: Which port does the server use?"
+assert_contains "Its fix is the person's accept" "$out" "→ ./sprint.sh ship --accept 911"
+assert_contains "A defined backlog member is not in next/ yet" "$out" "#901   defined, not yet in next/"
+assert_contains "The plan reads its folder word, held on the decision" "$out" "Plan state:  doing (held on #911: Which port does the server use?, +3 more)"
 assert_contains "A placeholder Done when is named" "$out" "#902   not defined: its Done when is still the placeholder"
 assert_contains "A dependency wait names the prerequisite and its folder" "$out" "#903   waits on #904 (doing/)"
 assert_not_contains "A wait carries no command of its own" "$out" "./sprint.sh work 903"
@@ -772,24 +787,23 @@ assert_not_contains "A fresh claim carries no command" "$out" "./sprint.sh work 
 assert_not_contains "A landed member has no why line" "$(printf '%s\n' "$out" | sed -n '/Why it is not landed/,$p')" "#909"
 assert_contains "A crash keeps its own command" "$out" "→ ./sprint.sh work 906"
 assert_contains "A stalled claim keeps its own command" "$out" "→ ./sprint.sh work 904"
-assert_contains "A blocked/ task with no reason keeps its chat" "$out" "→ ./sprint.sh chat 901"
 assert_contains "Sent back twice is talked through" "$out" "→ ./sprint.sh chat 907"
-assert_contains "The result names the first cause" "$out" "Plan 140 reads blocked: 5 cause(s); the first is #900 (in blocked/)."
+assert_contains "The result names the decision" "$out" "Plan 140 reads doing (held on #911: Which port does the server use?): 4 cause(s); answer the decision to release it."
 assert_not_contains "No diagnosis runs" "$out" "Diagnosing"
 assert_not_contains "No AI offer" "$out" "--why"
 assert_not_contains "No line names plan fix yet" "$out" "plan fix"
-assert_contains "It ends on the first cause's command" "$(printf '%s\n' "$out" | tail -1)" "Next: ./sprint.sh chat 900"
+assert_contains "It ends on the first cause's command" "$(printf '%s\n' "$out" | tail -1)" "Next: ./sprint.sh ship --accept 911"
 rc=0; (cd "$TMPDIR" && bash docs/sprintbias/scripts/plan-check.sh 140 </dev/null >/dev/null 2>&1) || rc=$?
-assert_eq "A blocked plan exits 3 (id)" "3" "$rc"
+assert_eq "A plan held on a decision exits 3 (id)" "3" "$rc"
 rc=0; (cd "$TMPDIR" && bash docs/sprintbias/scripts/plan-check.sh </dev/null >/dev/null 2>&1) || rc=$?
-assert_eq "A blocked plan exits 3 (bare)" "3" "$rc"
+assert_eq "A plan held on a decision exits 3 (bare)" "3" "$rc"
 make_plan 141 STARTED "- [ ] #910 — a" >/dev/null
 printf "# Task 910: ready\n\n**Depends on**: none\n\n$done_when" > "$TMPDIR/docs/tasks/next/910-member.md"
 out=$(plan_check 141)
 assert_contains "A ready task is named ready" "$out" "#910   ready; no run has taken it yet"
 assert_not_contains "No unexplained hang-up, no diagnosis offer" "$out" "--why"
 rc=0; (cd "$TMPDIR" && bash docs/sprintbias/scripts/plan-check.sh 141 </dev/null >/dev/null 2>&1) || rc=$?
-assert_eq "A plan with nothing blocked exits 0 (id)" "0" "$rc"
+assert_eq "A plan with no cause exits 0 (id)" "0" "$rc"
 
 echo "Test: a human test already in done/ is not offered again"
 setup
@@ -817,26 +831,26 @@ printf '# Task 942: m\n\n**Depends on**: none\n' > "$TMPDIR/docs/tasks/review/94
 out=$( (cd "$TMPDIR" && bash docs/sprintbias/scripts/plan-check.sh </dev/null 2>&1) || true)
 assert_contains "landed reads review" "$out" "plan 144  review   Throwaway"
 assert_contains "signed off reads done" "$out" "plan 145  done     Throwaway"
-assert_contains "an unproven member reads blocked" "$out" "plan 146  blocked  Throwaway  (#942 in review/ with no proof)"
+assert_contains "an unproven member reads doing with its cause" "$out" "plan 146  doing    Throwaway  (#942 in review/ with no proof)"
 assert_not_contains "no '0 of N open'" "$out" "(0 of"
-assert_contains "Next goes to the blocked plan" "$out" "Next: ./sprint.sh plan check 146"
+assert_contains "Next goes to the plan with a cause" "$out" "Next: ./sprint.sh plan check 146"
 
-echo "Test: bare plan check exits 0 when nothing reads blocked"
+echo "Test: bare plan check exits 0 when no plan has a cause"
 setup
 make_plan 147 STARTED "- [ ] #943 — a" >/dev/null
 land_task 943
 make_plan 148 READY "- [ ] #944 — b" >/dev/null
 make_task 944 backlog
 rc=0; (cd "$TMPDIR" && bash docs/sprintbias/scripts/plan-check.sh </dev/null >/dev/null 2>&1) || rc=$?
-assert_eq "bare check exits 0 with nothing blocked" "0" "$rc"
+assert_eq "bare check exits 0 with no cause" "0" "$rc"
 rc=0; (cd "$TMPDIR" && bash docs/sprintbias/scripts/plan-check.sh 147 </dev/null >/dev/null 2>&1) || rc=$?
 assert_eq "id check exits 0 on a landed plan" "0" "$rc"
 
 # Bare and id must agree on every blocked class: bare walks counts first and
 # only open members (task 505 breaker), the id report walks every member.
-echo "Test: breaker — bare and id plan check agree on each blocked class"
+echo "Test: breaker — bare and id plan check agree on each cause class"
 check_rc() { local rc=0; (cd "$TMPDIR" && bash docs/sprintbias/scripts/plan-check.sh "$@" </dev/null >/dev/null 2>&1) || rc=$?; printf '%s' "$rc"; }
-blocked_case() {
+cause_case() {
     local name="$1" want="$2"
     assert_eq "$name: id exits $want" "$want" "$(check_rc 150)"
     assert_eq "$name: bare exits $want" "$want" "$(check_rc)"
@@ -846,16 +860,17 @@ fresh_pair() {
     make_plan 149 STARTED "- [ ] #949 — clean" >/dev/null; land_task 949
     make_plan 150 STARTED "- [ ] #950 — x" >/dev/null
 }
-fresh_pair; make_task 950 blocked;                                   blocked_case "blocked/" 3
-fresh_pair; make_plan 150 STARTED "- [ ] #951 — gone" >/dev/null;    blocked_case "missing file" 3
-fresh_pair; make_task 950 review;                                    blocked_case "review/ no proof" 3
+fresh_pair; make_task 950 next 952; printf '# Task 952: d\n\n**Owner**: human\n**Safety hold**: Which vendor?\n' > "$TMPDIR/docs/tasks/backlog/952-decide.md"
+cause_case "held on a decision" 3
+fresh_pair; make_plan 150 STARTED "- [ ] #951 — gone" >/dev/null;    cause_case "missing file" 3
+fresh_pair; make_task 950 review;                                    cause_case "review/ no proof" 3
 fresh_pair; make_task 950 next; printf '**Reworked**: 2\n' >> "$TMPDIR/docs/tasks/next/950-member.md"
-blocked_case "sent back twice" 3
+cause_case "sent back twice" 3
 fresh_pair; make_task 950 doing; printf '\n## Outcome\n**Result**: failed\n**Reason**: boom\n' >> "$TMPDIR/docs/tasks/doing/950-member.md"
-blocked_case "failed run" 3
+cause_case "failed run" 3
 fresh_pair; make_task 950 doing; touch -t 202001010000 "$TMPDIR/docs/tasks/doing/950-member.md"
-blocked_case "stalled claim" 3
-fresh_pair; make_task 950 doing;                                     blocked_case "fresh claim" 0
+cause_case "stalled claim" 3
+fresh_pair; make_task 950 doing;                                     cause_case "fresh claim" 0
 # A hand claim (#602): an old file moved into doing/ keeps its mtime, but the
 # move sets its ctime, so on the real claim clock it reads fresh.
 fresh_pair; make_task 950 backlog; touch -t 202001010000 "$TMPDIR/docs/tasks/backlog/950-member.md"
@@ -867,8 +882,85 @@ assert_not_contains "hand claim: plan check never reads it stalled" "$out" "#950
 out=$( (cd "$TMPDIR" && _SPRINTBIAS_CLAIM_MTIME= NO_COLOR=1 bash docs/sprintbias/scripts/status-task.sh 950 </dev/null 2>&1) || true)
 assert_contains "hand claim: status <id> dates the last change to the move" "$out" "last change 0m ago"
 fresh_pair; land_task 950; printf '**Reworked**: 3\n' >> "$TMPDIR/docs/tasks/review/950-member.md"
-blocked_case "landed after rework" 0
-fresh_pair; make_task 950 next 949;                                  blocked_case "waits on a landed dep" 0
+cause_case "landed after rework" 0
+fresh_pair; make_task 950 next 949;                                  cause_case "waits on a landed dep" 0
+
+# --- work N on an unvetted next/ task gates it inline (#708: gate retired) ---
+echo "Test: work N gates an unvetted next/ task through gate-lib.sh, then works it"
+# The stub: as the gate it stamps STUB_GATE (READY by default); as the worker it
+# writes ## Completed with a proof line and logs "work".
+_gate_stub() {
+    cat > "$TMPDIR/stub" <<'STUB'
+#!/usr/bin/env bash
+prompt=""
+while [ $# -gt 0 ]; do case "$1" in -p) prompt="$2"; shift 2 ;; *) shift ;; esac; done
+g="$(printf '%s\n' "$prompt" | sed -n 's/^The task file is at: \(.*\) — read it first\.$/\1/p' | head -1)"
+if [ -n "$g" ] && [ -f "$g" ]; then
+  v="${STUB_GATE:-READY}"
+  printf '\n## Questions\n\n**Status: %s**\n\n### Questions for the developer\nNone — task is fully defined.\n' "$v" >> "$g"
+  echo gate >> stub.log
+  printf '{"type":"result","subtype":"success","result":"```json\\n{\\"verdict\\": \\"%s\\"}\\n```"}\n' "$v"
+  exit 0
+fi
+f="$(printf '%s\n' "$prompt" | sed -n 's/^Task file: \([^ ]*\.md\).*/\1/p' | head -1)"
+[ -n "$f" ] && printf '\n## Completed\n\n**Summary**: did it\n\n**Proof**: 2026-11-29 · true · pass\n' >> "$f"
+echo work >> stub.log
+printf '{"type":"result","subtype":"success","result":"done"}\n'
+STUB
+    chmod +x "$TMPDIR/stub"
+}
+_vetted_shape() {  # _vetted_shape ID → a next/ task the gate can grade READY
+    printf '# Task %s: member\n\n**Depends on**: none\n\n## Problem\n\nX\n\n## Done when (automated)\n\n- [ ] it works (`true`)\n\n## Grounding\n\n**Sources:** none\n**Standards:** None — no design calls.\n**Terms:**\n- None.\n**Conflicts:**\n- None found.\n' "$1" \
+        > "$TMPDIR/docs/tasks/next/$1-member.md"
+}
+_work_n() {  # _work_n ID [ENV…] → the run's output
+    local id="$1"; shift
+    (cd "$TMPDIR" && env -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID -u AI_AGENT -u SPRINTBIAS_IN_AGENT \
+        SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$TMPDIR/stub" SPRINTBIAS_BREAK=off NO_COLOR=1 "$@" \
+        bash docs/sprintbias/scripts/work.sh "$id" </dev/null 2>&1) || true
+}
+setup; _gate_stub; _vetted_shape 600
+out="$(_work_n 600)"
+assert_contains "unvetted next/: screened through the gate" "$out" "no READY stamp — screening it through the readiness check"
+assert_not_contains "unvetted next/: no pointer to the retired gate" "$out" "sprint.sh gate"
+assert_eq "unvetted next/: the gate ran, then the worker" "gate work" "$(tr '\n' ' ' < "$TMPDIR/stub.log" | sed 's/ $//')"
+assert_eq "unvetted next/: READY task worked to review/" "true" "$([ -f "$TMPDIR/docs/tasks/review/600-member.md" ] && echo true || echo false)"
+setup; _gate_stub; _vetted_shape 601
+cp "$SPRINTBIAS_SRC/../tasks/.TEMPLATE-task.md" "$TMPDIR/docs/tasks/"
+printf '# State\n**sprint_TASK_ID**: 700\n**sprint_PLAN_ID**: 1\n**Last Updated**: 2026-01-01\n' > "$TMPDIR/docs/sprintbias/DOC_STATE.md"
+out="$(_work_n 601 STUB_GATE=BLOCKED)"
+assert_eq "an older gate's BLOCKED: the task stays in next/" "true" "$([ -f "$TMPDIR/docs/tasks/next/601-member.md" ] && echo true || echo false)"
+assert_eq "an older gate's BLOCKED: no blocked/ folder" "false" "$([ -d "$TMPDIR/docs/tasks/blocked" ] && echo true || echo false)"
+_dec="$(ls "$TMPDIR"/docs/tasks/backlog/*-decide-for-601-*.md 2>/dev/null | head -1)"
+assert_eq "an older gate's BLOCKED: a decision task is filed in backlog/" "true" "$([ -n "$_dec" ] && echo true || echo false)"
+assert_contains "the decision task is the person's" "$(cat "$_dec" 2>/dev/null)" "**Owner**: human"
+assert_contains "the decision task holds the task" "$(cat "$_dec" 2>/dev/null)" "**Safety hold**:"
+assert_contains "the task Depends on its decision" "$(cat "$TMPDIR/docs/tasks/next/601-member.md")" "**Depends on**: $(basename "$_dec" | cut -d- -f1)"
+assert_eq "an older gate's BLOCKED: no worker session" "gate" "$(tr -d '\n' < "$TMPDIR/stub.log")"
+assert_contains "an older gate's BLOCKED: names the person's step" "$out" "ship --accept $(basename "$_dec" | cut -d- -f1)"
+
+echo "Test: a budget stop in next/ reads the plan doing (paused), no cause"
+setup
+make_plan 160 STARTED "- [ ] #960 — a" "- [ ] #961 — b" >/dev/null
+printf "# Task 960: budget\n\n**Depends on**: none\n\n## Done when (automated)\n\n- [ ] \`true\`\n\n## Outcome\n**Result**: budget\n**Reason**: hit the cap\n**At**: 2026-11-01\n" > "$TMPDIR/docs/tasks/next/960-member.md"
+make_task 961 next
+out=$(plan_check 160)
+assert_contains "budget stop: doing, paused" "$out" "Plan state:  doing (2 of 2 open, paused)"
+assert_not_contains "budget stop: no cause" "$out" "Needs you:"
+
+echo "Test: an older task with no **Plan** and no **Docs** field takes **Plan** after **Created** (task 713)"
+_old="$(mktemp -d)"
+printf '# Task 70: old\n\n**Feature**: none\n**Created**: 2025-01-01\n**Depends on**: none\n' > "$_old/70-old.md"
+printf '# Task 71: older\n\n**Created**: 2025-01-01\n**Docs**: none\n**Depends on**: none\n' > "$_old/71-older.md"
+printf '# Task 72: no fields\n\nJust prose.\n' > "$_old/72-bare.md"
+_rc=0
+(cd "$_old" && bash -c '. "$1/lib.sh" && sprintbias_set_task_plan 70-old.md 48 >/dev/null && sprintbias_set_task_plan 71-older.md 48 >/dev/null && { sprintbias_set_task_plan 72-bare.md 48 >/dev/null; echo "rc=$?" > rc; }' _ "$SPRINTBIAS_SRC") || _rc=$?
+assert_eq "older task: the helper runs" "0" "$_rc"
+assert_eq "no Plan, no Docs: Plan lands right after Created" "**Created**: 2025-01-01|**Plan**: 48|**Depends on**: none" "$(sed -n '4,6p' "$_old/70-old.md" | paste -sd'|' -)"
+assert_eq "an old Docs field: Plan still lands after Created" "**Created**: 2025-01-01|**Plan**: 48|**Docs**: none" "$(sed -n '3,5p' "$_old/71-older.md" | paste -sd'|' -)"
+assert_eq "a second run leaves one Plan line" "1" "$( (cd "$_old" && bash -c '. "$1/lib.sh" && sprintbias_set_task_plan 70-old.md 48' _ "$SPRINTBIAS_SRC" >/dev/null); grep -c '^\*\*Plan\*\*:' "$_old/70-old.md")"
+assert_eq "no Created anchor: the helper refuses and writes nothing" "rc=1|0" "$(cat "$_old/rc")|$(grep -c 'Plan' "$_old/72-bare.md" || true)"
+rm -rf "$_old"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

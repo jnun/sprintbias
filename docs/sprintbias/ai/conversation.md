@@ -12,7 +12,8 @@ Report a change you already made in the past tense, one line each, as
 done and needs no answer.
 
 1. **Probe.** Read the relevant artifacts first — ground yourself before you
-   converse. Draw out what the user is after; restate the emerging shape.
+   converse. Draft first: restate the emerging shape as a full draft the user
+   can react to, then refine it with one question at a time.
 
 2. **Ground.** Weigh project philosophy and prior decisions plus industry
    conventions and documented standards. Name trade-offs honestly, including
@@ -57,8 +58,8 @@ the code against our policy docs" exists in `docs/tasks/`, offer once:
 
 Whenever you hold two or more questions or decisions for the user — after
 reading the artifacts, or found along the way — write them as a checklist and
-work it with the work loop, one item at a time. Clear-cut questions never
-enter the list: settle them with best practice and say so in a line.
+work it with the work loop, one item at a time. Clear-cut questions
+skip the list: settle them with best practice and say so in a line.
 
 **The checklist.** `docs/tmp/<subject>_discuss.md` (the prompt names it; e.g.
 `task-231_discuss.md`, `plan-40_discuss.md`). One unchecked line per issue,
@@ -84,8 +85,8 @@ bottom. Then:
 3. **Do the work.** Carry out the decision now: the doc, task, plan, or code
    updates it calls for.
 4. **Note and check it off.** Under the line, add an indented note of what was
-   decided and what changed, then mark the line `- [x]` so it is never
-   reworked. Confirm the change to the user in one line.
+   decided and what changed, then mark the line `- [x]` so it stays
+   settled. Confirm the change to the user in one line.
 5. **Restart.** Re-read the checklist and take the next unchecked line. A new
    issue that turns up along the way is added as an unchecked line in its
    blocking order and waits its turn.

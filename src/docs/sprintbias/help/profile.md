@@ -4,10 +4,10 @@ docs/project.md is the one place that says where this project's
 knowledge lives: stack, code layout (and where new code goes), commands (run /
 test / lint / build), sources of truth (glossary / lexicon / taxonomy,
 architecture, decisions, API, security, the instruction files you own), and
-environments (local, CI, deploy — and who may deploy). Pointers and one-line
-facts only; it never copies a document's content, and never records secrets.
+environments (local, CI, deploy — and who may deploy). It records pointers
+and one-line facts only, and leaves secrets and document content where they are.
 
-Every AI command orients from it. The gate grounds each task in it: the task's
+Every AI command orients from it. The readiness check grounds each task in it: the task's
 ## Grounding names the sources it relies on, the terms it uses, and the
 conflicts settled before work.
 
@@ -35,7 +35,7 @@ profile check needs no AI and runs automatically before work and plan start
   - more than ~15 lines under ## Known edges
 
 The map's ## Known edges section lists cases that broke before, one line each
-(class: case (#id)). promote --reject adds them; every agent is told to test the ones its
+(class: case (#id)). ship --reject adds them; every agent is told to test the ones its
 change touches; a profile refresh keeps them, merging lines of one class. The
 check skips its paths.
 

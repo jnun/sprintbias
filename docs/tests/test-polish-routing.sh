@@ -73,9 +73,9 @@ has   "nothing left to polish" "$out" "Nothing to polish"
 
 echo "Test 3: plan:N waits for its members; a task not landed is refused"
 out="$(polish plan 2)"
-has   "plan 2 reads open work" "$out" "polish runs once every member has landed"
+has   "plan 2 reads open work" "$out" "polish runs once every member is in review"
 out="$(polish 33)"
-has   "a task in next/ is refused" "$out" "has not landed"
+has   "a task in next/ is refused" "$out" "is not in review"
 
 echo "Test 4: --safe tells the lane to change nothing"
 out="$(polish plan:1 --safe)"

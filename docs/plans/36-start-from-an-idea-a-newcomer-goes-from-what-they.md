@@ -38,16 +38,19 @@ most ideas and the least time.
 
 - #477 — start: one front door from what you want to a first small win
 - #620 — import-doc.py turns Word, ODT, HTML, RTF and text files into project .md files, keeping the originals
+- #697 — Person step: import a real Word doc (with a multi-paragraph table cell an
 - #626 — Fix #620: `.docx` content survives once
 - #625 — Fix #620: Done when: `.html` keeps headings and paragraphs; an unreadable file c
 - #624 — Fix #620: Done when: `.html` keeps lists
 - #481 — Idea and feature outlines speak owner language
+- #698 — Person step: read a fresh idea template and feature template as a non-eng
 - #478 — start brings in Word, Google Docs, PDF, notes and code as project files
 - #479 — start turns scattered notes into one owner-level outline
 - #661 — Fix #479: Decided ("resuming with `--into` keeps the folder even when nothing ca
 - #480 — start ends with features and one smallest-win plan, ready to build
 - #482 — A person in any AI chat who says I have an idea gets the start flow
 - #622 — Human test for plan 36
+- #696 — Fix: the suite's one failure, test-chat.sh Test 13 "gone: no temp
 
 ## Signoff (human)
 
@@ -68,6 +71,15 @@ One walkthrough as a newcomer, in a fresh install in an empty folder:
 - Decided: the plan's Signoff holds only the end-to-end steps no member
   checks, because plan start gathers every member's Signoff (human) into the
   same human test, so a repeated line would be checked twice.
+- Decided: fixed the `chat <folder>` sweep's cleanup so every signal trap runs
+  it in full before exiting (`sweep_cleanup` in chat-folder.sh), because a
+  closed window sends end of input and HUP together, and a HUP that lands as
+  the EXIT trap starts ran `exit 129` inside it and skipped removing the
+  `sprintbias-sweep.*` folder (test-chat.sh Test 13 "gone" under suite load).
+- Decided: fixed the sweep cleanup to remove its temp folder before the
+  prefetch process walk and again after it, and Tests 13–13c to wait for the
+  temp folder as well as the processes, because under full-suite load the walk
+  ran for seconds with the folder still present and the test checked mid-walk.
 
 
 <!--
@@ -76,3 +88,12 @@ index, not a container: Status is DRAFT | READY | STARTED, and members stay in
 their own lifecycle folders. Keep it plain text — no emoji, color, or ASCII art.
 See docs/sprintbias/guides/doc-style.md
 -->
+
+## Polish
+
+Polished 2026-11-28, one fixing run per area.
+
+- lane 1: 2 fixed · 1 filed
+- docs: 3 fixed · 1 filed
+- docs: 3 fixed · 1 filed
+- suite: red

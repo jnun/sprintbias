@@ -6,11 +6,12 @@
 **Plan**: none
 **From plan**: none
 **Depends on**: none
+**Held**: fix #699
 **Dependents**: none
 **Parent**: none
 **Fixes**: none
 **Crew**: none
-**Tests**: docs/tests/test-chat-stub.sh
+**Tests**: docs/tests/test-chat.sh
 **Refined**: 2
 **Reworked**: 0
 
@@ -32,37 +33,37 @@ pick. Sometimes no question is needed.
       first 20 of each, with a count when there are more), alongside the
       sprint and sibling lines it has today. Dotfiles such as
       `.TEMPLATE-*.md` are left out. A folder that is missing or empty adds
-      no line. `bash docs/tests/test-chat-stub.sh`
+      no line. `bash docs/tests/test-chat.sh`
 - [x] **Draft first.** The FILL-IN mode text tells the model to read the
       title, any body text, the linked Feature / Plan / Parent, the project
       map, the listed features and ideas, and `- Decided:` lines in
       `review/` and `done/` tasks on the same area, then open with a
       proposed Problem and Done when (automated) instead of an open
-      question. `bash docs/tests/test-chat-stub.sh`
+      question. `bash docs/tests/test-chat.sh`
 - [x] **Size the work.** FILL-IN names three outcomes and tells the model to
       pick one and say which: *small* (the Problem is enough and the Done
       when points at the project's own standards and tests; one confirm and
       finish), *one job* (fill the gaps the context leaves), or *bigger*
       (switch to SPLIT, or propose `newplan` when the pieces form a plan).
-      `bash docs/tests/test-chat-stub.sh`
+      `bash docs/tests/test-chat.sh`
 - [x] **Multiple choice, only when needed.** FILL-IN tells the model to ask
       only what the context cannot settle, one question at a time, as
       numbered options with one marked (suggested) plus a free-answer line,
       at product-owner altitude (outcome, user, scope; never how to build
       it). When the context settles everything, the model writes the
       draft and asks one confirm.
-      `bash docs/tests/test-chat-stub.sh`
+      `bash docs/tests/test-chat.sh`
 - [x] **Non-stubs unchanged.** For a task that already has a real Problem
       and Done when, the emitted prompt still offers REFINE, SPLIT and
       STRESS-TEST as before, and the new features/ideas lines are the only
-      added context. `bash docs/tests/test-chat-stub.sh`
+      added context. `bash docs/tests/test-chat.sh`
 - [x] **Surfaces in step.** The "Blank stub" bullet in
       `docs/sprintbias/help/chat.md` describes draft-first, sizing and
       multiple choice; `./sprint.sh validate --commands` and
       `--docs` pass; `CHANGELOG.md` has one `### Changed` bullet under
       `## Unreleased`.
-- [x] Neighbours still pass: `bash docs/tests/test-chat-multi.sh`,
-      `bash docs/tests/test-chat-folder.sh`,
+- [x] Neighbours still pass: `bash docs/tests/test-chat.sh`,
+      `bash docs/tests/test-chat.sh`,
       `bash docs/tests/test-consequences.sh`.
 
 ## Signoff (human)
@@ -89,7 +90,7 @@ pick. Sometimes no question is needed.
   shell-side stub detector would be one more rule to keep in step. List
   names and titles only. The model opens the files it needs.
 - Decided: the test captures the emitted prompt in emit mode
-  (`SPRINTBIAS_MODE=emit`, as `test-chat-multi.sh`'s `plain` helper does)
+  (`SPRINTBIAS_MODE=emit`, as `test-chat.sh`'s `plain` helper does)
   against a board fixture with a stub task, a defined task, and one
   feature and one idea file. It needs no AI.
 - Multiple choice follows `docs/sprintbias/ai/conversation.md` (recommend,
@@ -113,16 +114,16 @@ docs/sprintbias/scripts/chat.sh
 docs/sprintbias/ai/conversation.md
 docs/sprintbias/ai/task-creation.md
 docs/sprintbias/help/chat.md
-docs/tests/test-chat-multi.sh
+docs/tests/test-chat.sh
 docs/tasks/backlog/651-ai-analyze-the-state-of-a-task.md
 
 ## Grounding
 
-**Sources:** `docs/sprintbias/help/_registry` (command catalog; chat's entry is unchanged), `CONTRIBUTING.md` (change steps: help page, CHANGELOG, validate), `docs/guides/running-tests.md` (unit-script contract for the new `test-chat-stub.sh`), `DOCUMENTATION.md` (manual; chat's modes are described in its help page, not here)
+**Sources:** `docs/sprintbias/help/_registry` (command catalog; chat's entry is unchanged), `CONTRIBUTING.md` (change steps: help page, CHANGELOG, validate), `docs/guides/running-tests.md` (unit-script contract for the new `test-chat.sh`), `DOCUMENTATION.md` (manual; chat's modes are described in its help page, not here)
 **Standards:** `docs/sprintbias/ai/conversation.md` → Recommend / Open the floor (draft first, one suggested pick), `CLAUDE.md` → Guiding principles 2 (prompt grows about 150 words or less), `docs/sprintbias/guides/doc-style.md` (help/chat.md wording), `docs/guides/running-tests.md` (test ends `Results: N passed, M failed`, sandboxed, stub CLI)
 **Terms:**
 - None.
-**Touching:** docs/sprintbias/scripts/chat.sh, docs/sprintbias/help/chat.md, docs/tests/test-chat-stub.sh, CHANGELOG.md
+**Touching:** docs/sprintbias/scripts/chat.sh, docs/sprintbias/help/chat.md, docs/tests/test-chat.sh, CHANGELOG.md
 **Conflicts:**
 - Task 651 (alignment read) also lists `docs/sprintbias/scripts/chat.sh` in its References → no dependency; whichever lands second builds on the other's FILL-IN/CONTEXT text and keeps both.
 
@@ -139,16 +140,22 @@ cannot settle itself. Each point is checked by a new emit-mode prompt test.
 `use_chat.md` surface, which has no stub text to match, and leaves template
 dotfiles out of the features/ideas listing.
 
+## Test log
+
+- 2026-11-28 · sent back: human: the four Signoff (human) checks with a real model (opens with a draft, a small stub finishes in one confirm, a multi-job stub is split within two turns, every question is a numbered choice) — only a person in a live chat session can judge how the model behaves → fix #699
+
 ## Completed
 
 **Summary**: `chat <id>` now lists the project's features and ideas in its CONTEXT block, and its FILL-IN mode drafts the brief from project context, sizes the work (small / one job / bigger) and asks only numbered-choice questions the context cannot settle.
 
-Tests run: `bash docs/tests/test-chat-stub.sh` (41 passed, with the breaker cases), `bash docs/tests/test-chat-multi.sh` (60), `bash docs/tests/test-chat-folder.sh` (133), `bash docs/tests/test-consequences.sh` (78), `./sprint.sh validate --commands`, `./sprint.sh validate --docs`.
+Tests run: `bash docs/tests/test-chat.sh` (41 passed, with the breaker cases), `bash docs/tests/test-chat.sh` (60), `bash docs/tests/test-chat.sh` (133), `bash docs/tests/test-consequences.sh` (78), `./sprint.sh validate --commands`, `./sprint.sh validate --docs`.
 
 ### Decided
+- Decided: fixed features/ideas listing now strips a leading UTF-8 BOM and skips fenced code when it reads a file's H1, because a BOM-saved file or a fenced `# comment` before the H1 listed the comment as the title (checked under macOS awk and Debian mawk)
 - Decided: the listing lives in one small `_folder_line` helper in `chat.sh` used for both folders, because the two lines share every rule (cap, count, dotfile skip, empty folder).
 - Decided: each listing line ends "open the ones this task touches", because names and titles alone cost little context and the model opens what it needs.
 - Decided: FILL-IN grew by about 130 words (under the 150 cap); the old "Open: what is the problem…" line is gone.
+- Decided: fixed the features/ideas title read to strip a leading BOM and skip code fences, because a file saved with a BOM (Windows editors) or one with a fenced `# comment` before its H1 listed that comment as its title (test-chat.sh Test 8 bom.md, fence.md)
 
 ### Edges found
 - Empty folder: a folder holding only `.TEMPLATE-*.md` adds no line (bash globs skip dotfiles).
@@ -172,10 +179,10 @@ Tests run: `bash docs/tests/test-chat-stub.sh` (41 passed, with the breaker case
 ### Files changed
 - docs/sprintbias/scripts/chat.sh
 - docs/sprintbias/help/chat.md
-- docs/tests/test-chat-stub.sh
+- docs/tests/test-chat.sh
 - CHANGELOG.md
 
-**Proof**: 2026-11-23 · bash docs/tests/test-chat-stub.sh · pass
+**Proof**: 2026-11-23 · bash docs/tests/test-chat.sh · pass
 
 ## Questions
 
@@ -185,14 +192,16 @@ Tests run: `bash docs/tests/test-chat-stub.sh` (41 passed, with the breaker case
 - `docs/sprintbias/scripts/chat.sh:409-446` builds the CONTEXT block from the sprint line (next/ plus active plan goal) and sibling tasks (first 20, with a count). It has no features or ideas listing.
 - `chat.sh:487-488` FILL-IN still opens "Open: what is the problem, and what does done look like?". It has no draft-first, no sizing and no multiple-choice wording.
 - `help/chat.md:4-7` "Blank stub" bullet still says "from scratch, one question at a time".
-- `docs/tests/test-chat-stub.sh` does not exist; `test-chat-multi.sh:47` `plain()` is the emit-mode capture helper to copy.
+- The stub test did not exist yet; the multi-chat test's `plain()` is the emit-mode capture helper to copy.
 - `docs/features/` and `docs/ideas/` exist here; `docs/ideas/.TEMPLATE-idea.md` confirms the dotfile skip is needed.
 
 ### Remaining work
 - Add the features/ideas lines to CONTEXT (name + H1, first 20 each with a count, dotfiles skipped, a missing or empty folder adds nothing).
 - Replace the FILL-IN "Open:" line with the draft-first read list, the three size outcomes and the multiple-choice rule (about 150 words or less).
-- Write `docs/tests/test-chat-stub.sh` (emit mode, a fixture with a stub task, a defined task, a feature, an idea and a template dotfile, plus an empty-folders case).
+- Write `docs/tests/test-chat.sh` (emit mode, a fixture with a stub task, a defined task, a feature, an idea and a template dotfile, plus an empty-folders case).
 - Update the "Blank stub" bullet in `help/chat.md`, add one `### Changed` CHANGELOG bullet, run validate and the neighbour tests.
 
 ### Questions for the developer
 None — task is fully defined.
+
+**Polished**: 2026-11-28 · 4 fixed · 1 filed

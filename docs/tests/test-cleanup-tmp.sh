@@ -268,28 +268,6 @@ else
     assert_file_missing "Other stale file still deleted" "$TMPDIR/docs/tmp/free.txt"
 fi
 
-# Test 18: the cleanup demo teaches only what the script does. Every flag it
-# shows is accepted, and its y/N line matches the real prompt word for word.
-echo "Test 18: demo matches the script"
-DEMO="$SPRINTBIAS_SRC/learning/cleanup.py"
-flags=$(grep -oE '\./sprint\.sh cleanup( --?[a-z-]+)+' "$DEMO" | grep -oE ' --?[a-z-]+' | sort -u)
-for flag in $flags; do
-    setup
-    rc=0
-    bash "$TMPDIR/docs/sprintbias/scripts/cleanup-tmp.sh" "$flag" </dev/null >/dev/null 2>&1 || rc=$?
-    assert_exit_code "demo flag $flag is accepted" "0" "$rc"
-done
-setup
-touch -t 202601010000 "$TMPDIR/docs/tmp/a.txt" "$TMPDIR/docs/tmp/b.txt"
-output=$(bash "$TMPDIR/docs/sprintbias/scripts/cleanup-tmp.sh" </dev/null 2>&1) || true
-prompt=$(grep -oE 'Delete [0-9]+ stale files\? \[y/N\]' <<<"$output" | sed 's/[0-9][0-9]*/N/')
-demo_prompt=$(python3 -I "$DEMO" --fast --no-color </dev/null | grep -oE 'Delete [0-9]+ stale files\? \[y/N\]' | head -1 | sed 's/[0-9][0-9]*/N/')
-if [ -n "$prompt" ] && [ "$prompt" = "$demo_prompt" ]; then
-    echo "  PASS: demo prompt matches ($prompt)"; PASS=$((PASS + 1))
-else
-    echo "  FAIL: demo prompt '$demo_prompt' vs script '$prompt'"; FAIL=$((FAIL + 1))
-fi
-
 # --- Summary ---
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

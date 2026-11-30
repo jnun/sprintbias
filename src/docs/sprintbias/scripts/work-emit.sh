@@ -3,7 +3,7 @@
 #
 # Sourced by work.sh (not a command: no registry row, no help page) once the
 # queue is built, gated and ranked; it reads work.sh's settings (TASK_FILES,
-# COUNT, _TASK_RULES, _CHECKS_LIST, RUN_BREAK, BREAK_MODE, RUN_AUDIT,
+# COUNT, _TASK_RULES, _CHECKS_LIST, RUN_BREAK, BREAK_MODE,
 # PARALLEL, MAX_JOBS). On orchestration-capable tiers
 # (claude-code Task tool; grok-build spawn_subagent) it emits one prompt that
 # hands each task to a FRESH subagent, so contexts never mix; other tiers get
@@ -11,9 +11,9 @@
 
 # Emit orchestrator goal (fan-out + sequential).
 _WORKER_GOAL="Land each task ## Completed → review/. Workers decide, record and finish
-(the finishing rule each worker carries); only work that cannot start goes to blocked/."
+(the finishing rule each worker carries); a decision only the person can make returns to next/."
 
-_orient="$(sprintbias_orient)"
+_orient="$(sprintbias_orient session)"
 _parallel="$(sprintbias_parallel_rule)"
 _proof="$(sprintbias_proof_rule)"
 # Fast mode rides with the proof rule so every worker prompt carries it.
@@ -29,7 +29,7 @@ for ((i=0; i<COUNT; i++)); do
   case "$_tf" in
     "$WORKING_DIR"/*)
       _task_list="${_task_list}
-- $_tf  (already in doing/ — RESUME unfinished work; do not re-gate)"
+- $_tf  (already in doing/ — RESUME unfinished work as it stands, past the gate)"
       ;;
     *)
       _task_list="${_task_list}
@@ -47,8 +47,8 @@ _check_step=""
 if [ -n "$_CHECKS_LIST" ]; then
   _check_step="
    Checks (before the breaker and before the task moves to review/): from the
-   project root run each command below. When one fails, fix the code (never
-   the Check: line) and run them again, up to two repair rounds. Still
+   project root run each command below. When one fails, fix the code (the
+   Check: line stays as written) and run them again, up to two repair rounds. Still
    failing: unless an open task is titled \"Fix check: <rule>\", run
    ./sprint.sh newtask \"Fix check: <rule>\", then write
    **Checks:** failing — #<that task's id> under the task's ## Completed.
@@ -78,10 +78,6 @@ $(sprintbias_break_rule "docs/tasks/<stage>/<name>")"
   fi
 fi
 
-_audit_step=""
-[ "$RUN_AUDIT" -eq 1 ] && _audit_step="
-   d. If it landed in review/, run: ./sprint.sh polish --code docs/tasks/review/<name>"
-
 _dep_order_note="
 Dependency order: only start a task when every '**Depends on**' id is in
 done/, or in review/ with a '**Proof**:' line under ## Completed (or absent
@@ -90,8 +86,8 @@ dependents. Among runnable tasks, take the first in the list below: it is in
 launch order (most tasks waiting on it in this run, then most **Touching:**
 files, then lowest ID).
 If a listed path is already under doing/, it is a RESUME — work it in place
-(do not move from next/). Prerequisites still in backlog/ or blocked/ are
-NOT auto-lifted; leave their dependents in next/ and tell the user to run
+(it stays in doing/). Prerequisites still in backlog/ stay
+in backlog/; leave their dependents in next/ and tell the user to run
 ./sprint.sh chat <id>."
 
 # The closing report: the same shape work prints in exec mode
@@ -117,9 +113,9 @@ For each task now in review/ (built — waiting on the human), one checklist:
            suggestion the gate took (its 'Settled (accept suggestions)' block), as written>
        Want one changed? → ./sprint.sh newtask \"<the change you want>\"
     2. Try the change. Something wrong?
-       → ./sprint.sh promote --reject <id> \"what is wrong\"
+       → ./sprint.sh ship --reject <id> \"what is wrong\"
     3. Happy with it? Sign it off (the breaker checks it first):
-       → ./sprint.sh promote --accept <id>
+       → ./sprint.sh ship --accept <id>
   (for each '- Decided:' line saying out of scope with no #<id>, add after step 1:
          Unfiled gap: <the gap> → ./sprint.sh newtask \"<the gap>\"
    and when the task has no **Proof** line, add after step 1:
@@ -128,26 +124,29 @@ For each task now in review/ (built — waiting on the human), one checklist:
    drop step 1 and renumber when there are no calls. When the
    task's Tests field names suite scripts, step 3 reads instead:)
     3. Happy with it? Sign it off (the breaker checks it, then its tests):
-       → ./sprint.sh promote <id>
+       → ./sprint.sh ship <id>
 
-For each task that did NOT complete (landed in blocked/, or stopped short in doing/):
+For each task still open (returned to next/ on a decision, or stopped short in doing/),
+and each new problem a worker filed to backlog/:
 ▸ Needs your attention (<N> did not complete this run):
-    <name>  [failed|incomplete|blocked]
+    <name>  [failed|incomplete|decision]
       Why:   <the one-line Reason from that task's ## Outcome stamp>
-      Where: <docs/tasks/blocked/<name>, or docs/tasks/doing/<name> when it stopped short>
+      Where: <docs/tasks/next/<name> on a decision, or docs/tasks/doing/<name> when it stopped short>
       → ./sprint.sh work <id>   # resume it (doing/)
-      → ./sprint.sh chat <id>   # rework or redefine with AI assistance (blocked/)
+      → ./sprint.sh work        # on a decision: files it as your decision task; answer it, then ship --accept <its id>
+    New problems filed to backlog/ this run:
+      #<id> <title>
 
 When any task recorded '### Doc follow-ups', end with:
 ▸ Doc follow-ups recorded (<N>) — filed into one backlog task on the next
-  ./sprint.sh work or promote.
+  ./sprint.sh work or ship.
 
 Use each task's numeric id for <id>."
 
 # One prompt for both tiers: an orchestrator hands each task to a fresh
 # subagent; without a subagent tool the agent works them one at a time.
 if sprintbias_orchestration_capable; then
-  _how="Execute each task in $(sprintbias_subagent_own_fresh work) so tasks never share
+  _how="Execute each task in $(sprintbias_subagent_own_fresh work) so each task has its own
 context. Dispatch them $_jobs_hint. You are the orchestrator — the subagents
 do the work, you move the files."
   _do="2. Launch a subagent whose entire instruction is:
@@ -162,8 +161,8 @@ $_proof\"$_check_step$_break_step
    docs/tasks/review/<name> when the worker moved it) and route it:
    a. contains a '## Completed' section"
 else
-  _how="Work the tasks ONE AT A TIME, in dependency order (then the listed launch order). You do not
-have a subagent tool, so you are the worker, not an orchestrator — after
+  _how="Work the tasks ONE AT A TIME, in dependency order (then the listed launch order). With no
+subagent tool here, you are the worker, not an orchestrator — after
 finishing each task, reset your focus and start the next one from a clean slate."
   _do="2. Read docs/tasks/doing/<name> and do the work:
 $_TASK_RULES
@@ -190,17 +189,18 @@ $_do → first DELETE any stale '## Outcome'
       block left by a prior failed attempt (a completed task must not carry a
       contradictory failure stamp into review/), then, unless it is already
       there, git mv it to docs/tasks/review/ || mv it to docs/tasks/review/
-      Then tell the user: Requires human review; close it with ./sprint.sh promote <id> (or ./sprint.sh promote --accept <id> when its **Tests** line is none).
-   b. the worker wrote ## Outcome with **Result**: blocked (the task cannot
-      start) → keep that Outcome and git mv it to docs/tasks/blocked/ ||
-      mv it to docs/tasks/blocked/
+      Then tell the user: Requires human review; close it with ./sprint.sh ship <id> (or ./sprint.sh ship --accept <id> when its **Tests** line is none).
+   b. the worker wrote ## Outcome with **Result**: decision (a call only the
+      person can make) → keep that Outcome and git mv it to docs/tasks/next/ ||
+      mv it to docs/tasks/next/; the next ./sprint.sh work files the question
+      as the person's decision task and holds the task on it
    c. otherwise (it stopped short) → leave it in docs/tasks/doing/, where the
       next ./sprint.sh work resumes it, ending with a durable ## Outcome stamp
       so every dependent's hold line can name the reason:
         ## Outcome
         **Result**: incomplete
         **Reason**: <one line — why it stopped short>
-        **At**: <today, YYYY-MM-DD>${_audit_step}
+        **At**: <today, YYYY-MM-DD>
 
 Tasks (in order):$_task_list
 

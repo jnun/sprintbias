@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Each check is a string run by eval, so its $vars expand at check time.
 # shellcheck disable=SC2016
-# Test: fast mode switch — `./sprint.sh fast [on|off]` (scripts/fast.sh), the
+# Test: fast mode switch — `./sprint.sh config set FAST on|off` and the FAST
+# line of `config show` (scripts/config.sh), the
 # lib.sh reader sprintbias_fast_on, leading --fast / --steady, work / polish
 # --fast, and the fast: on|off line in the provider banner and status. Fast on
 # also skips the AI CLI's permission prompts and runs work / polish in parallel,
@@ -40,40 +41,42 @@ fast_on() {  # fast_on [ENV=val] → prints on|off via the lib.sh reader
 }
 
 echo "Syntax"
-check "fast.sh parses"   'bash -n "$ROOT/docs/sprintbias/scripts/fast.sh"'
+check "config.sh parses" 'bash -n "$ROOT/docs/sprintbias/scripts/config.sh"'
 
 # ── Default ──────────────────────────────────────────────────────────
 echo "Default"
 check "tracked config ships FAST=off"     'grep -qx "FAST=off" "$TRACKED"'
 check "reader defaults to off"            '[ "$(fast_on)" = off ]'
-out="$(sb fast)"
-check "bare fast prints fast: off"        '[[ "$out" == *"fast: off"* ]]'
-check "bare fast shows how to flip"       '[[ "$out" == *"./sprint.sh fast on"* && "$out" == *"./sprint.sh fast off"* ]]'
-check "bare fast writes nothing"          '[ ! -f "$LOCAL" ]'
+fastline() { sb config show | grep -E '^  FAST '; }
+out="$(fastline)"
+check "config show: FAST off from config"  '[[ "$out" =~ FAST\ +off\ +config$ ]]'
+check "config show writes nothing"        '[ ! -f "$LOCAL" ]'
 out="$(grep -v '^FAST=' "$TRACKED" > "$TMP/nofast"; cp "$TMP/nofast" "$TRACKED"; fast_on)"
 check "no FAST key anywhere → off"        '[ "$out" = off ]'
 cp "$ROOT/docs/sprintbias/config" "$TRACKED"
 
-# ── fast on / off write config.local ─────────────────────────────────
+# ── config set FAST on / off writes config.local ─────────────────────
 echo "Switch"
-out="$(sb fast on)"
-check "fast on creates config.local"      '[ -f "$LOCAL" ] && grep -qx "FAST=on" "$LOCAL"'
-check "fast on reports on"                '[[ "$out" == *"fast: on"* ]]'
+out="$(sb config set FAST on)"
+check "set FAST on creates config.local"  '[ -f "$LOCAL" ] && grep -qx "FAST=on" "$LOCAL"'
+check "set FAST on names config.local"    '[[ "$out" == *"FAST=on saved to docs/sprintbias/config.local"* ]]'
+check "config show: FAST on from config.local" '[[ "$(fastline)" =~ FAST\ +on\ +config.local$ ]]'
 check "reader sees on"                    '[ "$(fast_on)" = on ]'
 check "tracked config untouched"          '[ "$(tracked_sum)" = "$SUM0" ]'
 echo "MODEL_DEFAULT=sonnet" >> "$LOCAL"
-out="$(sb fast off)"
-check "fast off rewrites in place"        '[ "$(grep -c "^FAST=" "$LOCAL")" = 1 ] && grep -qx "FAST=off" "$LOCAL"'
+out="$(sb config set FAST off)"
+check "set FAST off rewrites in place"        '[ "$(grep -c "^FAST=" "$LOCAL")" = 1 ] && grep -qx "FAST=off" "$LOCAL"'
 check "other local keys kept"             'grep -qx "MODEL_DEFAULT=sonnet" "$LOCAL"'
 check "reader sees off"                   '[ "$(fast_on)" = off ]'
 check "tracked config still untouched"    '[ "$(tracked_sum)" = "$SUM0" ]'
-check "bad argument exits non-zero"       '! sb fast maybe >/dev/null'
+check "FAST maybe exits non-zero"         '! sb config set FAST maybe >/dev/null'
+check "retired fast exits non-zero"       '! sb fast on >/dev/null'
 
 # ── Precedence: env/flag → config.local → config ─────────────────────
 echo "Precedence"
-sb fast off >/dev/null
+sb config set FAST off >/dev/null
 check "env on beats config.local off"     '[ "$(fast_on SPRINTBIAS_FAST=on)" = on ]'
-sb fast on >/dev/null
+sb config set FAST on >/dev/null
 check "env off beats config.local on"     '[ "$(fast_on SPRINTBIAS_FAST=off)" = off ]'
 rm -f "$LOCAL"
 sed 's/^FAST=off$/FAST=on/' "$ROOT/docs/sprintbias/config" > "$TRACKED"
@@ -85,15 +88,15 @@ cp "$ROOT/docs/sprintbias/config" "$TRACKED"; SUM0="$(tracked_sum)"
 # ── Per-run leading flags ────────────────────────────────────────────
 echo "Per-run flags"
 echo "FAST=off" > "$LOCAL"
-out="$(sb --fast fast)"
-check "--fast turns it on for the run"    '[[ "$out" == *"fast: on"* && "$out" == *"this run"* ]]'
+out="$(sb --fast config show | grep -E '^  FAST ')"
+check "--fast turns it on for the run"    '[[ "$out" == *" on "* && "$out" == *"environment (--fast / --steady)"* ]]'
 check "--fast leaves config.local alone"  '[ "$(cat "$LOCAL")" = "FAST=off" ]'
 echo "FAST=on" > "$LOCAL"
-out="$(sb --steady fast)"
-check "--steady turns it off for the run" '[[ "$out" == *"fast: off"* ]]'
+out="$(sb --steady config show | grep -E '^  FAST ')"
+check "--steady turns it off for the run" '[[ "$out" == *" off "* && "$out" == *"environment"* ]]'
 check "--steady leaves config.local alone" '[ "$(cat "$LOCAL")" = "FAST=on" ]'
-out="$(sb --steady -c fast)"
-check "--steady combines with -c"         '[[ "$out" == *"fast: off"* ]]'
+out="$(sb --steady -c config show | grep -E '^  FAST ')"
+check "--steady combines with -c"         '[[ "$out" == *" off "* && "$out" == *"environment"* ]]'
 
 # work / polish --fast keep 4 jobs and export fast on for the run (one parse arm: --assist is retired, #634).
 W="$ROOT/docs/sprintbias/scripts/work.sh"
@@ -244,56 +247,56 @@ check "work exec: fast off omits it"         '[[ "$out" != *"$FR"* && "$out" == 
 
 # ── Crew holds and lanes (task 419) ──────────────────────────────────
 # Fast lets a member take over a stalled hold and treats May touch as a
-# routing preference; the orcha builds and asks only goal questions. Steady
+# routing preference; the lead builds and asks only goal questions. Steady
 # keeps rules 2 and 3 and "Leave product code to the members" as they were.
 echo "Crew holds and lanes"
-sb crew add orcha "Holds the plan and routes tasks" --orcha >/dev/null
+sb crew add lead "Holds the plan and routes tasks" --lead >/dev/null
 TK="Takeover: #id from <holder> to dill"
 out="$(emit on crew dill 100)"
-check "member (on): message holder or orcha"   '[[ "$out" == *"message the holder or the orcha first"* ]]'
-check "member (on): orcha confirms a stall"     '[[ "$out" == *"Take it only when the orcha confirms the holder has stalled"* ]]'
-check "member (on): subagents not in agents"    '[[ "$out" == *"the orcha tracks its subagents, which ./sprint.sh agents never lists"* ]]'
-check "member (on): neither live in agents"     '[[ "$out" == *"./sprint.sh agents shows a live session for neither the holder nor the orcha"* ]]'
+check "member (on): message holder or lead"   '[[ "$out" == *"message the holder or the lead first"* ]]'
+check "member (on): lead confirms a stall"     '[[ "$out" == *"Take it only when the lead confirms the holder has stalled"* ]]'
+check "member (on): subagents not in crew"      '[[ "$out" == *"the lead tracks its subagents, which ./sprint.sh crew never lists"* ]]'
+check "member (on): neither running in crew"    '[[ "$out" == *"./sprint.sh crew shows neither the holder nor the lead running"* ]]'
 check "member (on): no holder-only agents test" '[[ "$out" != *"shows no live session for the holder"* ]]'
 check "member (on): set Crew to itself"        '[[ "$out" == *"set **Crew** to dill"* ]]'
 check "member (on): one takeover line on the board" '[[ "$out" == *"one takeover line to the plan'"'"'s ## Crew board ($TK"* ]]'
 check "member (on): May touch is a preference"  '[[ "$out" == *"May touch in your member file is your routing preference"* ]]'
 check "member (on): Touching announcement stays" '[[ "$out" == *"**Touching:**"* ]]'
 check "member (on): never revert others stays"  '[[ "$out" == *"stash, reset, checkout, or revert them"* ]]'
-check "member (on): human ships"              '[[ "$out" == *"Commit, push, release, promote --accept and promote plan:N stay the person'"'"'s."* ]]'
-check "member (on): no steady wall"            '[[ "$out" != *"Leave it alone and tell the orcha"* && "$out" != *"Stay inside what your member file says"* ]]'
+check "member (on): human ships"              '[[ "$out" == *"Commit, push, release, ship --accept and ship plan:N stay the person'"'"'s."* ]]'
+check "member (on): no steady wall"            '[[ "$out" != *"Leave it alone and tell the lead"* && "$out" != *"Stay inside what your member file says"* ]]'
 out="$(emit off crew dill 100)"
-check "member (off): rule 2 unchanged"         '[[ "$out" == *"is theirs. Leave it alone and tell the orcha if you need it."* ]]'
+check "member (off): rule 2 unchanged"         '[[ "$out" == *"is theirs. Leave it alone and tell the lead if you need it."* ]]'
 check "member (off): rule 3 unchanged"         '[[ "$out" == *"3. Stay inside what your member file says you may touch."* ]]'
-check "member (off): no takeover text"         '[[ "$out" != *"Takeover"* && "$out" != *"routing preference"* && "$out" != *"orcha confirms"* ]]'
-out="$(emit on crew orcha plan:1)"
-check "orcha (on): builds too"                  '[[ "$out" == *"you build too"* ]]'
-check "orcha (on): takes over returned subagents only" '[[ "$out" == *"take over a held task only once its subagent has returned or stopped"* && "$out" != *"or a member stalls"* ]]'
-check "orcha (on): carries the fast rules"     '[[ "$out" == *"$FR"* && "$out" == *"Ask the human only goal questions."* ]]'
-check "orcha (on): decides and records"        '[[ "$out" == *"Decide and record like every agent, by the finishing rule above"* ]]'
-check "orcha (on): no one-at-a-time decisions"  '[[ "$out" != *"Raise decisions for the human one at a time"* && "$out" != *"Leave product code"* ]]'
-check "orcha (on): promote stays the human's"   '[[ "$out" == *"That approval is the human'"'"'s"* ]]'
-# Breaker: a fast orcha gets the builder rules, but never the member's
+check "member (off): no takeover text"         '[[ "$out" != *"Takeover"* && "$out" != *"routing preference"* && "$out" != *"lead confirms"* ]]'
+out="$(emit on crew lead plan:1)"
+check "lead (on): builds too"                  '[[ "$out" == *"you build too"* ]]'
+check "lead (on): takes over returned subagents only" '[[ "$out" == *"take over a held task only once its subagent has returned or stopped"* && "$out" != *"or a member stalls"* ]]'
+check "lead (on): carries the fast rules"     '[[ "$out" == *"$FR"* && "$out" == *"Ask the human only goal questions."* ]]'
+check "lead (on): decides and records"        '[[ "$out" == *"Decide and record like every agent, by the finishing rule above"* ]]'
+check "lead (on): no one-at-a-time decisions"  '[[ "$out" != *"Raise decisions for the human one at a time"* && "$out" != *"Leave product code"* ]]'
+check "lead (on): promote stays the human's"   '[[ "$out" == *"That approval is the human'"'"'s"* ]]'
+# Breaker: a fast lead gets the builder rules, but never the member's
 # takeover step (waiting on its own confirmation, or on agents showing it gone).
-check "orcha (on): no member takeover step"     '[[ "$out" != *"message the holder or the orcha first"* && "$out" != *"Take it only when the orcha confirms"* ]]'
-check "orcha (on): claim rule points at its takeover line" '[[ "$out" == *"You take one over only as your takeover line below says; then set **Crew** to orcha"* ]]'
-check "orcha (on): one takeover line on the board" '[[ "$out" == *"Takeover: #id from <holder> to orcha, because <why>"* ]]'
-check "orcha (on): keeps its lane preference"   '[[ "$out" == *"routing preference"* ]]'
-check "orcha (on): no steady wall"              '[[ "$out" != *"Leave it alone and tell the orcha"* ]]'
+check "lead (on): no member takeover step"     '[[ "$out" != *"message the holder or the lead first"* && "$out" != *"Take it only when the lead confirms"* ]]'
+check "lead (on): claim rule points at its takeover line" '[[ "$out" == *"You take one over only as your takeover line below says; then set **Crew** to lead"* ]]'
+check "lead (on): one takeover line on the board" '[[ "$out" == *"Takeover: #id from <holder> to lead, because <why>"* ]]'
+check "lead (on): keeps its lane preference"   '[[ "$out" == *"routing preference"* ]]'
+check "lead (on): no steady wall"              '[[ "$out" != *"Leave it alone and tell the lead"* ]]'
 # Breaker: every value the fast switch accepts gives the fast text; anything else is steady.
 for v in ON 1 true yes; do
     out="$(emit "$v" crew dill 100)"
-    check "member ($v): takeover text"          '[[ "$out" == *"Take it only when the orcha confirms"* ]]'
+    check "member ($v): takeover text"          '[[ "$out" == *"Take it only when the lead confirms"* ]]'
 done
 for v in off "" 0 nope; do
     out="$(emit "$v" crew dill 100)"
-    check "member (${v:-empty}): steady rule 2" '[[ "$out" == *"is theirs. Leave it alone and tell the orcha if you need it."* && "$out" != *"Takeover"* ]]'
+    check "member (${v:-empty}): steady rule 2" '[[ "$out" == *"is theirs. Leave it alone and tell the lead if you need it."* && "$out" != *"Takeover"* ]]'
 done
-out="$(emit off crew orcha plan:1)"
-check "orcha (off): orcha bullet"              '[[ "$out" == *"- Leave product code to the members. You plan, route, unblock and check landed work."* ]]'
-check "orcha (off): decides and records"       '[[ "$out" == *"Decide and record like every agent, by the finishing rule above"* && "$out" == *"Ask the human only goal questions."* ]]'
-check "orcha (off): no one-at-a-time decisions" '[[ "$out" != *"Raise decisions for the human one at a time"* ]]'
-check "orcha (off): no takeover or build text"  '[[ "$out" != *"Takeover"* && "$out" != *"you build too"* && "$out" != *"subagent has returned or stopped"* ]]'
+out="$(emit off crew lead plan:1)"
+check "lead (off): lead bullet"              '[[ "$out" == *"- Leave product code to the members. You plan, route, unblock and check work in review."* ]]'
+check "lead (off): decides and records"       '[[ "$out" == *"Decide and record like every agent, by the finishing rule above"* && "$out" == *"Ask the human only goal questions."* ]]'
+check "lead (off): no one-at-a-time decisions" '[[ "$out" != *"Raise decisions for the human one at a time"* ]]'
+check "lead (off): no takeover or build text"  '[[ "$out" != *"Takeover"* && "$out" != *"you build too"* && "$out" != *"subagent has returned or stopped"* ]]'
 
 # ── Plan chat reach (task 418) ───────────────────────────────────────
 # Every mode: newtask, task edits, reciprocal cross-plan deps, backlog/ ↔ next/,
@@ -314,7 +317,7 @@ for m in off on; do
     check "chat plan ($m): edits member + other plans' tasks" '[[ "$out" == *"Edit task files — members and tasks of other plans"* ]]'
     check "chat plan ($m): cross-plan deps, both sides" '[[ "$out" == *"**Depends on** / **Dependents** across plans, always on both sides"* ]]'
     check "chat plan ($m): backlog/ ↔ next/ moves"  '[[ "$out" == *"Move tasks between backlog/ and next/"* ]]'
-    check "chat plan ($m): human-owned line"        '[[ "$out" == *"Commit, push, release, promote --accept and promote plan:N stay the human'"'"'s."* ]]'
+    check "chat plan ($m): human-owned line"        '[[ "$out" == *"Commit, push, release, ship --accept and ship plan:N stay the human'"'"'s."* ]]'
 done
 out="$(emit on chat plan 1)"
 check "chat plan (on): plan start + work allowed" '[[ "$out" == *"FAST MODE — build and start"* && "$out" == *"./sprint.sh plan start 1"* && "$out" == *"./sprint.sh work"* ]]'
