@@ -36,11 +36,16 @@ while [ $# -gt 0 ]; do
 done
 f="$(printf '%s\n' "$prompt" | sed -n 's/^Task file: \([^ ]*\.md\).*/\1/p' | head -1)"
 id="${f##*/}"; id="${id%%-*}"
-# As the gate it stamps STUB_GATE (READY by default) and ends with that verdict.
+# As the gate it stamps STUB_GATE (READY by default) and ends with that verdict;
+# NOSTAMP ends with neither.
 g="$(printf '%s\n' "$prompt" | sed -n 's/^The task file is at: \(.*\) — read it first\.$/\1/p' | head -1)"
 if [ -n "$g" ] && [ -f "$g" ]; then
   gid="${g##*/}"; echo "gate $gid $(date +%s)" >> "$STUB_EVENTS"
   v="${STUB_GATE:-READY}"
+  # STUB_GATE=NOSTAMP: the session ends with no JSON result and no stamp.
+  if [ "$v" = NOSTAMP ]; then
+    printf '{"type":"result","subtype":"success","result":"Read the task."}\n'; exit 0
+  fi
   sed -i.b '/^\*\*Status: [A-Z ]*\*\*$/d' "$g" && rm -f "$g.b"
   printf '\n**Status: %s**\n\n### Questions for the developer\nNone — task is fully defined.\n' "$v" >> "$g"
   printf '{"type":"result","subtype":"success","result":"```json\\n{\\"verdict\\": \\"%s\\"}\\n```"}\n' "$v"
@@ -117,7 +122,7 @@ B="$TMP/board"
 mkdir -p "$B/docs/sprintbias" "$B/docs/tasks"/{backlog,next,doing,review,done,blocked} "$B/docs/tmp"
 cp -R "$ROOT/docs/sprintbias/." "$B/docs/sprintbias/"
 cp "$ROOT/sprint.sh" "$B/sprint.sh"
-rm -f "$B/docs/sprintbias/config.local"
+rm -f "$B/docs/sprintbias.local.conf"
 (cd "$B" && git init -q)
 unset SPRINTBIAS_FAST SPRINTBIAS_CONFIG_FILE SPRINTBIAS_CONFIG_LOCAL_FILE SPRINTBIAS_BREAK SPRINTBIAS_RUN_LOCK
 export NO_COLOR=1 STUB_EVENTS="$TMP/events"

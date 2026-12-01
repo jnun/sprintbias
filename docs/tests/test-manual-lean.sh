@@ -83,7 +83,7 @@ done < <(grep -oE '`help [a-z]+`' "$MAN" | awk '{print $2}' | tr -d '`' | sort -
 for k in $(grep -oE '\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b|\bBREAK=' "$MAN" | tr -d '=' | sort -u); do
   # env vars sprint.sh sets (not config keys); a file name; the Rails example
   case "$k" in SPRINTBIAS_MODE|SPRINTBIAS_SLOT|DOC_STATE|TEST_ENV_NUMBER) continue ;; esac
-  if grep -qE "^#? ?$k=" "$SRC/config"; then ok "config key: $k"; else bad "config key missing from config: $k"; fi
+  if grep -qE "^#? ?$k=" "$SRC/default.conf"; then ok "config key: $k"; else bad "config key missing from config: $k"; fi
 done
 
 echo "4. Moved rules reachable"
@@ -93,7 +93,7 @@ file_has "help work: --jobs"                 "$SRC/help/work.md"    '--jobs'
 file_has "help work: --max"                  "$SRC/help/work.md"    '--max'
 file_has "help work: breaker limits"         "$SRC/help/work.md"    'BREAK_MAX_TURNS|BREAK_TIMEOUT|limit'
 file_has "help work: worker time limit"      "$SRC/help/work.md"    'ran past WORK_TIMEOUT'
-file_has "config: worker time limit"         "$SRC/config"          '^WORK_TIMEOUT=7200$'
+file_has "config: worker time limit"         "$SRC/default.conf"          '^WORK_TIMEOUT=7200$'
 file_has "help ship: held shows"          "$SRC/help/ship.md" 'held: fix'
 file_has "help ship: Known edges"         "$SRC/help/ship.md" 'Known edges'
 file_has "help profile: Known edges prune"   "$SRC/help/profile.md" 'Known edges'
@@ -167,7 +167,7 @@ for a in 'idea `newidea`' 'feature `newfeature`' 'task `newtask` → `backlog/`'
 done
 
 echo "9. Config: one comment line per key (task 713)"
-CFG="$SRC/config"
+CFG="$SRC/default.conf"
 cfg_bad="$(awk '
   /^[A-Z][A-Z0-9_]*=/ { if (run != 1) print NR ": " $0 " has " run " comment lines"; run = 0; next }
   /^#/ { run++; next }

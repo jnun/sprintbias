@@ -69,10 +69,10 @@ for folder in "${SPRINTBIAS_STAGES[@]}"; do
     fi
 done
 
-# Also stage DOC_STATE.md if changed
-if git status --porcelain docs/sprintbias/DOC_STATE.md 2>/dev/null | grep -q .; then
-    git add docs/sprintbias/DOC_STATE.md 2>/dev/null || true
-    echo -e "  ${GREEN}+${NC} DOC_STATE.md"
+# Also stage the project state file (id counters) if changed
+if git status --porcelain docs/sprintbias.state 2>/dev/null | grep -q .; then
+    git add docs/sprintbias.state 2>/dev/null || true
+    echo -e "  ${GREEN}+${NC} docs/sprintbias.state"
     STAGED=$((STAGED + 1))
 fi
 

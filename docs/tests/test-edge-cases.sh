@@ -50,7 +50,7 @@ setup() {
     SANDBOX=$(mktemp -d)
     mkdir -p "$SANDBOX"/docs/tasks/{next,doing,review,blocked,backlog,done} "$SANDBOX/docs/tmp" "$SANDBOX/docs/plans"
     cp -R "$SRC" "$SANDBOX/docs/sprintbias"
-    rm -f "$SANDBOX/docs/sprintbias/config.local" "$SANDBOX/docs/project.md"
+    rm -f "$SANDBOX/docs/sprintbias.local.conf" "$SANDBOX/docs/project.md"
     cp "$REPO/docs/tasks/.TEMPLATE-task.md" "$SANDBOX/docs/tasks/"
     printf '# Task 100: Import contacts\n\nDo the thing.\n\n## Done when (automated)\n\n- [ ] `bash t.sh`\n\n## Questions\n\n**Status: READY**\n' \
         > "$SANDBOX/docs/tasks/next/100-import.md"
@@ -166,7 +166,7 @@ out="$(cd "$SANDBOX" && SPRINTBIAS_BREAK=off SPRINTBIAS_MODE=exec SPRINTBIAS_CLI
     bash docs/sprintbias/scripts/work.sh 2>&1 || true)"
 is  "BREAK=off (env): only the worker runs" "$(count_of "$(prompts)" "=====")" "1"
 setup
-sed -i.bak 's/^BREAK=.*/BREAK=off/' "$SANDBOX/docs/sprintbias/config" && rm -f "$SANDBOX/docs/sprintbias/config.bak"
+printf 'BREAK=off\n' >> "$SANDBOX/docs/sprintbias.conf"
 run_exec >/dev/null
 is  "BREAK=off (config): only the worker runs" "$(count_of "$(prompts)" "=====")" "1"
 setup
@@ -228,7 +228,7 @@ setup
 printf '# Task 200: Import contacts\n\n**Tests**: none\n\n## Completed\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n' \
     > "$SANDBOX/docs/tasks/review/200-import.md"
 printf '# Task 201: Export\n\n**Tests**: none\n\n## Completed\n' > "$SANDBOX/docs/tasks/review/201-export.md"
-printf '# State\n**sprint_TASK_ID**: 300\n**Last Updated**: 2026-01-01\n' > "$SANDBOX/docs/sprintbias/DOC_STATE.md"
+printf 'TASK_ID=300\n' > "$SANDBOX/docs/sprintbias.state"
 out="$(cd "$SANDBOX" && bash docs/sprintbias/scripts/ship.sh --reject 201 "Exports drop the last row" 2>&1 || true)"
 has   "no map: fix task still filed" "$out" "Next: shape and run the fix"
 is    "no map: none created" "$([ -f "$SANDBOX/docs/project.md" ] && echo yes || echo no)" "no"
@@ -466,31 +466,31 @@ has "polish 31 (no task): Did you mean" "$(cd "$SANDBOX" && SPRINTBIAS_MODE=emit
 echo "Test 9: breaker caps from config, cost on the Breaker line, status --edges retired"
 setup
 rm -f "$SANDBOX/docs/tasks/next/100-import.md"
-printf 'BREAK_MAX_TURNS=40\nBREAK_TIMEOUT=1200\nBUDGET_BREAK=5.00\n' > "$SANDBOX/docs/sprintbias/config.local"
+printf 'BREAK_MAX_TURNS=40\nBREAK_TIMEOUT=1200\nBUDGET_BREAK=5.00\n' > "$SANDBOX/docs/sprintbias.local.conf"
 caps="$(cd "$SANDBOX" && env -u SPRINTBIAS_BREAK_MAX_TURNS -u SPRINTBIAS_BREAK_TIMEOUT -u SPRINTBIAS_BUDGET_BREAK \
     bash -c 'source docs/sprintbias/lib.sh; echo "$SPRINTBIAS_BREAK_MAX_TURNS $SPRINTBIAS_BREAK_TIMEOUT $SPRINTBIAS_BUDGET_BREAK"')"
 is  "config.local raises the breaker caps" "$caps" "40 1200 5.00"
-rm -f "$SANDBOX/docs/sprintbias/config.local"
+rm -f "$SANDBOX/docs/sprintbias.local.conf"
 caps="$(cd "$SANDBOX" && env -u SPRINTBIAS_BREAK_MAX_TURNS -u SPRINTBIAS_BREAK_TIMEOUT \
     bash -c 'source docs/sprintbias/lib.sh; echo "$SPRINTBIAS_BREAK_MAX_TURNS $SPRINTBIAS_BREAK_TIMEOUT"')"
 is  "defaults: 50 turns, 2400 seconds" "$caps" "50 2400"
 is  "shipped config matches the lib.sh defaults" \
-    "$(grep -E '^BREAK_(MAX_TURNS|TIMEOUT)=' "$SANDBOX/docs/sprintbias/config" | tr '\n' ' ')" "BREAK_MAX_TURNS=50 BREAK_TIMEOUT=2400 "
+    "$(grep -E '^BREAK_(MAX_TURNS|TIMEOUT)=' "$SANDBOX/docs/sprintbias/default.conf" | tr '\n' ' ')" "BREAK_MAX_TURNS=50 BREAK_TIMEOUT=2400 "
 caps="$(cd "$SANDBOX" && SPRINTBIAS_BREAK_MAX_TURNS=80 SPRINTBIAS_BREAK_TIMEOUT=0 \
     bash -c 'source docs/sprintbias/lib.sh; echo "$SPRINTBIAS_BREAK_MAX_TURNS $SPRINTBIAS_BREAK_TIMEOUT"')"
 is  "env overrides the caps; timeout 0 = no limit" "$caps" "80 0"
 for bad_cap in abc -5 ' ' 0x10 99999999999 '12 # note' '"12"' $'12\r'; do
-    printf 'BREAK_MAX_TURNS=%s\nBREAK_TIMEOUT=%s\n' "$bad_cap" "$bad_cap" > "$SANDBOX/docs/sprintbias/config.local"
+    printf 'BREAK_MAX_TURNS=%s\nBREAK_TIMEOUT=%s\n' "$bad_cap" "$bad_cap" > "$SANDBOX/docs/sprintbias.local.conf"
     caps="$(cd "$SANDBOX" && env -u SPRINTBIAS_BREAK_MAX_TURNS -u SPRINTBIAS_BREAK_TIMEOUT \
         bash -c 'source docs/sprintbias/lib.sh; echo "$SPRINTBIAS_BREAK_MAX_TURNS $SPRINTBIAS_BREAK_TIMEOUT"')"
     case "$bad_cap" in *12*) want="12 12" ;; *) want="50 2400" ;; esac
     is  "cap '$bad_cap' reads as $want" "$caps" "$want"
 done
-printf 'BREAK_MAX_TURNS=0\nBREAK_TIMEOUT=0900\n' > "$SANDBOX/docs/sprintbias/config.local"
+printf 'BREAK_MAX_TURNS=0\nBREAK_TIMEOUT=0900\n' > "$SANDBOX/docs/sprintbias.local.conf"
 caps="$(cd "$SANDBOX" && env -u SPRINTBIAS_BREAK_MAX_TURNS -u SPRINTBIAS_BREAK_TIMEOUT \
     bash -c 'source docs/sprintbias/lib.sh; echo "$SPRINTBIAS_BREAK_MAX_TURNS $SPRINTBIAS_BREAK_TIMEOUT"')"
 is  "0 turns falls back to the default; 0900 reads as 900" "$caps" "50 900"
-rm -f "$SANDBOX/docs/sprintbias/config.local"
+rm -f "$SANDBOX/docs/sprintbias.local.conf"
 # Sign-off: the breaker's own watchdog is the one timeout. BREAK_TIMEOUT=0
 # (no limit) lets a slow breaker finish instead of killing it at once.
 printf '# Task 310: Slow\n\n## Completed\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n' > "$SANDBOX/docs/tasks/review/310-slow.md"
@@ -531,7 +531,7 @@ run_capped() {
         bash docs/sprintbias/scripts/work.sh "$@" >/dev/null 2>&1) || true
     cat "$SANDBOX/docs/tmp/claude-args.log" 2>/dev/null || true
 }
-printf 'BUDGET_WORK=5.00\nBUDGET_BREAK=2.50\n' > "$SANDBOX/docs/sprintbias/config.local"
+printf 'BUDGET_WORK=5.00\nBUDGET_BREAK=2.50\n' > "$SANDBOX/docs/sprintbias.local.conf"
 args="$(run_capped 100)"
 has "config.local BUDGET_WORK reaches the CLI" "$args" "--max-budget-usd 5.00"
 has "the default turn cap reaches the breaker" "$args" "--max-turns 50"
@@ -539,12 +539,12 @@ has "config.local BUDGET_BREAK reaches the breaker" "$args" "--max-budget-usd 2.
 args="$(run_capped 100 --max)"
 has "work --max still runs the worker" "$args" "--output-format"
 lacks "work --max: no budget sent to the CLI" "$args" "--max-budget-usd"
-rm -f "$SANDBOX/docs/sprintbias/config.local"
+rm -f "$SANDBOX/docs/sprintbias.local.conf"
 args="$(run_capped 100)"
 lacks "no config: no budget sent to the CLI" "$args" "--max-budget-usd"
 # The forms people write in config.local; 0 means no cap; a typo warns, uncapped.
 budget_of() {
-    printf 'BUDGET_WORK=%s\n' "$1" > "$SANDBOX/docs/sprintbias/config.local"
+    printf 'BUDGET_WORK=%s\n' "$1" > "$SANDBOX/docs/sprintbias.local.conf"
     (cd "$SANDBOX" && env -u SPRINTBIAS_BUDGET_WORK bash -c 'source docs/sprintbias/lib.sh; echo "[$SPRINTBIAS_BUDGET_WORK]"' 2>&1)
 }
 is  "budget 5 reads as 5" "$(budget_of 5)" "[5]"
@@ -561,12 +561,12 @@ is  "budget \$ 5 reads as 5" "$(budget_of '$ 5')" "[5]"
 is  "budget '5.00' reads as 5.00" "$(budget_of "'5.00'")" "[5.00]"
 has "budget -5 warns" "$(budget_of -5)" "not a dollar amount"
 # Child scripts re-source lib.sh; the typo warning shows once per run.
-printf 'BUDGET_WORK=five\n' > "$SANDBOX/docs/sprintbias/config.local"
+printf 'BUDGET_WORK=five\n' > "$SANDBOX/docs/sprintbias.local.conf"
 cp "$REPO/sprint.sh" "$SANDBOX/"
 out="$(cd "$SANDBOX" && env -u SPRINTBIAS_BUDGET_WORK -u _SPRINTBIAS_BUDGET_WARNED NO_COLOR=1 ./sprint.sh status 2>&1 || true)"
 is  "budget typo warns once per run" "$(count_of "$out" "not a dollar amount")" "1"
 is  "empty env beats config.local" "$(cd "$SANDBOX" && SPRINTBIAS_BUDGET_WORK= bash -c 'source docs/sprintbias/lib.sh; echo "[$SPRINTBIAS_BUDGET_WORK]"')" "[]"
-rm -f "$SANDBOX/docs/sprintbias/config.local"
+rm -f "$SANDBOX/docs/sprintbias.local.conf"
 rm -f "$SANDBOX"/docs/tasks/{next,doing,review,done,blocked}/100-import.md
 printf '# Task 300: Parse input\n\n**Plan**: 9\n\n## Completed\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n' > "$SANDBOX/docs/tasks/review/300-parse.md"
 (cd "$SANDBOX" && STUB_COST=1.234 SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$STUB" NO_COLOR=1 \

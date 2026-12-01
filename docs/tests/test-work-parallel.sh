@@ -167,10 +167,10 @@ s3() {
     check "shared file (CHANGELOG.md) never holds tasks apart" '[ "$(_declared_files "$TMP/shared.md" | tr "\n" " ")" = "src/a.sh " ]'
     SPRINTBIAS_SHARED_FILES=""
     check "PARALLEL_SHARED_FILES=none keeps the changelog as a conflict" '[ "$(_declared_files "$TMP/shared.md" | tr "\n" " ")" = "src/a.sh CHANGELOG.md " ]'
-    printf 'PARALLEL_SHARED_FILES=none\n' > "$B/docs/sprintbias/config.local"
+    printf 'PARALLEL_SHARED_FILES=none\n' > "$B/docs/sprintbias.local.conf"
     check "config PARALLEL_SHARED_FILES=none turns the exemption off" \
         '[ "$(cd "$B" && bash -c ". docs/sprintbias/lib.sh; sprintbias_cfg PARALLEL_SHARED_FILES")" = "none" ]'
-    rm -f "$B/docs/sprintbias/config.local"
+    rm -f "$B/docs/sprintbias.local.conf"
 }
 
 # ── 4. Ctrl-C during a background post-landing job ────────────────────
@@ -282,12 +282,12 @@ s8() {
     check "a chain of 4 all lands" \
         '[[ "$out" == *"▸ Done: 4 completed, 0 failed, 0 incomplete"* ]]'
     # The wake itself: each prerequisite's end to its dependent's start, on the
-    # stub's clock, against the run's own start-up (work called → first worker
-    # started, the same shell work and no pool wait), so a loaded machine slows
-    # both sides. Woken, the three handoffs took 2-5 s against a 1-2 s start-up,
-    # and 11-14 s against 4-7 s under heavy load. Jobs that never wake the pool
-    # wait out the 30 s poll each time (~87 s). The breaker's landing steps load
-    # the gaps more than the start-up, so this chain runs --no-break (section 1
+    # stub's clock, against a fixed 45 s. Woken, the three handoffs took 2-5 s,
+    # and 11-17 s under heavy load; jobs that never wake the pool wait out the
+    # 30 s poll each time (~87 s), so 45 s sits between the two whatever the
+    # load. Start-up (work called → first worker started) shows in the line
+    # for reading a failure; load can leave it at 2 s. The breaker's landing
+    # steps would add to the gaps, so this chain runs --no-break (section 1
     # proves a dependent waits on its breaker).
     gaps=0; up=0
     for p in 811:812 812:813 813:814; do
@@ -296,7 +296,7 @@ s8() {
     done
     [ -n "$(at work-start 811)" ] && up=$(( $(at work-start 811) - t0 ))
     check "each handoff in the chain wakes the pool (3 handoffs ${gaps}s, start-up ${up}s)" \
-        '[ "$gaps" -lt $(( 3 * (up + 2) )) ]'
+        '[ "$gaps" -lt 45 ]'
     rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
     for i in 1 2 3 4 5 6; do task 82$i none src/app.sh; done
     out="$(work --jobs 4 --no-break)"

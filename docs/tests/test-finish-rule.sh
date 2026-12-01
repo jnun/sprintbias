@@ -214,7 +214,7 @@ trap 'rm -rf "$W_SB" "$IB"' EXIT
 mkdir -p "$IB/docs/tasks"/{backlog,next,doing,review,done} "$IB/docs/plans" "$IB/docs/crew" "$IB/docs/tmp"
 cp -R "$SB" "$IB/docs/sprintbias"; cp "$ROOT/sprint.sh" "$IB/"
 cp "$ROOT/docs/crew/.TEMPLATE-crew.md" "$IB/docs/crew/"
-rm -f "$IB/docs/sprintbias/config.local"
+rm -f "$IB/docs/sprintbias.local.conf"
 printf '# Task 100: Thing\n\n**Plan**: 1\n\n## Problem\n\nX\n' > "$IB/docs/tasks/backlog/100-thing.md"
 printf '# Task 101: Queued\n\n**Plan**: none\n\n## Problem\n\nY\n' > "$IB/docs/tasks/next/101-queued.md"
 printf '# Plan 1: P\n\n**Status:** DRAFT\n\n## Goal\n\nG\n\n## Member tasks\n\n- #100 — Thing\n' > "$IB/docs/plans/1-p.md"

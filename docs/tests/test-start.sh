@@ -22,7 +22,7 @@ B="$TMP/proj"
 mkdir -p "$B/docs/tasks"/{backlog,next,doing,review,done,blocked} "$B/docs/ideas" "$B/docs/features" "$B/docs/plans" "$B/docs/tmp"
 cp -R "$SB" "$B/docs/sprintbias"
 cp "$ROOT/sprint.sh" "$B/sprint.sh"
-rm -f "$B/docs/sprintbias/config.local"
+rm -f "$B/docs/sprintbias.local.conf"
 git -C "$B" init -q
 
 # Stub CLI named claude on PATH, so the Claude profile hands it the system prompt; it
@@ -390,7 +390,7 @@ B="$TMP/proj"
 mkdir -p "$B/docs/tasks"/{backlog,next,doing,review,done,blocked} "$B/docs/ideas" "$B/docs/features" "$B/docs/plans" "$B/docs/tmp"
 cp -R "$SB" "$B/docs/sprintbias"
 cp "$ROOT/sprint.sh" "$B/sprint.sh"
-rm -f "$B/docs/sprintbias/config.local"
+rm -f "$B/docs/sprintbias.local.conf"
 git -C "$B" init -q
 
 # The person's material lives outside the project, as on a real machine.

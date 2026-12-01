@@ -33,7 +33,7 @@ trap 'rm -rf "$TMP"' EXIT
 B="$TMP/board"
 mkdir -p "$B/docs/tasks"/{backlog,next,doing,review,done,blocked} "$B/docs/plans" "$B/docs/ideas"
 cp -R "$ROOT/docs/sprintbias" "$B/docs/sprintbias"
-rm -f "$B/docs/sprintbias/config.local"
+rm -f "$B/docs/sprintbias.local.conf"
 cp "$ROOT/sprint.sh" "$B/sprint.sh"
 printf '# Idea: one\n' > "$B/docs/ideas/one.md"
 git -C "$B" init -q

@@ -4,7 +4,7 @@
 # A plan is a RELATIONAL INDEX over tasks, not a container: one file that names
 # a clump of related tasks and lists their IDs. The tasks never move here — each
 # stays in its own lifecycle folder and flows through backlog → next → … on its
-# own. This script allocates a plan ID (a dedicated DOC_STATE counter, exactly
+# own. This script allocates a plan ID (a dedicated counter in docs/sprintbias.state, exactly
 # like task/bug IDs), writes docs/plans/N-name.md from the template, and fills
 # in the member list from task IDs given on the command line or picked from
 # backlog/ (the defining period, before work starts). Binding also stamps each
@@ -12,13 +12,6 @@
 set -euo pipefail
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib.sh"
-
-# Verify DOC_STATE.md exists and is valid
-if [ ! -f "docs/sprintbias/DOC_STATE.md" ]; then
-    echo -e "${RED}ERROR: docs/sprintbias/DOC_STATE.md not found!${NC}"
-    echo "Run ./setup.sh first to initialize the project."
-    exit 1
-fi
 
 NAME="${1:-}"
 if [ -z "$NAME" ]; then
@@ -226,9 +219,8 @@ fi
 # ── Allocate the plan ID (serialized, like newtask/newbug) ───────────
 sprintbias_lock
 
-NEW_ID=$(alloc_id sprint_PLAN_ID 'docs/plans/[0-9]*-*.md') || {
-    echo -e "${RED}ERROR: Invalid or missing plan ID in DOC_STATE.md${NC}"
-    echo "Please fix docs/sprintbias/DOC_STATE.md manually. Expected: '**sprint_PLAN_ID**: NUMBER'"
+NEW_ID=$(alloc_id PLAN_ID 'docs/plans/[0-9]*-*.md') || {
+    echo -e "${RED}ERROR: cannot write $SPRINTBIAS_DOC_STATE (read-only tree or permission denied)${NC}"
     exit 1
 }
 
@@ -236,8 +228,8 @@ FILENAME=$(printf "%d-%s.md" "$NEW_ID" "$SLUG")
 DEST="docs/plans/$FILENAME"
 
 # No plan file may already own this ID, whatever its slug. alloc_id reconciles
-# the counter with disk, so this should never fire — if it does, DOC_STATE.md
-# is corrupt or two files share a numeric prefix by hand.
+# the counter with disk, so this should never fire — if it does,
+# two files share a numeric prefix by hand.
 # Glob-loop (not `ls | head`) so an unmatched pattern can't trip pipefail.
 DUP=""
 for existing in docs/plans/"${NEW_ID}"-*.md; do
@@ -245,7 +237,7 @@ for existing in docs/plans/"${NEW_ID}"-*.md; do
 done
 if [ -n "$DUP" ]; then
     echo -e "${RED}ERROR: plan ID ${NEW_ID} already exists: ${DUP}${NC}"
-    echo "DOC_STATE.md's sprint_PLAN_ID is out of sync with the files on disk."
+    echo "Two files share id $NEW_ID by hand: ./sprint.sh validate names them."
     exit 1
 fi
 
@@ -292,14 +284,12 @@ for id in ${MEMBER_IDS[@]+"${MEMBER_IDS[@]}"}; do
     sprintbias_reconcile_task_plan "$id" >/dev/null || true
 done
 
-# Update DOC_STATE.md — only the fields that changed.
-bump_doc_state sprint_PLAN_ID "$NEW_ID"
-bump_doc_state "Last Updated" "$(date +%F)"
+# Record the id in the project state file.
+bump_doc_state PLAN_ID "$NEW_ID"
 sprintbias_unlock
-echo -e "${GREEN}✓ DOC_STATE.md updated (sprint_PLAN_ID=$NEW_ID)${NC}"
 
 # Stage the changes (skip gracefully if not in a git repo)
-git add docs/sprintbias/DOC_STATE.md "$DEST" 2>/dev/null || true
+git add "$SPRINTBIAS_DOC_STATE" "$DEST" 2>/dev/null || true
 
 echo -e "${GREEN}Created plan: $DEST${NC}"
 if [ "${#MEMBER_IDS[@]}" -gt 0 ]; then

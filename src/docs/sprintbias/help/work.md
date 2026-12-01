@@ -35,7 +35,9 @@ with a **Safety hold** line, or a dependency cycle.
 
 **Dependencies** are met in review (review/ with a proof line, or done/). A
 prerequisite in next/ or doing/ runs first, so a chain A→B→C drains in one
-run; one in backlog/ holds the dependent.
+run. One in backlog/ gets the readiness check once per run; READY joins the
+run first. It holds the dependent when person-only, untested, or kept in
+backlog/ by an earlier check and unchanged since.
 
 **Person-only tasks** (**Owner**: human) stay in next/ and are listed at the
 end under **Yours** with `./sprint.sh ship --accept <id>`.
@@ -93,7 +95,7 @@ logs are in docs/tmp/log-work-<task>-*.json.
     Next: ./sprint.sh ship plan:32
 
 A second AI CLI crash stops the run. There is no budget cap until you set
-BUDGET_WORK=5.00 in docs/sprintbias/config.local (Claude Code). Commit, push
+BUDGET_WORK=5.00 in docs/sprintbias.local.conf (Claude Code). Commit, push
 and release are yours.
 
 Usage:

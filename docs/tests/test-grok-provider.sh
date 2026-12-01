@@ -78,7 +78,7 @@ mkdir -p "$TMPDIR/docs/sprintbias/cli" "$TMPDIR/docs/sprintbias/ai" "$TMPDIR/doc
 cp "$SPRINTBIAS/lib.sh" "$TMPDIR/docs/sprintbias/lib.sh"
 cp "$SPRINTBIAS/cli/"*.sh "$TMPDIR/docs/sprintbias/cli/"
 # Minimal config: empty MODE, no PROVIDER (force inference from CLI).
-cat > "$TMPDIR/docs/sprintbias/config" << 'EOF'
+cat > "$TMPDIR/docs/sprintbias.conf" << 'EOF'
 CLI=grok
 PROVIDER=
 MODE=
@@ -94,7 +94,7 @@ export SPRINTBIAS_CLI=grok
 # This machine's config.local (FAST, model pins) must not reach the scripts
 # the tests run from the repo; point it at a file that does not exist.
 unset SPRINTBIAS_FAST
-export SPRINTBIAS_CONFIG_LOCAL_FILE="$TMPDIR/docs/sprintbias/config.local"
+export SPRINTBIAS_CONFIG_LOCAL_FILE="$TMPDIR/docs/sprintbias.local.conf"
 # shellcheck source=/dev/null
 source docs/sprintbias/lib.sh
 # shellcheck source=/dev/null
@@ -339,7 +339,7 @@ _t16="$(mktemp -d)"
 mkdir -p "$_t16/docs"
 cp -R "$SPRINTBIAS" "$_t16/docs/sprintbias"
 cp "$ROOT/sprint.sh" "$_t16/sprint.sh"
-printf 'MODEL_SPLIT=opus\nMODEL_DEPS=opus\n' >> "$_t16/docs/sprintbias/config"
+printf 'MODEL_SPLIT=opus\nMODEL_DEPS=opus\n' >> "$_t16/docs/sprintbias.conf"
 _rc16=0
 _out16="$( (cd "$_t16" && SPRINTBIAS_PROVIDER=claude-code bash sprint.sh config show </dev/null 2>&1) )" || _rc16=$?
 assert_eq "config show exits 0 with retired keys set" "0" "$_rc16"

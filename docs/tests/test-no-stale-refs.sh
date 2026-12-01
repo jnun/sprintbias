@@ -276,7 +276,7 @@ fi
 PLAN_WORD_FILES=()
 for f in docs/sprintbias/scripts/* docs/sprintbias/help/* docs/sprintbias/guides/* \
          docs/sprintbias/ai/* docs/sprintbias/learning/*.py docs/sprintbias/*.sh \
-         docs/sprintbias/cli/* docs/sprintbias/shell/* docs/sprintbias/config \
+         docs/sprintbias/cli/* docs/sprintbias/shell/* docs/sprintbias/default.conf \
          docs/sprintbias/*.md sprint.sh DOCUMENTATION.md GETSTARTED.md \
          docs/*/.TEMPLATE-* docs/guides/command-matrix.md; do
     [ -f "$f" ] && PLAN_WORD_FILES+=("$f")
@@ -362,7 +362,7 @@ check 'sprint\.sh plan why' "no ./sprint.sh plan why (use plan check)"
 DEMO_FILES=()
 for f in docs/sprintbias/scripts/* docs/sprintbias/help/* docs/sprintbias/guides/* \
          docs/sprintbias/ai/* docs/sprintbias/learning/* docs/sprintbias/*.sh \
-         docs/sprintbias/cli/* docs/sprintbias/config docs/sprintbias/*.md \
+         docs/sprintbias/cli/* docs/sprintbias/default.conf docs/sprintbias/*.md \
          sprint.sh DOCUMENTATION.md GETSTARTED.md README.md docs/*/.TEMPLATE-* \
          src/CLAUDE.md src/AGENTS.md; do
     [ -f "$f" ] && DEMO_FILES+=("$f")

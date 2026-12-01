@@ -311,10 +311,20 @@ sprintbias_slug() {
     printf '%s' "$slug"
 }
 
-SPRINTBIAS_CONFIG_FILE="${SPRINTBIAS_CONFIG_FILE:-${_SPRINTBIAS_LIB_DIR}/config}"
-# config.local: gitignored KEY=VALUE overlay that wins over config; KEY= clears a tracked value.
-# Env vars and per-run --model still win over it.
-SPRINTBIAS_CONFIG_LOCAL_FILE="${SPRINTBIAS_CONFIG_LOCAL_FILE:-${_SPRINTBIAS_LIB_DIR}/config.local}"
+# Settings, nearest first: env and --model, docs/sprintbias.local.conf (personal,
+# gitignored; KEY= clears), docs/sprintbias.conf (team), then default.conf (shipped).
+SPRINTBIAS_CONFIG_FILE="${SPRINTBIAS_CONFIG_FILE:-${_SPRINTBIAS_LIB_DIR%/*}/sprintbias.conf}"
+SPRINTBIAS_CONFIG_LOCAL_FILE="${SPRINTBIAS_CONFIG_LOCAL_FILE:-${_SPRINTBIAS_LIB_DIR%/*}/sprintbias.local.conf}"
+SPRINTBIAS_CONFIG_DEFAULT_FILE="${SPRINTBIAS_CONFIG_DEFAULT_FILE:-${_SPRINTBIAS_LIB_DIR}/default.conf}"
+# A personal file at the old path (a pull never moves it) moves on first use;
+# an old team or state file means setup.sh has not run since the update.
+if [ -f "${_SPRINTBIAS_LIB_DIR}/config.local" ] && [ ! -e "$SPRINTBIAS_CONFIG_LOCAL_FILE" ]; then
+    mv "${_SPRINTBIAS_LIB_DIR}/config.local" "$SPRINTBIAS_CONFIG_LOCAL_FILE" 2>/dev/null \
+        && echo "▸ Moved docs/sprintbias/config.local → docs/sprintbias.local.conf (its new home)." >&2
+fi
+if [ -f "${_SPRINTBIAS_LIB_DIR}/config" ] || [ -f "${_SPRINTBIAS_LIB_DIR}/DOC_STATE.md" ]; then
+    echo "⚠ docs/sprintbias/ still holds this project's config or DOC_STATE.md: re-run setup.sh to move them to docs/sprintbias.conf and docs/sprintbias.state." >&2
+fi
 
 # ── Config reader ────────────────────────────────────────────────────
 # _sprintbias_cfg_read_file KEY FILE -> prints KEY's value (maybe empty), returns 0; 1 when absent.
@@ -331,12 +341,13 @@ _sprintbias_cfg_read_file() {
     printf '%s\n' "${val}"
 }
 
-# sprintbias_cfg KEY -> KEY's value, config.local over config; empty when absent. KEY= in
-# config.local clears a tracked value.
+# sprintbias_cfg KEY -> KEY's value: sprintbias.local.conf, then sprintbias.conf, then
+# default.conf; empty when absent. KEY= in a nearer file clears a farther value.
 sprintbias_cfg() {
     local key="$1"
     _sprintbias_cfg_read_file "$key" "$SPRINTBIAS_CONFIG_LOCAL_FILE" && return 0
     _sprintbias_cfg_read_file "$key" "$SPRINTBIAS_CONFIG_FILE" && return 0
+    _sprintbias_cfg_read_file "$key" "$SPRINTBIAS_CONFIG_DEFAULT_FILE" && return 0
     return 0
 }
 
@@ -345,7 +356,7 @@ sprintbias_cfg() {
 _sprintbias_cfg_preload() {
     local f line k
     for k in "$@"; do printf -v "_SBC_$k" '%s' ""; done
-    for f in "$SPRINTBIAS_CONFIG_FILE" "$SPRINTBIAS_CONFIG_LOCAL_FILE"; do
+    for f in "$SPRINTBIAS_CONFIG_DEFAULT_FILE" "$SPRINTBIAS_CONFIG_FILE" "$SPRINTBIAS_CONFIG_LOCAL_FILE"; do
         [ -f "$f" ] && [ -r "$f" ] || continue
         while IFS= read -r line || [ -n "$line" ]; do
             case "$line" in [A-Za-z_]*=*) ;; *) continue ;; esac
@@ -360,7 +371,7 @@ _sprintbias_cfg_preload STALL_MIN CLI PROVIDER BUDGET_WORK BUDGET_AUDIT BUDGET_B
 
 # ── Config writer ────────────────────────────────────────────────────
 # Updates a key in-place, or appends it if not present. FILE defaults to the
-# tracked config; pass "$SPRINTBIAS_CONFIG_LOCAL_FILE" for a per-machine pin.
+# team's sprintbias.conf; pass "$SPRINTBIAS_CONFIG_LOCAL_FILE" for a personal pin.
 sprintbias_cfg_set() {
     local key="$1" value="$2" file="${3:-$SPRINTBIAS_CONFIG_FILE}"
     if [ ! -f "$file" ]; then
@@ -1454,7 +1465,7 @@ Start by scanning the project to auto-detect what you can:
 - Code: the top-level layout — what lives where, and where new code goes.
 - Commands: how to run, test, lint, and build (manifest scripts, Makefile,
   justfile, README, CI steps). The full test command is also TEST_SUITE in
-  docs/sprintbias/config (run once at plan sign-off); note when the two differ.
+  docs/sprintbias.conf (run once at plan sign-off); note when the two differ.
 - Sources of truth: documents that hold authority — README, CONTRIBUTING,
   architecture notes, decision records (docs/adr, decisions/), glossary /
   lexicon / taxonomy files, API specs (openapi, graphql schema, proto), design
@@ -1494,7 +1505,7 @@ Sources of truth for any other authority document you confirm.
 
 ## Commands
 **Run:** \`...\`
-**Test:** \`...\` — the full suite; set the same command as TEST_SUITE in \`docs/sprintbias/config\`
+**Test:** \`...\` — the full suite; set the same command as TEST_SUITE in \`docs/sprintbias.conf\`
 **Lint:** \`...\`
 **Build:** \`...\`
 
@@ -2714,7 +2725,8 @@ _sprintbias_section_append() {
 # a failed filing warns once and never stops the caller.
 sprintbias_flaky_bug() {
     local lock tries=0 stole=0 held=0
-    lock="$(dirname "$SPRINTBIAS_DOC_STATE")/.sprint-flaky.lock"
+    mkdir -p docs/tmp 2>/dev/null
+    lock="docs/tmp/.sprint-flaky.lock"
     while :; do
         mkdir "$lock" 2>/dev/null && { held=1; break; }
         [ -d "$lock" ] || break
@@ -5066,36 +5078,58 @@ $(sprintbias_plan_files)
 EOF
 }
 
-# ── DOC_STATE (ID allocation) and templates ──────────────────────────
+# ── Project state (ID allocation) and templates ──────────────────────
+# docs/sprintbias.state: KEY=value counters (TASK_ID, BUG_ID, PLAN_ID) and VERSION;
+# a git conflict on it resolves to either side, as allocation reconciles with disk.
 
-SPRINTBIAS_DOC_STATE="${SPRINTBIAS_DOC_STATE:-docs/sprintbias/DOC_STATE.md}"
+SPRINTBIAS_DOC_STATE="${SPRINTBIAS_DOC_STATE:-docs/sprintbias.state}"
 
-# alloc_id KEY [GLOB...] -> next id for "**KEY**: N": max(DOC_STATE counter, highest GLOB
-# prefix) + 1. Returns 1 when the state file or counter is missing (caller prints the error).
+# _sb_state_get KEY [STATE] -> KEY's value from the state file; 1 when absent.
+_sb_state_get() {
+    local line v="" found=1
+    [ -f "${2:-$SPRINTBIAS_DOC_STATE}" ] || return 1
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in "$1="*) v="${line#"$1="}"; v="${v%$'\r'}"; found=0 ;; esac
+    done < "${2:-$SPRINTBIAS_DOC_STATE}"
+    [ "$found" = 0 ] || return 1
+    printf '%s' "$v"
+}
+
+# alloc_id KEY [GLOB...] -> next id: max(the state file's KEY counter, highest GLOB
+# prefix) + 1. A missing file, or a missing or non-numeric counter, heals: the
+# counter is rebuilt from disk, written back, and one warning names it.
 alloc_id() {
     local key="$1"; shift
-    local state="$SPRINTBIAS_DOC_STATE" highest disk=0 glob f base n
-    [ -f "$state" ] || return 1
-    highest=$(grep "^\*\*${key}\*\*:" "$state" | sed 's/.*: *//' | tr -d '[:space:]')
-    [[ "$highest" =~ ^[0-9]+$ ]] || return 1
+    local highest disk=0 glob f base n
+    highest="$(_sb_state_get "$key" 2>/dev/null || true)"
     for glob in "$@"; do
         for f in $glob; do
             [ -e "$f" ] || continue
             base=${f##*/}; n=${base%%-*}
-            [[ "$n" =~ ^[0-9]+$ ]] && (( n > disk )) && disk=$n
+            [[ "$n" =~ ^[0-9]+$ ]] && (( 10#$n > disk )) && disk=$((10#$n))
         done
     done
-    (( disk > highest )) && highest=$disk
-    printf '%s' "$((highest + 1))"
+    if ! [[ "$highest" =~ ^[0-9]+$ ]]; then
+        echo "⚠ $SPRINTBIAS_DOC_STATE had no valid $key; rebuilt it from the files on disk ($disk)." >&2
+        bump_doc_state "$key" "$disk" || return 1
+        highest=$disk
+    fi
+    (( disk > 10#$highest )) && highest=$disk
+    printf '%s' "$((10#$highest + 1))"
 }
 
-# bump_doc_state KEY VALUE [STATE] -> set "**KEY**: VALUE" (append if missing).
+# bump_doc_state KEY VALUE [STATE] -> set KEY=VALUE in the state file (append if missing;
+# create the file when absent).
 bump_doc_state() {
     local key="$1" value="$2" state="${3:-$SPRINTBIAS_DOC_STATE}"
-    if grep -q "^\*\*${key}\*\*:" "$state" 2>/dev/null; then
-        sed_inplace "s|^\*\*${key}\*\*:.*|**${key}**: ${value}|" "$state"
+    if [ ! -f "$state" ]; then
+        mkdir -p "$(dirname "$state")" 2>/dev/null
+        printf '# SprintBias project state: scripts keep these counters; the next id is the counter + 1.\n' > "$state" || return 1
+    fi
+    if grep -q "^${key}=" "$state" 2>/dev/null; then
+        sed_inplace "s|^${key}=.*|${key}=${value}|" "$state"
     else
-        printf '**%s**: %s\n' "$key" "$value" >> "$state"
+        printf '%s=%s\n' "$key" "$value" >> "$state"
     fi
 }
 
@@ -5123,7 +5157,8 @@ copy_template() {
 SPRINTBIAS_LOCK_DIR=""
 sprintbias_lock() {
     local lockdir tries=0 stole=0
-    lockdir="$(dirname "$SPRINTBIAS_DOC_STATE")/.sprint-alloc.lock"
+    mkdir -p docs/tmp 2>/dev/null
+    lockdir="docs/tmp/.sprint-alloc.lock"
     while ! mkdir "$lockdir" 2>/dev/null; do
         # A failed mkdir means "already held" only if the dir now exists;
         # otherwise the tree is unwritable — give up and proceed unlocked.

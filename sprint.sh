@@ -111,7 +111,7 @@ show_help() {
     echo -e "${BLUE}Provider (this run only — does not rewrite config):${NC}"
     echo "  -c, --claude                     Claude Code  (CLI=claude, PROVIDER=claude-code)"
     echo "  -g, --grok                       Grok Build   (CLI=grok, PROVIDER=grok-build)"
-    echo "  Default comes from docs/sprintbias/config (or setup.sh). Env SPRINTBIAS_CLI /"
+    echo "  Default comes from docs/sprintbias.conf (or setup.sh). Env SPRINTBIAS_CLI /"
     echo "  SPRINTBIAS_PROVIDER also override. Examples: ./sprint.sh -g work"
     echo ""
     echo -e "${BLUE}Model (this run only — does not rewrite config):${NC}"
@@ -659,7 +659,7 @@ cmd_learn() {
 }
 
 # Global flags (leading only). This-run env override — does not rewrite
-# docs/sprintbias/config or config.local. lib.sh prefers SPRINTBIAS_CLI /
+# docs/sprintbias.conf or docs/sprintbias.local.conf. lib.sh prefers SPRINTBIAS_CLI /
 # SPRINTBIAS_PROVIDER / SPRINTBIAS_FAST over config.
 #   ./sprint.sh -g work          # Grok Build for this run
 #   ./sprint.sh --claude chat 12 # Claude Code for this run

@@ -44,6 +44,7 @@ it doesn't.
 | `src/.github/` | yes, edit in `src/` | GitHub workflows and issue/PR templates; no `docs/` copy |
 | `pointer_block` in `setup.sh` | yes, written at install | The one AI pointer text: `CLAUDE.md`, `AGENTS.md`, `.cursorrules`, `.windsurfrules`, `.github/copilot-instructions.md` |
 | Everything else under `docs/` (`tasks/`, `plans/`, `bugs/`, `features/`, `ideas/`, `crew/`, `history/`, `tests/`, `guides/`, …) | folder only | Our own work, test suite, and maintainer guides; users get the folders empty |
+| `docs/sprintbias.conf`, `.local.conf`, `.state` | no | This repo's own settings and ID counters; `setup.sh` writes each project its own |
 | `setup.sh`, `install.sh`, `release.sh` | no | Installer, curl bootstrap, mirror tool |
 | Root `CLAUDE.md`, `README.md`, `CONTRIBUTING.md`, `CHANGELOG.md` | no | Development support |
 
@@ -55,8 +56,8 @@ source; `src/` holds no copy.
 
 1. **Edit the live file**: under `docs/`, `setup.sh`, or `src/.github/`.
    Guides follow [doc-style.md](docs/sprintbias/guides/doc-style.md).
-2. **Run it**: the real `./sprint.sh` command, `./sprint.sh validate
-   --commands`, and the test scripts for what you changed (the task's
+2. **Run it**: the real `./sprint.sh` command, `bash
+   docs/tests/test-commands.sh`, and the test scripts for what you changed (the task's
    **Tests** and their neighbors). The full suite (`bash docs/tests/run-all.sh`)
    runs once at plan close (`ship plan:N`) or by the maintainer before
    `./release.sh`; a task's worker leaves it to them. The full ladder is

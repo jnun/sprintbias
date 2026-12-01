@@ -30,12 +30,12 @@ sprintbias_suite_cmd() {
 # the suite sees it (tracked and untracked, non-ignored files, the executable
 # bit, the SUITE command; docs/tmp/ left out). With "code", the work-item
 # folders (docs/tasks, docs/plans, docs/bugs) and the id counters
-# (DOC_STATE.md, bumped by every new task) are left out too. Prints nothing
+# (docs/sprintbias.state, bumped by every new task) are left out too. Prints nothing
 # when git cannot take it.
 sprintbias_tree_fingerprint() {
   local list ex=(':(exclude)docs/tmp')
   [ "${2:-}" = code ] && ex+=(':(exclude)docs/tasks' ':(exclude)docs/plans' ':(exclude)docs/bugs' \
-    ':(exclude)docs/sprintbias/DOC_STATE.md')
+    ':(exclude)docs/sprintbias.state')
   command -v git >/dev/null 2>&1 || return 0
   git rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
   list=$(mktemp "${TMPDIR:-/tmp}/sprintbias-fp.XXXXXX")
@@ -208,7 +208,7 @@ PY
 _sb_polish_suite() {
   local suite; suite="$(sprintbias_suite_cmd)"
   SB_SUITE_RC=0; SB_SUITE_FAIL=""
-  if [ -z "$suite" ]; then echo "  Suite: none (TEST_SUITE is empty in docs/sprintbias/config)"; return 0; fi
+  if [ -z "$suite" ]; then echo "  Suite: none (TEST_SUITE is empty in docs/sprintbias.conf)"; return 0; fi
   echo "  Suite: $suite"
   sprintbias_run_reruns "$suite" "$1" "$(sprintbias_proof_reruns)"
   SB_SUITE_RC=$SB_RC

@@ -32,13 +32,12 @@ setup() {
     # matches a real install.
     cp "$SCRIPT_UNDER_TEST" "$TMPDIR/sprint.sh"
 
-    cat > "$TMPDIR/docs/sprintbias/DOC_STATE.md" << 'EOF'
+    cat > "$TMPDIR/docs/sprintbias.state" << 'EOF'
 # SprintBias Documentation State
 
-**Last Updated**: 2026-01-01
-**sprint_VERSION**: 2.2.0
-**sprint_TASK_ID**: 10
-**sprint_BUG_ID**: 1
+VERSION=2.2.0
+TASK_ID=10
+BUG_ID=1
 EOF
 
     git -C "$TMPDIR" init -q

@@ -7,7 +7,7 @@ Claude Code and Grok Build are full peers; Cursor, OpenAI and any other CLI use
 the generic profile.
 
 The active tier is chosen at `setup.sh` time and stored as `PROVIDER=` in
-`docs/sprintbias/config`. Query it from any script with `sprintbias_ai_tier`
+`docs/sprintbias.conf`. Query it from any script with `sprintbias_ai_tier`
 (defined in `lib.sh`); it falls back to inferring the tier from the `CLI=`
 binary when `PROVIDER=` is unset. For a single invocation without rewriting
 config, pass a leading flag on the launcher: `./sprint.sh -g …` (Grok Build) or

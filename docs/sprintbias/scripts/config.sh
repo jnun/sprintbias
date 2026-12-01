@@ -4,11 +4,12 @@
 #
 #   config                    interactive walk: provider + default model (terminal)
 #   config show               each effective value and where it comes from
-#   config set <KEY> <value>  write one key (FAST → config.local, the rest → config)
+#   config set <KEY> <value>  write one key to docs/sprintbias.local.conf (yours)
 #   config models             model ids the current provider offers
 #
 # Precedence: the environment (a run's --model, --fast, --steady, -c, -g, or an
-# env SPRINTBIAS_<KEY>), then config.local, then config, key by key; a
+# env SPRINTBIAS_<KEY>), then sprintbias.local.conf, then sprintbias.conf,
+# then docs/sprintbias/default.conf, key by key; a
 # MODEL_<ROLE> pin beats MODEL_DEFAULT, and the tier default fills an empty result.
 
 set -euo pipefail
@@ -21,7 +22,7 @@ _ENV_PROVIDER="${SPRINTBIAS_PROVIDER:-${SPRINTMD_PROVIDER:-}}"
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$(cd "$SCRIPTS_DIR/.." && pwd)/lib.sh"
 
-# The role suffixes, one per MODEL_<ROLE> key in docs/sprintbias/config: the
+# The role suffixes, one per MODEL_<ROLE> key in docs/sprintbias/default.conf: the
 # roles the code resolves (docs/tests/test-policy.sh keeps them equal). `set`
 # accepts only these keys, so a typo never invents a key no script reads.
 KNOWN_ROLES="WORK CHAT GATE FEATURE IDEA PROFILE BREAK TRIAGE PLAN_THINK CREW"
@@ -53,13 +54,13 @@ See: ./sprint.sh help config
 EOF
 }
 
-# The file a key's value comes from: config.local when it holds the key,
-# else config when it does, else "default".
+# The file a key's value comes from: sprintbias.local.conf when it holds the
+# key, else sprintbias.conf when it does, else "default".
 file_source() {
   if _sprintbias_cfg_read_file "$1" "$SPRINTBIAS_CONFIG_LOCAL_FILE" >/dev/null; then
-    printf 'config.local'
+    printf 'sprintbias.local.conf'
   elif _sprintbias_cfg_read_file "$1" "$SPRINTBIAS_CONFIG_FILE" >/dev/null; then
-    printf 'config'
+    printf 'sprintbias.conf'
   else
     printf 'default'
   fi
@@ -155,14 +156,15 @@ cmd_set() {
   case "$value" in
     *$'\n'*|*$'\r'*) echo -e "${RED}A value is one line.${NC}" >&2; exit 1 ;;
   esac
-  file="$SPRINTBIAS_CONFIG_FILE"; name="config"
+  # Every key `set` takes is personal (agent, provider, models, fast mode):
+  # it goes to this person's sprintbias.local.conf, never the team's file.
+  file="$SPRINTBIAS_CONFIG_LOCAL_FILE"; name="sprintbias.local.conf"
   case "$key" in
     FAST)
       case "$value" in
         on|off) ;;
         *) echo -e "${RED}FAST is on or off (got '${value}').${NC}" >&2; exit 1 ;;
       esac
-      file="$SPRINTBIAS_CONFIG_LOCAL_FILE"; name="config.local"
       ;;
     PROVIDER)
       case "$value" in
@@ -173,15 +175,9 @@ cmd_set() {
   esac
   sprintbias_cfg_set "$key" "$value" "$file"
   if [ -n "$value" ]; then
-    echo -e "${GREEN}✓${NC} $key=$value saved to docs/sprintbias/$name"
+    echo -e "${GREEN}✓${NC} $key=$value saved to docs/$name"
   else
-    echo -e "${GREEN}✓${NC} $key cleared in docs/sprintbias/$name (the next layer applies)"
-  fi
-  # config.local wins over config: say so when it holds this key, or the
-  # change above has no effect here.
-  if [ "$name" = config ] && local_val="$(_sprintbias_cfg_read_file "$key" "$SPRINTBIAS_CONFIG_LOCAL_FILE")" \
-     && [ "$local_val" != "$value" ]; then
-    echo -e "${YELLOW}⚠ docs/sprintbias/config.local sets ${key}=${local_val}, which still wins here.${NC}"
+    echo -e "${GREEN}✓${NC} $key cleared in docs/$name (the provider's default applies)"
   fi
 }
 

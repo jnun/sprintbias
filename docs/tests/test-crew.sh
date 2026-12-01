@@ -35,7 +35,7 @@ setup() {
     mkdir -p "$TMPDIR/docs/sprintbias/ai"
     cp "$SPRINTBIAS_SRC/ai/crew-setup.md" "$TMPDIR/docs/sprintbias/ai/crew-setup.md"
     cp "$DOCS_SRC/crew/.TEMPLATE-crew.md" "$TMPDIR/docs/crew/.TEMPLATE-crew.md"
-    printf '**sprint_TASK_ID**: 0\n' > "$TMPDIR/docs/sprintbias/DOC_STATE.md"
+    printf 'TASK_ID=0\n' > "$TMPDIR/docs/sprintbias.state"
 
     git -C "$TMPDIR" init -q
 }
@@ -763,10 +763,10 @@ STUB
     below="$(ptyrun "STUB_TOKENS=5000 STUB_WAIT=12 CREW_HANDOFF_TOKENS=120000")"
     assert_contains "Below the mark the watcher writes nothing" "$below" "no flag"
     rm -rf "$cfg"; mkdir -p "$cfg"
-    printf 'CREW_HANDOFF_TOKENS=4000\n' > "$TMPDIR/docs/sprintbias/config.local"
+    printf 'CREW_HANDOFF_TOKENS=4000\n' > "$TMPDIR/docs/sprintbias.local.conf"
     cfgrun="$(ptyrun "STUB_TOKENS=5000 STUB_WAIT=40")"
     assert_contains "The mark comes from config" "$cfgrun" "past the handoff mark of 4000"
-    rm -f "$TMPDIR/docs/sprintbias/config.local"
+    rm -f "$TMPDIR/docs/sprintbias.local.conf"
     echo "Test 6g3: unset, the lead and each subagent share the window mark from one helper"
     rm -rf "$cfg"; mkdir -p "$cfg"
     win="$(ptyrun "STUB_TOKENS=150000 STUB_WAIT=40 CREW_HANDOFF_TOKENS= SPRINTBIAS_MODEL_CREW=sonnet")"
@@ -970,7 +970,7 @@ setup() {
     cp "$SCRIPT_UNDER_TEST" "$TMPDIR/docs/sprintbias/scripts/crew.sh"
     cp "$SPRINTBIAS_SRC/lib.sh" "$TMPDIR/docs/sprintbias/lib.sh"
     cp -R "$SPRINTBIAS_SRC/cli" "$TMPDIR/docs/sprintbias/cli"
-    printf '**sprint_TASK_ID**: 0\n' > "$TMPDIR/docs/sprintbias/DOC_STATE.md"
+    printf 'TASK_ID=0\n' > "$TMPDIR/docs/sprintbias.state"
     git -C "$TMPDIR" init -q
 
     # The AI CLI: present, never run (tmux is a stub).

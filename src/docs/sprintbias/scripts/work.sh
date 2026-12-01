@@ -847,6 +847,10 @@ if [ "$DRY_RUN" -eq 1 ]; then
     _how="$_how, chain $(_chain_of "$(task_id "$f")")"
     echo "    #$(task_id "$f")  $(sed -n '1s/^# Task [0-9]*: *//p' "$f")  ($_how)"
   done
+  # --force skips the gate, so it brings in no backlog/ prerequisite.
+  _pulled=""
+  [ "$FORCE" -eq 1 ] || _pulled="$(sprintbias_backlog_prereqs ${TASK_FILES[@]+"${TASK_FILES[@]}"} ${_DOING_RESUME[@]+"${_DOING_RESUME[@]}"})"
+  [ -n "$_pulled" ] && echo "▸ Dry run: would gate backlog/ prerequisite(s) ${_pulled// /, } first (READY joins this run)."
   _report_person
   echo "Next: ./sprint.sh work${PLAN_ID:+ plan $PLAN_ID}"
   exit 0
@@ -938,6 +942,11 @@ if [ "$FORCE" -ne 1 ] && [ "$_SINGLE" -eq 0 ] && [ ${#TASK_FILES[@]} -gt 0 ]; th
   fi
   unset _unvetted _f _name
 fi
+
+# ── Backlog prerequisites come in (gate-lib.sh); --force skips the gate, so this too ──
+[ "$_SINGLE" -eq 1 ] || [ "$FORCE" -eq 1 ] || [ "$DRY_RUN" -eq 1 ] || {
+  sprintbias_pull_backlog_prereqs ${TASK_FILES[@]+"${TASK_FILES[@]}"} ${_DOING_RESUME[@]+"${_DOING_RESUME[@]}"}
+  TASK_FILES+=(${SPRINTBIAS_PULLED[@]+"${SPRINTBIAS_PULLED[@]}"}); }
 
 # doing/ resumes run first, ahead of next/.
 if [ ${#_DOING_RESUME[@]} -gt 0 ]; then

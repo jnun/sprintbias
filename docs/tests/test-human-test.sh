@@ -40,7 +40,9 @@ board() {
     B="$TMP/b$RANDOM$RANDOM"
     mkdir -p "$B"/docs/tasks/{backlog,next,doing,review,blocked,done} "$B/docs/plans"
     cp -R "$SRC" "$B/docs/sprintbias"
-    rm -f "$B/docs/sprintbias/config.local" "$B/docs/project.md"
+    rm -f "$B/docs/sprintbias.local.conf" "$B/docs/project.md"
+    # New tasks (the human test) take ids far above the fixtures' own.
+    printf 'TASK_ID=700\n' > "$B/docs/sprintbias.state"
     cp "$REPO/docs/tasks/.TEMPLATE-task.md" "$B/docs/tasks/"
 }
 # member ID DIR TITLE DEPENDS [SIGNOFF_LINES] [ASSUMPTION_LINES]

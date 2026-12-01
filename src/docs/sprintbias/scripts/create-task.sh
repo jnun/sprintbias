@@ -4,13 +4,6 @@ set -euo pipefail
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib.sh"
 
-# Verify DOC_STATE.md exists and is valid
-if [ ! -f "docs/sprintbias/DOC_STATE.md" ]; then
-    echo -e "${RED}ERROR: docs/sprintbias/DOC_STATE.md not found!${NC}"
-    echo "Run ./setup.sh first to initialize the project."
-    exit 1
-fi
-
 # --from-plan N records which plan's work this task came out of (a rework,
 # delta, deferred item, or enhancement filed while working plan N), so
 # `newplan "…" from:N` can group the follow-ups once the plan is done.
@@ -55,9 +48,8 @@ KEBAB_CASE_DESC=$(sprintbias_slug "$DESCRIPTION") || {
 sprintbias_lock
 
 # Read highest task ID and increment with error handling
-NEW_ID=$(alloc_id sprint_TASK_ID 'docs/tasks/*/[0-9]*-*.md') || {
-    echo -e "${RED}ERROR: Invalid or missing task ID in DOC_STATE.md${NC}"
-    echo "Please fix docs/sprintbias/DOC_STATE.md manually. Expected format: '**sprint_TASK_ID**: NUMBER'"
+NEW_ID=$(alloc_id TASK_ID 'docs/tasks/*/[0-9]*-*.md') || {
+    echo -e "${RED}ERROR: cannot write $SPRINTBIAS_DOC_STATE (read-only tree or permission denied)${NC}"
     exit 1
 }
 
@@ -65,7 +57,7 @@ FILENAME=$(printf "%d-%s.md" "$NEW_ID" "$KEBAB_CASE_DESC")
 
 # No file anywhere in the task tree may already own this ID, whatever its slug.
 # alloc_id reconciles the counter with disk, so this should never fire — if it
-# does, DOC_STATE.md is corrupt or two files share a numeric prefix by hand.
+# does, two files share a numeric prefix by hand.
 # Glob-loop (not `ls | head`) so an unmatched pattern can't trip pipefail.
 DUP=""
 for existing in docs/tasks/*/"${NEW_ID}"-*.md; do
@@ -73,7 +65,7 @@ for existing in docs/tasks/*/"${NEW_ID}"-*.md; do
 done
 if [ -n "$DUP" ]; then
     echo -e "${RED}ERROR: task ID ${NEW_ID} already exists: ${DUP}${NC}"
-    echo "DOC_STATE.md's sprint_TASK_ID is out of sync with the files on disk."
+    echo "Two files share id $NEW_ID by hand: ./sprint.sh validate names them."
     exit 1
 fi
 
@@ -106,12 +98,9 @@ if [ -n "$FROM_PLAN" ]; then
     fi
 fi
 
-# Update DOC_STATE.md in place — only touch the fields that changed
-LAST_UPDATED=$(date +%F)
-bump_doc_state sprint_TASK_ID "$NEW_ID"
-bump_doc_state "Last Updated" "$LAST_UPDATED"
+# Record the id in the project state file.
+bump_doc_state TASK_ID "$NEW_ID"
 sprintbias_unlock
-echo -e "${GREEN}✓ DOC_STATE.md updated successfully${NC}"
 
 # Verify task file was created successfully
 if [ ! -f "docs/tasks/backlog/$FILENAME" ]; then
@@ -120,7 +109,7 @@ if [ ! -f "docs/tasks/backlog/$FILENAME" ]; then
 fi
 
 # Stage the changes (skip gracefully if not in a git repo)
-git add docs/sprintbias/DOC_STATE.md "docs/tasks/backlog/$FILENAME" 2>/dev/null || true
+git add "$SPRINTBIAS_DOC_STATE" "docs/tasks/backlog/$FILENAME" 2>/dev/null || true
 
 echo -e "${GREEN}Created task: docs/tasks/backlog/$FILENAME${NC}"
 echo ""

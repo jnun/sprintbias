@@ -27,11 +27,12 @@ B="$TMP/board"
 mkdir -p "$B/docs/sprintbias" "$B/docs/tasks"/{backlog,next,doing,review,done,blocked}
 cp -R "$ROOT/docs/sprintbias/." "$B/docs/sprintbias/"
 cp "$ROOT/sprint.sh" "$B/sprint.sh"
-rm -f "$B/docs/sprintbias/config.local"
+rm -f "$B/docs/sprintbias.local.conf"
 unset SPRINTBIAS_FAST SPRINTBIAS_CONFIG_FILE SPRINTBIAS_CONFIG_LOCAL_FILE
 export NO_COLOR=1
-LOCAL="$B/docs/sprintbias/config.local"
-TRACKED="$B/docs/sprintbias/config"
+LOCAL="$B/docs/sprintbias.local.conf"
+TRACKED="$B/docs/sprintbias.conf"
+cp "$ROOT/docs/sprintbias/default.conf" "$TRACKED"
 tracked_sum() { cksum < "$TRACKED"; }
 SUM0="$(tracked_sum)"
 
@@ -49,18 +50,18 @@ check "tracked config ships FAST=off"     'grep -qx "FAST=off" "$TRACKED"'
 check "reader defaults to off"            '[ "$(fast_on)" = off ]'
 fastline() { sb config show | grep -E '^  FAST '; }
 out="$(fastline)"
-check "config show: FAST off from config"  '[[ "$out" =~ FAST\ +off\ +config$ ]]'
+check "config show: FAST off from config"  '[[ "$out" =~ FAST\ +off\ +sprintbias.conf$ ]]'
 check "config show writes nothing"        '[ ! -f "$LOCAL" ]'
 out="$(grep -v '^FAST=' "$TRACKED" > "$TMP/nofast"; cp "$TMP/nofast" "$TRACKED"; fast_on)"
 check "no FAST key anywhere → off"        '[ "$out" = off ]'
-cp "$ROOT/docs/sprintbias/config" "$TRACKED"
+cp "$ROOT/docs/sprintbias/default.conf" "$TRACKED"
 
 # ── config set FAST on / off writes config.local ─────────────────────
 echo "Switch"
 out="$(sb config set FAST on)"
 check "set FAST on creates config.local"  '[ -f "$LOCAL" ] && grep -qx "FAST=on" "$LOCAL"'
-check "set FAST on names config.local"    '[[ "$out" == *"FAST=on saved to docs/sprintbias/config.local"* ]]'
-check "config show: FAST on from config.local" '[[ "$(fastline)" =~ FAST\ +on\ +config.local$ ]]'
+check "set FAST on names config.local"    '[[ "$out" == *"FAST=on saved to docs/sprintbias.local.conf"* ]]'
+check "config show: FAST on from config.local" '[[ "$(fastline)" =~ FAST\ +on\ +sprintbias.local.conf$ ]]'
 check "reader sees on"                    '[ "$(fast_on)" = on ]'
 check "tracked config untouched"          '[ "$(tracked_sum)" = "$SUM0" ]'
 echo "MODEL_DEFAULT=sonnet" >> "$LOCAL"
@@ -79,11 +80,11 @@ check "env on beats config.local off"     '[ "$(fast_on SPRINTBIAS_FAST=on)" = o
 sb config set FAST on >/dev/null
 check "env off beats config.local on"     '[ "$(fast_on SPRINTBIAS_FAST=off)" = off ]'
 rm -f "$LOCAL"
-sed 's/^FAST=off$/FAST=on/' "$ROOT/docs/sprintbias/config" > "$TRACKED"
+sed 's/^FAST=off$/FAST=on/' "$ROOT/docs/sprintbias/default.conf" > "$TRACKED"
 check "tracked config read when no local" '[ "$(fast_on)" = on ]'
 echo "FAST=off" > "$LOCAL"
 check "config.local beats tracked config" '[ "$(fast_on)" = off ]'
-cp "$ROOT/docs/sprintbias/config" "$TRACKED"; SUM0="$(tracked_sum)"
+cp "$ROOT/docs/sprintbias/default.conf" "$TRACKED"; SUM0="$(tracked_sum)"
 
 # ── Per-run leading flags ────────────────────────────────────────────
 echo "Per-run flags"

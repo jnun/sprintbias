@@ -72,7 +72,7 @@ chmod +x "$TMP/cli"
 B="$TMP/b"
 mkdir -p "$B/docs/tasks"/{backlog,next,doing,review,done,blocked} "$B/docs/tmp"
 cp -R "$ROOT/docs/sprintbias" "$B/docs/sprintbias"; cp "$ROOT/sprint.sh" "$B/"
-rm -f "$B/docs/sprintbias/config.local"
+rm -f "$B/docs/sprintbias.local.conf"
 (cd "$B" && git init -q)
 export SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$TMP/cli" NO_COLOR=1 STUB_PROMPT="$TMP/prompt" SPRINTBIAS_RUN_JOURNAL="$TMP/journal.jsonl"
 unset SPRINTBIAS_FAST SPRINTBIAS_CONFIG_FILE SPRINTBIAS_CONFIG_LOCAL_FILE

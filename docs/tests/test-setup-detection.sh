@@ -830,8 +830,8 @@ d="$TMP/twice"; mkdir -p "$d/docs/sprintbias"; printf 'CREW_HANDOFF_TOKENS=10000
 if [ "$(cat "$d/docs/sprintbias/config")" = "CREW_HANDOFF_TOKENS=" ]; then ok "twice: still empty"; else bad "twice: still empty"; fi
 
 echo "The shipped config carries the empty default"
-if grep -qx 'CREW_HANDOFF_TOKENS=' "$ROOT/docs/sprintbias/config"; then ok "docs/sprintbias/config: CREW_HANDOFF_TOKENS="
-else bad "docs/sprintbias/config: CREW_HANDOFF_TOKENS="; fi
+if grep -qx 'CREW_HANDOFF_TOKENS=' "$ROOT/docs/sprintbias/default.conf"; then ok "default.conf: CREW_HANDOFF_TOKENS="
+else bad "default.conf: CREW_HANDOFF_TOKENS="; fi
 echo "$PASS $FAIL" > "$_counts"
 ) || _rc=$?
 read -r _p _f < "$_counts" || { _p=0; _f=0; }; rm -f "$_counts"

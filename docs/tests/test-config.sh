@@ -3,8 +3,10 @@
 # shellcheck disable=SC2016,SC2034
 # Test: the one settings command — `./sprint.sh config show | set | models`
 # (scripts/config.sh). show / set / models run with no terminal and no AI; the
-# bare walk needs a terminal. Runs on a temp board so the real config and
-# config.local are never touched.
+# bare walk needs a terminal. Runs on a temp board so the real
+# docs/sprintbias.conf and docs/sprintbias.local.conf are never touched.
+# Layers, key by key: environment > sprintbias.local.conf > sprintbias.conf >
+# docs/sprintbias/default.conf.
 
 set -euo pipefail
 
@@ -23,11 +25,12 @@ B="$TMP/board"
 mkdir -p "$B/docs/sprintbias" "$B/docs/tasks"/{backlog,next,doing,review,done,blocked}
 cp -R "$ROOT/docs/sprintbias/." "$B/docs/sprintbias/"
 cp "$ROOT/sprint.sh" "$B/sprint.sh"
-rm -f "$B/docs/sprintbias/config.local"
+# A fresh install's team file: a header and only what the project changed.
+printf '# SprintBias settings for this project.\n' > "$B/docs/sprintbias.conf"
 for v in $(env | sed -n 's/^\(SPRINTBIAS_[A-Z_]*\)=.*/\1/p; s/^\(SPRINTMD_[A-Z_]*\)=.*/\1/p'); do unset "$v"; done
 export NO_COLOR=1
-LOCAL="$B/docs/sprintbias/config.local"
-TRACKED="$B/docs/sprintbias/config"
+LOCAL="$B/docs/sprintbias.local.conf"
+TEAM="$B/docs/sprintbias.conf"
 # A grok stub that fails, so `models` on grok-build shows the known aliases.
 mkdir -p "$TMP/bin"
 printf '#!/bin/sh\nexit 1\n' > "$TMP/bin/grok"; chmod +x "$TMP/bin/grok"
@@ -48,35 +51,47 @@ for k in CLI PROVIDER FAST MODEL_DEFAULT MODEL_WORK MODEL_CHAT MODEL_GATE MODEL_
          MODEL_PROFILE MODEL_BREAK MODEL_TRIAGE MODEL_PLAN_THINK MODEL_CREW; do
     check "show: one $k line" '[ "$(printf "%s\n" "$OUT" | grep -cE "^  $k ")" = 1 ]'
 done
-check "show: CLI from config"                '[[ "$(line CLI)" =~ CLI\ +claude\ +config$ ]]'
-check "show: FAST off from config"           '[[ "$(line FAST)" =~ FAST\ +off\ +config$ ]]'
-check "show: MODEL_DEFAULT opus from config" '[[ "$(line MODEL_DEFAULT)" =~ MODEL_DEFAULT\ +opus\ +config$ ]]'
-check "show: role falls to MODEL_DEFAULT"    '[[ "$(line MODEL_WORK)" =~ MODEL_WORK\ +opus\ +config\ MODEL_DEFAULT$ ]]'
+check "show: CLI from default"               '[[ "$(line CLI)" =~ CLI\ +claude\ +default$ ]]'
+check "show: FAST off from default"          '[[ "$(line FAST)" =~ FAST\ +off\ +default$ ]]'
+check "show: MODEL_DEFAULT opus from default" '[[ "$(line MODEL_DEFAULT)" =~ MODEL_DEFAULT\ +opus\ +default$ ]]'
+check "show: role falls to MODEL_DEFAULT"    '[[ "$(line MODEL_WORK)" =~ MODEL_WORK\ +opus\ +default\ MODEL_DEFAULT$ ]]'
 check "show writes nothing"                  '[ ! -f "$LOCAL" ]'
 
-echo "set: a known key"
-SUM0="$(cksum < "$TRACKED")"
-sb config set MODEL_WORK sonnet
-check "set MODEL_WORK: exit 0"               '[ "$RC" = 0 ]'
-check "set MODEL_WORK: written to config"    'grep -qx "MODEL_WORK=sonnet" "$TRACKED"'
-check "set MODEL_WORK: names config"         '[[ "$OUT" == *"MODEL_WORK=sonnet saved to docs/sprintbias/config"* ]]'
+echo "team layer: sprintbias.conf over default.conf"
+printf 'MODEL_DEFAULT=sonnet\nMODEL_GATE=haiku\n' >> "$TEAM"
 sb config show
-check "show: role pin from config"           '[[ "$(line MODEL_WORK)" =~ MODEL_WORK\ +sonnet\ +config\ MODEL_WORK$ ]]'
+check "show: MODEL_DEFAULT from sprintbias.conf" '[[ "$(line MODEL_DEFAULT)" =~ MODEL_DEFAULT\ +sonnet\ +sprintbias.conf$ ]]'
+check "show: role names sprintbias.conf"     '[[ "$(line MODEL_WORK)" =~ MODEL_WORK\ +sonnet\ +sprintbias.conf\ MODEL_DEFAULT$ ]]'
+check "show: team role pin"                  '[[ "$(line MODEL_GATE)" =~ MODEL_GATE\ +haiku\ +sprintbias.conf\ MODEL_GATE$ ]]'
+
+echo "set: personal keys go to sprintbias.local.conf"
+SUM0="$(cksum < "$TEAM")"
+sb config set MODEL_WORK opus
+check "set MODEL_WORK: exit 0"               '[ "$RC" = 0 ]'
+check "set MODEL_WORK: written to local"     'grep -qx "MODEL_WORK=opus" "$LOCAL"'
+check "set MODEL_WORK: names the file"       '[[ "$OUT" == *"MODEL_WORK=opus saved to docs/sprintbias.local.conf"* ]]'
+check "set MODEL_WORK: team file untouched"  '[ "$(cksum < "$TEAM")" = "$SUM0" ]'
+sb config show
+check "show: role pin from local"            '[[ "$(line MODEL_WORK)" =~ MODEL_WORK\ +opus\ +sprintbias.local.conf\ MODEL_WORK$ ]]'
 sb config set MODEL_WORK haiku
-check "set twice: one line"                  '[ "$(cnt MODEL_WORK "$TRACKED")" = 1 ] && grep -qx "MODEL_WORK=haiku" "$TRACKED"'
-sb config set MODEL_WORK ""
-check "empty value clears the pin"           '[ "$RC" = 0 ] && grep -qx "MODEL_WORK=" "$TRACKED" && [ "$(cnt MODEL_WORK "$TRACKED")" = 1 ]'
-check "clear says the next layer applies"    '[[ "$OUT" == *"MODEL_WORK cleared"* ]]'
-check "set then clear leaves config as it was" '[ "$(cksum < "$TRACKED")" = "$SUM0" ]'
+check "set twice: one line"                  '[ "$(cnt MODEL_WORK "$LOCAL")" = 1 ] && grep -qx "MODEL_WORK=haiku" "$LOCAL"'
+sb config set MODEL_GATE ""
+check "empty value clears"                   '[ "$RC" = 0 ] && grep -qx "MODEL_GATE=" "$LOCAL" && [ "$(cnt MODEL_GATE "$LOCAL")" = 1 ]'
+check "clear says so"                        '[[ "$OUT" == *"MODEL_GATE cleared"* ]]'
+sb config show
+check "empty local pin clears the team pin"  '[[ "$(line MODEL_GATE)" =~ MODEL_GATE\ +sonnet\ +sprintbias.conf\ MODEL_DEFAULT$ ]]'
 sb config set MODEL_DEFAULT 'a|b&c\d'
-check "value with | & \\ kept as typed"      'grep -qxF "MODEL_DEFAULT=a|b&c\\d" "$TRACKED"'
+check "value with | & \\ kept as typed"      'grep -qxF "MODEL_DEFAULT=a|b&c\\d" "$LOCAL"'
+sb config show
+check "show: local beats team"               '[[ "$(line MODEL_DEFAULT)" =~ sprintbias.local.conf$ ]]'
 sb config set MODEL_DEFAULT opus
 sb config set PROVIDER grok-build
-check "PROVIDER grok-build accepted"         '[ "$RC" = 0 ] && grep -qx "PROVIDER=grok-build" "$TRACKED"'
+check "PROVIDER grok-build accepted"         '[ "$RC" = 0 ] && grep -qx "PROVIDER=grok-build" "$LOCAL"'
 sb config set PROVIDER claude-code
+check "sets leave the team file as it was"   '[ "$(cksum < "$TEAM")" = "$SUM0" ]'
 
 echo "set: refusals"
-SUM0="$(cksum < "$TRACKED")"
+SUM0="$(cksum < "$TEAM")"; SUML="$(cksum < "$LOCAL")"
 sb config set MODEL_BOGUS opus
 check "unknown key: exit 1"                  '[ "$RC" = 1 ]'
 check "unknown key: lists the valid keys"    '[[ "$OUT" == *"Valid keys: CLI PROVIDER FAST MODEL_DEFAULT MODEL_WORK"* ]]'
@@ -100,32 +115,17 @@ sb config set MODEL_WORK "$(printf 'a\nb')"
 check "two-line value: exit 1"               '[ "$RC" = 1 ]'
 sb config set
 check "no key: exit 1"                       '[ "$RC" = 1 ]'
-check "refusals change no file"              '[ "$(cksum < "$TRACKED")" = "$SUM0" ] && [ ! -f "$LOCAL" ]'
+check "refusals change no file"              '[ "$(cksum < "$TEAM")" = "$SUM0" ] && [ "$(cksum < "$LOCAL")" = "$SUML" ]'
 
-echo "set: FAST goes to config.local"
+echo "set: FAST"
 sb config set FAST on
-check "FAST on: config.local created"        '[ "$RC" = 0 ] && grep -qx "FAST=on" "$LOCAL"'
-check "FAST on: tracked config untouched"    '[ "$(cksum < "$TRACKED")" = "$SUM0" ]'
+check "FAST on: written to local"            '[ "$RC" = 0 ] && grep -qx "FAST=on" "$LOCAL"'
 sb config set FAST on
 check "FAST twice: one line"                 '[ "$(cnt FAST "$LOCAL")" = 1 ]'
 sb config show
-check "show: FAST on from config.local"      '[[ "$(line FAST)" =~ FAST\ +on\ +config.local$ ]]'
+check "show: FAST on from local"             '[[ "$(line FAST)" =~ FAST\ +on\ +sprintbias.local.conf$ ]]'
 sb --steady config show
 check "show: --steady names the environment" '[[ "$(line FAST)" =~ FAST\ +off\ +environment ]]'
-
-echo "config.local layers"
-echo "MODEL_DEFAULT=sonnet" >> "$LOCAL"
-sb config show
-check "show: MODEL_DEFAULT from config.local" '[[ "$(line MODEL_DEFAULT)" =~ MODEL_DEFAULT\ +sonnet\ +config.local$ ]]'
-check "show: role names config.local"        '[[ "$(line MODEL_GATE)" =~ MODEL_GATE\ +sonnet\ +config.local\ MODEL_DEFAULT$ ]]'
-sb config set MODEL_DEFAULT haiku
-check "set under a local pin warns"          '[[ "$OUT" == *"config.local sets MODEL_DEFAULT=sonnet, which still wins"* ]]'
-sb config set MODEL_DEFAULT opus
-sb config set MODEL_CHAT haiku
-echo "MODEL_CHAT=" >> "$LOCAL"
-sb config show
-check "empty local pin clears config's pin"  '[[ "$(line MODEL_CHAT)" =~ MODEL_CHAT\ +sonnet\ +config.local\ MODEL_DEFAULT$ ]]'
-sb config set MODEL_CHAT ""
 
 echo "environment layer"
 OUT="$(cd "$B" && SPRINTBIAS_MODEL_WORK=haiku SPRINTBIAS_MODEL_DEFAULT=opus ./sprint.sh -g config show </dev/null 2>&1)"

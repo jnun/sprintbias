@@ -41,7 +41,7 @@ board() {  # board NAME → a sandbox with a stub task (11) and a defined task (
     mkdir -p "$b/docs/tasks"/{backlog,next,doing,review,done} "$b/docs/plans" "$b/docs/tmp"
     cp -R "$SB" "$b/docs/sprintbias"
     cp "$ROOT/docs/tasks/.TEMPLATE-task.md" "$b/docs/tasks/"
-    rm -f "$b/docs/sprintbias/config.local"
+    rm -f "$b/docs/sprintbias.local.conf"
     git -C "$b" init -q
     printf '# Task 11: export invoices\n\n## Problem\n\nThis task is not defined yet.\n' \
         > "$b/docs/tasks/backlog/11-export-invoices.md"
@@ -196,7 +196,7 @@ board() {
     mkdir -p "$b/docs/tasks"/{backlog,next,doing,review,done} "$b/docs/bugs" "$b/docs/plans" "$b/docs/tmp"
     cp -R "$SB" "$b/docs/sprintbias"
     cp "$ROOT/docs/tasks/.TEMPLATE-task.md" "$b/docs/tasks/"
-    rm -f "$b/docs/sprintbias/config.local"
+    rm -f "$b/docs/sprintbias.local.conf"
     git -C "$b" init -q
     for id in 11 12 13; do
         printf '# Task %s: thing %s\n\n## Problem\n\nSomething.\n' "$id" "$id" > "$b/docs/tasks/backlog/$id-thing-$id.md"
@@ -217,9 +217,12 @@ chmod +x "$TMP/stub"
 
 ENVS="env -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID -u AI_AGENT -u SPRINTBIAS_IN_AGENT -u SPRINTBIAS_MODEL_DEFAULT SPRINTBIAS_CLI=$TMP/stub"
 
+# No terminal means no controlling one: setsid drops it, so a `read </dev/tty`
+# fails at once instead of waiting on the keyboard of whoever ran the suite.
 plain() {  # plain BOARD MODE ARGS… → output, no terminal; exits with chat's rc
     local b="$1" mode="$2"; shift 2
-    (cd "$b" && $ENVS SPRINTBIAS_MODE="$mode" bash docs/sprintbias/scripts/chat.sh "$@" </dev/null 2>&1)
+    (cd "$b" && $ENVS SPRINTBIAS_MODE="$mode" python3 -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' \
+        bash docs/sprintbias/scripts/chat.sh "$@" </dev/null 2>&1)
 }
 
 tty_run() {  # tty_run BOARD ANSWERS ARGS… → output through a pseudo-terminal
@@ -439,7 +442,7 @@ board() {
     mkdir -p "$b/docs/tasks"/{backlog,next,doing,review,done} "$b/docs/bugs" "$b/docs/tmp"
     cp -R "$SB" "$b/docs/sprintbias"
     cp "$ROOT/docs/tasks/.TEMPLATE-task.md" "$b/docs/tasks/"
-    rm -f "$b/docs/sprintbias/config.local"
+    rm -f "$b/docs/sprintbias.local.conf"
     git -C "$b" init -q
     printf '# Bug 3: buttons on dashboard are odd\n\n**Severity:** LOW\n\n## Problem\n\nThe buttons look inconsistent.\n\n## Steps to reproduce\n\n1.\n\n## Success criteria\n\n- [ ]\n\n## Notes\n\n' \
         > "$b/$BUG"
@@ -537,7 +540,7 @@ board() {  # board NAME -> a scratch project with an empty backlog/
     local b="$TMP/$1"
     mkdir -p "$b/docs/tasks"/{backlog,next,doing,review,done} "$b/docs/tmp" "$b/tmp"
     cp -R "$SB" "$b/docs/sprintbias"
-    rm -f "$b/docs/sprintbias/config.local" "$b/docs/project.md"
+    rm -f "$b/docs/sprintbias.local.conf" "$b/docs/project.md"
     git -C "$b" init -q
     printf '%s' "$b"
 }
@@ -702,13 +705,14 @@ for how in quit ctrl-c; do
     task "$B" 2 "$(ago 5)"
     touch "$B/docs/tmp/slow-2-task-2.md"
     # The key goes in once card 1 waits for it and card 2's prefetch runs.
-    wait_key="pty_wait '[q] Quit' 30; $PREFETCHED; pty_wait '  > ' 5"
+    # The clock starts at the key, so a slow first card under load is not counted.
+    wait_key="pty_wait '[q] Quit' 30; $PREFETCHED; pty_wait '  > ' 5; date +%s > '$TMP/t0-five-$how'"
     if [ "$how" = quit ]; then keys="$wait_key"'; printf "q\n"; pty_quiet 5'; else keys="$wait_key"'; printf "\003"; pty_quiet 5'; fi
-    t0=$SECONDS
     out="$(sweep "$B" "$keys")"
     # The stub sleeps 29s: a sweep that waits it out instead of stopping it is slow.
-    [ $((SECONDS - t0)) -lt 15 ] && ok "$how: sweep ends without waiting on the prefetch" \
-        || bad "$how: sweep ends without waiting on the prefetch ($((SECONDS - t0))s)"
+    t=$(( $(date +%s) - $(cat "$TMP/t0-five-$how" 2>/dev/null || echo 0) ))
+    [ "$t" -lt 15 ] && ok "$how: sweep ends without waiting on the prefetch" \
+        || bad "$how: sweep ends without waiting on the prefetch (${t}s)"
     for _ in $(seq 1 30); do pgrep -f "sleep $SLOW\$" >/dev/null || break; sleep 0.1; done
     has "$how: card 2 prefetch had started" "$(cat "$B/docs/tmp/stub-log")" "2-task-2.md"
     pgrep -f "sleep $SLOW\$" >/dev/null && bad "$how: no prefetch process left" || ok "$how: no prefetch process left"
@@ -926,11 +930,13 @@ for how in eof gone; do
     for n in 1 2 3; do task "$B" "$n" "$(ago 5)"; done
     touch "$B/docs/tmp/slow-2-task-2.md"
     # Ctrl-D on an empty line is end of input; killing script(1) is the window closing.
-    keys="pty_wait '[q] Quit' 30; $PREFETCHED; pty_wait '  > ' 5"
+    # The clock starts at the key, not at launch: a loaded machine slows the
+    # first card, and only the shutdown is under test.
+    keys="pty_wait '[q] Quit' 30; $PREFETCHED; pty_wait '  > ' 5; date +%s > '$TMP/t0-$how'"
     if [ "$how" = eof ]; then keys="$keys; printf '\\004'; $END"; else keys="$keys; pkill -f '^script .*$B'"; fi
-    t0=$SECONDS
     out="$(PTY_TIMEOUT=60 sweep "$B" "$keys")"; [ "$how" = eof ] && out_eof="$out"
-    [ $((SECONDS - t0)) -lt 15 ] && ok "$how: sweep ends within seconds" || bad "$how: sweep ends within seconds ($((SECONDS - t0))s)"
+    t=$(( $(date +%s) - $(cat "$TMP/t0-$how" 2>/dev/null || echo 0) ))
+    [ "$t" -lt 15 ] && ok "$how: sweep ends within seconds" || bad "$how: sweep ends within seconds (${t}s)"
     for _ in $(seq 1 50); do [ -z "$(left_in "$B")" ] && ! pgrep -f "sleep $SLOW\$" >/dev/null && [ -z "$(ls -A "$B/tmp")" ] && break; sleep 0.1; done
     [ -z "$(left_in "$B")" ] && ok "$how: no sweep process left" || bad "$how: no sweep process left ($(ps -o pid=,command= -p "$(left_in "$B" | paste -sd, -)" 2>/dev/null))"
     pgrep -f "sleep $SLOW\$" >/dev/null && bad "$how: no prefetch process left" || ok "$how: no prefetch process left"
@@ -946,9 +952,9 @@ echo "Test 13b: a window closed while a card's own verdict runs leaves nothing b
 B="$(board thirteen-verdict)"
 for n in 1 2; do task "$B" "$n" "$(ago 5)"; done
 touch "$B/docs/tmp/slow-1-task-1.md"
-t0=$SECONDS
-PTY_TIMEOUT=60 sweep "$B" "pty_wait 'thinking' 30; $KEY; pkill -f '^script .*$B'" >/dev/null
-[ $((SECONDS - t0)) -lt 15 ] && ok "verdict: sweep ends within seconds" || bad "verdict: sweep ends within seconds ($((SECONDS - t0))s)"
+PTY_TIMEOUT=60 sweep "$B" "pty_wait 'thinking' 30; $KEY; date +%s > '$TMP/t0-verdict'; pkill -f '^script .*$B'" >/dev/null
+t=$(( $(date +%s) - $(cat "$TMP/t0-verdict" 2>/dev/null || echo 0) ))
+[ "$t" -lt 15 ] && ok "verdict: sweep ends within seconds" || bad "verdict: sweep ends within seconds (${t}s)"
 for _ in $(seq 1 50); do [ -z "$(left_in "$B")" ] && ! pgrep -f "sleep $SLOW\$" >/dev/null && break; sleep 0.1; done
 [ -z "$(left_in "$B")" ] && ok "verdict: no sweep process left" || bad "verdict: no sweep process left"
 pgrep -f "sleep $SLOW\$" >/dev/null && bad "verdict: no verdict process left" || ok "verdict: no verdict process left"

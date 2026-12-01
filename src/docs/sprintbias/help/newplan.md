@@ -28,7 +28,7 @@ with members bound (ids, `parent:N`, `from:N`, `backlog`) is ready for
 `plan start` moves workable members to `next/`; `ship plan:<id>` signs them off, and `plan done <id>` retires the plan into
 `docs/history/`.
 
-The ID comes from the `sprint_PLAN_ID` counter in `docs/sprintbias/DOC_STATE.md`.
+The ID comes from the `PLAN_ID` counter in `docs/sprintbias.state`.
 Pass members as extra arguments:
 
 - plain numbers and `N-M` ranges

@@ -37,8 +37,8 @@ export LANES="$TMP/lanes"
 B="$TMP/b"
 mkdir -p "$B/docs/tasks"/{backlog,next,doing,review,done,blocked} "$B/docs/plans" "$B/docs/tmp"
 cp -R "$ROOT/docs/sprintbias" "$B/docs/"; cp "$ROOT/sprint.sh" "$B/"
-rm -f "$B/docs/sprintbias/config.local"
-printf 'BREAK=off\n' >> "$B/docs/sprintbias/config"
+rm -f "$B/docs/sprintbias.local.conf"
+printf 'BREAK=off\n' >> "$B/docs/sprintbias.conf"
 # mk ID FOLDER PLAN [noproof]
 mk() {
   {

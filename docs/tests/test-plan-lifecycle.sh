@@ -265,8 +265,8 @@ assert_contains "--model needs a model id" "$out" "--model needs a model id"
 echo "Test: newplan <name> backlog binds unplanned backlog tasks; the plan reads backlog"
 setup
 cp "$SPRINTBIAS_SRC/../plans/.TEMPLATE-plan.md" "$TMPDIR/docs/plans/"
-printf '# State\n**sprint_TASK_ID**: 12\n**sprint_PLAN_ID**: 4\n**Last Updated**: 2026-01-01\n' \
-  > "$TMPDIR/docs/sprintbias/DOC_STATE.md"
+printf 'TASK_ID=12\nPLAN_ID=4\n' \
+  > "$TMPDIR/docs/sprintbias.state"
 for _i in 10 3; do printf '# Task %s: thing\n\n**Plan**: none\n' "$_i" > "$TMPDIR/docs/tasks/backlog/${_i}-thing.md"; done
 printf '# Task 12: planned\n\n**Plan**: 2\n' > "$TMPDIR/docs/tasks/backlog/12-planned.md"
 out=$(cd "$TMPDIR" && bash docs/sprintbias/scripts/create-plan.sh "Clear the backlog" backlog </dev/null 2>&1) || true
@@ -292,8 +292,8 @@ assert_eq "an empty plan reads empty (nothing for work to start)" "empty" \
 echo "Test: plan done points at follow-ups; newplan from:N groups only those"
 setup
 cp "$SPRINTBIAS_SRC/../plans/.TEMPLATE-plan.md" "$TMPDIR/docs/plans/"
-printf '# State\n**sprint_TASK_ID**: 22\n**sprint_PLAN_ID**: 24\n**Last Updated**: 2026-01-01\n' \
-  > "$TMPDIR/docs/sprintbias/DOC_STATE.md"
+printf 'TASK_ID=22\nPLAN_ID=24\n' \
+  > "$TMPDIR/docs/sprintbias.state"
 printf '# Plan 24: Tighten login\n\n**Status:** STARTED\n\n## Members\n- [x] #5 — a\n' > "$TMPDIR/docs/plans/24-tighten-login.md"
 printf '# Task 5: a\n\n**Plan**: 24\n' > "$TMPDIR/docs/tasks/done/5-a.md"
 printf '# Task 21: rework\n\n**Plan**: none\n**From plan**: 24\n' > "$TMPDIR/docs/tasks/backlog/21-rework.md"
@@ -927,7 +927,7 @@ assert_eq "unvetted next/: the gate ran, then the worker" "gate work" "$(tr '\n'
 assert_eq "unvetted next/: READY task worked to review/" "true" "$([ -f "$TMPDIR/docs/tasks/review/600-member.md" ] && echo true || echo false)"
 setup; _gate_stub; _vetted_shape 601
 cp "$SPRINTBIAS_SRC/../tasks/.TEMPLATE-task.md" "$TMPDIR/docs/tasks/"
-printf '# State\n**sprint_TASK_ID**: 700\n**sprint_PLAN_ID**: 1\n**Last Updated**: 2026-01-01\n' > "$TMPDIR/docs/sprintbias/DOC_STATE.md"
+printf 'TASK_ID=700\nPLAN_ID=1\n' > "$TMPDIR/docs/sprintbias.state"
 out="$(_work_n 601 STUB_GATE=BLOCKED)"
 assert_eq "an older gate's BLOCKED: the task stays in next/" "true" "$([ -f "$TMPDIR/docs/tasks/next/601-member.md" ] && echo true || echo false)"
 assert_eq "an older gate's BLOCKED: no blocked/ folder" "false" "$([ -d "$TMPDIR/docs/tasks/blocked" ] && echo true || echo false)"

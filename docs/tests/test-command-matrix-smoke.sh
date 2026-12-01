@@ -55,13 +55,12 @@ build_framework() {
     cp "$ROOT/docs/features/.TEMPLATE-feature.md" "$TMPDIR/docs/features/.TEMPLATE-feature.md"
     cp "$ROOT/docs/plans/.TEMPLATE-plan.md"       "$TMPDIR/docs/plans/.TEMPLATE-plan.md"
 
-    cat > "$TMPDIR/docs/sprintbias/DOC_STATE.md" << 'EOF'
+    cat > "$TMPDIR/docs/sprintbias.state" << 'EOF'
 # SprintBias Documentation State
 
-**Last Updated**: 2026-01-01
-**sprint_VERSION**: 2.2.0
-**sprint_TASK_ID**: 50
-**sprint_BUG_ID**: 5
+VERSION=2.2.0
+TASK_ID=50
+BUG_ID=5
 EOF
 
     git -C "$TMPDIR" init -q

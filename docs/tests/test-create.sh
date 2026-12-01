@@ -3,7 +3,7 @@
 # (create-task.sh, create-bug.sh, create-feature.sh, create-idea.sh).
 # Each one writes its file from the template with the next id or a kebab-case
 # name, today's date and the owner headings; refuses an empty description, a
-# missing DOC_STATE.md or a duplicate; and with no name, feature and idea start
+# a duplicate, a missing or broken state file heals; and with no name, feature and idea start
 # their AI session (emit mode, so no AI runs).
 
 set -euo pipefail
@@ -26,8 +26,8 @@ setup() {
     cp "$SPRINTBIAS_SRC/lib.sh" "$TMPDIR/docs/sprintbias/lib.sh"
     cp -R "$SPRINTBIAS_SRC/cli" "$TMPDIR/docs/sprintbias/cli"
     cp "$DOCS_SRC/$3" "$TMPDIR/docs/$3"
-    printf '# SprintBias Documentation State\n\n**Last Updated**: 2026-01-01\n**sprint_VERSION**: 2.2.0\n**sprint_TASK_ID**: 10\n**sprint_BUG_ID**: 5\n' \
-        > "$TMPDIR/docs/sprintbias/DOC_STATE.md"
+    printf 'VERSION=2.2.0\nTASK_ID=10\nBUG_ID=5\n' \
+        > "$TMPDIR/docs/sprintbias.state"
     git -C "$TMPDIR" init -q
 }
 mk() { (cd "$TMPDIR" && bash "docs/sprintbias/scripts/create-$1.sh" "${@:2}"); }
@@ -49,7 +49,7 @@ mk task "Fix login bug" >/dev/null 2>&1
 assert_file_exists "Task file created" "$TMPDIR/docs/tasks/backlog/11-fix-login-bug.md"
 content=$(cat "$TMPDIR/docs/tasks/backlog/11-fix-login-bug.md")
 assert_contains "Title has task ID" "$content" "# Task 11: Fix login bug"
-assert_contains "Task ID incremented to 11" "$(cat "$TMPDIR/docs/sprintbias/DOC_STATE.md")" "**sprint_TASK_ID**: 11"
+assert_contains "Task ID incremented to 11" "$(cat "$TMPDIR/docs/sprintbias.state")" "TASK_ID=11"
 assert_contains "Feature is none" "$content" '**Feature**: none'
 assert_contains "Created date is today" "$content" "**Created**: $TODAY"
 
@@ -63,8 +63,14 @@ assert_eq "Long description still creates a file" "2" "$(ls "$TMPDIR/docs/tasks/
 echo "Task: refusals"
 setup task tasks/backlog tasks/.TEMPLATE-task.md
 assert_fails "Exits non-zero on empty description" mk task ""
-rm "$TMPDIR/docs/sprintbias/DOC_STATE.md"
-assert_fails "Exits non-zero without DOC_STATE.md" mk task "Some task"
+rm "$TMPDIR/docs/sprintbias.state"
+out=$(mk task "Some task" 2>&1) || true
+assert_file_exists "No state file: the counter heals from disk" "$TMPDIR/docs/tasks/backlog/1-some-task.md"
+assert_contains "…and says so once" "$out" "rebuilt it from the files on disk"
+assert_contains "…and writes it back" "$(cat "$TMPDIR/docs/sprintbias.state")" "TASK_ID=1"
+printf 'TASK_ID=x\n' > "$TMPDIR/docs/sprintbias.state"
+mk task "Another task" >/dev/null 2>&1 || true
+assert_file_exists "A broken counter heals too" "$TMPDIR/docs/tasks/backlog/2-another-task.md"
 
 echo "Task: --from-plan marks a follow-up from a plan"
 setup task tasks/backlog tasks/.TEMPLATE-task.md
@@ -91,13 +97,14 @@ assert_contains "Severity field present" "$content" "**Severity:**"
 assert_contains "Problem section" "$content" "## Problem"
 assert_contains "Steps to reproduce" "$content" "## Steps to reproduce"
 assert_contains "Success criteria" "$content" "## Success criteria"
-assert_contains "Bug ID incremented to 6" "$(cat "$TMPDIR/docs/sprintbias/DOC_STATE.md")" "**sprint_BUG_ID**: 6"
+assert_contains "Bug ID incremented to 6" "$(cat "$TMPDIR/docs/sprintbias.state")" "BUG_ID=6"
 assert_contains "Created date is today" "$content" "**Created**: $TODAY"
 
 echo "Bug: refusals"
 assert_fails "Exits non-zero on empty description" mk bug ""
-rm "$TMPDIR/docs/sprintbias/DOC_STATE.md"
-assert_fails "Exits non-zero without DOC_STATE.md" mk bug "Some bug"
+rm "$TMPDIR/docs/sprintbias.state"
+mk bug "Some bug" >/dev/null 2>&1 || true
+assert_file_exists "No state file: the bug counter heals from disk" "$TMPDIR/docs/bugs/7-some-bug.md"
 
 # ── newfeature ───────────────────────────────────────────────────────
 echo "Feature: file, owner headings, date"

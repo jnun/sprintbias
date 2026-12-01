@@ -95,12 +95,12 @@ the burn log; **this guide is the living home**.
 
 | ID | Claim | Stamp | Notes |
 |----|--------|-------|-------|
-| KK-30 | Resolution: env → `--model` → `config.local` → `config` (`MODEL_<ROLE>` → `MODEL_DEFAULT` per file) → tier default → CLI default | RESOLVED — works | `sprintbias_tier_model` / `config show` |
+| KK-30 | Resolution: env → `--model` → `sprintbias.local.conf` → `sprintbias.conf` → `default.conf` (`MODEL_<ROLE>` → `MODEL_DEFAULT` per file) → tier default → CLI default | RESOLVED — works | `sprintbias_tier_model` / `config show` |
 | KK-31 | Tier defaults when empty: Claude → `opus`; Grok → `grok-4.5` | RESOLVED — works | Spine commands use `sprintbias_tier_model` |
 | KK-32 | `grok models` may list only `grok-4.5` | RESOLVED — works | Re-check often; `config models` shells out |
 | KK-33 | First-class `./sprint.sh config` show / set / models | RESOLVED — works | #294, folded into config by #718 — keep family |
 | KK-34 | Per-run model overrides discoverable on help / spine | COVERED by #295 | Env + optional flags |
-| KK-35 | `config.local` overlay: same keys, wins over `config` per-key, `KEY=` clears; gitignored + `release.sh` `TREE_EXCLUDES` so it never ships/commits | RESOLVED — works | `sprintbias_cfg` reads local→tracked; ship-safe personal pin (CLI/PROVIDER/MODE/MODEL_*/budgets) |
+| KK-35 | `docs/sprintbias.local.conf` overlay: same keys, wins over `docs/sprintbias.conf` per-key, `KEY=` clears; gitignored and outside the framework folder, so it never ships/commits | RESOLVED — works | `sprintbias_cfg` reads local→tracked; ship-safe personal pin (CLI/PROVIDER/MODE/MODEL_*/budgets) |
 
 ### Product spine & process
 

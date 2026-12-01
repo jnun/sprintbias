@@ -22,7 +22,9 @@ setup() {
     cp -R "$SPRINTBIAS_SRC" "$BOARD/docs/sprintbias"
     # The sandbox starts from the shipped config; a maintainer's personal
     # config.local (e.g. TEST_SUITE) would change what the tests see.
-    rm -f "$BOARD/docs/sprintbias/config.local"
+    rm -f "$BOARD/docs/sprintbias.local.conf"
+    # IDs come from the fixtures on disk: the counters start at 0.
+    printf 'TASK_ID=0\nBUG_ID=0\nPLAN_ID=0\n' > "$BOARD/docs/sprintbias.state"
     git -C "$BOARD" init -q
 }
 
@@ -138,7 +140,7 @@ set_suite() {
     mkdir -p "$BOARD/docs/tmp"
     printf '#!/usr/bin/env bash\necho run >> docs/tmp/suite-runs\nprintf "%%s\\n" "%s"\nexit %s\n' "$2" "$1" \
         > "$BOARD/docs/tests/full-suite.sh"
-    printf 'TEST_SUITE=bash docs/tests/full-suite.sh\n' >> "$BOARD/docs/sprintbias/config.local"
+    printf 'TEST_SUITE=bash docs/tests/full-suite.sh\n' >> "$BOARD/docs/sprintbias.local.conf"
 }
 suite_runs() { [ -f "$BOARD/docs/tmp/suite-runs" ] && grep -c run "$BOARD/docs/tmp/suite-runs" || echo 0; }
 all_review() { for f in 741-api 742-store 743-ui; do [ -f "$BOARD/docs/tasks/review/$f.md" ] || { echo false; return; }; done; echo true; }

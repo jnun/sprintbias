@@ -15,7 +15,7 @@ Field				Value
 Tier name			claude-code
 CLI binary			claude
 Profile				docs/sprintbias/cli/claude.sh
-Config				CLI=claude and PROVIDER=claude-code in docs/sprintbias/config
+Config				CLI=claude and PROVIDER=claude-code in docs/sprintbias.conf (default: docs/sprintbias/default.conf)
 Setup pick			Claude Code (default in setup.sh)
 Instruction file	CLAUDE.md (optional create/prepend at install)
 

@@ -847,7 +847,7 @@ board715() {
     setup
     mkdir -p "$SANDBOX/docs/sprintbias" "$SANDBOX/docs/plans"
     cp "$REPO/docs/tasks/.TEMPLATE-task.md" "$SANDBOX/docs/tasks/"
-    printf '# State\n**sprint_TASK_ID**: 900\n**sprint_PLAN_ID**: 3\n**Last Updated**: 2026-01-01\n' > "$SANDBOX/docs/sprintbias/DOC_STATE.md"
+    printf 'TASK_ID=900\nPLAN_ID=3\n' > "$SANDBOX/docs/sprintbias.state"
     printf '# Plan 3: P\n\n**Status:** STARTED\n\n## Member tasks\n\n- #200 — Item 200\n' > "$SANDBOX/docs/plans/3-p.md"
     task next 200
     printf '\n**Plan**: 3\n**Depends on**: none\n' >> "$SANDBOX/docs/tasks/next/200-item.md"

@@ -13,7 +13,7 @@
 
 ## Commands
 **Run:** `./sprint.sh status`
-**Test:** `bash docs/tests/run-all.sh` — the full suite (tier 1; `--emit` adds the smoke tier 2); set the same command as TEST_SUITE in `docs/sprintbias/config` (currently empty)
+**Test:** `bash docs/tests/run-all.sh` — the full suite (tier 1; `--emit` adds the smoke tier 2); set the same command as TEST_SUITE in `docs/sprintbias.conf` (currently in our `docs/sprintbias.local.conf`)
 **Lint:** `./sprint.sh validate && bash docs/tests/test-commands.sh` (tier 0; `bash docs/tests/test-docs.sh` for help flags)
 **Build:** `./release.sh` fills `src/` (`./release.sh --dry-run` previews)
 
@@ -30,7 +30,7 @@
 **Test:** `docs/guides/running-tests.md` — how we prove work
 
 ## Environments
-**Local:** no setup beyond bash, git, python3 and claude or grok; personal overrides in `docs/sprintbias/config.local` (gitignored)
+**Local:** no setup beyond bash, git, python3 and claude or grok; personal overrides in `docs/sprintbias.local.conf` (gitignored)
 **CI:** `.github/workflows/` — task↔issue and label↔status sync only; no test CI
 **Deploy:** `./release.sh` → `src/`, then a fresh-install check — human-owned (maintainer), as are commit, push and `./sprint.sh sync`
 
@@ -45,7 +45,7 @@
 - test harness: a test that evals a lib.sh function without loading lib.sh hits unbound variables under `set -u` (test-work-parallel.sh). (#554)
 - bash 3.2 parse: a case pattern inside $(...) breaks the substitution. (#562)
 - deleted items in a change report: inline (`4. **Deleted** — x`) or bulleted beneath both print; none prints `none`. (#454)
-- `_land_check_fail` sends `sprintbias_file_fix_task` output to /dev/null, so a project without `DOC_STATE.md` or the template sees only "could not file a fix task"; the task still lands in review/ a... (#541)
+- `_land_check_fail` sends `sprintbias_file_fix_task` output to /dev/null, so a project without its state file or the template sees only "could not file a fix task"; the task still lands in review/ a... (#541)
 - promote rejects **Tests** paths outside `docs/tests/` (sent back with a Rework item) before any check line rewrite, so the pass rewrite only shows on tasks that actually close. (#541)
 - path forms: a `../` markdown link resolves from its citing file, not the root. (#542)
 - performance: a grep per hold lookup pushed plan check over its subprocess bound; keep hold lookups in bash. (#545)
@@ -204,7 +204,7 @@
 - fixtures: every stall fixture across five suites read fresh on the ctime clock until it set the knob. (#602)
 - malformed (plan break pass, fixed): a config line `CREW_HANDOFF_TOKENS=100000\r` (CRLF, a config saved on Windows) did not match the exact old line, so that install stayed at 100000; it is the same... (#619)
 - round trip: running the migration twice is a no-op; `100000 # mine`, ` 100000`, `0`, `500000`, empty and `abc` all stay as written. (#619)
-- empty: config.local `CREW_HANDOFF_TOKENS=` (empty) clears the tracked value and follows the window (KK-35). (#619)
+- empty: sprintbias.local.conf `CREW_HANDOFF_TOKENS=` (empty) clears the tracked value and follows the window (KK-35). (#619)
 - set -e: a helper sourced into a `set -euo pipefail` shell dies on any probe that exits non-zero (`pgrep -P` with no children); every probe in `sprintbias_kill_tree` ends in `|| true`. (#627)
 - Signals: bash cannot trap a signal that was ignored when it started, so `run-all.sh` started as a background job by a non-interactive shell ignores Ctrl-C (INT) entirely. A terminal's Ctrl-C finds ... (#627)
 - macOS `pgrep` leaves out its own ancestors from `pgrep -P $PPID`. (#627)
@@ -315,3 +315,4 @@
 - Round trips: `source setup.sh` from zsh (macOS's login shell) hit the bash check's `exit 1` and closed the caller's shell; it now returns 1 and the shell keeps running. (#703)
 - Neighbors: a target inside the source repo (`./setup.sh src`, `./setup.sh docs`, or a symlink to one) passed the guard; `src` rewrote the mirror's pointer files and DOCUMENTATION.md and deleted `sr... (#703)
 - Malformed: piped to bash (`bash -s < setup.sh`), the sourced guard printed `return: can only return from a function or sourced script`; the `(return 0)` form is silent. (#703)
+- Neighbors: the s8 comment in `test-work-parallel.sh` still described a limit scaled from start-up after the check became a fixed 45s; rewritten to match the check (#739)

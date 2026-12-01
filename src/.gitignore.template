@@ -34,10 +34,8 @@ docs/tmp/*
 *.seed
 *.pid.lock
 nohup.out
-# SprintBias ID-allocation mutex (auto-created and removed; never commit a stale one)
-docs/sprintbias/.sprint-alloc.lock/
-# SprintBias personal config overlay (semi-permanent CLI/model pins; never commit)
-docs/sprintbias/config.local
+# SprintBias personal settings (your agent, models, fast mode; never commit)
+docs/sprintbias.local.conf
 
 # Archive Files (if users zip up old work)
 *.zip

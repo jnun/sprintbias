@@ -54,7 +54,7 @@ it, follow `docs/sprintbias/ai/start.md` in this chat, running its steps.
 1. **Change status by moving the file:** `git mv SRC DEST || mv SRC DEST` (plain
    `mv` covers a new, untracked file).
 2. **Create work with `./sprint.sh`** (`newtask`, `newbug`, …); it assigns the ID
-   from `DOC_STATE.md` and fills the folder's `.TEMPLATE-*`.
+   from `docs/sprintbias.state` and fills the folder's `.TEMPLATE-*`.
 3. **Leave the framework to `setup.sh`.** It updates `docs/sprintbias/`,
    `sprint.sh` and this manual; your work lives elsewhere under `docs/`.
 4. **Old dates in `review/` or `done/` mean finished work.**
@@ -93,7 +93,9 @@ it, follow `docs/sprintbias/ai/start.md` in this chat, running its steps.
 
 ```
 docs/
-├── sprintbias/          # framework (rule 3); DOC_STATE.md holds your ID counters
+├── sprintbias/          # framework (rule 3)
+├── sprintbias.conf      # team settings; .local.conf: yours (gitignored)
+├── sprintbias.state     # ID counters
 ├── ideas/  features/    # rough concepts; fully defined specs
 ├── tasks/{backlog,next,doing,review,done}/   # work: folder = status
 ├── plans/  history/     # lists of task IDs; one record per retired plan
@@ -120,7 +122,8 @@ closes it and retires it into `docs/history/`. A bare number is a task
 **Task fields** (metadata, not status):
 
 - `Depends on`: prerequisite IDs; a dependent runs once each is in review or
-  `done/`, and `work N` works N's unfinished prerequisites first. `Dependents`
+  `done/`, and `work` works unfinished prerequisites first (one in `backlog/`
+  through the readiness check). `Dependents`
   is the reverse edge; `Plan` its plan (`none` or an id).
 - `Crew`: the member it is routed to; in `doing/`, the claim.
 - `Tests`: scripts `ship` runs, comma-separated, under `docs/tests/` or a config
@@ -228,8 +231,9 @@ Full guide: `docs/sprintbias/guides/crew.md`.
 
 ## Provider and model
 
-Your CLI, provider, models and fast mode live in `docs/sprintbias/config`, one
-comment line per setting; `config` shows and changes them.
+Your CLI, provider, models and fast mode live in `docs/sprintbias.conf`
+(team) and `docs/sprintbias.local.conf` (personal), over the defaults in
+`docs/sprintbias/default.conf`; `config` shows and changes them.
 
 ```bash
 ./sprint.sh config              # pick provider (Claude Code / Grok Build) + default model
@@ -238,8 +242,8 @@ comment line per setting; `config` shows and changes them.
 ```
 
 Set `TEST_SUITE` to your full test command (`TEST_SUITE=npm test`) for polish.
-`docs/sprintbias/config.local` (gitignored) holds per-machine values; `help
-config` gives the order that decides which wins. `BUDGET_WORK` caps spending
+`config set` writes your settings to `docs/sprintbias.local.conf`; `help
+config` covers the team's file and which wins. `BUDGET_WORK` caps spending
 (Claude Code only); empty means no cap.
 
 ### Fast mode

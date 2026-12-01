@@ -143,13 +143,13 @@ fi
 echo "Test 6b: map Test line ties to TEST_SUITE"
 _test_line=$(grep -F '**Test:**' "$MAP_SRC" || true)
 assert_contains "Test line names TEST_SUITE" "$_test_line" "TEST_SUITE"
-assert_contains "Test line names the config file" "$_test_line" 'docs/sprintbias/config'
+assert_contains "Test line names the config file" "$_test_line" 'docs/sprintbias.conf'
 assert_contains "Scan looks at TEST_SUITE" "$(grep -F 'TEST_SUITE' "$MAP_SRC" | grep -v '\*\*Test:\*\*' || true)" "TEST_SUITE"
-assert_contains "config defines TEST_SUITE" "$(grep -E '^TEST_SUITE=' "$SPRINTBIAS_SRC/config" || true)" "TEST_SUITE="
+assert_contains "config defines TEST_SUITE" "$(grep -E '^TEST_SUITE=' "$SPRINTBIAS_SRC/default.conf" || true)" "TEST_SUITE="
 
 # Breaker: the template lines are inside a double-quoted prompt, so every
 # backtick on them must be escaped or bash runs it as a command.
-_raw=$(grep -nE '^\*\*Test:\*\*|TEST_SUITE in$|docs/sprintbias/config \(run once' "$MAP_SRC" || true)
+_raw=$(grep -nE '^\*\*Test:\*\*|TEST_SUITE in$|docs/sprintbias.conf \(run once' "$MAP_SRC" || true)
 if [ -n "$_raw" ] && ! sed 's/\\`//g' <<<"$_raw" | grep -q '`'; then
     echo "  PASS: Breaker: TEST_SUITE template lines escape every backtick"
     PASS=$((PASS + 1))
@@ -159,10 +159,10 @@ else
 fi
 # Breaker: the rendered prompt (the string bash builds) reads the plain form.
 _rendered=$(bash -c 'eval "printf %s \"$(sed -n "/^\*\*Test:\*\*/p" "$1")\""' _ "$MAP_SRC" 2>&1)
-assert_contains "Breaker: rendered Test line reads plain backticks" "$_rendered" '**Test:** `...` — the full suite; set the same command as TEST_SUITE in `docs/sprintbias/config`'
+assert_contains "Breaker: rendered Test line reads plain backticks" "$_rendered" '**Test:** `...` — the full suite; set the same command as TEST_SUITE in `docs/sprintbias.conf`'
 # Breaker: the config the hint names really reads TEST_SUITE (set, then read back).
 _cfgdir=$(mktemp -d); mkdir -p "$_cfgdir/docs/sprintbias"
-sed 's/^TEST_SUITE=.*/TEST_SUITE=make test/' "$SPRINTBIAS_SRC/config" > "$_cfgdir/docs/sprintbias/config"
+sed 's/^TEST_SUITE=.*/TEST_SUITE=make test/' "$SPRINTBIAS_SRC/default.conf" > "$_cfgdir/docs/sprintbias.conf"
 cp "$SPRINTBIAS_SRC/lib.sh" "$_cfgdir/docs/sprintbias/lib.sh"
 _val=$(cd "$_cfgdir" && bash -c "source docs/sprintbias/lib.sh >/dev/null 2>&1; sprintbias_cfg TEST_SUITE" 2>/dev/null || true)
 rm -rf "$_cfgdir"
@@ -208,13 +208,13 @@ fi
 
 # Breaker: a map written from the template's **Test:** line (a config path after
 # the command) still checks clean; the Commands path is never path-checked,
-# even when docs/sprintbias/config is absent.
-_map_ok=$(sed 's|^\*\*Test:\*\* `make`$|**Test:** `make test` — the full suite; set the same command as TEST_SUITE in `docs/sprintbias/config`|' "$TMPDIR/docs/project.md")
-assert_contains "Breaker: fixture carries the template Test line" "$_map_ok" 'TEST_SUITE in `docs/sprintbias/config`'
+# even when docs/sprintbias.conf is absent.
+_map_ok=$(sed 's|^\*\*Test:\*\* `make`$|**Test:** `make test` — the full suite; set the same command as TEST_SUITE in `docs/sprintbias.conf`|' "$TMPDIR/docs/project.md")
+assert_contains "Breaker: fixture carries the template Test line" "$_map_ok" 'TEST_SUITE in `docs/sprintbias.conf`'
 printf '%s\n' "$_map_ok" > "$TMPDIR/docs/project.md"
 rc=0
 output=$(bash "$TMPDIR/docs/sprintbias/scripts/profile.sh" check 2>&1) || rc=$?
-if grep -q 'sprintbias/config' <<<"$output"; then
+if grep -q 'sprintbias.conf' <<<"$output"; then
     echo "  FAIL: Breaker: the Test line's config path was path-checked ($output)"
     FAIL=$((FAIL + 1))
 else
@@ -278,7 +278,7 @@ setup
 cp "$SPRINTBIAS_SRC/scripts/create-task.sh" "$TMPDIR/docs/sprintbias/scripts/"
 mkdir -p "$TMPDIR/docs/tasks/"{backlog,next,doing,review,done,blocked}
 cp "$SPRINTBIAS_SRC/../tasks/.TEMPLATE-task.md" "$TMPDIR/docs/tasks/"
-printf '# State\n**sprint_TASK_ID**: 10\n**Last Updated**: 2026-01-01\n' > "$TMPDIR/docs/sprintbias/DOC_STATE.md"
+printf 'TASK_ID=10\n' > "$TMPDIR/docs/sprintbias.state"
 cat > "$TMPDIR/docs/tasks/review/7-add-plans.md" << 'EOF'
 # Task 7: Add plans
 

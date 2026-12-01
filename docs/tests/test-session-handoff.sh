@@ -68,7 +68,7 @@ B="$TMP/board"
 mkdir -p "$B/docs/sprintbias" "$B/docs/tasks"/{backlog,next,doing,review,done,blocked} "$B/docs/tmp" "$B/docs/plans"
 cp -R "$ROOT/docs/sprintbias/." "$B/docs/sprintbias/"
 cp "$ROOT/sprint.sh" "$B/sprint.sh"
-rm -f "$B/docs/sprintbias/config.local"
+rm -f "$B/docs/sprintbias.local.conf"
 (cd "$B" && git init -q && echo 'echo hi' > app.sh)
 unset SPRINTBIAS_FAST SPRINTBIAS_CONFIG_FILE SPRINTBIAS_CONFIG_LOCAL_FILE SPRINTBIAS_BREAK SPRINTBIAS_PROVIDER \
     CLAUDECODE CLAUDE_CODE_SESSION_ID CURSOR_TRACE_ID CURSOR_SESSION_ID GROK_AGENT AI_AGENT SPRINTBIAS_IN_AGENT \
@@ -173,10 +173,10 @@ has "off: the session starts with no hook" "$(logs 61)" "no hook"
 
 echo "The mark comes from config"
 reset; task 62 next
-printf 'CREW_HANDOFF_TOKENS=4000\n' > "$B/docs/sprintbias/config.local"
+printf 'CREW_HANDOFF_TOKENS=4000\n' > "$B/docs/sprintbias.local.conf"
 sb STUB_TOKENS=5000 -- work 62 --no-break
 has "config: the note names the configured mark" "$(logs 62)" "past the handoff mark of 4000"
-rm -f "$B/docs/sprintbias/config.local"
+rm -f "$B/docs/sprintbias.local.conf"
 
 echo "Grok Build: no hook, no error"
 reset; task 63 next
@@ -242,16 +242,16 @@ has "env junk follows the window" "$marks" "[abc]=500000${tab}half the 1000000"
 has "a lone CR follows the window" "$marks" $'[\r]=500000'
 has "a bare comment follows the window" "$marks" "[# off later]=500000${tab}"
 for v in 'abc' $'abc\r' '  # just a comment'; do
-    printf 'CREW_HANDOFF_TOKENS=%s\n' "$v" > "$B/docs/sprintbias/config.local"
+    printf 'CREW_HANDOFF_TOKENS=%s\n' "$v" > "$B/docs/sprintbias.local.conf"
     got="$(cd "$B" && /bin/bash -c 'source docs/sprintbias/lib.sh; sprintbias_handoff_mark sonnet' 2>&1)"
     if [ "$got" = "100000${tab}half the 200000-token context window of sonnet" ]; then ok "config.local junk [$v] follows the window"
     else bad "config.local junk [$v] follows the window ($got)"; fi
 done
-printf 'CREW_HANDOFF_TOKENS=4000  # small\r\n' > "$B/docs/sprintbias/config.local"
+printf 'CREW_HANDOFF_TOKENS=4000  # small\r\n' > "$B/docs/sprintbias.local.conf"
 got="$(cd "$B" && /bin/bash -c 'source docs/sprintbias/lib.sh; sprintbias_handoff_mark opus' 2>&1)"
 if [ "$got" = "4000${tab}CREW_HANDOFF_TOKENS" ]; then ok "config.local number (comment, CRLF) wins"; else bad "config.local number wins ($got)"; fi
-rm -f "$B/docs/sprintbias/config.local"
-if grep -qx 'CREW_HANDOFF_TOKENS=' "$B/docs/sprintbias/config"; then ok "the shipped config carries the empty default"
+rm -f "$B/docs/sprintbias.local.conf"
+if grep -qx 'CREW_HANDOFF_TOKENS=' "$B/docs/sprintbias/default.conf"; then ok "the shipped config carries the empty default"
 else bad "the shipped config carries the empty default"; fi
 
 echo "A work session: the note names the window mark it used"
@@ -280,14 +280,14 @@ has_not "cli grok, tier claude-code: no --settings handed to grok" "$g" "flag: s
 
 echo "Config written with an inline comment: 0 # off stays off"
 reset; task 72 next
-printf 'CREW_HANDOFF_TOKENS=0   # off for now\r\n' > "$B/docs/sprintbias/config.local"
+printf 'CREW_HANDOFF_TOKENS=0   # off for now\r\n' > "$B/docs/sprintbias.local.conf"
 sb STUB_TOKENS=150000 -- work 72 --no-break
 has "config '0 # off' (CRLF): no hook" "$(logs 72)" "no hook"
-printf 'CREW_HANDOFF_TOKENS=4000  # small\n' > "$B/docs/sprintbias/config.local"
+printf 'CREW_HANDOFF_TOKENS=4000  # small\n' > "$B/docs/sprintbias.local.conf"
 reset; task 73 next
 sb STUB_TOKENS=5000 -- work 73 --no-break
 has "config '4000 # small': the note names 4000" "$(logs 73)" "past the handoff mark of 4000"
-rm -f "$B/docs/sprintbias/config.local"
+rm -f "$B/docs/sprintbias.local.conf"
 
 echo "The hook never fails or prints on a malformed event"
 (

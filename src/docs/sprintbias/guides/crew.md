@@ -204,7 +204,7 @@ crew sessions hand off at half the window, long before auto-compaction can drop
 nuance or priorities. The mark is half the window of the model the session
 runs: 500000 for a 1M-window model (opus, or an id ending in [1m]), 100000
 for a 200k one or an unknown model. A number in CREW_HANDOFF_TOKENS
-(docs/sprintbias/config) pins the mark for every model; the lead and each
+(docs/sprintbias.conf) pins the mark for every model; the lead and each
 subagent read the same mark.
 
 CREW_HANDOFF_TOKENS=0 turns the count off; sessions still judge their own window.

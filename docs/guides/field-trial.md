@@ -38,7 +38,7 @@ In the product (heavymetal is the first trial):
 cd ~/Projects/heavymetal
 ~/Projects/sprint/setup.sh ~/Projects/heavymetal   # update; keeps tasks, config, IDs
 ./sprint.sh profile             # project map: Known edges are kept here
-cat >> docs/sprintbias/config.local <<'EOF'
+cat >> docs/sprintbias.local.conf <<'EOF'
 # Python tests run on the app's venv; the full suite runs once at plan sign-off
 TEST_RUN=scripts/pytest.sh {file}
 TEST_SUITE=scripts/pytest.sh

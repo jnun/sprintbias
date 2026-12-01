@@ -294,7 +294,7 @@ loop_setup() {
     rm -rf "$LOOPBOX"; mkdir -p "$LOOPBOX"
     mkdir -p "$LOOPBOX"/docs/tasks/{next,doing,review,backlog,done} "$LOOPBOX/docs/tmp" "$LOOPBOX/docs/plans"
     cp -R "$REPO/docs/sprintbias" "$LOOPBOX/docs/sprintbias"
-    rm -f "$LOOPBOX/docs/sprintbias/config.local" "$LOOPBOX/docs/project.md"
+    rm -f "$LOOPBOX/docs/sprintbias.local.conf" "$LOOPBOX/docs/project.md"
     local id
     for id in "$@"; do
         printf '# Task %s: Item %s\n\nDo the thing.\n\n## Questions\n\n**Status: READY**\n' "$id" "$id" \
@@ -353,7 +353,7 @@ trap 'rm -rf "$BOARD" "$LOOPBOX" "$ORDERBOX"' EXIT
 order_setup() {
     rm -rf "$ORDERBOX"; mkdir -p "$ORDERBOX"/docs/tasks/{next,doing,review,backlog,done} "$ORDERBOX/docs/tmp"
     cp -R "$REPO/docs/sprintbias" "$ORDERBOX/docs/sprintbias"
-    rm -f "$ORDERBOX/docs/sprintbias/config.local" "$ORDERBOX/docs/project.md"
+    rm -f "$ORDERBOX/docs/sprintbias.local.conf" "$ORDERBOX/docs/project.md"
     cat > "$ORDERBOX/stub-cli" <<'STUBEOF'
 #!/usr/bin/env bash
 prompt=""

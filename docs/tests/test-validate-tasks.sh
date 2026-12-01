@@ -340,11 +340,11 @@ assert_not_contains "A bash prefix is not reported" "$output" '"bash"'
 assert_not_contains "A (note) is not reported" "$output" "(new)"
 assert_not_contains "A .sh file run by bash needs no chmod +x" "$output" "chmod"
 assert_contains "A script outside the roots is named" "$output" "scripts/pytest.sh → not under a test root (docs/tests/;"
-printf 'TEST_ROOTS=scripts/\n' > "$TMPDIR/docs/sprintbias/config.local"
+printf 'TEST_ROOTS=scripts/\n' > "$TMPDIR/docs/sprintbias.local.conf"
 output=$(bash "$TMPDIR/docs/sprintbias/scripts/validate-tasks.sh" 2>&1) || true
 assert_not_contains "TEST_ROOTS admits scripts/" "$output" "pytest.sh →"
 assert_not_contains "Its arguments are not checked as scripts" "$output" "tests/x.py"
-rm -f "$TMPDIR/docs/sprintbias/config.local"
+rm -f "$TMPDIR/docs/sprintbias.local.conf"
 
 # Test 17c (breaker, #558): the reader on forms people write
 echo "Test 17c: Tests reader — a file argument under a root, a closing period, nested notes, none (note)"

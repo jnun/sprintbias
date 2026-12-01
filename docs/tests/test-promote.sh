@@ -123,7 +123,7 @@ setup
 write_pass_test ok.sh
 make_review 780 prose-tests "**Tests**: Fixed the one failing test"
 make_review 781 bash-prefix "**Tests**: \`bash docs/tests/ok.sh\`; docs/tests/ok.sh (new), docs/tests/ok.sh"
-printf 'TEST_ROOTS=scripts/\n' > "$BOARD/docs/sprintbias/config.local"
+printf 'TEST_ROOTS=scripts/\n' > "$BOARD/docs/sprintbias.local.conf"
 make_review 783 outside-root "**Tests**: src/run.sh"
 run_promote
 assert_eq "prose-only Tests stays in review/" "true" "$(in_review 780-prose-tests.md)"
@@ -134,7 +134,7 @@ assert_contains "names the roots it checked" "$OUT" "src/run.sh → not under a 
 setup
 mkdir -p "$BOARD/scripts"
 printf '#!/usr/bin/env bash\n[ "$1" = "tests/test_api.py" ] && [ "$2" = "-k" ] && [ "$3" = "login" ]\n' > "$BOARD/scripts/pytest.sh"
-printf 'TEST_ROOTS=scripts/\n' > "$BOARD/docs/sprintbias/config.local"
+printf 'TEST_ROOTS=scripts/\n' > "$BOARD/docs/sprintbias.local.conf"
 make_review 784 args-pass "**Tests**: scripts/pytest.sh tests/test_api.py -k login"
 make_review 785 args-quoted "**Tests**: docs/tests/ok.sh \$(touch PWNED) \`touch PWNED2\`"
 write_pass_test ok.sh
@@ -150,7 +150,7 @@ printf 'echo AAA-failure-detail; exit 1\n' > "$BOARD/scripts/test.sh"
 printf 'echo ok\n' > "$BOARD/ios/scripts/test.sh"
 printf '[ "$1" = tests/test_api.py ] || { echo error: got "$*"; exit 1; }\n' > "$BOARD/scripts/pytest.sh"
 printf 'exit 1\n' > "$BOARD/tests/test_api.py"
-printf 'TEST_ROOTS=scripts/ ios/scripts/ tests/\n' > "$BOARD/docs/sprintbias/config.local"
+printf 'TEST_ROOTS=scripts/ ios/scripts/ tests/\n' > "$BOARD/docs/sprintbias.local.conf"
 make_review 786 same-basename "**Tests**: scripts/test.sh, ios/scripts/test.sh"
 make_review 787 file-arg "**Tests**: scripts/pytest.sh tests/test_api.py"
 run_promote
@@ -160,7 +160,7 @@ assert_eq "a test file under a root is the script's argument, not a second check
 setup
 mkdir -p "$BOARD/scripts"
 printf '[ "$1" = good ] || { echo error: bad arg; exit 1; }\n' > "$BOARD/scripts/check.sh"
-printf 'TEST_ROOTS=scripts/\n' > "$BOARD/docs/sprintbias/config.local"
+printf 'TEST_ROOTS=scripts/\n' > "$BOARD/docs/sprintbias.local.conf"
 make_review 788 args-fail "**Tests**: scripts/check.sh bad"
 run_promote
 _rw=$(cat "$BOARD/docs/tasks/next/788-args-fail.md" 2>/dev/null || true)
@@ -358,7 +358,7 @@ printf 'import sys\nsys.exit(0)\n' > "$BOARD/docs/tests/green_check.py"
 printf 'import sys\nsys.exit(1)\n' > "$BOARD/docs/tests/red_check.py"
 make_review 760 py-green "**Tests**: docs/tests/green_check.py"
 make_review 761 py-red "**Tests**: docs/tests/red_check.py"
-printf '\nTEST_RUN=python3 {}\n' >> "$BOARD/docs/sprintbias/config"
+printf '\nTEST_RUN=python3 {}\n' >> "$BOARD/docs/sprintbias.conf"
 run_promote
 assert_eq "TEST_RUN runs a green .py: done/" "true" "$(in_done 760-py-green.md)"
 assert_eq "TEST_RUN runs a red .py: back to next/" "true" "$(in_next 761-py-red.md)"
@@ -367,19 +367,19 @@ mv "$BOARD/docs/tasks/next/761-py-red.md" "$BOARD/docs/tasks/review/"
 assert_contains "red .py names its exit" "$OUT" "docs/tests/red_check.py → FAIL (exit 1)"
 # {file} is the name alone, run from the tests folder (scripts/pytest.sh style).
 printf '#!/usr/bin/env bash\ncd docs/tests && python3 "$1"\n' > "$BOARD/run-py.sh"
-sed -i.bak 's#^TEST_RUN=python3 {}$#TEST_RUN=bash run-py.sh {file}#' "$BOARD/docs/sprintbias/config"
+sed -i.bak 's#^TEST_RUN=python3 {}$#TEST_RUN=bash run-py.sh {file}#' "$BOARD/docs/sprintbias.conf"
 mv "$BOARD/docs/tasks/done/760-py-green.md" "$BOARD/docs/tasks/review/"
 run_promote 760
 assert_eq "TEST_RUN with {file}: done/" "true" "$(in_done 760-py-green.md)"
 # Not .sh, no TEST_RUN: an executable file runs directly (its own shebang).
-sed -i.bak '/^TEST_RUN=bash run-py.sh/d' "$BOARD/docs/sprintbias/config"
+sed -i.bak '/^TEST_RUN=bash run-py.sh/d' "$BOARD/docs/sprintbias.conf"
 printf '#!/usr/bin/env python3\nimport sys\nsys.exit(0)\n' > "$BOARD/docs/tests/exec_check"
 chmod +x "$BOARD/docs/tests/exec_check"
 make_review 762 exec-green "**Tests**: docs/tests/exec_check"
 run_promote 762
 assert_eq "an executable test runs by its shebang: done/" "true" "$(in_done 762-exec-green.md)"
 # The fix task's proof command names the same runner.
-printf '\nTEST_RUN=scripts/pytest.sh {file}\n' >> "$BOARD/docs/sprintbias/config"
+printf '\nTEST_RUN=scripts/pytest.sh {file}\n' >> "$BOARD/docs/sprintbias.conf"
 cp "$SPRINTBIAS_SRC/../tasks/.TEMPLATE-task.md" "$BOARD/docs/tasks/.TEMPLATE-task.md"
 run_promote --reject 761 "an empty row crashes"
 _fx=$(grep -l '^\*\*Fixes\*\*: #761$' "$BOARD"/docs/tasks/backlog/*.md 2>/dev/null | tail -1 || true)
@@ -590,7 +590,7 @@ trap 'rm -rf "$TMP"' EXIT
 B="$TMP/b"
 mkdir -p "$B/docs/tasks"/{backlog,next,doing,review,done,blocked} "$B/docs/plans" "$B/docs/tests" "$B/docs/tmp"
 cp -R "$SB" "$B/docs/sprintbias"
-rm -f "$B/docs/sprintbias/config.local"
+rm -f "$B/docs/sprintbias.local.conf"
 git -C "$B" init -q
 printf '#!/usr/bin/env bash\nexit 0\n' > "$B/docs/tests/green.sh"
 pr() { (cd "$B" && bash docs/sprintbias/scripts/ship.sh "$@" </dev/null 2>&1) || true; }

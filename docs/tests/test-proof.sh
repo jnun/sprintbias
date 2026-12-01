@@ -61,8 +61,8 @@ trap '[ -n "$SANDBOX" ] && rm -rf "$SANDBOX"' EXIT
 decision_inputs() {
     mkdir -p "$SANDBOX/docs/sprintbias"
     cp "$REPO/docs/tasks/.TEMPLATE-task.md" "$SANDBOX/docs/tasks/.TEMPLATE-task.md"
-    printf '# State\n**sprint_TASK_ID**: 200\n**sprint_PLAN_ID**: 1\n**Last Updated**: 2026-01-01\n' \
-        > "$SANDBOX/docs/sprintbias/DOC_STATE.md"
+    printf 'TASK_ID=200\nPLAN_ID=1\n' \
+        > "$SANDBOX/docs/sprintbias.state"
 }
 setup() {
     [ -n "$SANDBOX" ] && rm -rf "$SANDBOX"
@@ -626,7 +626,7 @@ trap 'rm -rf "$TMP"' EXIT
 B="$TMP/board"
 mkdir -p "$B/docs/tasks"/{backlog,next,doing,review,done} "$B/docs/plans" "$B/docs/tests" "$B/sub/dir"
 cp -R "$ROOT/docs/sprintbias" "$B/docs/sprintbias"
-rm -f "$B/docs/sprintbias/config.local"
+rm -f "$B/docs/sprintbias.local.conf"
 cp "$ROOT/sprint.sh" "$B/sprint.sh"
 git -C "$B" init -q
 printf '#!/usr/bin/env bash\necho green "$@"\n' > "$B/docs/tests/ok.sh"
@@ -637,7 +637,7 @@ mkdir -p "$B/docs/bugs"; cp "$ROOT/docs/bugs/.TEMPLATE-bug.md" "$B/docs/bugs/"
 printf '#!/usr/bin/env bash\nmkdir -p docs/tmp; n=$(cat docs/tmp/$1 2>/dev/null || echo 0); echo $((n+1)) > docs/tmp/$1\nif [ "$n" -lt "$2" ]; then for i in $(seq 1 25); do echo "flake$i"; done; exit 4; fi\necho steady\n' > "$B/docs/tests/flaky.sh"
 runs() { cat "$B/docs/tmp/$1" 2>/dev/null || echo 0; }
 bugs() { ls "$B"/docs/bugs/[0-9]*.md 2>/dev/null | grep -c . || true; }
-setcfg() { printf '%s\n' "$1" > "$B/docs/sprintbias/config.local"; }
+setcfg() { printf '%s\n' "$1" > "$B/docs/sprintbias.local.conf"; }
 
 task() {  # task FOLDER ID TESTS [BODY]
     printf '# Task %s: t\n\n**Depends on**: none\n**Tests**: %s\n\n## Done when (automated)\n\n- [ ] x\n%s' \
@@ -898,13 +898,13 @@ done
 setcfg "PROOF_RERUNS=1   # one more try"
 rm -f "$B/docs/tmp/g"; proof 65 "bash docs/tests/flaky.sh g 2" >/dev/null; rc=$?
 eq "1 with a comment: 2 runs, still red" "$(runs g):$rc" "2:4"
-rm -f "$B/docs/sprintbias/config.local"
+rm -f "$B/docs/sprintbias.local.conf"
 
 echo "▸ #585 --dry-run prints the rerun count"
 setcfg "PROOF_RERUNS=5"
 out="$(proof 40 --dry-run)"
 has "names the count" "$out" "reruns up to 5 more time(s)"
-rm -f "$B/docs/sprintbias/config.local"
+rm -f "$B/docs/sprintbias.local.conf"
 
 echo "▸ #585 bug filing fails (no template): one warning, proof kept"
 mv "$B/docs/bugs/.TEMPLATE-bug.md" "$B/docs/tmp/tpl"
@@ -950,15 +950,15 @@ eq "both proven" "$(nproof "$(f doing 73)")$(nproof "$(f doing 74)")" 11
 eq "one bug, not two" "$(bugs)" $((nb + 1))
 RBUG="$(grep -lF 'race.sh r (' "$B"/docs/bugs/[0-9]*.md | head -1)"
 eq "two notes on it" "$(grep -c ' runs failed$' "$RBUG")" 2
-[ -d "$B/docs/sprintbias/.sprint-flaky.lock" ] && bad "lock released" || ok "lock released"
+[ -d "$B/docs/tmp/.sprint-flaky.lock" ] && bad "lock released" || ok "lock released"
 
 echo "▸ breaker #585: a stale flaky lock is taken, not waited on forever"
-mkdir "$B/docs/sprintbias/.sprint-flaky.lock"
+mkdir "$B/docs/tmp/.sprint-flaky.lock"
 task doing 75 none; rm -f "$B/docs/tmp/m"
 out="$(proof 75 "bash docs/tests/flaky.sh m 1")"; rc=$?
 eq "exit 0" "$rc" 0
 has "bug filed" "$(cat "$B"/docs/bugs/[0-9]*.md)" "Flaky test: bash docs/tests/flaky.sh m 1 (#75)"
-[ -d "$B/docs/sprintbias/.sprint-flaky.lock" ] && bad "stale lock cleared" || ok "stale lock cleared"
+[ -d "$B/docs/tmp/.sprint-flaky.lock" ] && bad "stale lock cleared" || ok "stale lock cleared"
 
 echo "▸ help"
 out="$(cd "$B" && bash sprint.sh help proof 2>&1)"

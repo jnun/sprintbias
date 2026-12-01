@@ -58,7 +58,7 @@ setup() {
     mkdir -p "$SANDBOX"/docs/tasks/{next,doing,review,blocked,backlog,done} \
         "$SANDBOX/docs/tmp" "$SANDBOX/docs/sprintbias/guides"
     # Fix-task filing runs create-task.sh: it needs the counter and template.
-    printf '**sprint_TASK_ID**: 0\n' > "$SANDBOX/docs/sprintbias/DOC_STATE.md"
+    printf 'TASK_ID=0\n' > "$SANDBOX/docs/sprintbias.state"
     cp "$REPO/docs/tasks/.TEMPLATE-task.md" "$SANDBOX/docs/tasks/.TEMPLATE-task.md"
     STUB="$SANDBOX/stub-cli"
     cat > "$STUB" <<'STUBEOF'

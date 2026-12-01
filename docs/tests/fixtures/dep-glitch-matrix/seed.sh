@@ -533,14 +533,14 @@ EOF
 } > "$TARGET/$PLAN_FILE"
 
 # ── DOC_STATE (optional for tools that read it) ──────────────────────
-cat > "$TARGET/docs/sprintbias/DOC_STATE.md" <<EOF
+cat > "$TARGET/docs/sprintbias.state" <<EOF
 # DOC_STATE (synthetic fixture)
 
-**sprint_TASK_ID**: 9099
-**sprint_PLAN_ID**: ${PLAN_ID}
-**sprint_BUG_ID**: 0
-**sprint_FEATURE_ID**: 0
-**sprint_IDEA_ID**: 0
+TASK_ID=9099
+PLAN_ID=${PLAN_ID}
+BUG_ID=0
+FEATURE_ID=0
+IDEA_ID=0
 EOF
 
 # ── inventory counts ─────────────────────────────────────────────────

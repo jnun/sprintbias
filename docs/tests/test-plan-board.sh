@@ -64,8 +64,8 @@ assert_not_contains "breaker: a unique id names no file choice" "$out" "Using do
 echo "Test: breaker — newplan backlog binds only <id>-<slug>.md files"
 setup
 cp "$SPRINTBIAS_SRC/../plans/.TEMPLATE-plan.md" "$TMPDIR/docs/plans/"
-printf '# State\n**sprint_TASK_ID**: 12\n**sprint_PLAN_ID**: 4\n**Last Updated**: 2026-01-01\n' \
-  > "$TMPDIR/docs/sprintbias/DOC_STATE.md"
+printf 'TASK_ID=12\nPLAN_ID=4\n' \
+  > "$TMPDIR/docs/sprintbias.state"
 printf '# Task 7: thing\n\n**Plan**: none\n' > "$TMPDIR/docs/tasks/backlog/7-thing.md"
 printf '# About backlog\n' > "$TMPDIR/docs/tasks/backlog/README.md"
 printf '# Task 3\n' > "$TMPDIR/docs/tasks/backlog/3.md"
@@ -142,7 +142,7 @@ FIXTURE="$SPRINTBIAS_SRC/../tests/fixtures/plan-board"
 GOLDEN="$FIXTURE/clean.golden"
 setup
 cp "$SPRINTBIAS_SRC/../../sprint.sh" "$TMPDIR/sprint.sh"
-rm -f "$TMPDIR/docs/sprintbias/config.local"
+rm -f "$TMPDIR/docs/sprintbias.local.conf"
 SEED_PID=$$ bash "$FIXTURE/seed.sh" "$TMPDIR"
 board() { (cd "$TMPDIR" && CLAUDE_CONFIG_DIR="$TMPDIR/.claude-home" NO_COLOR=1 "$@" </dev/null 2>&1) || true; }
 bare=$(board bash docs/sprintbias/scripts/plan-check.sh)
@@ -489,7 +489,7 @@ echo "Test: plan check and status run find, grep and sed a fixed number of times
 # per-plan scans ran these about 12,000 + 27,000 + 15,000 times here.
 setup
 cp "$SPRINTBIAS_SRC/../../sprint.sh" "$TMPDIR/sprint.sh"
-rm -f "$TMPDIR/docs/sprintbias/config.local"
+rm -f "$TMPDIR/docs/sprintbias.local.conf"
 stages=(backlog next review done review done)
 for p in $(seq 1 30); do
     {

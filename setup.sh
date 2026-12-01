@@ -229,11 +229,20 @@ parse_state_counter() {
     [[ "$n" =~ ^[0-9]+$ ]] && printf '%s' "$n" || printf '0'
 }
 
-# seed_kind_id CONTENT KIND -> max of sprint_KIND_ID and 5DAY_KIND_ID
+# parse_kv_counter CONTENT KEY -> integer from a "KEY=N" line (0 if missing/invalid)
+parse_kv_counter() {
+    local n
+    n=$(printf '%s\n' "$1" | grep "^${2}=" | head -n1 | sed 's/^[^=]*=//' | grep -o '^[0-9]*')
+    [[ "$n" =~ ^[0-9]+$ ]] && printf '%s' "$n" || printf '0'
+}
+
+# seed_kind_id CONTENT KIND -> max of sprint_KIND_ID, 5DAY_KIND_ID (older
+# markdown state files) and KIND_ID= (docs/sprintbias.state)
 seed_kind_id() {
     local content="$1" kind="$2"
     int_max "$(parse_state_counter "$content" "sprint_${kind}_ID")" \
-            "$(parse_state_counter "$content" "5DAY_${kind}_ID")"
+            "$(parse_state_counter "$content" "5DAY_${kind}_ID")" \
+            "$(parse_kv_counter "$content" "${kind}_ID")"
 }
 
 # highest_numeric_prefix PATH... -> max leading N from names like N-slug.md
@@ -386,28 +395,6 @@ drop_legacy_docs_manual() {
 }
 # <<< SprintBias legacy-docs overlay helpers <<<
 
-# merge_config "$src_config" "$user_config"
-# Appends missing KEY=VALUE lines from source to user config.
-# Returns 0 if changes were made, 1 if already up to date.
-merge_config() {
-    local src="$1"
-    local dest="$2"
-    local changed=false
-
-    while IFS='=' read -r key value; do
-        # Skip comments, blank lines
-        [[ "$key" =~ ^[[:space:]]*# ]] && continue
-        [[ -z "$key" ]] && continue
-        # Append key if missing
-        if ! grep -q "^${key}=" "$dest" 2>/dev/null; then
-            echo "${key}=${value}" >> "$dest"
-            changed=true
-        fi
-    done < "$src"
-
-    $changed && return 0 || return 1
-}
-
 _seed_from_state_file() {
     local content="$1"
     SEED_TASK_ID=$(int_max "$SEED_TASK_ID" "$(seed_kind_id "$content" TASK)")
@@ -416,35 +403,99 @@ _seed_from_state_file() {
         "$(parse_state_counter "$content" sprint_EPIC_ID)")
 }
 
-# update_doc_state FILE VERSION DATE TASK BUG PLAN — update an existing
-# DOC_STATE.md in place. Every other line stays as the project has it: the
-# sprint_VERSION and Last Updated lines take the new values, and a counter line
-# changes only when the given ID is higher than the one written (a counter is
-# never lowered or reset). A missing field line is appended.
-update_doc_state() {
+# >>> SprintBias project-files migration (unit-tested) >>>
+# A project's own files live beside the framework folder, never inside it:
+# docs/sprintbias.state (ids + version), docs/sprintbias.conf (team settings,
+# only what differs from docs/sprintbias/default.conf) and
+# docs/sprintbias.local.conf (personal, gitignored). Every step checks its
+# result; sb_fail stops the update with the cause and the fix. Re-running
+# setup.sh after a stop finishes the job.
+
+# sb_fail MESSAGE — stop the update loudly.
+sb_fail() {
+    echo "" >&2
+    echo "✗ Update stopped: $1" >&2
+    echo "  Fix the cause above, then re-run ./setup.sh; it picks up where it stopped." >&2
+    exit 1
+}
+
+# sb_state_write FILE VERSION TASK BUG PLAN — create or update the state file:
+# VERSION takes the new value; a counter only rises (max of the line and the
+# given id); every other line stays. Returns 1 when the file cannot be written.
+sb_state_write() {
     local file="$1" tmp
+    [ -f "$file" ] || printf '# SprintBias project state: scripts keep these counters; the next id is the counter + 1.\n' > "$file" || return 1
     tmp="$(mktemp "${file}.XXXXXX")" || return 1
-    if awk -v ver="$2" -v day="$3" -v t="$4" -v b="$5" -v p="$6" '
-        function num(s) { sub(/^[^:]*:[ \t]*/, "", s); if (match(s, /^[0-9]+/)) return substr(s, 1, RLENGTH) + 0; return -1 }
-        function lift(key, n) { if (n + 0 > num($0)) { print "**" key "**: " n } else { print } }
-        /^\*\*Last Updated\*\*:/   && !sd { sd = 1; print "**Last Updated**: " day; next }
-        /^\*\*sprint_VERSION\*\*:/ && !sv { sv = 1; print "**sprint_VERSION**: " ver; next }
-        /^\*\*sprint_TASK_ID\*\*:/ && !st { st = 1; lift("sprint_TASK_ID", t); next }
-        /^\*\*sprint_BUG_ID\*\*:/  && !sb { sb = 1; lift("sprint_BUG_ID", b); next }
-        /^\*\*sprint_PLAN_ID\*\*:/ && !sp { sp = 1; lift("sprint_PLAN_ID", p); next }
+    if awk -v ver="$2" -v t="$3" -v b="$4" -v p="$5" '
+        function lift(key, n,   v) { v = $0; sub(/^[^=]*=/, "", v); v = v + 0; print key "=" ((n + 0 > v) ? n + 0 : v) }
+        /^VERSION=/ && !sv { sv = 1; print "VERSION=" ver; next }
+        /^TASK_ID=/ && !st { st = 1; lift("TASK_ID", t); next }
+        /^BUG_ID=/  && !sb { sb = 1; lift("BUG_ID", b); next }
+        /^PLAN_ID=/ && !sp { sp = 1; lift("PLAN_ID", p); next }
         { print }
         END {
-            if (!sd) print "**Last Updated**: " day
-            if (!sv) print "**sprint_VERSION**: " ver
-            if (!st) print "**sprint_TASK_ID**: " t
-            if (!sb) print "**sprint_BUG_ID**: " b
-            if (!sp) print "**sprint_PLAN_ID**: " p
+            if (!sv) print "VERSION=" ver
+            if (!st) print "TASK_ID=" t + 0
+            if (!sb) print "BUG_ID=" b + 0
+            if (!sp) print "PLAN_ID=" p + 0
         }' "$file" > "$tmp" && mv -f "$tmp" "$file"; then
         return 0
     fi
     rm -f "$tmp"
     return 1
 }
+
+# sb_state_extra_keys CONTENT -> "X_ID=N" for every **sprint_X_ID**: N line an
+# older state file holds beyond TASK, BUG, PLAN and EPIC (folded into PLAN).
+sb_state_extra_keys() {
+    printf '%s\n' "$1" | sed -n 's/^\*\*sprint_\([A-Z][A-Z_]*\)_ID\*\*:[[:space:]]*\([0-9][0-9]*\).*/\1_ID=\2/p' \
+        | grep -vE '^(TASK|BUG|PLAN|EPIC)_ID=' || true
+}
+
+# sb_conf_value FILE KEY -> KEY's value (last line wins); 1 when absent.
+sb_conf_value() {
+    [ -f "$1" ] || return 1
+    grep -q "^${2}=" "$1" || return 1
+    grep "^${2}=" "$1" | tail -n 1 | sed "s/^${2}=//" | tr -d '\r'
+}
+
+# sb_conf_slim OLD DEFAULT -> OLD as the team file holds it: a header, then
+# every KEY=value line whose key DEFAULT does not list or whose value differs
+# from DEFAULT's (an explicit KEY= included when DEFAULT's value is not empty).
+# Comment lines are left out: old shipped comments cannot be told from the
+# person's, and the caller slims only a file git holds, so none are lost.
+sb_conf_slim() {
+    local old="$1" def="$2" line key val dval
+    printf '# SprintBias settings for this project: only the values it changed from\n'
+    printf '# docs/sprintbias/default.conf, which lists every key. Committed; personal\n'
+    printf '# values go in docs/sprintbias.local.conf. Change one: ./sprint.sh config set <KEY> <value>\n'
+    while IFS= read -r line || [ -n "$line" ]; do
+        line="${line%$'\r'}"
+        [ -n "${line//[[:space:]]/}" ] || continue
+        case "$line" in
+            [A-Za-z_]*=*) ;;
+            *) continue ;;
+        esac
+        key="${line%%=*}"; val="${line#*=}"
+        # Only the last line for a key counts, as the reader takes the last.
+        [ "$(sb_conf_value "$old" "$key")" = "$val" ] || continue
+        if dval="$(sb_conf_value "$def" "$key")" && [ "$dval" = "$val" ]; then continue; fi
+        printf '%s=%s\n' "$key" "$val"
+    done < "$old"
+}
+
+# sb_conf_same OLD NEW DEFAULT -> 0 when every key OLD sets reads the same
+# from NEW over DEFAULT; prints each key that differs.
+sb_conf_same() {
+    local old="$1" new="$2" def="$3" key want got rc=0
+    for key in $(grep -oE '^[A-Za-z_][A-Za-z0-9_]*=' "$old" | tr -d '=' | sort -u); do
+        want="$(sb_conf_value "$old" "$key")"
+        got="$(sb_conf_value "$new" "$key")" || got="$(sb_conf_value "$def" "$key")" || got=""
+        [ "$want" = "$got" ] || { printf '  %s: was "%s", would read "%s"\n' "$key" "$want" "$got"; rc=1; }
+    done
+    return $rc
+}
+# <<< SprintBias project-files migration <<<
 
 # ----------------------------------------------------------------------------
 # Detection markers + pure decision helpers
@@ -1083,6 +1134,35 @@ sb_statusline_refresh() {
     command -v python3 >/dev/null 2>&1 || return 0
     python3 "$TARGET_PATH/docs/sprintbias/scripts/shell_ai.py" refresh "$TARGET_PATH/docs/sprintbias/shell" || true
 }
+# A machine that ran the retired `shell install` keeps its prompt files. On
+# the run that retires the project's copies, say they are the person's now,
+# name the rc files that source them and the prompt files to delete, and name
+# the status-line files in the same folder to keep. Reads only; changes nothing.
+sb_shell_prompt_note() {
+    local h="${HOME%/}" t="~" f files="" rcs=""
+    local xdg="${XDG_CONFIG_HOME:-$h/.config}"; xdg="${xdg%/}"
+    local zd="${ZDOTDIR:-$h}"; zd="${zd%/}"
+    local dir="$xdg/sprintbias/shell"
+    for f in prompt.zsh prompt.bash tmux.conf; do
+        [ -f "$dir/$f" ] && files="${files:+$files, }$f"
+    done
+    [ -n "$files" ] || return 0
+    for f in "$zd/.zshrc" "$h/.bashrc" "$h/.bash_profile" \
+             "$h/.bash_login" "$h/.profile" "$h/.tmux.conf" \
+             "$xdg/tmux/tmux.conf"; do
+        grep -qxF "# >>> sprintbias shell >>>" "$f" 2>/dev/null && rcs="${rcs:+$rcs, }${f/#"$h"\//$t/}"
+    done
+    local keep="" it="them"
+    for f in statusline.sh reply-done.sh; do
+        [ -f "$dir/$f" ] && keep="${keep:+$keep, }$f"
+    done
+    [ "$keep" = "${keep%, *}" ] && it="it"
+    dir="${dir/#"$h"\//$t/}"
+    local drop="delete $files from $dir"
+    [ -n "$rcs" ] && drop="delete the '# >>> sprintbias shell >>>' block in $rcs, then $drop"
+    [ -n "$keep" ] && drop="$drop (keep $keep: your AI status line uses $it)"
+    msg_info "Your shell prompt files are yours to keep. To drop them, $drop."
+}
 
 # ============================================================================
 # SOURCED GUARD — `source setup.sh` stops here with every function defined and
@@ -1189,9 +1269,18 @@ INSTALLED_VERSION=""
 UPDATE_MODE=false
 
 # Check if SprintBias is already installed. Product version lives only in
-# docs/sprintbias/DOC_STATE.md (written from src/VERSION). There is no separate
+# docs/sprintbias.state (VERSION=, written from src/VERSION); an install from
+# before that file read it from docs/sprintbias/DOC_STATE.md. There is no
 # migration-epoch ladder — layout cleanups below are path-presence only.
-if [ -f "docs/sprintbias/DOC_STATE.md" ]; then
+if [ -f "docs/sprintbias.state" ]; then
+    INSTALLED_VERSION=$(grep '^VERSION=' docs/sprintbias.state 2>/dev/null | head -1 | sed 's/^VERSION=//' | tr -d '\r')
+    [ -n "$INSTALLED_VERSION" ] || INSTALLED_VERSION="unknown"
+
+    UPDATE_MODE=true
+    echo "Existing SprintBias installation detected (version $INSTALLED_VERSION)"
+    echo "This will update to version $CURRENT_VERSION"
+    echo ""
+elif [ -f "docs/sprintbias/DOC_STATE.md" ]; then
     INSTALLED_VERSION=$(grep '^\*\*sprint_VERSION\*\*:' docs/sprintbias/DOC_STATE.md 2>/dev/null | sed 's/.*:[[:space:]]*//' | head -1)
     [ -n "$INSTALLED_VERSION" ] || INSTALLED_VERSION="unknown"
 
@@ -1328,7 +1417,7 @@ safe_mkdir "docs/sprintbias"
 SEED_TASK_ID=0
 SEED_BUG_ID=0
 SEED_PLAN_ID=0
-for _seed_file in docs/sprintbias/DOC_STATE.md docs/5day/DOC_STATE.md docs/STATE.md; do
+for _seed_file in docs/sprintbias.state docs/sprintbias/DOC_STATE.md docs/5day/DOC_STATE.md docs/STATE.md; do
     [ -f "$_seed_file" ] || continue
     _seed_from_state_file "$(cat "$_seed_file")"
 done
@@ -1341,37 +1430,41 @@ SEED_PLAN_ID=$(int_max "$SEED_PLAN_ID" "$(highest_numeric_prefix docs/plans/[0-9
 eval "$_nullglob_state"
 unset _nullglob_state
 
-if [ ! -f "docs/sprintbias/DOC_STATE.md" ]; then
-    # Create new DOC_STATE.md
-    if cat > docs/sprintbias/DOC_STATE.md << STATE_EOF
-# SprintBias ID counters: scripts read the lines below, and the next ID is the counter + 1.
-
-**Last Updated**: $(date +%Y-%m-%d)
-**sprint_VERSION**: $CURRENT_VERSION
-**sprint_TASK_ID**: $SEED_TASK_ID
-**sprint_BUG_ID**: $SEED_BUG_ID
-**sprint_PLAN_ID**: $SEED_PLAN_ID
-STATE_EOF
-    then
-        if [ "$SEED_TASK_ID" != 0 ] || [ "$SEED_BUG_ID" != 0 ] || [ "$SEED_PLAN_ID" != 0 ]; then
-            msg_step "Created docs/sprintbias/DOC_STATE.md (seeded IDs: task=$SEED_TASK_ID, bug=$SEED_BUG_ID, plan=$SEED_PLAN_ID)"
-        else
-            msg_step "Created docs/sprintbias/DOC_STATE.md"
-        fi
-    else
-        msg_error "Failed to create docs/sprintbias/DOC_STATE.md"
-    fi
+# docs/sprintbias.state: VERSION takes the new value and each counter rises to
+# its seed (never lowered). An older state file's counters and any extra
+# **sprint_X_ID** keys carry over; the file is checked, then the old one goes.
+_state_was=""; [ -f docs/sprintbias.state ] && _state_was=yes
+sb_state_write docs/sprintbias.state "$CURRENT_VERSION" "$SEED_TASK_ID" "$SEED_BUG_ID" "$SEED_PLAN_ID" \
+    || sb_fail "cannot write docs/sprintbias.state (read-only folder or permission denied)."
+for _old_state in docs/sprintbias/DOC_STATE.md docs/STATE.md; do
+    [ -f "$_old_state" ] || continue
+    while IFS= read -r _kv; do
+        [ -n "$_kv" ] || continue
+        grep -q "^${_kv%%=*}=" docs/sprintbias.state || printf '%s\n' "$_kv" >> docs/sprintbias.state
+    done <<EOF
+$(sb_state_extra_keys "$(cat "$_old_state")")
+EOF
+done
+for _k in TASK BUG PLAN; do
+    eval "_want=\$SEED_${_k}_ID"
+    _got="$(grep "^${_k}_ID=" docs/sprintbias.state | head -1 | sed 's/^[^=]*=//')"
+    [[ "$_got" =~ ^[0-9]+$ ]] && [ "$_got" -ge "$_want" ] \
+        || sb_fail "docs/sprintbias.state reads ${_k}_ID=${_got:-missing}, expected at least $_want."
+done
+for _old_state in docs/sprintbias/DOC_STATE.md docs/STATE.md; do
+    [ -f "$_old_state" ] || continue
+    # docs/STATE.md is ours only when it carries our counters.
+    grep -q '^\*\*sprint_[A-Z_]*_ID\*\*:' "$_old_state" || continue
+    { git rm -q -f "$_old_state" 2>/dev/null || rm -f "$_old_state"; } \
+        || sb_fail "cannot remove $_old_state after copying it into docs/sprintbias.state."
+    msg_step "Moved $_old_state → docs/sprintbias.state"
+done
+if [ -n "$_state_was" ]; then
+    msg_step "Updated docs/sprintbias.state (version $CURRENT_VERSION; IDs: task=$SEED_TASK_ID, bug=$SEED_BUG_ID, plan=$SEED_PLAN_ID)"
 else
-    # Update DOC_STATE.md in place: keep the file and its counters, take the new
-    # version and date, and lift a counter only to a higher ID found on disk or
-    # in a prior state file (SEED_* is max(file, prior-docs state, disk)).
-    if update_doc_state docs/sprintbias/DOC_STATE.md "$CURRENT_VERSION" "$(date +%Y-%m-%d)" \
-        "$SEED_TASK_ID" "$SEED_BUG_ID" "$SEED_PLAN_ID"; then
-        msg_step "Updated docs/sprintbias/DOC_STATE.md (version $CURRENT_VERSION; IDs: task=$SEED_TASK_ID, bug=$SEED_BUG_ID, plan=$SEED_PLAN_ID)"
-    else
-        msg_error "Failed to update docs/sprintbias/DOC_STATE.md"
-    fi
+    msg_step "Created docs/sprintbias.state (IDs: task=$SEED_TASK_ID, bug=$SEED_BUG_ID, plan=$SEED_PLAN_ID)"
 fi
+unset _state_was _old_state _kv _k _want _got
 
 # Store platform configuration
 cat > docs/.platform-config << CONFIG_EOF
@@ -1433,9 +1526,9 @@ AI_DOTFILES=(
     ".github/copilot-instructions.md"
 )
 
-USER_TERRITORY=(
-    "docs/sprintbias/config"
-)
+# A project's own files (settings, state) live outside src/'s tree, so no
+# shipped file is the user's: the list is empty and kept for the walk below.
+USER_TERRITORY=()
 
 
 # --- Platform=none cleanup: remove sync workflows from prior installs ---
@@ -1481,20 +1574,10 @@ while IFS= read -r -d '' src_file <&3; do
         fi
     fi
 
-    # User territory — preserve existing file on update, merge new config keys
-    if _in_list "$rel_path" "${USER_TERRITORY[@]}"; then
-        if [ -f "$rel_path" ]; then
-            if [ "$rel_path" = "docs/sprintbias/config" ]; then
-                if merge_config "$SPRINTBIAS_SOURCE_DIR/src/docs/sprintbias/config" "docs/sprintbias/config"; then
-                    msg_success "Updated docs/sprintbias/config (added new configuration options)"
-                else
-                    msg_step "Preserved docs/sprintbias/config (up to date)"
-                fi
-            else
-                msg_step "Preserved $rel_path (user-territory)"
-            fi
-            continue
-        fi
+    # User territory — preserve an existing file on update
+    if [ ${#USER_TERRITORY[@]} -gt 0 ] && _in_list "$rel_path" "${USER_TERRITORY[@]}" && [ -f "$rel_path" ]; then
+        msg_step "Preserved $rel_path (user-territory)"
+        continue
     fi
 
     # Standard copy
@@ -1634,30 +1717,14 @@ scaffold_readme
 # check below is gated only on "does this path exist?" — not on product version.
 # User work (task bodies, plan files) is moved; framework-owned files are removed.
 
-# ── STATE.md → docs/sprintbias/DOC_STATE.md ────────────────────────────
-if [ -f "docs/STATE.md" ] && [ ! -f "docs/sprintbias/DOC_STATE.md" ]; then
-    safe_mkdir "docs/sprintbias"
-    if mv docs/STATE.md docs/sprintbias/DOC_STATE.md 2>/dev/null; then
-        msg_step "Moved docs/STATE.md → docs/sprintbias/DOC_STATE.md"
-    fi
-fi
-
-# ── config.sh → flat docs/sprintbias/config (current keys only) ────────
-# Hard cut: no dual-read of retired MODEL_TALK / MODEL_TASKS / etc. The
-# shipped template is the source of truth; merge_config fills missing keys.
-if [ -f "docs/sprintbias/config.sh" ] && [ ! -f "docs/sprintbias/config" ]; then
-    echo ""
-    echo "Replacing docs/sprintbias/config.sh with flat config (current keys)..."
-    if safe_copy "$SPRINTBIAS_SOURCE_DIR/src/docs/sprintbias/config" "docs/sprintbias/config" "docs/sprintbias/config"; then
-        mv "docs/sprintbias/config.sh" "docs/sprintbias/config.sh.bak" 2>/dev/null || true
-        msg_success "Installed flat config (old config.sh backed up as config.sh.bak)"
-        msg_step "Re-set CLI/models in docs/sprintbias/config if you had custom pins"
-    fi
-fi
-# Drop a stale config.sh when the flat file already exists.
-if [ -f "docs/sprintbias/config.sh" ] && [ -f "docs/sprintbias/config" ]; then
-    mv "docs/sprintbias/config.sh" "docs/sprintbias/config.sh.bak" 2>/dev/null \
-        && msg_step "Backed up obsolete docs/sprintbias/config.sh → config.sh.bak" || true
+# ── config.sh (the oldest settings file) → set aside ──────────────────
+# Its keys predate every current name, so docs/sprintbias.conf starts from the
+# defaults; the old file is kept in docs/tmp/ for reference.
+if [ -f "docs/sprintbias/config.sh" ]; then
+    mkdir -p docs/tmp
+    mv "docs/sprintbias/config.sh" "docs/tmp/config.sh.bak" 2>/dev/null \
+        || sb_fail "cannot move docs/sprintbias/config.sh to docs/tmp/config.sh.bak."
+    msg_step "Set aside the retired docs/sprintbias/config.sh as docs/tmp/config.sh.bak; re-set any CLI/model pins with ./sprint.sh config set"
 fi
 
 # ── docs/tasks/live/ → done/ ─────────────────────────────────────────
@@ -1898,11 +1965,13 @@ RETIRED_FRAMEWORK_FILES=(
 )
 
 _retired_removed=0
+_retired_prompt=false
 for f in "${RETIRED_FRAMEWORK_FILES[@]}"; do
     if [ -f "$f" ]; then
         if git rm -f "$f" >/dev/null 2>&1 || rm -f "$f" 2>/dev/null; then
             msg_step "Removed retired $f"
             _retired_removed=$((_retired_removed + 1))
+            case "$f" in docs/sprintbias/shell/prompt.zsh|docs/sprintbias/shell/prompt.bash|docs/sprintbias/shell/tmux.conf) _retired_prompt=true ;; esac
         else
             msg_warning "Could not remove retired $f"
         fi
@@ -1911,6 +1980,7 @@ done
 if [ "$_retired_removed" -gt 0 ]; then
     msg_success "Pruned $_retired_removed retired framework file(s)"
 fi
+if $_retired_prompt; then sb_shell_prompt_note; fi
 rmdir "docs/sprintbias/theory" "docs/sprintbias/tests" 2>/dev/null || true
 
 # ── Prior-docs leftovers (5DayDocs overlay) ──────────────────────────
@@ -2042,13 +2112,62 @@ unset _cfg_cr
 # <<< SprintBias handoff-default migration <<<
 
 # ============================================================================
+# PROJECT SETTINGS — docs/sprintbias/config → docs/sprintbias.conf (+ .local)
+# ============================================================================
+# The team file keeps only what differs from the shipped default.conf, and is
+# checked key by key against the old file before the old one goes. A file git
+# does not track moves whole (git holds no other copy of it). Any failure stops
+# the update with the cause; a re-run finishes it.
+[ -f docs/sprintbias/default.conf ] \
+    || sb_fail "docs/sprintbias/default.conf is missing after the install step (incomplete source tree?)."
+if [ -f docs/sprintbias/config ]; then
+    [ -e docs/sprintbias.conf ] && sb_fail "both docs/sprintbias/config (old) and docs/sprintbias.conf (new) exist.
+  Keep the one with your settings: delete the other, then re-run ./setup.sh."
+    if git ls-files --error-unmatch docs/sprintbias/config >/dev/null 2>&1; then
+        sb_conf_slim docs/sprintbias/config docs/sprintbias/default.conf > docs/sprintbias.conf \
+            || { rm -f docs/sprintbias.conf; sb_fail "cannot write docs/sprintbias.conf."; }
+    else
+        cp docs/sprintbias/config docs/sprintbias.conf \
+            || { rm -f docs/sprintbias.conf; sb_fail "cannot write docs/sprintbias.conf."; }
+        msg_step "docs/sprintbias/config was not in git, so it moved whole; trim lines that match docs/sprintbias/default.conf when you like"
+    fi
+    if ! _diff="$(sb_conf_same docs/sprintbias/config docs/sprintbias.conf docs/sprintbias/default.conf)"; then
+        rm -f docs/sprintbias.conf
+        printf '%s\n' "$_diff" >&2
+        sb_fail "moving docs/sprintbias/config would change the settings above; it is left as it was."
+    fi
+    { git rm -q -f docs/sprintbias/config 2>/dev/null || rm -f docs/sprintbias/config; } \
+        || sb_fail "cannot remove docs/sprintbias/config after writing docs/sprintbias.conf."
+    git add docs/sprintbias.conf 2>/dev/null || true
+    msg_step "Moved docs/sprintbias/config → docs/sprintbias.conf (only the values you changed; git keeps the old file and its comments)"
+    unset _diff
+elif [ ! -f docs/sprintbias.conf ]; then
+    sb_conf_slim /dev/null docs/sprintbias/default.conf > docs/sprintbias.conf \
+        || sb_fail "cannot write docs/sprintbias.conf."
+    msg_step "Created docs/sprintbias.conf"
+fi
+if [ -f docs/sprintbias/config.local ]; then
+    [ -e docs/sprintbias.local.conf ] && sb_fail "both docs/sprintbias/config.local (old) and docs/sprintbias.local.conf (new) exist.
+  Keep the one with your settings: delete the other, then re-run ./setup.sh."
+    mv docs/sprintbias/config.local docs/sprintbias.local.conf \
+        || sb_fail "cannot move docs/sprintbias/config.local to docs/sprintbias.local.conf."
+    msg_step "Moved docs/sprintbias/config.local → docs/sprintbias.local.conf"
+fi
+# Lock folders now live in docs/tmp/; an empty docs/sprintbias/tmp/ goes.
+rm -rf docs/sprintbias/.sprint-alloc.lock docs/sprintbias/.sprint-flaky.lock 2>/dev/null || true
+if [ -d docs/sprintbias/tmp ]; then
+    rm -f docs/sprintbias/tmp/.gitkeep docs/sprintbias/tmp/.DS_Store 2>/dev/null
+    rmdir docs/sprintbias/tmp 2>/dev/null || msg_warning "docs/sprintbias/tmp/ holds files; move what you need to docs/tmp/ and delete it"
+fi
+
+# ============================================================================
 # AI CLI CONFIG — write the door's choice into config
 # ============================================================================
 # SELECTED_CLI / SELECTED_PROVIDER were set by the two-door pick at the top.
 
 msg_header "AI CLI configuration..."
 
-CONFIG_FILE="docs/sprintbias/config"
+CONFIG_FILE="docs/sprintbias.conf"
 
 # Source lib.sh if available (provides sprintbias_cfg / sprintbias_cfg_set)
 _LIB_FILE="docs/sprintbias/lib.sh"
@@ -2195,7 +2314,7 @@ for dir in docs/tasks/backlog docs/tasks/next docs/tasks/doing docs/tasks/review
 done
 
 # Check required files (manual may be SPRINTDOCUMENTATION.md when user owns DOCUMENTATION.md)
-for file in docs/sprintbias/DOC_STATE.md "${MANUAL_FILE:-DOCUMENTATION.md}"; do
+for file in docs/sprintbias.state docs/sprintbias.conf "${MANUAL_FILE:-DOCUMENTATION.md}"; do
     if [ ! -f "$file" ]; then
         VALIDATION_PASSED=false
         msg_error "Missing file: $file"
@@ -2364,7 +2483,7 @@ if $UPDATE_MODE; then
         echo "  Version:       $CURRENT_VERSION (no change — files re-synced)"
     fi
     echo "  Files synced:  $FILES_COPIED"
-    echo "  Scripts synced from src/ and DOC_STATE.md reconciled"
+    echo "  Scripts synced from src/ and docs/sprintbias.state reconciled"
 else
     msg_success "SprintBias installed to: $TARGET_PATH"
     echo "Platform: $PLATFORM"
@@ -2373,7 +2492,7 @@ else
     echo "Directory structure created in docs/"
     echo "Scripts available at docs/sprintbias/scripts/"
     echo "Documentation at ${MANUAL_FILE:-DOCUMENTATION.md}"
-    echo "AI CLI/model config at docs/sprintbias/config (edit to change CLI or models)"
+    echo "Settings: ./sprint.sh config show (team: docs/sprintbias.conf, yours: docs/sprintbias.local.conf)"
     echo ""
     echo "Get started:"
     echo "  Type ./sprint.sh start and say what you want — the AI takes it from there"

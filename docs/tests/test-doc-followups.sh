@@ -105,7 +105,7 @@ cp "$SPRINTBIAS_SRC/lib.sh" "$P/docs/sprintbias/lib.sh"
 cp -R "$SPRINTBIAS_SRC/cli" "$P/docs/sprintbias/cli"
 cp "$SPRINTBIAS_SRC/scripts/create-task.sh" "$P/docs/sprintbias/scripts/"
 cp "$SPRINTBIAS_SRC/../tasks/.TEMPLATE-task.md" "$P/docs/tasks/"
-printf '# State\n**sprint_TASK_ID**: 500\n**Last Updated**: 2026-01-01\n' > "$P/docs/sprintbias/DOC_STATE.md"
+printf 'TASK_ID=500\n' > "$P/docs/sprintbias.state"
 write_421 "$P/docs/tasks/review/421-plan-done.md"
 _collect() { ( cd "$P" && bash -c 'source docs/sprintbias/lib.sh; sprintbias_file_doc_followups' 2>&1 ); }
 output=$(_collect)

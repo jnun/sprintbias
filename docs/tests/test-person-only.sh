@@ -82,7 +82,7 @@ board() {
     B="$TMP/b$RANDOM$RANDOM"
     mkdir -p "$B"/docs/tasks/{backlog,next,doing,review,done} "$B/docs/tmp" "$B/docs/plans" "$B/docs/tests"
     cp -R "$SRC" "$B/docs/sprintbias"
-    rm -f "$B/docs/sprintbias/config.local" "$B/docs/project.md"
+    rm -f "$B/docs/sprintbias.local.conf" "$B/docs/project.md"
     cp "$REPO/docs/tasks/.TEMPLATE-task.md" "$B/docs/tasks/"
     cp "$REPO/sprint.sh" "$B/sprint.sh"
 }

@@ -238,7 +238,7 @@ expect() {
 # Renders run in a copy of the framework, the project map and the project
 # guides, so a file another run rewrites in the live checkout mid-test never
 # changes what they read, and they render the full project form.
-LP="$SBX/lib"; mkdir -p "$LP/docs"; cp -R "$SB" "$LP/docs/sprintbias"; rm -f "$LP/docs/sprintbias/config.local"
+LP="$SBX/lib"; mkdir -p "$LP/docs"; cp -R "$SB" "$LP/docs/sprintbias"; rm -f "$LP/docs/sprintbias.local.conf"
 [ -f "$ROOT/docs/project.md" ] && cp "$ROOT/docs/project.md" "$LP/docs/project.md"
 [ -d "$ROOT/docs/guides" ] && cp -R "$ROOT/docs/guides" "$LP/docs/guides"
 if [ -f "$ROOT/docs/project.md" ]; then
@@ -259,7 +259,7 @@ P="$SBX/proj"
 mkdir -p "$P/docs/tasks"/{backlog,next,doing,review,done,blocked} "$P/docs/plans" "$P/docs/crew" "$P/docs/tmp"
 cp -R "$SB" "$P/docs/sprintbias"; cp "$ROOT/sprint.sh" "$P/"
 cp "$ROOT/docs/crew/.TEMPLATE-crew.md" "$P/docs/crew/"
-rm -f "$P/docs/sprintbias/config.local"
+rm -f "$P/docs/sprintbias.local.conf"
 (cd "$P" && git init -q)
 cat > "$P/stub" <<'STUB'
 #!/usr/bin/env bash
@@ -468,7 +468,7 @@ lacks "already grounded: no warning" "$out" "still lacks"
 # an Owner: human task the task Depends on, the verdict READY.
 mkdir -p "$GP/docs/tasks/backlog" "$GP/docs/sprintbias"
 cp "$ROOT/docs/tasks/.TEMPLATE-task.md" "$GP/docs/tasks/"
-printf '# State\n**sprint_TASK_ID**: 40\n**sprint_PLAN_ID**: 1\n**Last Updated**: 2026-01-01\n' > "$GP/docs/sprintbias/DOC_STATE.md"
+printf 'TASK_ID=40\nPLAN_ID=1\n' > "$GP/docs/sprintbias.state"
 out="$(gate question)"
 has "resume adds a question: verdict READY" "$out" "verdict=READY"
 has "resume adds a question: held on the decision" "$out" "held on #41"
@@ -491,7 +491,7 @@ echo "Model roles"
 resolved="$(grep -rhoE 'sprintbias_(tier|resolve)_model [A-Z_]+' "$SB/lib.sh" "$SB/scripts" \
     | awk '{print $2}' | sort -u | tr '\n' ' ')"
 known="$(grep -m1 '^KNOWN_ROLES=' "$SB/scripts/config.sh" | sed 's/^KNOWN_ROLES="//; s/"$//' | tr ' ' '\n' | sort -u | tr '\n' ' ')"
-cfg="$(grep -oE '^MODEL_[A-Z_]+=' "$SB/config" | sed 's/^MODEL_//; s/=$//' | grep -vx DEFAULT | sort -u | tr '\n' ' ')"
+cfg="$(grep -oE '^MODEL_[A-Z_]+=' "$SB/default.conf" | sed 's/^MODEL_//; s/=$//' | grep -vx DEFAULT | sort -u | tr '\n' ' ')"
 keys="$(grep -m1 '_model_keys="' "$ROOT/setup.sh" | sed 's/.*_model_keys="//; s/".*//' | tr ' ' '\n' \
     | sed 's/^MODEL_//' | grep -vx DEFAULT | sort -u | tr '\n' ' ')"
 if [ -n "$resolved" ]; then ok "resolved roles found ($resolved)"; else bad "resolved roles found"; fi
@@ -525,7 +525,7 @@ echo "Prompt budgets and homes"
 # (the longest form): at most 1,100 words besides the shared Conversation
 # Method (ai/conversation.md, loaded by every chat session).
 CH="$SBX/chat"; mkdir -p "$CH/docs/tasks"/{backlog,next,doing,review,done} "$CH/docs/tmp"
-cp -R "$SB" "$CH/docs/sprintbias"; rm -f "$CH/docs/sprintbias/config.local"; git -C "$CH" init -q
+cp -R "$SB" "$CH/docs/sprintbias"; rm -f "$CH/docs/sprintbias.local.conf"; git -C "$CH" init -q
 printf '# Project map\n\n## Known edges\n\n- a case\n' > "$CH/docs/project.md"
 printf '# Task 12: login\n\n**Refined**: 0\n\n## Problem\n\nUsers cannot log in.\n' > "$CH/docs/tasks/next/12-login.md"
 CHAT_OUT="$(cd "$CH" && env -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID -u AI_AGENT -u SPRINTBIAS_IN_AGENT \

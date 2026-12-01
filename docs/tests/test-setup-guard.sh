@@ -8,8 +8,8 @@
 #      unchanged.
 #   2. `source setup.sh` defines the functions and installs nothing, so
 #      `source setup.sh; pointer_block` is safe.
-#   3. An update keeps DOC_STATE.md and its counters: only sprint_VERSION and
-#      Last Updated change, and a counter rises only to a higher ID on disk.
+#   3. An update carries the counters into docs/sprintbias.state: only VERSION and
+#      changes, and a counter rises only to a higher ID on disk.
 #   4. No answer at the target prompt (empty stdin, no argument) installs
 #      nothing; an explicit `.` still installs.
 #   5. pointer_block is the one pointer source (task 713): every AI pointer an
@@ -28,10 +28,13 @@ check() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (expected '$3', got '$2
 has()   { case "$2" in *"$3"*) ok "$1" ;; *) bad "$1 (missing '$3')" ;; esac; }
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-SETUP_SH="$ROOT/setup.sh"
 VERSION="$(cat "$ROOT/src/VERSION")"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
+# The installer as the next release ships it (live docs/ shaped as src/).
+# shellcheck source=/dev/null
+source "$ROOT/docs/tests/lib-release-src.sh"; sb_release_src "$TMP/rel"
+SETUP_SH="$TMP/rel/setup.sh"
 unset SPRINT_TARGET
 # setup.sh's status-line offer looks in the AI tools' home folders; point them
 # at the sandbox so a run never reads or writes the real ones.
@@ -131,8 +134,8 @@ else
     ok "zsh not installed; zsh sourcing check skipped"
 fi
 
-# ── 3. DOC_STATE.md counters survive an update ────────────────────────
-echo "=== DOC_STATE.md keeps its counters on update ==="
+# ── 3. counters survive an update ─────────────────────────────────────
+echo "=== an update carries DOC_STATE.md's counters into docs/sprintbias.state ==="
 P="$TMP/project"
 mkdir -p "$P/docs/sprintbias" "$P/docs/tasks/backlog" "$P/docs/bugs" "$P/docs/plans"
 printf '# Task 5\n' > "$P/docs/tasks/backlog/5-five.md"
@@ -141,33 +144,25 @@ printf '# Plan 2\n' > "$P/docs/plans/2-two.md"
 cat > "$P/docs/sprintbias/DOC_STATE.md" <<'EOF'
 # SprintBias Documentation State
 
-A note the project wrote by hand stays.
-
----
-
 **Last Updated**: 2020-01-01
 **sprint_VERSION**: 0.0.1
 **sprint_TASK_ID**: 50
 **sprint_BUG_ID**: 1
 **sprint_PLAN_ID**: 9
+**sprint_WIDGET_ID**: 4
 EOF
 rc=0; bash "$SETUP_SH" "$P" </dev/null >"$TMP/update.log" 2>&1 || rc=$?
 check "update install exits 0" "$rc" "0"
-S="$(cat "$P/docs/sprintbias/DOC_STATE.md")"
-field() { printf '%s\n' "$S" | grep "^\*\*$1\*\*:" | sed 's/.*:[[:space:]]*//'; }
-check "a task counter above disk is kept (50 > 5)" "$(field sprint_TASK_ID)" "50"
-check "a bug counter below disk rises to it (1 → 3)" "$(field sprint_BUG_ID)" "3"
-check "a plan counter above disk is kept (9 > 2)" "$(field sprint_PLAN_ID)" "9"
-check "sprint_VERSION is the shipped version" "$(field sprint_VERSION)" "$VERSION"
-check "Last Updated is today" "$(field 'Last Updated')" "$(date +%Y-%m-%d)"
-has   "the hand-written line stays" "$S" "A note the project wrote by hand stays."
-check "only the version, date and raised counter lines changed" \
-    "$(printf '%s\n' "$S" | grep -vE '^\*\*(Last Updated|sprint_VERSION|sprint_BUG_ID)\*\*:')" \
-    "$(printf '%s\n' '# SprintBias Documentation State' '' 'A note the project wrote by hand stays.' '' '---' '' '**sprint_TASK_ID**: 50' '**sprint_PLAN_ID**: 9')"
+field() { grep "^$1=" "$P/docs/sprintbias.state" | sed 's/^[^=]*=//'; }
+check "a task counter above disk is kept (50 > 5)" "$(field TASK_ID)" "50"
+check "a bug counter below disk rises to it (1 → 3)" "$(field BUG_ID)" "3"
+check "a plan counter above disk is kept (9 > 2)" "$(field PLAN_ID)" "9"
+check "a counter setup.sh does not know carries over" "$(field WIDGET_ID)" "4"
+check "VERSION is the shipped version" "$(field VERSION)" "$VERSION"
+check "the old state file is gone" "$([ -e "$P/docs/sprintbias/DOC_STATE.md" ] && echo there || echo gone)" "gone"
+cp "$P/docs/sprintbias.state" "$TMP/state1"
 rc=0; bash "$SETUP_SH" "$P" </dev/null >/dev/null 2>&1 || rc=$?
-check "a second update keeps every counter" \
-    "$(grep -E '^\*\*sprint_(TASK|BUG|PLAN)_ID\*\*:' "$P/docs/sprintbias/DOC_STATE.md" | tr '\n' ' ')" \
-    "**sprint_TASK_ID**: 50 **sprint_BUG_ID**: 3 **sprint_PLAN_ID**: 9 "
+check "a second update leaves the state file as it was" "$(cmp -s "$TMP/state1" "$P/docs/sprintbias.state" && echo same || echo changed)" "same"
 
 # ── 4. no answer installs nothing ─────────────────────────────────────
 echo "=== no answer at the target prompt installs nothing ==="
@@ -186,7 +181,7 @@ D="$TMP/dot"
 mkdir -p "$D"
 rc=0; (cd "$D" && bash "$SETUP_SH" . </dev/null >/dev/null 2>&1) || rc=$?
 check "an explicit . still installs (exit 0)" "$rc" "0"
-if [ -f "$D/docs/sprintbias/DOC_STATE.md" ] && [ -x "$D/sprint.sh" ]; then
+if [ -f "$D/docs/sprintbias.state" ] && [ -x "$D/sprint.sh" ]; then
     ok "an explicit . installs into the current folder"
 else
     bad "an explicit . installs into the current folder"

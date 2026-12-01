@@ -130,7 +130,7 @@ Command							Does
 work							Run everything forward to the person's sign-off (`pipeline.sh`): resume doing/, start every plan whose members are all in backlog/, work next/ (`work.sh`), look again at most 3 more rounds, polish what is in review (`polish.sh`), then the sign-off list (ready / needs you / commands). Bounds: a second CLI crash stops the run; `--hours N` caps it; `--safe` makes polish report and file. `count N`, `--dry-run` and emit mode run only the queue
 work \<id\>						Work ONE task by number (a bare number is always a task; with no task N but a plan N it exits 1 with `Did you mean: ./sprint.sh work plan N?`); auto-gate into next/ if out of frame, else re-run; unfinished prerequisites (backlog/, next/, doing/) are gated in and worked first, held only on review/-unproven, a Safety-hold person task (a safety risk or a decision only the person can make) or a cycle
 work count N					Execute at most N tasks from next/ (replaces the old bare-number cap)
-work --dry-run					List what this run would work and the person-only (`**Owner**: human`) tasks it leaves for you; moves nothing. Every work run skips person-only tasks and lists each with `ship --accept <id>`
+work --dry-run					List what this run would work, the `backlog/` prerequisites it would gate, and the person-only (`**Owner**: human`) tasks it leaves for you; moves nothing. Every work run skips person-only tasks and lists each with `ship --accept <id>`
 work plan N						The same stages on plan N only (runs plan start first for backlog/ members); the rest of next/ waits
 work --no-break					Skip the breaker and the polish pass for this run. A finished task goes through one landing path: proof, checks, breaker, each printing one `✓ pass` / `⚠ findings` / `· skipped` line under one time limit (BREAK_TIMEOUT). BREAK=plan (default): a plan task lands on proof and checks, and the plan's one polish pass breaks, audits and fixes every member together once they land; a task in no plan gets the breaker when it lands. BREAK=on: the breaker after every task, with dependents waiting; BREAK=off: none
 work --model \<id\>				Pin the model for this run only (also chat / polish / plan think|start)
@@ -169,7 +169,11 @@ edge gates entry, run, and close:
   (still in `backlog/`) makes the dependent unworkable.
 - **`Depends on` gates `work`.** A task does not *run* until every prerequisite
   is in review (`review/` with a `**Proof**:` line) or reached `done/`. `work`
-  holds a dependent until then; `review/` without proof holds it too.
+  holds a dependent until then; `review/` without proof holds it too. A
+  `backlog/` prerequisite of queued work goes through the readiness check once
+  per run (skipped under `--force`): READY joins the run ahead of its
+  dependent; one the check kept in `backlog/` is checked again only after its
+  file changes (`docs/tmp/gate-backlog.sums`).
 - **`Tests` gates `ship`.** A task does not *close* until the suite scripts
   named in its **Tests** field all pass **and** its `Depends on` prerequisites
   are already closed. `ship` is the one automated `review/ → done/` move; a
@@ -235,13 +239,13 @@ validate			Integrity: IDs, edges, Tests paths
 cleanup				Clear stale scratch files
 config				Interactive walk: AI provider + default model into config (terminal)
 config show			Each setting (CLI, PROVIDER, FAST, MODEL_DEFAULT, MODEL_<ROLE>) with its value and source (no AI)
-config set KEY VALUE	Write one key: FAST (on/off) to `config.local`, the rest to config; `""` clears (no AI)
+config set KEY VALUE	Write one key to `docs/sprintbias.local.conf` (yours); `""` clears (no AI)
 config models		Model ids the current provider offers (Grok: `grok models`; Claude: known aliases)
 
 ### Global launcher flags — not commands
 
 Leading flags on `./sprint.sh` (before the command). They apply for **this run
-only** and do **not** rewrite `docs/sprintbias/config`. Durable default stays
+only** and do **not** rewrite `docs/sprintbias.conf`. Durable default stays
 setup / config; env `SPRINTBIAS_CLI` / `SPRINTBIAS_PROVIDER` is the same override
 without the short flag.
 

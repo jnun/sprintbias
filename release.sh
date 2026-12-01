@@ -73,11 +73,11 @@ TREE_MIRRORS=(
 )
 
 # Paths (relative to a mirrored tree's root) that are DEV-ONLY and must never
-# ship: DOC_STATE.md is generated per-install by setup.sh; tmp/ is scratch/logs.
+# ship: tmp/ is scratch/logs. A project's own files (sprintbias.conf,
+# sprintbias.local.conf, sprintbias.state) live outside the tree, so it holds
+# nothing per-project to exclude.
 TREE_EXCLUDES=(
-    "DOC_STATE.md"
     "tmp"
-    "config.local"   # personal CLI/model overlay — dev-local, never shipped
     "__pycache__"    # Python bytecode: generated, and its bytes carry stale
                      # pre-rebrand paths the text-only legacy scan cannot see
     "*.pyc"
@@ -109,7 +109,7 @@ LEGACY_RE='5DayDocs|Five Day Docs|5 Day Docs|docs/5day|5day\.sh|sprintmd|(^|[^m]
 # honored .gitignore is precisely how the stale brand slipped through before.
 scan_legacy() {
     local p ex
-    # Prune the same dev-only paths the mirror excludes (DOC_STATE.md, tmp/):
+    # Prune the same dev-only paths the mirror excludes (tmp/, bytecode):
     # they never ship, so a legacy string in an old tmp log must not block a ship.
     local -a prunes=()
     for ex in "${TREE_EXCLUDES[@]}"; do
@@ -297,7 +297,7 @@ for pair in "${TREE_MIRRORS[@]}"; do
     # the exact reason an earlier run claimed "2 paths" while creating 62 files.
     # Count the whole tree explicitly instead.
     if [ ! -d "$dist" ]; then
-        n=$(find "$live" -type f ! -name DOC_STATE.md -not -path "*/tmp/*" 2>/dev/null | wc -l | tr -d ' ')
+        n=$(find "$live" -type f -not -path "*/tmp/*" 2>/dev/null | wc -l | tr -d ' ')
         echo "  + $dist (NEW tree — $n files will ship)"; CHANGES=$((CHANGES + n))
         continue
     fi

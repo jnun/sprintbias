@@ -272,8 +272,6 @@ implementer who runs work.
 ### Questions for the developer
 None — task is fully defined.
 
-Delete any ## BLOCKED section a previous review left.
-
 $(sprintbias_result_contract 'READY|COMPLETE')
 The verdict is the stamp you wrote.
 
@@ -532,6 +530,55 @@ sprintbias_promote_to_sprint() {
   # ran in this process.
   sprintbias_gate_init "$kind" "docs/tasks/next" "docs/tasks/next"
   sprintbias_gate_review "$task_file"
+}
+
+# sprintbias_backlog_prereqs FILE... -> the backlog/ ids FILEs wait on (through each one's
+# own prerequisites) the gate could keep: not person work, a tested Done when, and
+# not a file the gate already kept in backlog/ unchanged (docs/tmp/gate-backlog.sums).
+SPRINTBIAS_BACKLOG_SUMS="docs/tmp/gate-backlog.sums"
+sprintbias_backlog_prereqs() {
+  local todo="" seen=" " id path f
+  for f in "$@"; do todo="$todo $(sprintbias_unmet_deps "$f")"; done
+  while set -- $todo && [ "$#" -gt 0 ]; do
+    id="$1"; shift; todo="$*"
+    case "$seen" in *" $id "*) continue ;; esac
+    seen="$seen$id "
+    [ "$(sprintbias_task_stage "$id" 2>/dev/null || true)" = backlog ] || continue
+    path="$(sprintbias_task_path "$id" 2>/dev/null || true)"
+    [ -n "$path" ] || continue
+    sprintbias_is_person_task "$path" && continue
+    sprintbias_done_when_testable "$path" || continue
+    grep -qxF "$(cksum < "$path") ${path##*/}" "$SPRINTBIAS_BACKLOG_SUMS" 2>/dev/null && continue
+    printf '%s\n' "$id"
+    todo="$todo $(sprintbias_unmet_deps "$path")"
+  done | sort -n | tr '\n' ' ' | sed 's/ *$//'
+}
+
+# sprintbias_pull_backlog_prereqs FILE... — gate each of them once; READY paths (now in
+# next/) go in SPRINTBIAS_PULLED. A check that kept one in backlog/ (BACKLOG, NOSTAMP)
+# records its file's cksum, so it is not paid for again until the file changes.
+sprintbias_pull_backlog_prereqs() {
+  local ids id p name
+  SPRINTBIAS_PULLED=()
+  [ "$#" -gt 0 ] || return 0
+  ids="$(sprintbias_backlog_prereqs "$@")"
+  [ -n "$ids" ] || return 0
+  echo "▸ Queued work depends on backlog/ task(s) ${ids// /, } — gating them first."
+  for id in $ids; do
+    p="$(sprintbias_task_path "$id")"; name="${p##*/}"
+    sprintbias_promote_to_sprint "$p" work || true
+    echo "  $(sprintbias_promote_summary "$name" | head -1)"
+    case "${SPRINTBIAS_GATE_VERDICT:-}" in
+      READY) SPRINTBIAS_PULLED+=("docs/tasks/next/$name") ;;
+      BACKLOG|NOSTAMP)
+        [ -f "docs/tasks/backlog/$name" ] || continue
+        mkdir -p docs/tmp
+        { grep -vF " $name" "$SPRINTBIAS_BACKLOG_SUMS" 2>/dev/null || true
+          printf '%s %s\n' "$(cksum < "docs/tasks/backlog/$name")" "$name"; } > "$SPRINTBIAS_BACKLOG_SUMS.$$" \
+          && mv "$SPRINTBIAS_BACKLOG_SUMS.$$" "$SPRINTBIAS_BACKLOG_SUMS" ;;
+    esac
+  done
+  echo ""
 }
 
 # Human one-liner for a gate verdict (stdout). Safe when VERDICT unset.

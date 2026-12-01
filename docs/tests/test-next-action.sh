@@ -45,7 +45,7 @@ board() {  # board NAME → a fresh board that mirrors an install
     mkdir -p "$b/docs/tasks"/{backlog,next,doing,review,done} "$b/docs/plans" "$b/docs/tests" "$b/docs/tmp"
     cp -R "$SB" "$b/docs/sprintbias"
     cp "$ROOT/docs/tasks/.TEMPLATE-task.md" "$b/docs/tasks/"
-    rm -f "$b/docs/sprintbias/config.local"
+    rm -f "$b/docs/sprintbias.local.conf"
     git -C "$b" init -q
     printf '%s' "$b"
 }

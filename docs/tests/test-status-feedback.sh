@@ -41,7 +41,7 @@ board() {  # board NAME: a fresh install-shaped board
     local b="$TMP/$1"
     mkdir -p "$b/docs/tasks"/{backlog,next,doing,review,done} "$b/docs/plans"
     cp -R "$ROOT/docs/sprintbias" "$b/docs/sprintbias"
-    rm -f "$b/docs/sprintbias/config.local"
+    rm -f "$b/docs/sprintbias.local.conf"
     cp "$ROOT/sprint.sh" "$b/sprint.sh"
     git -C "$b" init -q
     printf '%s' "$b"

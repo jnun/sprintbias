@@ -146,7 +146,7 @@ Shared helper: `sprintbias_orchestration_capable` is true for `claude-code` and
 
 1. Install Grok Build so `grok` is on PATH
 2. `./setup.sh` → choose **Grok Build** → writes `CLI=grok` `PROVIDER=grok-build`
-   (or edit `docs/sprintbias/config` the same way; no reinstall needed to switch)
+   (or edit `docs/sprintbias.local.conf` the same way; no reinstall needed to switch)
 3. Optional: pin `MODEL_DEFAULT=grok-4.5` (or leave empty for tier default)
 4. Inside Grok: `./sprint.sh chat` / `work` / `polish` → emit
 5. Terminal: same commands → exec launches `grok`

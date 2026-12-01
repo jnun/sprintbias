@@ -9,6 +9,14 @@ renames that section to the new version and date on each bump.
 
 ## Unreleased
 
+## 0.0.160 — 2026-12-01
+
+### Changed
+
+- A project's own files now sit beside the framework folder instead of inside it, so an update replaces `docs/sprintbias/` whole and never touches them: `docs/sprintbias.conf` (the team's settings, committed), `docs/sprintbias.local.conf` (yours, gitignored) and `docs/sprintbias.state` (ID counters and version, as `KEY=value` lines). `docs/sprintbias/default.conf` lists every setting with its default, and `docs/sprintbias.conf` now holds only the values your project changed. Re-running `setup.sh` moves the old `docs/sprintbias/config`, `config.local` and `DOC_STATE.md`, checks that every setting reads the same before removing the old file, and stops with the cause if anything would change (re-run it after fixing that). `./sprint.sh config set` now writes to `docs/sprintbias.local.conf`, since every key it takes (agent, provider, models, fast mode) is personal. A teammate who pulls the update gets their old `config.local` moved on their first `./sprint.sh` command. If the state file goes missing or a counter breaks, `newtask` rebuilds it from the files on disk and says so, instead of stopping. Running an older `setup.sh` after this update is harmless (it seeds counters from disk); re-run the new one to repair the layout.
+- A machine that ran the retired `shell install` keeps its prompt files in `~/.config/sprintbias/shell`. On the upgrade that removes the project's copies, `setup.sh` now prints one line saying those files are yours to keep, and how to drop them: delete the `# >>> sprintbias shell >>>` block in the shell and tmux files it names, then the prompt files it names (`prompt.zsh`, `prompt.bash`, `tmux.conf`). `statusline.sh` and `reply-done.sh` in that folder stay: the AI status line uses them. It reads the files and changes nothing.
+- Plain `./sprint.sh work` (and `work plan N`) now brings in a backlog/ task that queued work Depends on, such as one an upgrade moved out of the retired blocked/ folder: it goes through the readiness check once, READY works ahead of its dependent in the same run, and one the check kept in backlog/ is not checked again until its file changes. `work --dry-run` names those tasks.
+
 ## 0.0.159 — 2026-11-29
 
 ### Changed

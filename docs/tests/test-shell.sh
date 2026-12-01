@@ -242,6 +242,84 @@ check "setup: a re-run with the line calls refresh" \
   'grep -qx "if sb_statusline_on; then sb_statusline_refresh; fi" "$ROOT/setup.sh"'
 check "setup: names no shell.sh install" '! grep -n "shell\.sh install\|sprint\.sh shell" "$ROOT/setup.sh"'
 
+# Task 733: a past `shell install` keeps its prompt files; setup.sh says so once.
+echo "retired shell prompt note"
+note() { glue "$1" 'unset ZDOTDIR; sb_shell_prompt_note' 2>&1; }
+blk() { printf '# mine\n# >>> sprintbias shell >>>\nsource x\n# <<< sprintbias shell <<<\n' > "$1"; }
+H="$TMP/pn-full"; S="$H/.config/sprintbias/shell"; mkdir -p "$S" "$H/.config/tmux"
+for f in prompt.zsh prompt.bash tmux.conf statusline.sh; do echo "$f" > "$S/$f"; done
+blk "$H/.zshrc"; blk "$H/.profile"; blk "$H/.config/tmux/tmux.conf"; echo "# no block" > "$H/.bashrc"
+snap() { for f in "$S"/* "$H/.zshrc" "$H/.profile" "$H/.bashrc" "$H/.config/tmux/tmux.conf"; do cat "$f"; echo "|$f"; done; }
+snap > "$TMP/pn0"
+out="$(note "$H")"
+check "note: one line naming the prompt files" \
+  '[ "$(printf "%s\n" "$out" | wc -l | tr -d " ")" = 1 ] && [[ "$out" == *"yours to keep"*"delete prompt.zsh, prompt.bash, tmux.conf from"* ]]'
+check "note: names exactly the rc files holding the block" \
+  '[[ "$out" == *"block in ~/.zshrc, ~/.profile, ~/.config/tmux/tmux.conf, then delete prompt.zsh, prompt.bash, tmux.conf from ~/.config/sprintbias/shell "* ]] && [[ "$out" != *bashrc* ]]'
+check "note: names the files to delete, never \"delete them\"" '[[ "$out" != *"delete them"* ]]'
+check "note: keeps only the status-line file present, and says why" \
+  '[[ "$out" == *"~/.config/sprintbias/shell (keep statusline.sh: your AI status line uses it)." ]]'
+check "note: prompt and rc files byte-identical after" 'snap | cmp -s "$TMP/pn0" -'
+H="$TMP/pn-norc"; mkdir -p "$H/.config/sprintbias/shell"; echo z > "$H/.config/sprintbias/shell/prompt.zsh"
+check "note: no rc block → just delete the files" \
+  '[[ "$(note "$H")" == *"To drop them, delete prompt.zsh from ~/.config/sprintbias/shell." ]]'
+check "note: no status-line files → no keep clause" '[[ "$(note "$H")" != *keep\ * ]]'
+H="$TMP/pn-keep"; S="$H/.config/sprintbias/shell"; mkdir -p "$S"; blk "$H/.zshrc"
+for f in prompt.zsh tmux.conf statusline.sh reply-done.sh; do echo "$f" > "$S/$f"; done
+check "note: common case keeps both status-line files" \
+  '[[ "$(note "$H")" == *"block in ~/.zshrc, then delete prompt.zsh, tmux.conf from ~/.config/sprintbias/shell (keep statusline.sh, reply-done.sh: your AI status line uses them)." ]]'
+rm "$H/.zshrc"
+check "note: no rc block → delete the files, keep clause still applies" \
+  '[[ "$(note "$H")" == *"To drop them, delete prompt.zsh, tmux.conf from ~/.config/sprintbias/shell (keep statusline.sh, reply-done.sh: your AI status line uses them)." ]]'
+H="$TMP/pn-none"; mkdir -p "$H"; blk "$H/.zshrc"
+check "note: quiet with no prompt files" '[ -z "$(note "$H")" ]'
+H="$TMP/pn-ai"; mkdir -p "$H/.config/sprintbias/shell"; blk "$H/.zshrc"
+echo s > "$H/.config/sprintbias/shell/statusline.sh"; echo r > "$H/.config/sprintbias/shell/reply-done.sh"
+check "note: quiet with only statusline.sh and reply-done.sh" '[ -z "$(note "$H")" ]'
+# Breaker (733): HOME with glob characters or a trailing slash; ZDOTDIR and XDG elsewhere.
+for H in "$TMP/pn x*z" "$TMP/pn-b[1]" "$TMP/pn-tr/"; do
+  mkdir -p "$H/.config/sprintbias/shell"; echo z > "$H/.config/sprintbias/shell/prompt.zsh"; blk "$H/.zshrc"
+  check "note: HOME '${H##*/pn}' prints ~ paths" \
+    '[[ "$(note "$H")" == *"block in ~/.zshrc, then delete prompt.zsh from ~/.config/sprintbias/shell." ]]'
+done
+H="$TMP/pn-zd"; X="$TMP/pn-xdg"; mkdir -p "$H/zd" "$X/sprintbias/shell" "$X/tmux"
+echo t > "$X/sprintbias/shell/tmux.conf"; blk "$H/zd/.zshrc"; blk "$X/tmux/tmux.conf"; blk "$H/.zshrc"
+out="$(glue "$H" "ZDOTDIR='$H/zd' XDG_CONFIG_HOME='$X' sb_shell_prompt_note" 2>&1)"
+check "note: follows ZDOTDIR and XDG_CONFIG_HOME" \
+  '[[ "$out" == *"block in ~/zd/.zshrc, $X/tmux/tmux.conf, then delete tmux.conf from $X/sprintbias/shell." ]]'
+# Breaker (735): only reply-done.sh kept; bash rc files; XDG with a trailing slash;
+# a folder named statusline.sh is no file to keep.
+H="$TMP/pn-rd"; S="$H/.config/sprintbias/shell"; mkdir -p "$S" "$H/.config/tmux"
+echo b > "$S/prompt.bash"; echo r > "$S/reply-done.sh"; blk "$H/.bashrc"; blk "$H/.bash_profile"
+check "note: keeps only reply-done.sh when it is the one present" \
+  '[[ "$(note "$H")" == *"block in ~/.bashrc, ~/.bash_profile, then delete prompt.bash from ~/.config/sprintbias/shell (keep reply-done.sh: your AI status line uses it)." ]]'
+blk "$H/.config/tmux/tmux.conf"
+out="$(glue "$H" "unset ZDOTDIR; XDG_CONFIG_HOME='$H/.config/' sb_shell_prompt_note" 2>&1)"
+check "note: XDG_CONFIG_HOME with a trailing slash prints one slash" \
+  '[[ "$out" == *"~/.config/tmux/tmux.conf, then delete prompt.bash from ~/.config/sprintbias/shell ("* ]] && [[ "$out" != *//* ]]'
+H="$TMP/pn-zds"; mkdir -p "$H/zd" "$H/.config/sprintbias/shell"; echo z > "$H/.config/sprintbias/shell/prompt.zsh"
+blk "$H/zd/.zshrc"; blk "$H/.zshrc"
+check "note: ZDOTDIR with a trailing slash prints one slash" \
+  '[[ "$(glue "$H" "ZDOTDIR='"'"'$H/zd/'"'"' sb_shell_prompt_note" 2>&1)" == *"block in ~/zd/.zshrc, then delete"* ]] && [[ "$(glue "$H" "ZDOTDIR='"'"'$H/'"'"' sb_shell_prompt_note" 2>&1)" == *"block in ~/.zshrc, then delete"* ]]'
+H="$TMP/pn-dir"; S="$H/.config/sprintbias/shell"; mkdir -p "$S/statusline.sh"; echo t > "$S/tmux.conf"
+check "note: a folder named statusline.sh gets no keep clause" \
+  '[[ "$(note "$H")" == *"To drop them, delete tmux.conf from ~/.config/sprintbias/shell." ]]'
+# The real run: the line comes only on the run that retires the project's copy.
+H="$TMP/pn-run"; P="$TMP/pn-proj"; mkdir -p "$H/.config/sprintbias/shell" "$P"
+echo z > "$H/.config/sprintbias/shell/prompt.zsh"; blk "$H/.zshrc"; cp "$H/.zshrc" "$TMP/pz0"
+# shellcheck source=/dev/null
+source "$ROOT/docs/tests/lib-release-src.sh"; sb_release_src "$TMP/rel"
+runset() { aienv "$H" bash -c 'unset ZDOTDIR; bash "$0" "$1" --yes </dev/null 2>&1' "$TMP/rel/setup.sh" "$P"; }
+r1="$(runset)"
+mkdir -p "$P/docs/sprintbias/shell"; echo old > "$P/docs/sprintbias/shell/prompt.zsh"
+r2="$(runset)"; r3="$(runset)"
+check "run: quiet on an install with no project prompt files" '[[ "$r1" != *"yours to keep"* ]]'
+check "run: the retiring run prints the line once" \
+  '[ "$(printf "%s\n" "$r2" | grep -c "yours to keep")" = 1 ] && [ ! -e "$P/docs/sprintbias/shell/prompt.zsh" ]'
+check "run: quiet on a later run" '[[ "$r3" != *"yours to keep"* ]]'
+check "run: rc and prompt files byte-identical after" \
+  'cmp -s "$TMP/pz0" "$H/.zshrc" && [ "$(cat "$H/.config/sprintbias/shell/prompt.zsh")" = z ]'
+
 # ── Breaker edges (task 395): odd ids, odd names, odd settings ───────
 echo "status line breaker edges"
 H="$TMP/brk-ids"; mkdir -p "$H"

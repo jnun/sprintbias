@@ -28,7 +28,7 @@ trap 'rm -rf "$TMP"' EXIT
 B="$TMP/b"
 mkdir -p "$B/docs/tasks"/{backlog,next,doing,review,done,blocked} "$B/docs/plans" "$B/docs/tests" "$B/docs/tmp"
 cp -R "$SB" "$B/docs/sprintbias"
-rm -f "$B/docs/sprintbias/config.local"
+rm -f "$B/docs/sprintbias.local.conf"
 git -C "$B" init -q
 printf '#!/usr/bin/env bash\nexit 0\n' > "$B/docs/tests/green.sh"
 lib() { (cd "$B" && bash -c 'source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/gate-lib.sh

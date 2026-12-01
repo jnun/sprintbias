@@ -35,7 +35,7 @@ trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/docs/tasks/next" "$TMP/docs/tasks/backlog" "$TMP/docs/sprintbias"
 # create-task (the decision task) reads the template and the ID counter.
 cp "$ROOT/docs/tasks/.TEMPLATE-task.md" "$TMP/docs/tasks/"
-cp "$SPRINTBIAS/DOC_STATE.md" "$TMP/docs/sprintbias/"
+printf 'TASK_ID=700\n' > "$TMP/docs/sprintbias.state"
 cd "$TMP"
 
 echo "=== test-open-questions.sh ==="
