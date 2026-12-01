@@ -91,8 +91,9 @@ ever.
   owner chose "re-run setup" over carrying two layouts (2026-12-01). Kept:
   the gitignored `config.local` moves itself, because a pull never carries it.
 - Decided: the slimmed team file drops comment lines, because old shipped
-  comments cannot be told from the person's, and only a file git tracks is
-  slimmed, so git keeps every original line. An untracked file moves whole.
+  comments cannot be told from the person's, and only a file that matches
+  its last commit is slimmed, so git keeps every original line. A file with
+  lines no commit holds (untracked, staged or edited) moves whole.
 - Decided: renumbering a hand-made duplicate id moves to #742, because it is
   cleanup, not the layout; the next `newtask` already skips past a hand-made id.
 - Decided: tests that run the whole installer use `docs/tests/lib-release-src.sh`,
@@ -153,7 +154,7 @@ docs/tests/test-config.sh
 ### Decided
 - Decided: setup.sh is assumed to finish; a stopped update is re-run (owner, 2026-12-01). Each step checks its result and `sb_fail` stops with the cause and the fix.
 - Consequence: `./sprint.sh config set` writes to `docs/sprintbias.local.conf`, was FAST there and every other key in the team file, because every key it takes (agent, provider, models, fast mode) is personal.
-- Decided: the slimmed team file drops comment lines, because old shipped comments cannot be told from a person's, and only a file git tracks is slimmed.
+- Decided: the slimmed team file drops comment lines, because old shipped comments cannot be told from a person's, and only a file that matches its last commit is slimmed; one with uncommitted or never-committed lines moves whole. Was: any file git tracks, which lost a staged-but-uncommitted note (breaker).
 - Decided: renumbering hand-made duplicate ids moved to #742.
 - Decided: test boards that copy the framework no longer inherit this repo's counters, so boards that need ids far from their fixtures seed `TASK_ID=700` (test-human-test, test-open-questions).
 - Decided: tests that run the whole installer use `docs/tests/lib-release-src.sh` (live docs/ shaped as release.sh leaves src/), because src/ holds the last release until the maintainer runs release.sh.
@@ -166,6 +167,8 @@ docs/tests/test-config.sh
 - An older state key setup.sh does not know (`**sprint_WIDGET_ID**`) carries over (tested).
 - Two layouts at once: old and new file both present → loud stop, both untouched (tested).
 - An install leaves `docs/sprintbias/scripts/.gitkeep` (existing #734 bug); noted on #734.
+- Again and after (breaker, fixed): a tracked `docs/sprintbias/config` with a staged, never-committed note was slimmed and `git rm`'d, so the note was lost with no copy in git while the step said "git keeps the old file and its comments"; it now slims only a file matching HEAD and moves any other whole (setup.sh:2128, test-upgrade-layout.sh section 6).
+- Again and after (breaker, fixed): test-upgrade-layout.sh took HEAD as "the previous release", so once the new layout was committed it installed the new layout as the old one and 8 checks failed; it now pins the last commit whose src/ shipped `docs/sprintbias/config`, and skips in a clone without that history (test-upgrade-layout.sh:37-50).
 
 ### Files changed
 - setup.sh
@@ -186,6 +189,19 @@ docs/tests/test-config.sh
 - docs/sprintbias/guides/provider-capabilities.md
 - sprint.sh
 - DOCUMENTATION.md
-- docs/tests/test-upgrade-layout.sh (new), docs/tests/lib-release-src.sh (new), and the fixtures of 38 tests moved to the new paths
+- docs/tests/test-upgrade-layout.sh (new; breaker: pinned old release, section 6), docs/tests/lib-release-src.sh (new), and the fixtures of 38 tests moved to the new paths
 
-**Proof**: 2026-12-01 · bash docs/tests/run-all.sh (66/66) · pass
+### Rules checked
+- Prove each Done when case with a test that runs without a person — pass (docs/tests/test-upgrade-layout.sh:63-133)
+- Each test sets up what it needs, same without .env, keys, network or clock — fail, fixed: it leaned on HEAD being the old release (docs/tests/test-upgrade-layout.sh:37-50)
+- Write a new test from a real failure — pass (docs/tests/test-upgrade-layout.sh:135, the breaker case)
+- Run the targeted tests for the files you changed — pass (Proof line below)
+- Edge cases, again and after: state left by an earlier version — fail, fixed (setup.sh:2128)
+- Edge cases, empty/one/many/malformed: missing, non-numeric, zero-padded and conflict-marked counters — pass (docs/sprintbias/lib.sh alloc_id)
+- Edge cases, neighbors: newbug, newplan and newtask from a subfolder heal and lock in docs/tmp/ — pass (docs/sprintbias/lib.sh sprintbias_lock)
+- The task's Done when is met by the change that landed — pass (docs/tests/test-upgrade-layout.sh 30/30)
+- Each Decided: line holds up against the project's goals — fail, fixed: the slim-comments line re-decided (## Decided above)
+
+**Breaker**: 12 cases tried · 2 fixed · 0 filed. Tried: tracked config with an uncommitted note; staged-never-committed config; previous-release pinning after commit; malformed `TASK_ID=abc`; zero-padded `TASK_ID=0099`; git conflict markers in the state file (id still clears disk; markers remain, cosmetic); missing state for newbug and newplan (heals; `VERSION` drops until the next setup, which reads it as "unknown", harmless); newtask from a subfolder; a second heal warns no more; CRLF and explicit-empty values; duplicate keys; the conflict stop. · $1.58
+
+**Proof**: 2026-12-01 · bash docs/tests/test-upgrade-layout.sh && bash docs/tests/test-setup-detection.sh && bash docs/tests/test-config.sh && bash docs/tests/test-setup-guard.sh · pass

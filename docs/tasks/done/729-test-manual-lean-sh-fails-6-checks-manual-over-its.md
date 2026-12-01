@@ -1,4 +1,4 @@
-# Task 728: test-finish-rule.sh still asserts the retired blocked/ and BLOCKED gate wording
+# Task 729: test-manual-lean.sh fails 6 checks: manual over its word cap, retired help/fast.md, word-list closes
 
 **Feature**: none
 **Created**: 2026-11-29
@@ -10,7 +10,7 @@
 **Parent**: none
 **Fixes**: none
 **Crew**: none
-**Tests**: docs/tests/test-finish-rule.sh
+**Tests**: docs/tests/test-manual-lean.sh
 **Refined**: 0
 **Reworked**: 0
 
@@ -20,7 +20,7 @@
      level — who is stuck, what is wrong, why it matters. 2–5 short sentences.
      User-story height — not a build plan. -->
 
-`bash docs/tests/test-finish-rule.sh` fails 30 of 149 checks because they still assert wording #715 retired: the blocked/ folder rule, the gate's BLOCKED verdict and its `chat <id>` label, and a "person's decision" stop in the work prompts. The suite cannot go green at plan close while those stale checks remain.
+`bash docs/tests/test-manual-lean.sh` fails 6 checks that failed before #722 started: DOCUMENTATION.md is 4101 words against its 3900 cap, three checks read `docs/sprintbias/help/fast.md`, which the config consolidation retired, and the **Words used here** list has no close for **human test** and **person-only task**. The plan-close suite cannot pass with them.
 
 
 ## Done when (automated)
@@ -33,7 +33,7 @@
      input). For a library or detailed technical fix, state the new technical
      needs as outcomes — still not a step outline. -->
 
-- [ ] Each check in `docs/tests/test-finish-rule.sh` that names blocked/, BLOCKED or a person's-decision stop asserts the current five-folder rule (fix within policy, file new problems, an **Owner**: human decision task for a call only the person makes) or is deleted where the rule is gone; `bash docs/tests/test-finish-rule.sh` passes.
+- [ ] DOCUMENTATION.md sits at or under the cap in `test-manual-lean.sh` (cut words, or the cap moves with a recorded Decided line), the fast-mode checks read the page that now documents fast mode (`help/config.md`), and the word list closes each entry the test names; `bash docs/tests/test-manual-lean.sh` passes.
 
 ## Signoff (human)
 
@@ -46,7 +46,7 @@
 
 ## Notes
 
-- Found by #722 (2026-11-29) running neighbors; its crew/lead checks pass, so the 30 failures are wording from #715's blocked/ retirement.
+- Found by #722 (2026-11-29): all 6 failed in its baseline run before its edits.
 
 <!-- sb:hint  Optional helpful hints that assist the developer: constraints, edge
      cases, gotchas. Guidance from answered questions also lives here when it
@@ -112,9 +112,23 @@ Keep it plain text — no emoji, color, or ASCII art. See docs/sprintbias/guides
 
 ## Completed
 
-**Summary**: test-finish-rule.sh now passes 149/149: the retired blocked/ and BLOCKED gate assertions were updated by #720 and plan 48's polish round, and the gate render is clean on stderr after the tr|grep fix in #731.
+**Summary**: test-manual-lean.sh passes: #713 cut DOCUMENTATION.md to 2,473 words and #727 pointed the retired help/fast.md checks at help/config.md.
+
+### Files changed
+none (the fix landed in #713 and #727)
 
 ### Decided
 - Decided: closed on the existing test, because the failure it reports is gone and the test proves it.
 
-**Proof**: 2026-11-29 · bash docs/tests/test-finish-rule.sh · pass
+### Rules checked
+- Done when met by the change that landed, Proof passed — pass (docs/tests/test-manual-lean.sh:36, :100-103, :151)
+- Each Decided: line holds up — pass (docs/tests/test-manual-lean.sh:151; closing on the existing test is right, no new code was needed)
+- Write a new test from a real failure, not a guess — pass (no test added; mutations below confirm the existing checks bite)
+- Empty, one, many / again and after — pass (run twice, run from /, no stdin)
+
+### Edges found
+- none
+
+**Breaker**: 7 cases tried · 0 fixed · 0 filed — mutated a copy of the repo: human test entry loses its ship close (3 FAIL), person-only task loses its close (1 FAIL), manual at 2512 words (FAIL), help/config.md loses --jobs, banner, and both dev-server/clean-git phrasings (each FAIL); no check reads help/fast.md; runs pass twice and from another cwd. Corrected the Summary: #727 redirected the fast checks to help/config.md, it did not drop them. · $0.57
+
+**Proof**: 2026-12-01 · bash docs/tests/test-manual-lean.sh · pass

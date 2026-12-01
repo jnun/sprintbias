@@ -33,13 +33,22 @@ ok()  { echo "  PASS: $1"; PASS=$((PASS + 1)); }
 bad() { echo "  FAIL: $1"; FAIL=$((FAIL + 1)); }
 check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 
-# The previous release: HEAD's setup.sh with the src/ it installs from.
+# The previous release: the last commit whose src/ still shipped
+# docs/sprintbias/config, its setup.sh with the src/ it installs from. Pinned
+# by history, not HEAD: once the new layout is committed, HEAD is the new one.
 OLD="$TMP/old-source"
 mkdir -p "$OLD"
-git -C "$ROOT" show HEAD:setup.sh > "$OLD/setup.sh"
-cp -R "$ROOT/src" "$OLD/src"
-rm -f "$OLD/src/docs/sprintbias/default.conf"
-git -C "$ROOT" show HEAD:src/docs/sprintbias/config > "$OLD/src/docs/sprintbias/config" 2>/dev/null || true
+_moved="$(git -C "$ROOT" log -1 --diff-filter=DR --format=%H -- src/docs/sprintbias/config 2>/dev/null || true)"
+if [ -n "$_moved" ] && git -C "$ROOT" cat-file -e "${_moved}^:src/docs/sprintbias/config" 2>/dev/null; then
+    OLD_REV="${_moved}^"
+elif git -C "$ROOT" cat-file -e "HEAD:src/docs/sprintbias/config" 2>/dev/null; then
+    OLD_REV=HEAD
+else
+    echo "SKIP: no old-layout release in this clone's history (shallow clone?)"
+    echo "Results: 0 passed, 0 failed"; exit 0
+fi
+git -C "$ROOT" show "$OLD_REV:setup.sh" > "$OLD/setup.sh"
+git -C "$ROOT" archive "$OLD_REV" src | tar -x -C "$OLD"
 NEW="$TMP/new-source"
 sb_release_src "$NEW"
 
@@ -122,6 +131,19 @@ rm -f "$F/docs/sprintbias.local.conf"
 printf 'FAST=on\n' > "$F/docs/sprintbias/config.local"
 (cd "$F" && ./sprint.sh config show >/dev/null 2>&1) || true
 check "a teammate's old config.local moves on first use" '[ ! -e "$F/docs/sprintbias/config.local" ] && grep -qx "FAST=on" "$F/docs/sprintbias.local.conf"'
+
+echo "=== 6. lines no commit holds move whole (breaker, #536) ==="
+# A tracked config with an uncommitted note, staged but never committed: the
+# slimmed file would drop the note and git rm would leave no copy of it.
+U="$TMP/uncommitted"
+mkdir -p "$U" && git -C "$U" init -q
+bash "$OLD/setup.sh" "$U" </dev/null >/dev/null 2>&1 || true
+printf '# our note: opus for work, agreed in review\nMODEL_WORK=opus\n' >> "$U/docs/sprintbias/config"
+git -C "$U" add -A
+rc=0; bash "$NEW/setup.sh" "$U" </dev/null >/dev/null 2>&1 || rc=$?
+check "update exits 0" '[ "$rc" = 0 ]'
+check "the uncommitted note survives in sprintbias.conf" 'grep -qx "# our note: opus for work, agreed in review" "$U/docs/sprintbias.conf"'
+check "and the value carries" 'grep -qx "MODEL_WORK opus" <<<"$(values "$U")"'
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

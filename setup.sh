@@ -2115,21 +2115,24 @@ unset _cfg_cr
 # PROJECT SETTINGS — docs/sprintbias/config → docs/sprintbias.conf (+ .local)
 # ============================================================================
 # The team file keeps only what differs from the shipped default.conf, and is
-# checked key by key against the old file before the old one goes. A file git
-# does not track moves whole (git holds no other copy of it). Any failure stops
+# checked key by key against the old file before the old one goes. A file that
+# differs from its last commit moves whole (git holds no other copy of it). Any failure stops
 # the update with the cause; a re-run finishes it.
 [ -f docs/sprintbias/default.conf ] \
     || sb_fail "docs/sprintbias/default.conf is missing after the install step (incomplete source tree?)."
 if [ -f docs/sprintbias/config ]; then
     [ -e docs/sprintbias.conf ] && sb_fail "both docs/sprintbias/config (old) and docs/sprintbias.conf (new) exist.
   Keep the one with your settings: delete the other, then re-run ./setup.sh."
-    if git ls-files --error-unmatch docs/sprintbias/config >/dev/null 2>&1; then
+    # Slim only a file whose every line a commit holds: uncommitted or
+    # never-committed lines (a comment, a note) would be lost otherwise.
+    if git cat-file -e HEAD:docs/sprintbias/config 2>/dev/null \
+       && git diff --quiet HEAD -- docs/sprintbias/config 2>/dev/null; then
         sb_conf_slim docs/sprintbias/config docs/sprintbias/default.conf > docs/sprintbias.conf \
             || { rm -f docs/sprintbias.conf; sb_fail "cannot write docs/sprintbias.conf."; }
     else
         cp docs/sprintbias/config docs/sprintbias.conf \
             || { rm -f docs/sprintbias.conf; sb_fail "cannot write docs/sprintbias.conf."; }
-        msg_step "docs/sprintbias/config was not in git, so it moved whole; trim lines that match docs/sprintbias/default.conf when you like"
+        msg_step "docs/sprintbias/config had lines no commit holds, so it moved whole; trim lines that match docs/sprintbias/default.conf when you like"
     fi
     if ! _diff="$(sb_conf_same docs/sprintbias/config docs/sprintbias.conf docs/sprintbias/default.conf)"; then
         rm -f docs/sprintbias.conf

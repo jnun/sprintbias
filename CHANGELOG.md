@@ -9,6 +9,8 @@ renames that section to the new version and date on each bump.
 
 ## Unreleased
 
+## 0.0.161 — 2026-12-01
+
 ## 0.0.160 — 2026-12-01
 
 ### Changed

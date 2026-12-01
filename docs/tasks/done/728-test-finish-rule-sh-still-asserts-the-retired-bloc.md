@@ -1,4 +1,4 @@
-# Task 729: test-manual-lean.sh fails 6 checks: manual over its word cap, retired help/fast.md, word-list closes
+# Task 728: test-finish-rule.sh still asserts the retired blocked/ and BLOCKED gate wording
 
 **Feature**: none
 **Created**: 2026-11-29
@@ -10,7 +10,7 @@
 **Parent**: none
 **Fixes**: none
 **Crew**: none
-**Tests**: docs/tests/test-manual-lean.sh
+**Tests**: docs/tests/test-finish-rule.sh
 **Refined**: 0
 **Reworked**: 0
 
@@ -20,7 +20,7 @@
      level — who is stuck, what is wrong, why it matters. 2–5 short sentences.
      User-story height — not a build plan. -->
 
-`bash docs/tests/test-manual-lean.sh` fails 6 checks that failed before #722 started: DOCUMENTATION.md is 4101 words against its 3900 cap, three checks read `docs/sprintbias/help/fast.md`, which the config consolidation retired, and the **Words used here** list has no close for **human test** and **person-only task**. The plan-close suite cannot pass with them.
+`bash docs/tests/test-finish-rule.sh` fails 30 of 149 checks because they still assert wording #715 retired: the blocked/ folder rule, the gate's BLOCKED verdict and its `chat <id>` label, and a "person's decision" stop in the work prompts. The suite cannot go green at plan close while those stale checks remain.
 
 
 ## Done when (automated)
@@ -33,7 +33,7 @@
      input). For a library or detailed technical fix, state the new technical
      needs as outcomes — still not a step outline. -->
 
-- [ ] DOCUMENTATION.md sits at or under the cap in `test-manual-lean.sh` (cut words, or the cap moves with a recorded Decided line), the fast-mode checks read the page that now documents fast mode (`help/config.md`), and the word list closes each entry the test names; `bash docs/tests/test-manual-lean.sh` passes.
+- [ ] Each check in `docs/tests/test-finish-rule.sh` that names blocked/, BLOCKED or a person's-decision stop asserts the current five-folder rule (fix within policy, file new problems, an **Owner**: human decision task for a call only the person makes) or is deleted where the rule is gone; `bash docs/tests/test-finish-rule.sh` passes.
 
 ## Signoff (human)
 
@@ -46,7 +46,7 @@
 
 ## Notes
 
-- Found by #722 (2026-11-29): all 6 failed in its baseline run before its edits.
+- Found by #722 (2026-11-29) running neighbors; its crew/lead checks pass, so the 30 failures are wording from #715's blocked/ retirement.
 
 <!-- sb:hint  Optional helpful hints that assist the developer: constraints, edge
      cases, gotchas. Guidance from answered questions also lives here when it
@@ -112,9 +112,17 @@ Keep it plain text — no emoji, color, or ASCII art. See docs/sprintbias/guides
 
 ## Completed
 
-**Summary**: test-manual-lean.sh passes: #713 cut DOCUMENTATION.md to 2,473 words and #727 dropped the retired help/fast.md checks.
+**Summary**: test-finish-rule.sh now passes 149/149: the retired blocked/ and BLOCKED gate assertions were updated by #720 and plan 48's polish round, and the gate render is clean on stderr after the tr|grep fix in #731.
 
 ### Decided
 - Decided: closed on the existing test, because the failure it reports is gone and the test proves it.
 
-**Proof**: 2026-11-29 · bash docs/tests/test-manual-lean.sh · pass
+### Rules checked
+- Prove each Done when case with a test that runs without a person — pass (docs/tests/test-finish-rule.sh:52, :107-108, :150-154, :207, :259, :288, :299, :301-308)
+- Each test sets up what it needs (sandbox, stub CLI, no live AI) — pass (docs/tests/test-finish-rule.sh:121-140, :213-222)
+- Done when met and Proof passed — pass (149/149, run twice under a clean env with no stdin)
+- Decided line holds up against the sources of truth — pass (the #715 five-folder rule: decision Outcome → next/, docs/sprintbias/scripts/work-emit.sh:194; docs/sprintbias/scripts/work.sh:1590)
+
+**Breaker**: 6 cases tried · 0 fixed · 0 filed — Mutation-tested each retired-wording `lacks` check in a repo copy so none passes on an empty render: a blocked/ route in work-emit.sh (3 checks fail), a blocked/ route in the exec proof rule in lib.sh (4 fail), a "person's decision" stop in the retry nudge (1 fail), a `BLOCKED —` verdict in the gate contract (1 fail), and an old phrase wrapped across lines in DOCUMENTATION.md (the guard fails). Every rendered body a `lacks` reads also has a paired `has` check, so a blank render fails. Two clean-env runs plus test-commands.sh pass. Remaining BLOCKED/blocked/ text in shipped files is legacy-input handling (validate --fix migration, old verdicts read as READY/UNDEFINED), which is correct to keep. · $0.71
+
+**Proof**: 2026-12-01 · bash docs/tests/test-finish-rule.sh · pass
