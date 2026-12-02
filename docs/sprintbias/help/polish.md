@@ -36,7 +36,8 @@ it). For each scope:
      finding still open gets up to 2 repair rounds; one still failing is
      reverted to how the code stood when polish began and filed as ONE task. A
      step only a person can take (access, credentials, hardware, a call on the
-     goal) is filed as the person's task (**Owner**: human).
+     goal) joins its task's ## Signoff (human), and so the plan's human test;
+     nothing waits on it.
   4. The suite again when the runs changed code. Still red: 2 repair rounds,
      then one task for the whole failure.
 

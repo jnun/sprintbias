@@ -24,7 +24,7 @@ it: the person renames the file and its title line by hand.
 
 ## Done when (automated)
 
-- [ ] `./sprint.sh validate --fix` renumbers a duplicate task id: it moves the copy git does not track (else the newer file) to a fresh id from `alloc_id`, rewrites its `# Task N:` title line, raises `TASK_ID` in `docs/sprintbias.state`, and prints every `**Depends on**` / `**Dependents**` line that names the old id for the person to check (it rewrites none of them, because a reference to a shared id is ambiguous). `bash docs/tests/test-validate-tasks.sh`
+- [ ] `./sprint.sh validate --fix` renumbers a duplicate task id: it moves the newer file (later modification time) to a fresh id from `alloc_id`, rewrites its `# Task N:` title line, raises `TASK_ID` in `docs/sprintbias.state`, and prints every `**Depends on**` / `**Dependents**` line that names the old id for the person to check (it rewrites none of them, because a reference to a shared id is ambiguous). `bash docs/tests/test-validate-tasks.sh`
 - [ ] A duplicate where either copy is in `doing/` is named, not renumbered, because a live run may hold it. `bash docs/tests/test-validate-tasks.sh`
 - [ ] `validate --dry-run` prints the renumbering it would do and changes nothing. `bash docs/tests/test-validate-tasks.sh`
 
@@ -38,8 +38,7 @@ it: the person renames the file and its title line by hand.
 
 ## Notes
 
-<!-- sb:hint  Optional: constraints, edge cases, gotchas, answered-question
-     guidance that shapes how. -->
+- Decided: the newer file (later modification time) is the one renumbered, not the copy git does not track, because the files are the source of truth and validate decides nothing from git.
 
 ## References
 

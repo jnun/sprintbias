@@ -8,7 +8,8 @@
 # the change, breaks it and fixes the suite failures it owns, in place; each
 # fix re-runs its test and becomes a "- Decided: fixed …" line in its task. A
 # finding still failing after 2 repair rounds is reverted and filed as one
-# task; a person's step is filed as one task. --safe changes no code and files
+# task; a person's step joins its task's Signoff (human), and so the plan's
+# human test. --safe changes no code and files
 # each finding instead. A green pass stamps docs/tmp/polish-<scope>.pass with
 # the code fingerprint; ship plan:N signs off only on that stamp.
 
@@ -157,7 +158,8 @@ EOF
 - Fix each real defect in place: change the code and run the touched task's
   targeted tests. Your fixed line becomes the task's - Decided: line.
 - A step only a person can take (access, credentials, hardware, a call on the
-  goal) stays theirs: report it as a person line.
+  goal) stays theirs: report it as a person line. A step the task's
+  ## Signoff (human) already holds is covered: report only a new one.
 - Leave each **Proof**: line as it is, and file nothing yourself.
 EOF
   fi
@@ -237,6 +239,29 @@ _sb_polish_file() {
   SB_POLISH_FILED=$((SB_POLISH_FILED + 1))
 }
 
+# _sb_polish_signoff FILE TEXT — TEXT as a check under FILE's ## Signoff
+# (human), the section added before ## Notes (else at the end) when missing;
+# a check already there is left as it is.
+_sb_polish_signoff() {
+  [ -f "$1" ] || return 0
+  SB_T="$2" awk '
+    BEGIN { t = ENVIRON["SB_T"] }
+    { buf[NR] = $0; l = $0; sub(/^- \[[ xX]\] /, "", l); sub(/[[:space:]]+$/, "", l)
+      if (sec && /^## /) sec = 0
+      if (/^## Signoff \(human\)[[:space:]]*$/) { sec = 1; head = NR; at = NR }
+      else if (sec && /^- \[[ xX]\] /) { at = NR; if (l == t) have = 1 }
+      if (!head && !notes && /^## (Notes|References|Completed)[[:space:]]*$/) notes = NR }
+    END {
+      for (i = 1; i <= NR; i++) {
+        if (!have && !head && i == notes) printf "## Signoff (human)\n\n- [ ] %s\n\n", t
+        print buf[i]
+        if (!have && head && i == at) { if (at == head) print ""; printf "- [ ] %s\n", t }
+      }
+      if (!have && !head && !notes) printf "\n## Signoff (human)\n\n- [ ] %s\n", t
+    }' "$1" > "$1.tmp" && cat "$1.tmp" > "$1"
+  rm -f "$1.tmp"
+}
+
 # _sb_polish_where ID — the task file of member ID, else the plan file.
 _sb_polish_where() {
   case " $SB_POLISH_IDS " in *" $1 "*) sprintbias_task_path "$1" 2>/dev/null && return 0 ;; esac
@@ -285,10 +310,11 @@ _sb_polish_finding() {
   local kind="$1" id="$2" text="$3" cmd="$4" files="$5" where why p
   where="$(_sb_polish_where "$id")"
   if [ "$kind" = person ]; then
+    # The step joins the person's checks: the task's (else the plan's) Signoff
+    # (human), gathered into the plan's one human test. Nothing waits on it.
     echo "  ▸ for the person: $text"
-    # The person's own task (**Owner**: human): agents leave it to them.
-    _sb_polish_file "$id" "- human: $text" "Person step: $(printf '%s' "$text" | cut -c1-60)" \
-      && _sprintbias_write_field "$SPRINTBIAS_FIX_TASK" Owner human || true
+    _sb_polish_signoff "$where" "$text"
+    [ -z "$SB_POLISH_PLAN" ] || sprintbias_plan_ensure_human_test "$SB_POLISH_PLAN" >/dev/null 2>&1 || true
     return 0
   fi
   if [ "$kind" = fixed ]; then

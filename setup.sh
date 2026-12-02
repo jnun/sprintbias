@@ -1247,7 +1247,8 @@ if is_sprintbias_source "$TARGET_PATH"; then
 fi
 
 # A new project has nothing to map yet: only dotfiles, a README, or a LICENSE
-# before we install. It changes the wording of the profile offer at the end.
+# before we install. It picks the first-run handoff at the end: start for a
+# new project, profile (then start) for one with code.
 SB_NEW_PROJECT=true
 if find "$TARGET_PATH" -mindepth 1 -maxdepth 1 ! -name '.*' ! -iname 'README*' ! -iname 'LICENSE*' 2>/dev/null | grep -q .; then
     SB_NEW_PROJECT=false
@@ -2499,6 +2500,7 @@ else
     echo ""
     echo "Get started:"
     echo "  Type ./sprint.sh start and say what you want — the AI takes it from there"
+    echo "  Project with code: ./sprint.sh profile maps it first, then ./sprint.sh start"
     echo "  Read GETSTARTED.md — the first run and the everyday loop, one page"
     echo "  Type ./sprint.sh and press Enter to see every command"
 fi
@@ -2511,29 +2513,47 @@ if [ ${#ERRORS[@]} -gt 0 ]; then
 fi
 
 # ============================================================================
-# OPTIONAL: start the project map now (fresh install, last step)
+# OPTIONAL: first-run handoff (fresh install, last step)
 # ============================================================================
-# profile takes over the terminal, so it runs after the summary. A project
-# with code gets mapped; a new project has nothing to map yet, so profile
-# helps the person choose the stack and tools first and records the choices.
+# The command it opens takes over the terminal, so it runs after the summary.
+# A new project goes to start: the idea comes first and the stack follows
+# from it. A project with code gets mapped first, then start.
 
-if ! $UPDATE_MODE && [ -t 0 ] && command -v "${SELECTED_CLI:-claude}" >/dev/null 2>&1; then
-    if $SB_NEW_PROJECT; then
-        echo "Nothing to map yet. The AI can help you choose your stack, tools, and where it runs,"
-        echo "then record those choices so every agent follows them."
-        prompt_yes_no SB_PROFILE_CHOICE "Set up your project's environment now?" "yes"
+# >>> SprintBias first-run handoff (unit-tested) >>>
+# first_run_handoff UPDATE NEW LIVE: UPDATE and NEW are true/false; LIVE is
+# true when a terminal and the AI CLI are both present. Prints the offer (LIVE)
+# or one Next: line, and sets SB_HANDOFF to the command to open ("" for none).
+first_run_handoff() {
+    local update="$1" new="$2" live="$3" choice=""
+    SB_HANDOFF=""
+    [ "$update" = true ] && return 0
+    if [ "$live" != true ]; then
+        if [ "$new" = true ]; then
+            echo "Next: ./sprint.sh start \"what you want\" — the AI drafts your idea and a first small plan"
+        else
+            echo "Next: ./sprint.sh profile — maps your project so agents follow it; then ./sprint.sh start \"what you want\""
+        fi
+        echo ""
+        return 0
+    fi
+    if [ "$new" = true ]; then
+        echo "Say what you want to build; the AI drafts it, asks one question at a time,"
+        echo "and plans a first small win. The stack follows from the idea."
+        prompt_yes_no choice "Start now?" "yes"
+        if [ "$choice" = "yes" ]; then SB_HANDOFF="start"; return 0; fi
+        echo "  Any time later: ./sprint.sh start \"what you want\""
     else
         echo "The project map tells every agent your stack, commands, and sources of truth."
-        prompt_yes_no SB_PROFILE_CHOICE "Map this project now?" "yes"
+        echo "After the map: ./sprint.sh start \"what you want\""
+        prompt_yes_no choice "Map this project now?" "yes"
+        if [ "$choice" = "yes" ]; then SB_HANDOFF="profile"; return 0; fi
+        echo "  Any time later: ./sprint.sh profile, then ./sprint.sh start \"what you want\""
     fi
-    if [ "$SB_PROFILE_CHOICE" = "yes" ]; then
-        cd "$TARGET_PATH" && exec ./sprint.sh profile
-    fi
-    echo "  Any time later: ./sprint.sh profile"
     echo ""
-else
-    if ! $UPDATE_MODE; then
-        echo "Next: ./sprint.sh profile — maps your project (or helps you choose a stack) so agents follow it"
-        echo ""
-    fi
-fi
+}
+# <<< SprintBias first-run handoff <<<
+
+SB_LIVE=false
+[ -t 0 ] && command -v "${SELECTED_CLI:-claude}" >/dev/null 2>&1 && SB_LIVE=true
+first_run_handoff "$UPDATE_MODE" "$SB_NEW_PROJECT" "$SB_LIVE"
+if [ -n "$SB_HANDOFF" ]; then cd "$TARGET_PATH" && exec ./sprint.sh "$SB_HANDOFF"; fi

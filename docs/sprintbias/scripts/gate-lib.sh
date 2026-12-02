@@ -554,12 +554,30 @@ sprintbias_backlog_prereqs() {
   done | sort -n | tr '\n' ' ' | sed 's/ *$//'
 }
 
+# _backlog_keep NAME — record backlog/NAME's cksum as kept, so the gate skips it until it changes.
+_backlog_keep() {
+  [ -f "docs/tasks/backlog/$1" ] || return 0
+  mkdir -p docs/tmp
+  { grep -vF " $1" "$SPRINTBIAS_BACKLOG_SUMS" 2>/dev/null || true
+    printf '%s %s\n' "$(cksum < "docs/tasks/backlog/$1")" "$1"; } > "$SPRINTBIAS_BACKLOG_SUMS.$$" \
+    && mv "$SPRINTBIAS_BACKLOG_SUMS.$$" "$SPRINTBIAS_BACKLOG_SUMS"
+}
+
 # sprintbias_pull_backlog_prereqs FILE... — gate each of them once; READY paths (now in
 # next/) go in SPRINTBIAS_PULLED. A check that kept one in backlog/ (BACKLOG, NOSTAMP)
 # records its file's cksum, so it is not paid for again until the file changes.
+# Emit mode prints the checks and the re-run lines and sets SPRINTBIAS_PULL_EMITTED=1; each emitted file
+# goes in docs/tmp/gate-backlog.emitted, and the next call that finds it still in
+# backlog/ records it as kept (its sum taken after the check's own edits).
+SPRINTBIAS_BACKLOG_EMITTED="docs/tmp/gate-backlog.emitted"
 sprintbias_pull_backlog_prereqs() {
   local ids id p name
   SPRINTBIAS_PULLED=()
+  SPRINTBIAS_PULL_EMITTED=0
+  if [ -f "$SPRINTBIAS_BACKLOG_EMITTED" ]; then
+    while IFS= read -r name; do [ -n "$name" ] && _backlog_keep "$name"; done < "$SPRINTBIAS_BACKLOG_EMITTED"
+    rm -f "$SPRINTBIAS_BACKLOG_EMITTED"
+  fi
   [ "$#" -gt 0 ] || return 0
   ids="$(sprintbias_backlog_prereqs "$@")"
   [ -n "$ids" ] || return 0
@@ -570,15 +588,17 @@ sprintbias_pull_backlog_prereqs() {
     echo "  $(sprintbias_promote_summary "$name" | head -1)"
     case "${SPRINTBIAS_GATE_VERDICT:-}" in
       READY) SPRINTBIAS_PULLED+=("docs/tasks/next/$name") ;;
-      BACKLOG|NOSTAMP)
-        [ -f "docs/tasks/backlog/$name" ] || continue
-        mkdir -p docs/tmp
-        { grep -vF " $name" "$SPRINTBIAS_BACKLOG_SUMS" 2>/dev/null || true
-          printf '%s %s\n' "$(cksum < "docs/tasks/backlog/$name")" "$name"; } > "$SPRINTBIAS_BACKLOG_SUMS.$$" \
-          && mv "$SPRINTBIAS_BACKLOG_SUMS.$$" "$SPRINTBIAS_BACKLOG_SUMS" ;;
+      BACKLOG|NOSTAMP) _backlog_keep "$name" ;;
+      EMIT) SPRINTBIAS_PULL_EMITTED=1
+        mkdir -p docs/tmp; printf '%s\n' "$name" >> "$SPRINTBIAS_BACKLOG_EMITTED" ;;
     esac
   done
   echo ""
+  [ "$SPRINTBIAS_PULL_EMITTED" -eq 1 ] || return 0
+  # Emit mode gates and works in separate passes: the caller stops after these lines.
+  echo "▸ Run the readiness check above, then re-run ./sprint.sh work:"
+  echo "    READY    → worked with its dependent on the next run"
+  echo "    Kept in backlog/ → its dependent waits; not checked again until the file changes"
 }
 
 # Human one-liner for a gate verdict (stdout). Safe when VERDICT unset.

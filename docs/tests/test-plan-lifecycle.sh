@@ -580,8 +580,9 @@ assert_eq "no proof lines or file lists in the record" "0" "$(grep -cE 'Proof|Fi
 assert_contains "prints a ready-to-paste changelog line" "$out" \
   "- Plan 40: Sharper login — see docs/history/$TODAY-plan-40-sharper-login.md"
 assert_eq "writes no changelog file" "false" "$([ -e "$TMPDIR/CHANGELOG.md" ] && echo true || echo false)"
-assert_contains "record is staged in a git work tree" "$(git -C "$TMPDIR" diff --cached --name-only)" \
-  "docs/history/$TODAY-plan-40-sharper-login.md"
+assert_eq "record is left unstaged in a git work tree" "" \
+  "$(git -C "$TMPDIR" diff --cached --name-only -- docs/history)"
+assert_contains "closing line names only the staged removal" "$out" "only the removal is staged"
 
 echo "Test: a plan with no follow-ups and no Decided leaves those sections out"
 setup

@@ -838,6 +838,72 @@ read -r _p _f < "$_counts" || { _p=0; _f=0; }; rm -f "$_counts"
 PASS=$((PASS + ${_p:-0})); FAIL=$((FAIL + ${_f:-0}))
 [ "$_rc" -ne 0 ] && [ "${_f:-0}" -eq 0 ] && { echo "  FAIL: section exited $_rc"; FAIL=$((FAIL + 1)); }
 
+# ══════════════════════════════════════════════════════════════════════
+# Test: setup's first-run handoff (task 701). Extracts the fenced
+# first_run_handoff helper and runs each case: empty folder or code, live
+# (terminal + AI CLI) or not, update mode. prompt_yes_no is stubbed.
+# ══════════════════════════════════════════════════════════════════════
+echo "=== setup-first-run-handoff ==="
+_counts="$(mktemp)"; _rc=0
+(
+PASS=0; FAIL=0
+set -uo pipefail
+ROOT="$(dirname "$SETUP_SH")"
+ok()  { echo "  PASS: $1"; PASS=$((PASS + 1)); }
+bad() { echo "  FAIL: $1"; FAIL=$((FAIL + 1)); }
+has() { if grep -qF -- "$3" <<<"$2"; then ok "$1"; else bad "$1 (missing '$3')"; fi; }
+hasnt() { if grep -qF -- "$3" <<<"$2"; then bad "$1 (has '$3')"; else ok "$1"; fi; }
+
+block="$(sed -n '/^# >>> SprintBias first-run handoff/,/^# <<< SprintBias first-run handoff <<</p' "$SETUP_SH")"
+if [ -n "$block" ]; then ok "setup.sh carries the handoff block"; else bad "setup.sh carries the handoff block"; fi
+eval "$block"
+
+ANSWER=yes
+prompt_yes_no() { echo "ASK: $2 [default $3]"; printf -v "$1" "%s" "$ANSWER"; }
+run() { first_run_handoff "$@"; echo "HANDOFF=$SB_HANDOFF"; }
+
+echo "Empty folder, live: offers start, default yes, opens it"
+out="$(run false true true)"
+has "asks to start" "$out" "ASK: Start now? [default yes]"
+has "opens start" "$out" "HANDOFF=start"
+hasnt "no profile offer" "$out" "profile"
+ANSWER=no; out="$(run false true true)"; ANSWER=yes
+[ "$(tail -1 <<<"$out")" = "HANDOFF=" ] && ok "declined: nothing opens" || bad "declined: nothing opens"
+has "declined: names start for later" "$out" './sprint.sh start "what you want"'
+
+echo "Code, live: offers the map, names start after it"
+out="$(run false false true)"
+has "asks to map" "$out" "ASK: Map this project now? [default yes]"
+has "opens profile" "$out" "HANDOFF=profile"
+has "names start as the step after the map" "$out" 'After the map: ./sprint.sh start "what you want"'
+
+echo "Not live: one Next: line that matches the case"
+out="$(run false true false)"
+has "empty: Next is start" "$out" 'Next: ./sprint.sh start "what you want"'
+hasnt "empty: no prompt" "$out" "ASK:"
+[ "$(grep -c '^Next:' <<<"$out")" = 1 ] && ok "empty: one Next line" || bad "empty: one Next line"
+[ "$(tail -1 <<<"$out")" = "HANDOFF=" ] && ok "empty: opens nothing" || bad "empty: opens nothing"
+out="$(run false false false)"
+has "code: Next is profile" "$out" "Next: ./sprint.sh profile"
+hasnt "code: no prompt" "$out" "ASK:"
+[ "$(grep -c '^Next:' <<<"$out")" = 1 ] && ok "code: one Next line" || bad "code: one Next line"
+
+echo "Update mode: no offer, no Next line"
+for new in true false; do for live in true false; do
+    out="$(run true $new $live)"
+    [ "$out" = "HANDOFF=" ] && ok "update new=$new live=$live: silent" || bad "update new=$new live=$live: silent (got: $out)"
+done; done
+
+echo "The install end calls the helper and execs its one command"
+has "calls the helper" "$(cat "$SETUP_SH")" 'first_run_handoff "$UPDATE_MODE" "$SB_NEW_PROJECT" "$SB_LIVE"'
+has "one exec line" "$(cat "$SETUP_SH")" 'exec ./sprint.sh "$SB_HANDOFF"'
+
+echo "$PASS $FAIL" > "$_counts"
+) || _rc=$?
+read -r _p _f < "$_counts" || { _p=0; _f=0; }; rm -f "$_counts"
+PASS=$((PASS + ${_p:-0})); FAIL=$((FAIL + ${_f:-0}))
+[ "$_rc" -ne 0 ] && [ "${_f:-0}" -eq 0 ] && { echo "  FAIL: section exited $_rc"; FAIL=$((FAIL + 1)); }
+
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] && exit 0 || exit 1

@@ -198,7 +198,7 @@ prompt=$(SPRINTBIAS_MODE=emit mk idea "" 2>&1 || true)
 protocol=$(cat "$SPRINTBIAS_SRC/ai/feynman-method.md")
 assert_contains "prompt: points at feynman-method.md" "$prompt" "docs/sprintbias/ai/feynman-method.md"
 assert_contains "prompt: draft first" "$prompt" "draft all nine"
-assert_contains "prompt: writes the idea file" "$prompt" "Stage the file with git add"
+assert_absent "prompt: stages nothing" "$prompt" "git add"
 assert_contains "protocol: draft first" "$protocol" "Draft first."
 for doc in protocol; do
     body="${!doc}"

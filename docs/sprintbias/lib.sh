@@ -5007,6 +5007,8 @@ moving. This is the one pass a person makes in the real world: on hardware,
 in the live product, by eye. Run it when \`./sprint.sh plan check $pid\` reads
 review (earlier is fine; what you find feeds the agents sooner).
 
+When you finish this test, close the plan: \`./sprint.sh ship plan:$pid\`.
+
 ## Signoff (human)
 
 $(_sprintbias_human_test_walkthrough "$checks")

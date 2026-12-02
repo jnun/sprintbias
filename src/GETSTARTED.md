@@ -42,8 +42,20 @@ it a command warns and goes on.
 ## First run
 
 ```bash
-./sprint.sh learn             # 20-second demo; changes nothing
-./sprint.sh profile           # once: the AI maps your stack and docs (new project: helps you choose them)
+./sprint.sh learn                     # 20-second demo; changes nothing
+```
+
+New, empty folder: say what you want to build. The stack follows from the idea.
+
+```bash
+./sprint.sh start "what you want"     # the AI drafts it and plans a first small win
+```
+
+Project with code: map it first, then say what you want.
+
+```bash
+./sprint.sh profile                   # once: the AI maps your stack and docs
+./sprint.sh start "what you want"
 ```
 
 ## The loop

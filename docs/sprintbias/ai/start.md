@@ -86,11 +86,28 @@ You are the session: run the flow right here, with no new session and no
    plan.
 5. **The rest.** Everything else becomes backlog tasks under its features
    (`./sprint.sh newtask "<what>" <feature>`), outside the plan.
-6. **The stack.** In a project with no code and no `docs/project.md`, pick a
-   simple stack for the win yourself and record it in the plan's `## Decided`
-   as `- Decided: X, because Y` in plain words ("a single web page with plain
-   HTML, because it opens in any browser"). Never ask them to choose a
-   framework.
+6. **The stack.** In a project with no code and no project map (no
+   `docs/project.md`, or one with no mark of the map: no `# Project Profile`
+   title, no `## Code`, `## Commands` or `## Policy` heading, no
+   **Language:**, **Framework:** or **Checked:** line), pick a simple stack
+   for the win yourself. Never ask
+   them to choose a framework. Record it in two files:
+   - **`docs/guides/build.md`** (create it when absent): the framework,
+     dependencies, tooling and commands, each a top-level bullet in rule form
+     with a few words on why ("- Use plain HTML for pages, because it opens in
+     any browser"). When the file exists, add yours after the person's
+     existing rules and keep theirs as written.
+   - **`docs/project.md`**, short: a one-line architecture fact under
+     **Patterns:**, the stack on the **Language:** and **Framework:** lines,
+     and `## Policy` with
+     ``**Build:** `docs/guides/build.md` — how we build: rules every change keeps``,
+     ending with `**Checked:** YYYY-MM-DD` (today) so `profile check` passes.
+     Name a planned folder in plain words ("app code will live in src/") until
+     it exists. When they wrote `docs/project.md` themselves, keep their text
+     as written, add the map's sections after it, and say so in one line.
+
+   The plan's `## Decided` may name the stack in one line;
+   `docs/guides/build.md` is the record.
 7. **The summary.** End with a short plain summary in three parts:
    - **What you'll get:** the win, in their words.
    - **In what order:** the tasks, one line each.

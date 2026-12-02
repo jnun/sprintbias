@@ -311,9 +311,30 @@ has "three-task cap" "$P" "The first plan holds at most three tasks."
 has "cut until it fits" "$P" "Cut"
 has "cuts recorded as Decided" "$P" "record each cut as"
 has "plan gets ## Decided" "$P" "\`## Decided\` section you add to the"
-has "picks the stack with no code and no map" "$P" "no code and no \`docs/project.md\`, pick a"
-has "stack recorded as Decided" "$P" "\`- Decided: X, because Y\` in plain words"
-has "never asks for a framework" "$P" "Never ask them to choose a"
+STACK="$(sed -n '/^6\. \*\*The stack/,/^7\. /p' "$SB/ai/start.md")"
+has "picks the stack with no code and no map" "$STACK" "In a project with no code and no project map"
+has "never asks for a framework" "$STACK" "Never ask
+   them to choose a framework."
+has "stack goes to the build guide" "$STACK" "**\`docs/guides/build.md\`** (create it when absent): the framework,
+     dependencies, tooling and commands, each a top-level bullet in rule form
+     with a few words on why"
+has "existing guide keeps the person's rules" "$STACK" "When the file exists, add yours after the person's
+     existing rules and keep theirs as written."
+has "short map: architecture fact" "$STACK" "a one-line architecture fact under"
+has "short map: stack lines" "$STACK" "the stack on the **Language:** and **Framework:** lines"
+has "short map: Build points at the guide" "$STACK" "\`\`**Build:** \`docs/guides/build.md\` — how we build: rules every change keeps\`\`"
+has "planned folder in plain words" "$STACK" "Name a planned folder in plain words"
+# Breaker (polish): start's map test matches profile's, so a stub map (title +
+# a field) left by an earlier run is the map, not the person's own text.
+has "person's own map: any mark of the map" "$STACK" "one with no mark of the map: no \`# Project Profile\`
+   title, no \`## Code\`, \`## Commands\` or \`## Policy\` heading, no
+   **Language:**, **Framework:** or **Checked:** line)"
+# Breaker (polish): the short map carries the stamp, or every work run after
+# start nudges "no **Checked:** stamp".
+has "short map ends with the Checked stamp" "$STACK" "ending with \`**Checked:** YYYY-MM-DD\` (today) so \`profile check\` passes."
+has "person's own map: kept, map after it, one line" "$STACK" "keep their text
+     as written, add the map's sections after it, and say so in one line."
+has "the guide is the record" "$STACK" "\`docs/guides/build.md\` is the record."
 has "summary: what you'll get" "$P" "**What you'll get:**"
 has "summary: in what order" "$P" "**In what order:**"
 has "summary: what you'll check" "$P" "**What you'll be asked to check:** the plan's Signoff (human)"
@@ -363,6 +384,16 @@ echo "Test: setup.sh's Get started opens with ./sprint.sh start"
 first_get="$(grep -A1 'echo "Get started:"' "$ROOT/setup.sh" | tail -1)"
 has "first Get started line is start" "$first_get" "./sprint.sh start"
 has "worded for a newcomer" "$first_get" "say what you want"
+second_get="$(grep -A2 'echo "Get started:"' "$ROOT/setup.sh" | tail -1)"
+has "code project: profile, then start" "$second_get" "Project with code: ./sprint.sh profile maps it first, then ./sprint.sh start"
+
+echo "Test: GETSTARTED's First run takes setup's order"
+FR="$(sed -n '/^## First run/,/^## The loop/p' "$G")"
+has "empty folder goes to start" "$FR" "New, empty folder: say what you want to build"
+empty_cmd="$(awk '/New, empty folder/{f=1} f && /^\.\/sprint\.sh/{print; exit}' <<<"$FR")"
+has "empty folder's first command is start" "$empty_cmd" './sprint.sh start "what you want"'
+code_cmds="$(awk '/Project with code/{f=1} f && /^\.\/sprint\.sh/' <<<"$FR" | awk '{print $2}' | tr '\n' ' ')"
+[ "$code_cmds" = "profile start " ] && ok "code: profile, then start" || bad "code: profile, then start (got $code_cmds)"
 
 # ══════════════════════════════════════════════════════════════════════
 # Test: ./sprint.sh start <file|folder>… — the person's files come in before the

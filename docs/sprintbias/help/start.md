@@ -28,6 +28,11 @@ python3, the originals are kept as-is in that folder.
 
 From Google Docs, export first: File, Download, then Microsoft Word (.docx) or Markdown (.md).
 
+In a new folder with no code, the AI picks a simple stack for the win. The
+framework, tools and commands land in docs/guides/build.md, one rule each with
+its reason, after any rules you have, and a short docs/project.md points at it.
+A docs/project.md you wrote stays as written, the map after it.
+
 The first plan holds at most three tasks: the least work that gives you
 something to see or use. When the conversation ends, the terminal asks
 `Build it now? [Y/n]`; yes runs `./sprint.sh work plan <id>`.

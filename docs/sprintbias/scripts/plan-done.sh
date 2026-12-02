@@ -196,17 +196,14 @@ if ! write_record "$PLAN_FILE" "$RECORD"; then
   exit 1
 fi
 
-# The plan file goes; its story lives on in the record. git rm keeps the removal
-# in history when tracked (-f: a staged, uncommitted plan too; the record
-# holds its content); plain rm covers an untracked plan. Staging the record
-# beside the removal makes the pair read as one retirement. Developer owns the commit.
+# The plan file goes; its story lives on in the record. git rm keeps git
+# informed of the removal when tracked (-f: a staged, uncommitted plan too; the
+# record holds its content); plain rm covers an untracked plan. The new record
+# stays untracked: what enters the index is the person's call.
 git rm -qf "$PLAN_FILE" 2>/dev/null || rm -f "$PLAN_FILE"
-if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  git add -- "$RECORD" 2>/dev/null || true
-fi
 
 echo "✓ Plan $PLAN_ID complete — every member in done/. Retired $(basename "$PLAN_FILE") into $RECORD."
-echo "  (In a git repo the record and the removal are staged; the commit is yours.)"
+echo "  (In a git repo only the removal is staged; adding the record and the commit are yours.)"
 echo ""
 echo "▸ Changelog line, ready to paste:"
 echo "    - Plan $PLAN_ID: ${_title:-Plan $PLAN_ID} — see $RECORD"

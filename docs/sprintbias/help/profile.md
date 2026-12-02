@@ -20,9 +20,12 @@ Usage:
 profile scans the project, drafts the map, and asks you to confirm only what it
 could not detect (which of two READMEs is the authority, who may deploy).
 In a new project with no code yet, it helps you choose instead: it asks what
-you are building, proposes a common stack, tools, and commands, and records
-what you settle. On a
-refresh it diffs against the existing map and leads with what changed. It ends
+you are building and proposes a common stack, tools, and commands. What you
+settle lands in docs/guides/build.md, one rule each with its reason, after any
+rules you have; the map points at it, and it names ./sprint.sh start "what you
+want" next. A docs/project.md you wrote stays as written, the map after it.
+On a refresh it diffs against the existing map and leads with
+what changed. It ends
 the file with a **Checked:** date @ commit stamp.
 
 profile check needs no AI and runs automatically before work and plan start

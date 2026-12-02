@@ -164,8 +164,34 @@ _CHECKED_LINE="$(cd "$PROJECT_ROOT" && sprintbias_map_checked_line)"
 # a ## Policy section (sprintbias_baseline_offer).
 _BASELINE_OFFER="$(cd "$PROJECT_ROOT" && sprintbias_baseline_offer)"
 
-if [ -f "$PROFILE_FILE" ]; then
+# A docs/project.md with no mark of the map (its title, a section heading, a
+# field line or the Checked stamp) is the person's own text: it stays as
+# written and the map's sections go after it (create mode).
+_OWN_TEXT=""
+_HAS_TEXT=""
+grep -q '[^[:space:]]' "$PROFILE_FILE" 2>/dev/null && _HAS_TEXT=1
+if [ -n "$_HAS_TEXT" ] && ! grep -qE '^(# Project Profile|## (Code|Commands|Sources of truth|Policy|Environments|Known edges))[[:space:]]*$|^\*\*(Language|Framework|Checked):\*\*' "$PROFILE_FILE"; then
+  _OWN_TEXT="$PROFILE_REL already exists and holds the person's own text (no heading,
+field or Checked stamp of the map). Read it first: it may answer
+what you would ask. Keep its text as written and add the map's sections after
+it, and say so in one line (\"Your $PROFILE_REL stays as written; the map goes
+after it.\").
+
+"
+fi
+# The write rule: the map only, plus the build guide a NEW PROJECT records.
+_WRITE_RULE="- You may only write to $PROFILE_REL. Do not modify any other files."
+
+if [ -n "$_HAS_TEXT" ] && [ -z "$_OWN_TEXT" ]; then
   echo "▸ Updating existing profile: $PROFILE_REL"
+  # Text above the map's title (or the whole file's top, with no title) that is
+  # no mark of the map was the person's: an update keeps it as written.
+  _KEEP_OWN=""
+  awk '{ sub(/\r$/, "") } /^# Project Profile[[:space:]]*$/ { exit }
+       /^(## |\*\*(Language|Framework|Checked):\*\*)/ { exit }
+       /[^[:space:]]/ { found = 1; exit } END { exit !found }' "$PROFILE_FILE" \
+    && _KEEP_OWN="
+The text above the map in $PROFILE_REL is the person's own: keep it as written."
   _drift="$(cd "$PROJECT_ROOT" && sprintbias_profile_check || true)"
   _drift_block=""
   [ -n "$_drift" ] && _drift_block="
@@ -187,12 +213,14 @@ Call out concrete signals, e.g.:
 
 Walk fields that still match briefly (\"Language still looks like Go — OK?\").
 Spend the conversation on detected drift and gaps you could not auto-fill.
-Keep it conversational. Update the file in place when done."
+Keep it conversational. Update the file in place when done.$_KEEP_OWN"
 else
   echo "▸ Creating project profile: $PROFILE_REL"
+  _WRITE_RULE="- You may only write to $PROFILE_REL, and in a NEW PROJECT to \`docs/guides/build.md\`
+  as well. On a project with code, write only $PROFILE_REL. Do not modify any other files."
   MODE_INSTRUCTION="No project map exists yet. You will create one at: $PROFILE_REL
 
-$SCAN_INSTRUCTION
+$_OWN_TEXT$SCAN_INSTRUCTION
 
 Then present what you found and ask the user to confirm or correct it.
 Only ask about things you could not detect — most projects need 2-3
@@ -206,12 +234,18 @@ docs/ideas/ file first and skip what they already say). Then propose one
 choice per field (language and framework, tests, style, where code goes, the
 run / test / lint / build commands, local setup, CI, where it runs and who may
 deploy), each the common, well-supported option for what they described, with
-a few words on why. Take their changes in one round. Record each choice as a
-plain fact. Put a path in backticks only once it exists; name a planned folder
-in plain words (\"app code will live in src/\"), so profile check stays green.
-Leave out a field they want to decide later. Then tell them the next step:
-./sprint.sh newtask \"Set up the <stack> project skeleton\" (or chat to talk it
-through), and to run ./sprint.sh profile again once code exists."
+a few words on why. Take their changes in one round. Record the framework,
+dependencies, tooling and commands in \`docs/guides/build.md\` (create it when
+absent), each a top-level bullet in rule form with its reason (\"- Use Vitest
+for tests, because it runs with the Vite build\"). When that file exists, add
+yours after the person's existing rules and keep theirs as written. Then write
+a short $PROFILE_REL: a one-line architecture fact under **Patterns:**, the
+stack on the **Language:** and **Framework:** lines, and ## Policy with
+**Build:** \`docs/guides/build.md\` — how we build: rules every change keeps.
+Put a path in backticks only once it exists; name a planned folder in plain
+words (\"app code will live in src/\"), so profile check stays green. Leave out
+a field they want to decide later. Tell them to run ./sprint.sh profile again
+once code exists."
 fi
 
 APPEND_PROMPT="You are helping a developer build the project map: the one place every AI
@@ -229,9 +263,9 @@ HOW TO CONDUCT THE SESSION:
 
 $(sprintbias_map_format "$_CHECKED_LINE")
 - Write every backticked path in full from the project root (\`docs/sprintbias/ai/\`, not \`ai/\`): profile check tests each one from the root.
-- You may only write to $PROFILE_REL. Do not modify any other files.${_BASELINE_OFFER:+
+$_WRITE_RULE${_BASELINE_OFFER:+
 $_BASELINE_OFFER}
-- After writing the file, tell the user it's done: every AI command now orients from it, and \`./sprint.sh profile check\` (run automatically by work and plan start) flags when it drifts."
+- After writing the file, tell the user it's done: every AI command now orients from it, and \`./sprint.sh profile check\` (run automatically by work and plan start) flags when it drifts. Then name the next step: \`./sprint.sh start \"what you want\"\` to say what to build next."
 
 # profile is a dialogue (confirm fields) — sprintbias_run_interactive keeps the
 # CLI attached to the terminal so the user sees live activity and can answer.

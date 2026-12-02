@@ -265,7 +265,8 @@ environments. Its **`## Policy`** lines (**Build:**, **Test:**, **Audit:**) name
 its rule docs, which win over the defaults in `docs/sprintbias/guides/`. Only a
 person changes a rule: a correction settled in chat becomes a line there.
 `Check:` lines name fast commands that `work` runs as each task lands and `ship`
-runs before Tests. `./sprint.sh profile` refreshes the map.
+runs before Tests. `profile` refreshes the map. A new project's
+stack goes in its **Build:** guide.
 
 **Standards are a loop.** Every design call follows a written rule in
 `docs/guides/` or `docs/designs/`: follow it, improve it when unclear, or write

@@ -663,6 +663,161 @@ assert_contains "Coverage: CRLF doc, same counts" "$output" "▸ Rules: 4 · 2 c
 _nudge=$( (cd "$TMPDIR" && bash -c 'source docs/sprintbias/lib.sh >/dev/null 2>&1; sprintbias_profile_check' 2>&1) || true)
 assert_not_contains "Coverage: work/plan nudge stays silent about rules" "$_nudge" "Rules:"
 
+# Task 701: setup's text has scrolled away under the profile session, so
+# profile's closing message names start as the next step.
+echo "Test: closing message names start"
+_close=$(grep -F "After writing the file, tell the user it's done" "$SCRIPT_UNDER_TEST" || true)
+assert_contains "Closing names start as the next step" "$_close" 'Then name the next step: \`./sprint.sh start \"what you want\"\`'
+
+# Task 702: the rendered prompt, as a stub AI CLI receives it.
+_render() {
+    mkdir -p "$TMPDIR/bin"
+    printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "$PWD/docs/prompt-log"\n' > "$TMPDIR/bin/claude"
+    chmod +x "$TMPDIR/bin/claude"
+    rm -f "$TMPDIR/docs/prompt-log"
+    rc=0
+    output=$(cd "$TMPDIR" && env -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID -u AI_AGENT -u SPRINTBIAS_IN_AGENT -u SPRINTBIAS_MODEL_DEFAULT \
+        PATH="$TMPDIR/bin:$PATH" SPRINTBIAS_CLI=claude SPRINTBIAS_MODE=exec NO_COLOR=1 \
+        bash docs/sprintbias/scripts/profile.sh </dev/null 2>&1) || rc=$?
+    prompt=$(cat "$TMPDIR/docs/prompt-log" 2>/dev/null || true)
+}
+
+echo "Test 13: new-project mode records the stack in docs/guides/build.md"
+setup
+_render
+assert_exit_code "Create run exits 0" "0" "$rc"
+assert_contains "Choices go to the build guide" "$prompt" 'Record the framework,
+dependencies, tooling and commands in `docs/guides/build.md` (create it when
+absent)'
+assert_contains "Each choice is a rule with its reason" "$prompt" "each a top-level bullet in rule form with its reason"
+assert_contains "An existing guide keeps the person's rules" "$prompt" "When that file exists, add
+yours after the person's existing rules and keep theirs as written."
+assert_contains "Map holds the architecture fact" "$prompt" "a one-line architecture fact under **Patterns:**"
+assert_contains "Map holds the stack lines" "$prompt" "stack on the **Language:** and **Framework:** lines"
+assert_contains "Map points at the guide" "$prompt" '**Build:** `docs/guides/build.md` — how we build: rules every change keeps.'
+assert_contains "Write rule allows the guide in a new project" "$prompt" 'You may only write to docs/project.md, and in a NEW PROJECT to `docs/guides/build.md`'
+assert_contains "A project with code writes only the map" "$prompt" "On a project with code, write only docs/project.md."
+assert_contains "Code projects keep scanning" "$prompt" "auto-detect"
+assert_not_contains "No skeleton newtask step" "$prompt" "project skeleton"
+assert_contains "New project ends with start" "$prompt" 'Then name the next step: `./sprint.sh start "what you want"`'
+assert_not_contains "Rendered prompt carries no stray backslash" "$prompt" '\`'
+
+echo "Test 14: update mode writes only the map"
+cat > "$TMPDIR/docs/project.md" << 'EOF'
+# Project Profile
+**Language:** Go
+
+## Code
+**Structure:** app code will live in src/
+
+**Checked:** 2026-09-29
+EOF
+_render
+assert_contains "Existing map updates" "$output" "Updating existing profile"
+assert_contains "Update rule: the map only" "$prompt" "You may only write to docs/project.md. Do not modify any other files."
+assert_not_contains "Update rule names no guide" "$prompt" 'NEW PROJECT to `docs/guides/build.md`'
+assert_not_contains "Update is not told about own text" "$prompt" "the person's own text"
+assert_not_contains "A plain map gets no keep-above note" "$prompt" "The text above the map"
+
+echo "Test 15: a docs/project.md the person wrote keeps its text"
+printf '# Cake shop\n\nWe sell cakes to neighbours.\n' > "$TMPDIR/docs/project.md"
+_render
+assert_contains "Own text runs as a create" "$output" "Creating project profile"
+assert_contains "Own text is named" "$prompt" "holds the person's own text (no heading,
+field or Checked stamp of the map)"
+assert_contains "Own text stays as written, map after it" "$prompt" "Keep its text as written and add the map's sections after
+it"
+assert_contains "Own text: said in one line" "$prompt" "Your docs/project.md stays as written; the map goes
+after it."
+assert_contains "Own text keeps the new-project path" "$prompt" "NEW PROJECT:"
+assert_contains "Own text left untouched by the script" "$(cat "$TMPDIR/docs/project.md")" "We sell cakes to neighbours."
+_first="$prompt"; _render
+assert_contains "Own text: twice, same prompt" "same=$([ "$prompt" = "$_first" ] && echo yes)" "same=yes"
+# Neighbor: one map heading is enough to read the file as the map.
+printf '# Cake shop\r\n\r\n## Policy\r\n' > "$TMPDIR/docs/project.md"
+_render
+assert_contains "One map heading (CRLF) reads as the map" "$output" "Updating existing profile"
+assert_contains "Breaker: text above the map's heading is kept on update" "$prompt" "The text above the map in docs/project.md is the person's own: keep it as written."
+# Breaker (polish), again and after: a second profile run on own text + the
+# map the first run appended keeps the person's text above the map.
+printf '# Cake shop\n\nWe sell cakes.\n\n# Project Profile\n\n**Language:** HTML\n\n## Policy\n' > "$TMPDIR/docs/project.md"
+_render
+assert_contains "Again: own text + map updates in place" "$output" "Updating existing profile"
+assert_contains "Again: the person's text above the map is kept" "$prompt" "The text above the map in docs/project.md is the person's own"
+printf '\n# Project Profile\r\n\n**Language:** HTML\n' > "$TMPDIR/docs/project.md"
+_render
+assert_not_contains "Title first (CRLF, blank line before): no keep-above note" "$prompt" "The text above the map"
+# Breaker: a stub map with the title and one field, no section yet, is the
+# map (crew and an earlier profile run write this), so it updates in place.
+printf '# Project Profile\n\n**Language:** bash\n' > "$TMPDIR/docs/project.md"
+_render
+assert_contains "Stub map (title + field) reads as the map" "$output" "Updating existing profile"
+printf '**Checked:** 2020-01-01\r\n' > "$TMPDIR/docs/project.md"
+_render
+assert_contains "Checked stamp alone (CRLF) reads as the map" "$output" "Updating existing profile"
+printf '# Notes\n\n## Code review\nWe pair on every change.\n\n**Language** is English.\n' > "$TMPDIR/docs/project.md"
+_render
+assert_contains "Look-alike headings stay the person's text" "$output" "Creating project profile"
+printf '' > "$TMPDIR/docs/project.md"
+_render
+assert_contains "Empty file: create, no own-text note" "$output" "Creating project profile"
+assert_not_contains "Empty file is not the person's text" "$prompt" "the person's own text"
+printf '\n  \n' > "$TMPDIR/docs/project.md"
+_render
+assert_not_contains "Whitespace-only file is not the person's text" "$prompt" "the person's own text"
+
+echo "Test 16: a new-project map and guide pass profile check"
+setup
+mkdir -p "$TMPDIR/docs/guides"
+cat > "$TMPDIR/docs/guides/build.md" << 'EOF'
+# How we build
+
+- Keep pages accessible.
+- Use plain HTML and CSS for pages, because they open in any browser.
+- Use Python's http.server to run it locally (`python3 -m http.server`), because it needs no install.
+EOF
+cat > "$TMPDIR/docs/project.md" << 'EOF'
+# Cake shop
+
+We sell cakes to neighbours.
+
+# Project Profile
+
+**Language:** HTML and CSS
+**Framework:** none
+**Patterns:** one static page, no server code
+
+## Code
+**Structure:** app code will live in site/
+**New code goes:** site/ once it exists
+
+## Policy
+**Build:** `docs/guides/build.md` — how we build: rules every change keeps
+
+**Checked:** 2026-12-01
+EOF
+rc=0
+output=$(bash "$TMPDIR/docs/sprintbias/scripts/profile.sh" check 2>&1) || rc=$?
+assert_exit_code "New-project map checks clean" "0" "$rc"
+assert_contains "Reports current" "$output" "Project map is current"
+assert_contains "Stack choices count as rules" "$output" "▸ Rules: 3 · 0 checked · 0 attacked · 3 judged"
+# Breaker (polish): the short map start writes (no title, no ## Code) passes
+# with the Checked stamp start.md now asks for, and nudges without it.
+printf '%s\n' '**Language:** HTML' '**Framework:** none' '**Patterns:** one static page; app code will live in site/' '' '## Policy' \
+  '**Build:** `docs/guides/build.md` — how we build: rules every change keeps' '' '**Checked:** 2026-12-01' > "$TMPDIR/docs/project.md"
+rc=0
+output=$(bash "$TMPDIR/docs/sprintbias/scripts/profile.sh" check 2>&1) || rc=$?
+assert_exit_code "Start's short map with the stamp checks clean" "0" "$rc"
+sed -i.bak '/^\*\*Checked:/d' "$TMPDIR/docs/project.md" && rm -f "$TMPDIR/docs/project.md.bak"
+rc=0
+output=$(bash "$TMPDIR/docs/sprintbias/scripts/profile.sh" check 2>&1) || rc=$?
+assert_contains "Start's short map without the stamp nudges" "$output" "no **Checked:** stamp"
+rm "$TMPDIR/docs/guides/build.md"
+rc=0
+output=$(bash "$TMPDIR/docs/sprintbias/scripts/profile.sh" check 2>&1) || rc=$?
+assert_exit_code "A map pointing at a missing guide fails" "1" "$rc"
+assert_contains "Names the missing guide" "$output" "docs/guides/build.md"
+
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] && exit 0 || exit 1

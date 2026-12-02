@@ -417,7 +417,6 @@ if [ "$nt" -gt 0 ]; then
   for ((j = 0; j < nt; j++)); do
     taskfile="${task_files[$j]}"
     delete_bug "${all_files[${task_idx[$j]}]}"
-    git add "$taskfile" 2>/dev/null || true
     if [ -f "$WORK_DIR/g.$j" ]; then
       echo -e "  ${CYAN}-> ${taskfile#docs/tasks/backlog/}${NC}"
     else
@@ -451,7 +450,7 @@ if [ "$nt" -gt 0 ]; then
 fi
 if [ "${#fixed_lines[@]}" -gt 0 ]; then
   echo ""
-  echo -e "  ${DIM}Discarded as fixed (a tracked report comes back from git history):${NC}"
+  echo -e "  ${DIM}Discarded as fixed (the report is deleted):${NC}"
   for l in "${fixed_lines[@]}"; do echo -e "  ${DIM}  $l${NC}"; done
 fi
 exit 0

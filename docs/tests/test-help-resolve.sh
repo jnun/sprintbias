@@ -140,6 +140,16 @@ check "grok: plan permission mode"         'grep -A1 -x -- "--permission-mode" "
 check "grok: fast mode held off"           '! grep -qx -- "--always-approve" "$A"'
 
 echo "Test: a failed command ends with one help hint at a terminal, none when read by a script"
+echo "Where a new project's choices land"
+out="$(sb help start)"
+check "help start: choices land in docs/guides/build.md" '[[ "$out" == *"framework, tools and commands land in docs/guides/build.md"* ]]'
+check "help start: the map points at it"                 '[[ "$out" == *"docs/project.md points at it"* ]]'
+check "help start: a map you wrote stays"                '[[ "$out" == *"A docs/project.md you wrote stays as written"* ]]'
+out="$(sb help profile)"
+check "help profile: choices land in docs/guides/build.md" '[[ "$out" == *"settle lands in docs/guides/build.md"* ]]'
+check "help profile: next step is start"                   '[[ "$out" == *"it names ./sprint.sh start \"what you"* ]]'
+check "help profile: a map you wrote stays"                '[[ "$out" == *"A docs/project.md you wrote stays as written"* ]]'
+
 # shellcheck source=lib-pty.sh
 . "$ROOT/docs/tests/lib-pty.sh"
 out="$(PTY_TIMEOUT=30 pty_run "cd '$B' && ./sprint.sh plan nosuchverb" 2>&1 || true)"

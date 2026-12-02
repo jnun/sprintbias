@@ -331,3 +331,4 @@
 - flags: `work --force --dry-run` named backlog/ prerequisites it "would gate" while the real `--force` run skips the pull-in; the dry run now skips them under `--force` too (fixed, `work.sh:871`). (#736)
 - mode: in emit mode (an agent session) the pull-in emits the readiness check, then the work prompt still says backlog/ prerequisites stay put, and a prerequisite the check kept in backlog/ is emitte... (#736)
 - Decided: the collector and the pull-in live in `gate-lib.sh` (`sprintbias_backlog_prereqs`, `sprintbias_pull_backlog_prereqs`), with a 4-line call in `work.sh`, because the change took `work.sh` to... (#736)
+- mode (fixed): emit-mode `work` now prints the backlog/ prerequisite check and stops; the emitted file is marked in `docs/tmp/gate-backlog.emitted`, and the next run that finds it still in backlog/ records it kept in `gate-backlog.sums` (`test-work-backlog-prereq.sh` §6). (#741)

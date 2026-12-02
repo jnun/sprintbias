@@ -108,9 +108,6 @@ if [ ! -f "docs/tasks/backlog/$FILENAME" ]; then
     exit 1
 fi
 
-# Stage the changes (skip gracefully if not in a git repo)
-git add "$SPRINTBIAS_DOC_STATE" "docs/tasks/backlog/$FILENAME" 2>/dev/null || true
-
 echo -e "${GREEN}Created task: docs/tasks/backlog/$FILENAME${NC}"
 echo ""
 echo "Next: talk it into shape — ./sprint.sh chat $NEW_ID"

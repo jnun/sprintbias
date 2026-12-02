@@ -37,8 +37,6 @@ create_idea_file() {
     sed_inplace "s/\[IDEA-NAME\]/$(sed_escape "$name")/g" "$idea_file"
     sed_inplace "s/YYYY-MM-DD/$created_date/g" "$idea_file"
 
-    git add "$idea_file" 2>/dev/null || true
-
     echo "$idea_file"
 }
 
@@ -88,7 +86,6 @@ WHEN THE SECTIONS ARE SETTLED:
    - Replace YYYY-MM-DD with today's date
    - Fill every section from the conversation
    - Put any notes, documents or links the idea came from on the **Sources:** line
-   - Stage the file with git add
 3. Check the \"Ready to build?\" list in feynman-method.md ## After the Session.
 4. Tell the person the file path and which checks are met vs. not met.
 

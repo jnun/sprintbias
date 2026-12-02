@@ -68,9 +68,6 @@ if [ ! -f "docs/bugs/$FILENAME" ]; then
     exit 1
 fi
 
-# Stage the changes (skip gracefully if not in a git repo)
-git add "$SPRINTBIAS_DOC_STATE" "docs/bugs/$FILENAME" 2>/dev/null || true
-
 echo -e "${GREEN}Created bug: docs/bugs/$FILENAME${NC}"
 echo ""
 echo "Next: Fill in the severity, problem description, and steps to reproduce."

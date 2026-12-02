@@ -288,9 +288,6 @@ done
 bump_doc_state PLAN_ID "$NEW_ID"
 sprintbias_unlock
 
-# Stage the changes (skip gracefully if not in a git repo)
-git add "$SPRINTBIAS_DOC_STATE" "$DEST" 2>/dev/null || true
-
 echo -e "${GREEN}Created plan: $DEST${NC}"
 if [ "${#MEMBER_IDS[@]}" -gt 0 ]; then
     echo "  Members: ${MEMBER_IDS[*]}"

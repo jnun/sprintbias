@@ -10,6 +10,8 @@
 #   4. A Done when naming no test, or **Owner**: human, gets no gate call.
 #   5. Breaker cases: --force --dry-run, a backlog/ chain, Depends on forms,
 #      a BACKLOG verdict, a doing/ resume.
+#   6. Emit mode (#741): the check prints and work stops; a kept file is not
+#      checked again until it changes; a READY one leaves no kept entry.
 #
 # Discovered by run-all.sh (test-*.sh). Pure shell.
 
@@ -114,6 +116,59 @@ check "a BACKLOG verdict is not paid for again on the unchanged file" '[ "$(gate
 reset; btask 2 '`true`'; task 3 2; mv "$B/docs/tasks/next/3-thing-3.md" "$B/docs/tasks/doing/"
 out="$(STUB_PAUSE=0 work)"
 check "a doing/ resume brings its backlog/ prerequisite in" '[ "$(gates 2)" = 1 ] && [ -f "$B/docs/tasks/review/2-thing-2.md" ] && [ -f "$B/docs/tasks/review/3-thing-3.md" ]'
+
+echo "6. Emit mode (#741): check, stop, learn the kept verdict on the next run"
+# ework → work as an agent session runs it: prompts printed, no CLI call.
+ework() {
+    (cd "$B" && SPRINTBIAS_MODE=emit SPRINTBIAS_CLI="$STUB" SPRINTBIAS_PROGRESS_SECS=0 \
+        bash docs/sprintbias/scripts/work.sh "$@" </dev/null 2>&1 || true)
+}
+checks() { grep -c "^The task file is at: docs/tasks/backlog/2-thing-2.md — read it first\.$" <<<"$1" || true; }
+reset; btask 2 '`true`'; task 3 2
+out="$(ework)"
+check "first emit run prints the check for #2" '[ "$(checks "$out")" -ge 1 ]'
+check "it prints no work prompt" '! grep -q "^Task file: " <<<"$out"'
+check "it ends with the re-run lines" 'tail -4 <<<"$out" | grep -qF "re-run ./sprint.sh work" && tail -4 <<<"$out" | grep -qF "READY    → worked with its dependent on the next run"'
+printf '\n**Status: BACKLOG**\n' >> "$B/docs/tasks/backlog/2-thing-2.md"   # the check kept it
+out="$(ework)"
+check "next emit run emits no check for kept #2" '[ "$(checks "$out")" = 0 ]'
+check "kept #2 recorded with its post-check sum" 'grep -qxF "$(cksum < "$B/docs/tasks/backlog/2-thing-2.md") 2-thing-2.md" "$B/docs/tmp/gate-backlog.sums"'
+out="$(ework)"
+check "the run after emits none either" '[ "$(checks "$out")" = 0 ]'
+printf '\nEdited.\n' >> "$B/docs/tasks/backlog/2-thing-2.md"
+out="$(ework)"
+check "an edit brings the check back" '[ "$(checks "$out")" -ge 1 ]'
+reset; btask 2 '`true`'; task 3 2
+out="$(ework)"
+printf '\n## Questions\n\n**Status: READY**\n' >> "$B/docs/tasks/backlog/2-thing-2.md"
+mv "$B/docs/tasks/backlog/2-thing-2.md" "$B/docs/tasks/next/"   # the agent answered READY
+out="$(ework)"
+check "READY #2 leaves no kept entry" '! grep -qF " 2-thing-2.md" "$B/docs/tmp/gate-backlog.sums" 2>/dev/null'
+check "and its emitted marker is cleared" '! grep -qF "2-thing-2.md" "$B/docs/tmp/gate-backlog.emitted" 2>/dev/null'
+
+echo "7. Breaker cases (#741): shared and chained prerequisites, mode switch, other run forms"
+EM="$B/docs/tmp/gate-backlog.emitted"
+reset; btask 2 '`true`'; task 3 2; task 4 2
+out="$(ework)"
+check "two dependents on #2: one check, one marker line" '[ "$(checks "$out")" = 1 ] && [ "$(wc -l < "$EM" | tr -d " ")" = 1 ]'
+reset; btask 1 '`true`'; btask 2 '`true`'; sed -i.b 's/^\*\*Depends on\*\*: none/**Depends on**: 1/' "$B/docs/tasks/backlog/2-thing-2.md" && rm -f "$B/docs/tasks/backlog/2-thing-2.md.b"; task 3 2
+out="$(ework)"
+check "chain 3→2→1: both backlog/ files checked and marked" '[ "$(checks "$out")" = 1 ] && grep -qx 1-thing-1.md "$EM" && grep -qx 2-thing-2.md "$EM"'
+printf '\n## Questions\n\n**Status: READY**\n' >> "$B/docs/tasks/backlog/2-thing-2.md"
+mv "$B/docs/tasks/backlog/2-thing-2.md" "$B/docs/tasks/next/"   # #2 READY, #1 kept
+out="$(ework)"
+check "next run: kept #1 recorded and not checked, READY #2 not recorded" 'grep -qF " 1-thing-1.md" "$B/docs/tmp/gate-backlog.sums" && ! grep -qF " 2-thing-2.md" "$B/docs/tmp/gate-backlog.sums" && ! grep -q "docs/tasks/backlog/1-thing-1.md — read it first" <<<"$out" && [ ! -f "$EM" ]'
+reset; btask 2 '`true`'; task 3 2
+ework >/dev/null
+out="$(STUB_PAUSE=0 work)"
+check "an exec run after an emitted check settles the marker: no gate call on #2" '[ "$(gates 2)" = 0 ] && [ -f "$B/docs/tasks/backlog/2-thing-2.md" ]'
+check "the exec run prints no emit re-run lines" '! grep -qF "Run the readiness check above" <<<"$out"'
+reset; btask 2 '`true`'; task 3 2
+ework >/dev/null; ework --dry-run >/dev/null; ework 3 >/dev/null
+check "--dry-run and work N leave the emitted marker for the next plain run" 'grep -qx 2-thing-2.md "$EM" && [ ! -f "$B/docs/tmp/gate-backlog.sums" ]'
+reset; task 3; mkdir -p "$B/docs/tmp"; printf 'gone.md\n\n' > "$EM"
+out="$(ework)"
+check "a marker naming a file no longer in backlog/ clears with no kept entry" '[ ! -f "$EM" ] && [ ! -s "$B/docs/tmp/gate-backlog.sums" ] && grep -q "^Task file: " <<<"$out"'
 
 echo ""
 echo "Passed: $PASS  Failed: $FAIL"

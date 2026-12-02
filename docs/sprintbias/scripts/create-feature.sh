@@ -37,8 +37,6 @@ create_feature_file() {
     sed_inplace "s/\[FEATURE-NAME\]/$(sed_escape "$name")/g" "$feature_file"
     sed_inplace "s/YYYY-MM-DD/$created_date/g" "$feature_file"
 
-    git add "$feature_file" 2>/dev/null || true
-
     echo "$feature_file"
 }
 
@@ -104,7 +102,6 @@ HOW TO CONDUCT THE SESSION:
    - Write every \"What they can do\" and \"How we'll know it works\" line so a test could check it; tasks carry them into their Done when
    - Replace the placeholders in the sections you fill (the \"A ___ can ___\" stub, the blank checkbox under How we'll know it works, the empty - lines)
    - Leave Tasks and Notes with their template placeholders — tasks get linked as they are created
-   - Stage the file with git add
 
 5. TELL the user the feature has been created and show the file path.
 

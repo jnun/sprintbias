@@ -125,6 +125,10 @@ echo "━━━━━━━━━━━━━━━━━━━━━━━━�
 echo ""
 
 # ── Stages 1–4: start, work, look again ─────────────────────────────
+# Ctrl-C/TERM ends the run: the stage running finishes its own stop (work.sh
+# leaves its tasks in doing/ and exits 130), then no later round or stage starts.
+INTERRUPTED="interrupted (Ctrl-C)"
+_INT=0; trap '_INT=1' INT TERM
 ROUND=0; CRASHES=0; STOP=""; _STRIKES=""; HELD_LINES=()
 while :; do
   ROUND=$((ROUND + 1))
@@ -141,12 +145,15 @@ while :; do
 $(_ready_plans)
 EOF
   fi
+  if [ "$_INT" -eq 1 ]; then STOP="$INTERRUPTED"; break; fi
   [ "$ROUND" -eq 1 ] || echo "▸ Look again (round $ROUND of 4): $(_workable) task(s) became workable"
   _journal="docs/tmp/run-work-$(date +%Y%m%d-%H%M%S)-pipeline$$-$ROUND.jsonl"
   JOURNALS+=("$_journal")
+  _rc=0
   _SPRINTBIAS_RUN_JOURNAL="$_journal" _SPRINTBIAS_RUN_HOLD="$_HOLD" _SPRINTBIAS_PIPELINE=1 \
-    bash "$SCRIPT_DIR/work.sh" ${PASS[@]+"${PASS[@]}"} || true
+    bash "$SCRIPT_DIR/work.sh" ${PASS[@]+"${PASS[@]}"} || _rc=$?
   echo ""
+  if [ "$_INT" -eq 1 ] || [ "$_rc" -eq 130 ] || [ "$_rc" -eq 143 ]; then STOP="$INTERRUPTED"; break; fi
   # Score the round: a crash counts toward the stop; a task that stopped
   # short twice is held in doing/ for the person.
   _ran=0
@@ -232,11 +239,7 @@ done
 for _h in ${HELD_LINES[@]+"${HELD_LINES[@]}"}; do NEEDS+=("$_h"); done
 while IFS= read -r _f; do
   [ -n "$_f" ] && [ -f "$_f" ] || continue
-  if sprintbias_is_human_task "$_f"; then
-    NEEDS+=("#$(task_id "$_f") filed by polish, a person's step: $(task_title "$_f") → $(sprintbias_human_close "$_f")")
-  else
-    NEEDS+=("#$(task_id "$_f") filed by polish, still failing after 2 repair rounds (reverted): $(task_title "$_f") → ./sprint.sh work $(task_id "$_f")")
-  fi
+  NEEDS+=("#$(task_id "$_f") filed by polish, still failing after 2 repair rounds (reverted): $(task_title "$_f") → ./sprint.sh work $(task_id "$_f")")
 done < "$SPRINTBIAS_POLISH_FILED_LIST"
 
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
@@ -254,5 +257,6 @@ elif [ ${#READY[@]} -gt 0 ]; then _next="${READY[0]##*→ }"
 elif [ ${#NEEDS[@]} -gt 0 ]; then _next="${NEEDS[0]##*→ }"
 else _next="./sprint.sh status"; fi
 echo "Next: $_next"
+[ "$STOP" != "$INTERRUPTED" ] || exit 130
 exit 0
 }

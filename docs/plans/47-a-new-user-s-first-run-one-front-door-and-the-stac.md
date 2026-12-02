@@ -21,6 +21,7 @@ proven by the existing setup, start and profile tests.
 
 - #701 — Setup hands a new user one front door: start for an empty folder, profile then start for code
 - #702 — A new project's stack choices land in docs/guides/build.md, with docs/project.md pointing at them
+- #753 — Human test for plan 47
 
 ## Signoff (human)
 
@@ -34,3 +35,10 @@ A plan lists task IDs; members stay in their own lifecycle folders. Status is
 DRAFT | READY | STARTED. Keep it plain text — no emoji, color, or ASCII art.
 See docs/sprintbias/guides/doc-style.md
 -->
+
+## Polish
+
+Polished 2026-12-02, one fixing run per area.
+
+- lane 1: 3 fixed · 0 filed
+- suite: green

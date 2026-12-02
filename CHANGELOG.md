@@ -9,6 +9,20 @@ renames that section to the new version and date on each bump.
 
 ## Unreleased
 
+## 0.0.162 — 2026-12-02
+
+### Changed
+
+- A plan's human test now ends by naming its close: `./sprint.sh ship plan:N`.
+- Setup now hands a new user one first step. An empty folder goes straight to `./sprint.sh start`, so you say what you are building before choosing a stack. A folder with code is offered the project map first, and both setup and the map session end by naming `./sprint.sh start "what you want"`. GETSTARTED.md's First run shows the same order.
+- A new project's stack choices now land in `docs/guides/build.md`, one rule per framework, dependency, tool and command with its reason, and a short `docs/project.md` points at it. Both `start` and `profile` write them there (before, `start` kept them in the first plan and `profile` wrote them into the map), add to a build guide you already have without changing your rules, and keep a `docs/project.md` you wrote as written, with the map's sections after it. `profile` in a new project now ends by naming `./sprint.sh start "what you want"`.
+
+### Fixed
+
+- A step only a person can take, found by polish, now joins the task's Signoff (human) and the plan's human test. Before, polish filed it as a separate task and held the original in review/, so the plan never reached sign-off.
+- Ctrl-C now stops `./sprint.sh work`. Before, it stopped only the current round, and the run started the next round straight away.
+- In an agent session, `./sprint.sh work` with queued work that Depends on a backlog/ task now prints that task's readiness check and stops, with the re-run lines, instead of also printing a work prompt that said the task stays in backlog/. A task the check kept in backlog/ is not checked again on later runs until its file changes.
+
 ## 0.0.161 — 2026-12-01
 
 ## 0.0.160 — 2026-12-01

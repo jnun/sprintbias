@@ -943,10 +943,10 @@ if [ "$FORCE" -ne 1 ] && [ "$_SINGLE" -eq 0 ] && [ ${#TASK_FILES[@]} -gt 0 ]; th
   unset _unvetted _f _name
 fi
 
-# ── Backlog prerequisites come in (gate-lib.sh); --force skips the gate, so this too ──
+# ── Backlog prerequisites come in (gate-lib.sh); --force skips the gate, so this too; emit stops after the check ──
 [ "$_SINGLE" -eq 1 ] || [ "$FORCE" -eq 1 ] || [ "$DRY_RUN" -eq 1 ] || {
   sprintbias_pull_backlog_prereqs ${TASK_FILES[@]+"${TASK_FILES[@]}"} ${_DOING_RESUME[@]+"${_DOING_RESUME[@]}"}
-  TASK_FILES+=(${SPRINTBIAS_PULLED[@]+"${SPRINTBIAS_PULLED[@]}"}); }
+  TASK_FILES+=(${SPRINTBIAS_PULLED[@]+"${SPRINTBIAS_PULLED[@]}"}); [ "$SPRINTBIAS_PULL_EMITTED" -eq 0 ] || exit 0; }
 
 # doing/ resumes run first, ahead of next/.
 if [ ${#_DOING_RESUME[@]} -gt 0 ]; then

@@ -55,7 +55,7 @@ the document, what must change, and the task it came from.
 <!-- sb:hint  After work only — audit trail of what was touched. Helps committers,
      later audits, and "what broke?" recovery. List the product files you
      edited to complete the task — one repo-relative path per line. Leave this
-     task file out: its folder location and git history already track it. Copy
+     task file out: its folder location already tracks it. Copy
      the two headings below to column 0
      (UNINDENTED — they are indented here only so a fresh, unworked task is not
      mistaken for a finished one), then list the paths under "Files changed":
