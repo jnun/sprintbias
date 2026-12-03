@@ -222,6 +222,15 @@ out="$(check 97)"
 has "a partial path overlaps its full path" "$out" "#98 #99  docs/sprintbias/lib.sh"
 has "a folder overlaps a file inside it" "$out" "#100 #101  db/migrations/001.sql"
 
+echo "Test 11b: a Touching line inside a template hint comment is no declaration"
+for id in 102 103; do
+    printf '# Task %s: small fix\n\n**Depends on**: none\n\n## Problem\n\nA typo.\n\n## Done when (automated)\n\n- [ ] Gone (`bash t.sh`)\n\n<!-- sb:hint  Keep one line, for example\n     **Touching:** src/auth/login.ts -->\n' "$id" > "$TMPDIR/docs/tasks/next/$id-member.md"
+done
+plan 102 102 103
+out="$(check 102)"
+hasnt "the hint example reports no overlap" "$out" "src/auth/login.ts"
+eq "the hint example declares nothing" "" "$(cd "$TMPDIR" && bash -c 'source docs/sprintbias/lib.sh; sprintbias_declared_files "$1"' _ docs/tasks/next/102-member.md)"
+
 echo "Test 12: run twice, the same Shape block"
 eq "deterministic" "$(check 90)" "$(check 90)"
 

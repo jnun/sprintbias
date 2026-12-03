@@ -19,9 +19,9 @@ The manual's rule says "Its folder is its status" without naming the rule behind
 
 ## Done when (automated)
 
-- [ ] `DOCUMENTATION.md` "How it works" item 2 opens **The file system is the source of truth.**, says a task's folder is its status and moving the file changes it, and says who does what with git: the person uses git as they like, by hand or automated; agents work from the files and leave git alone, apart from passing their own moves and deletes on (`git mv || mv`, `git rm || rm`); an agent does other git work when the person asks; agent rule 1 keeps `git mv SRC DEST || mv SRC DEST`. `docs/tests/test-manual-lean.sh` gains a check for the item 2 heading and still passes its 2,500-word and never-line budgets (`bash docs/tests/test-manual-lean.sh`, `bash docs/tests/test-docs.sh`)
-- [ ] The learn demo (`docs/sprintbias/learning/example.py` docstring ~6 and outro ~158) says the folder is the status; `docs/tests/test-learning-demos.sh` gains a check that the demo no longer says git knows the status or where work stands (`bash docs/tests/test-learning-demos.sh`)
-- [ ] `CONTRIBUTING.md` (Tracking our own work) and `docs/project.md` (**Patterns:** line) each state the rule in one line: the files are the source of truth, the framework moves and deletes through git when present (`git mv || mv`, `git rm || rm`) and leaves staging and commits to the person (`bash docs/tests/test-docs.sh`)
+- [x] `DOCUMENTATION.md` "How it works" item 2 opens **The file system is the source of truth.**, says a task's folder is its status and moving the file changes it, and says who does what with git: the person uses git as they like, by hand or automated; agents work from the files and leave git alone, apart from passing their own moves and deletes on (`git mv || mv`, `git rm || rm`); an agent does other git work when the person asks; agent rule 1 keeps `git mv SRC DEST || mv SRC DEST`. `docs/tests/test-manual-lean.sh` gains a check for the item 2 heading and still passes its 2,500-word and never-line budgets (`bash docs/tests/test-manual-lean.sh`, `bash docs/tests/test-docs.sh`)
+- [x] The learn demo (`docs/sprintbias/learning/example.py` docstring ~6 and outro ~158) says the folder is the status; `docs/tests/test-learning-demos.sh` gains a check that the demo no longer says git knows the status or where work stands (`bash docs/tests/test-learning-demos.sh`)
+- [x] `CONTRIBUTING.md` (Tracking our own work) and `docs/project.md` (**Patterns:** line) each state the rule in one line: the files are the source of truth, the framework moves and deletes through git when present (`git mv || mv`, `git rm || rm`) and leaves staging and commits to the person (`bash docs/tests/test-docs.sh`)
 
 ## Signoff (human)
 
@@ -81,3 +81,38 @@ None — no matching implementation found.
 ### Questions for the developer
 None — task is fully defined.
 
+## Completed
+
+**Summary**: The manual's How it works item 2 now reads "The file system is the source of truth" and states the git split (git is the person's; agents work from the files, pass on only their own moves and deletes, and do more in git when asked); the learn demo, CONTRIBUTING.md and the project map say the same, and two tests guard the wording.
+
+Tests run: `bash docs/tests/test-manual-lean.sh` (116 pass), `bash docs/tests/test-learning-demos.sh` (26 pass), `bash docs/tests/test-docs.sh` (no drift), `bash docs/tests/test-run-journal.sh` (76 pass, it checks the manual's journal line), `bash docs/tests/test-commands.sh` (pass).
+
+### Decided
+- Decided: fixed manual opening now reads "The files are the state" (was "The filesystem is the state"), and test-manual-lean.sh checks the manual has one spelling plus each part of item 2's git split (Git is yours, git mv, because polish found it
+- Decided: fixed the manual's opening now reads "The files are the state" (was "The filesystem is the state"), same word count, and test-manual-lean.sh checks the manual never spells it "filesystem" and that item 2, joined across its wrap, keeps "Git is yours", `git mv || mv`, `git rm || rm` and "when you ask", because the opening's "filesystem" sat beside item 2's "file system" and a regression dropping the delete or ask parts of the rule passed every check
+- Decided: fixed rewrapped the new over-long lines in CONTRIBUTING.md (Tracking our own work) and DOCUMENTATION.md (the config set / BUDGET_WORK line) with no change in wording, because they broke the docs' wrap width; the manual stays at 2,500 words
+- Decided: fixed test-learning-demos.sh now joins the demo's lines and fails on any "git … knows" wording (case-insensitive), in place of two fixed-string greps, because the original docstring wrapped "so git / already knows the status" across two lines, so the old per-line check matched 0 times on the very text it guards and a reworded regression ("Git knows the status") also passed
+- Consequence: the manual's item 2 reads "The file system is the source of truth", was "Its folder is its status", because that is the rule the whole product rests on and folder-as-status is one case of it.
+- Decided: item 2 names the split in one positive sentence (git is yours; agents work from the files, pass on only their own moves and deletes, and do more in git when you ask), because lens 4 asks for positive instruction; the manual keeps 0 never-lines.
+- Decided: the manual stays at exactly 2,500 words by trimming repeats: the top pointer line (help/status named once), the SPRINTDOCUMENTATION note, the journal line (keeps "listed beside `sprintbias_journal`", which test-run-journal.sh checks), the config-file sentence, the crew guide pointer folded into its `help crew` parenthesis, the readiness-check aside in `Depends on`, and the budget-cap resume sentence in The pipeline (the Folders table already says `next/` holds work paused at its budget cap).
+- Decided: the demo outro reads "the folder is the status, so ls shows where work stands", because it matches the manual's opening ("an agent reads `ls` and knows everything").
+- Decided: test-manual-lean.sh also checks that rule 1 keeps `git mv SRC DEST || mv SRC DEST`, because the Done when names it as kept.
+
+### Edges found
+- Wrapping: a manual line wrap can split a phrase another test greps for (test-run-journal.sh's "listed beside `sprintbias_journal`"); rewrapped to keep it on one line.
+
+### Files changed
+- DOCUMENTATION.md
+- CONTRIBUTING.md
+- docs/project.md
+- docs/sprintbias/learning/example.py
+- docs/tests/test-manual-lean.sh
+- docs/tests/test-learning-demos.sh
+- CHANGELOG.md
+
+**Proof**: 2026-12-02 · bash docs/tests/test-manual-lean.sh && bash docs/tests/test-learning-demos.sh && bash docs/tests/test-docs.sh · pass
+
+**Breaker**: 12 cases tried · polish
+
+
+**Polished**: 2026-12-02 · 10 fixed · 0 filed

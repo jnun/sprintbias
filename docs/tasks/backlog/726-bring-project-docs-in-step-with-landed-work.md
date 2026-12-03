@@ -133,3 +133,4 @@ Keep it plain text — no emoji, color, or ASCII art. See docs/sprintbias/guides
 - [ ] `docs/tests/test-no-stale-refs.sh` (the rename-tooling exclude list) — name `release.sh` beside `ship.sh` once #722's rename lands (#722's to make). (from #716)
 - [ ] `docs/sprintbias/guides/build.md` — ## Session result names "promote's done check"; it should read "ship's done check" (governing policy doc, left as written). (from #721)
 - [ ] `docs/guides/running-tests.md` — ## The Tests Field says `./sprint.sh promote` runs a task's Tests and "**Tests** is what promote runs"; both should name `ship`. (from #721)
+- [ ] `docs/project.md` — its stamp carries a commit (`@ 591fc0e`) and now reads stale once; refresh with `./sprint.sh profile` to restamp it with a fingerprint. (from #747)

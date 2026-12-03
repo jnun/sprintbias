@@ -88,8 +88,9 @@ You are the session: run the flow right here, with no new session and no
    (`./sprint.sh newtask "<what>" <feature>`), outside the plan.
 6. **The stack.** In a project with no code and no project map (no
    `docs/project.md`, or one with no mark of the map: no `# Project Profile`
-   title, no `## Code`, `## Commands` or `## Policy` heading, no
-   **Language:**, **Framework:** or **Checked:** line), pick a simple stack
+   title, no `## Code`, `## Commands`, `## Sources of truth`, `## Policy`,
+   `## Environments` or `## Known edges` heading, no **Language:**,
+   **Framework:** or **Checked:** line), pick a simple stack
    for the win yourself. Never ask
    them to choose a framework. Record it in two files:
    - **`docs/guides/build.md`** (create it when absent): the framework,

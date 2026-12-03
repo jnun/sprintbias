@@ -205,3 +205,7 @@ should do, update the test to match that later decision.
 - [x] **Tests pass: test-policy.sh** — `bash docs/tests/test-policy.sh` exits 0 (FAIL (exit 1)).
       Hint:   FAIL: /Users/jnun/Projects/sprint/docs/sprintbias/scripts/work.sh is 2912 lines, over its cap of 2900: delete or move code out instead of raising the cap;   PASS: line cap: one over fails, says delete or move;   PASS: line cap: one over without a final newline fails
 - Decided: fixed outside this task — #691's breaker had grown work.sh past its 2900-line cap; `_pulse_read` and `_pulse_cut` are written tighter, so work.sh is back at the cap with no behavior change.
+
+**Breaker**: 9 cases tried · polish
+
+**Polished**: 2026-12-02 · 2 fixed · 0 filed

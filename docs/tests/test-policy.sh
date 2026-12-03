@@ -248,6 +248,17 @@ fi
 lib() { (cd "$LP" && bash -c "source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/polish-lib.sh; $1"); }
 expect "orient"       "$(lib sprintbias_orient)" 0 0 0
 expect "proof rule"   "$(lib sprintbias_proof_rule)" 0 1 0
+# The worker's test rule stays within the 181 words it had before #781.
+n="$(lib sprintbias_proof_rule | wc -w | tr -d ' ')"
+if [ "${n:-0}" -gt 0 ] && [ "$n" -le 181 ]; then ok "proof rule at most 181 words ($n)"; else bad "proof rule at most 181 words (${n:-none})"; fi
+# Task 782: each test case names the real failure or user step it guards; the
+# rule lives once in test.md ## Proving work, and the prompts that add tests point at it.
+has "test.md: each test case names what it guards" "$TEST" "Each test case names, in one line, the real failure or user scenario it guards"
+has "test.md: a step a person takes counts" "$TEST" "or a step a person takes), never a guess about what might break"
+eq "test.md holds the naming rule once" "$(count "$TEST" "user scenario it guards")" "1"
+has "proof rule points at test.md ## Proving work" "$(lib sprintbias_proof_rule)" "Name what each new test guards (test.md ## Proving work)"
+has "polish lane rule points at test.md ## Proving work" \
+    "$(lib "sprintbias_polish_rule 'plan 1' docs/x R.txt 0 1 '' T.md U.md" | tr '\n' ' ')" "Name what each guards   (test.md ## Proving work)"
 expect "breaker rule" "$(lib 'sprintbias_break_rule T.md')" 0 1 1
 expect "polish lane rule" "$(lib "sprintbias_polish_rule 'plan 1' docs/x R.txt 0 1 '' T.md U.md")" 0 1 1
 GC="$(cd "$LP" && bash -c 'source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/gate-lib.sh
@@ -294,13 +305,15 @@ for frag in "past half your context window" "With Done when items open, finish t
     "(**Parent** and **Depends on**: <id>, this **Plan**, the open items word for word) and end"; do
     if grep -qF -- "$frag" <<<"$W0"; then ok "work prompt: split rule ($frag)"; else bad "work prompt: split rule ($frag)"; fi
 done
-# The full-suite rule (#631): a plan member's full-suite Done when line is met
-# at plan close; a task in no plan runs it. Named generally, never run-all.sh.
-for frag in "A Done when line naming the project's full suite: in a plan, plan close (ship plan:N) meets it" \
-    "run the task's **Tests** and targeted tests" "In no plan, run it."; do
+# The test-set rule (#631, #781): the worker runs the task's **Tests**; the full
+# suite runs at plan close, which meets a Done when line naming it; a task in no
+# plan runs it. Named generally, never run-all.sh.
+for frag in "Run the task's **Tests** until they pass" \
+    "the full suite runs at plan close (ship plan:N), which meets a Done when line naming it" "In no plan, run it."; do
     if grep -qF -- "$frag" <<<"$W0"; then ok "work prompt: full-suite rule ($frag)"
     else bad "work prompt: full-suite rule ($frag)"; fi
 done
+has "work prompt: new test cases point at test.md ## Proving work" "$W0" "Name what each new test guards (test.md ## Proving work)"
 if grep -qF "run-all.sh" <<<"$W0"; then bad "work prompt: no run-all.sh"; else ok "work prompt: no run-all.sh"; fi
 if [ "$(grep -c '^Handoff:' <<<"$W0")" = 1 ]; then ok "work prompt: one handoff line"; else bad "work prompt: one handoff line"; fi
 if grep -qF "With Done when items open" <<<"$(lib sprintbias_orient)"; then bad "orient for other commands: no split rule"

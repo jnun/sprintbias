@@ -2,18 +2,17 @@
 
 How to prove a change to SprintBias itself works. For maintainers and agents
 working in this repo; it never ships. A user's own project follows the product
-rule in `DOCUMENTATION.md`: targeted tests per task, the full suite once at plan
-close. Write docs here by [doc-style.md](../sprintbias/guides/doc-style.md).
+rule in `DOCUMENTATION.md`: a task's **Tests** while it is built, the full suite
+at plan close. Write docs here by [doc-style.md](../sprintbias/guides/doc-style.md).
 
 ## Two Kinds of Tests
 
 Path					What it is											Who runs it
 docs/tests/test-*.sh	Platform suite: bash scripts that test SprintBias	Maintainers and agents here
 docs/tests/smoke-*.sh	Heavier smokes, run by the emit tier or by hand		Maintainers
-docs/tests/*.md			Product test loops a user writes with newtest		Users of an install
 
-The harness runs only the `.sh` scripts. `.TEMPLATE-test.md` ships as the
-template for product test loops; the scripts stay here.
+The harness runs only the `.sh` scripts. They stay here: `docs/tests/` ships to
+a user's project as an empty folder.
 
 ## The Tests Field
 
@@ -39,8 +38,8 @@ Tier		Cost		What it proves								Command
 2 Emit		+1 min		Unit plus the emit and Grok spine smokes	bash docs/tests/run-all.sh --emit
 3 Live		a few min	Real work under Claude and Grok			LIVE_SMOKE=1 bash docs/tests/smoke-live-dual-provider.sh
 
-After a code change an agent runs tiers 0 and 1. Before a plan closes, run 0
-through 2, and tier 3 when the change touches providers, setup or the spine.
+After a code change an agent runs tier 0 and the task's **Tests**; tier 1 runs
+at plan close and before a release. Before a plan closes, run 0 through 2, and tier 3 when the change touches providers, setup or the spine.
 
 ```bash
 ./sprint.sh validate              # task IDs, Depends on / Dependents tokens, duplicates
@@ -77,6 +76,15 @@ timing race on a busy machine, and a real defect fails alone too. A time-out
 is not retried, and more than `RUN_ALL_RETRY_MAX` (5) failures reads as real
 breakage, with no retries. A script that keeps showing up as flaky has a
 timing check worth fixing.
+
+The summary leads with each failing script, in discovery order: its cause and
+the command to rerun it alone (`rerun: bash docs/tests/<name>`). The cause is
+the script's first `FAIL`, `✗` or `not ok` line with the indented detail under
+it (expected and actual, by the contract below), else its last output lines,
+else `timed out after Ns`. A script that also fails alone shows the alone
+run's cause; a flaky one shows none. `--fail-fast` stops at the first script
+to fail: it launches no more, stops every running script's tree, skips the
+alone retry and prints the summary with that cause, exit 1.
 
 ## Unit Script Contract
 

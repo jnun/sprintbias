@@ -26,13 +26,14 @@ rules you have; the map points at it, and it names ./sprint.sh start "what you
 want" next. A docs/project.md you wrote stays as written, the map after it.
 On a refresh it diffs against the existing map and leads with
 what changed. It ends
-the file with a **Checked:** date @ commit stamp.
+the file with a **Checked:** stamp: the date and a fingerprint of the files the
+map tracks, the same with or without git.
 
 profile check needs no AI and runs automatically before work and plan start
 (silent when current). It flags:
   - no map yet
   - a listed path that no longer exists
-  - a tracked file changed since the **Checked:** stamp — sources of truth,
+  - a tracked file changed since the **Checked:** stamp's fingerprint — sources of truth,
     environment files, manifests, CI/deploy config, new top-level docs
     (code folders under ## Code are not tracked; they change every task)
   - more than ~15 lines under ## Known edges

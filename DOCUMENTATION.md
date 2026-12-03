@@ -1,9 +1,9 @@
 <!-- SprintBias v0.0.77 -->
 # SprintBias
 
-Project management as plain markdown files in folders. The filesystem is the
+Project management as plain markdown files in folders. The files are the
 state, so an agent reads `ls` and knows everything. (Installed as
-`SPRINTDOCUMENTATION.md`? Same manual: your project already had a `DOCUMENTATION.md`.)
+`SPRINTDOCUMENTATION.md` when your project already had a `DOCUMENTATION.md`.)
 
 ```
 States: backlog → next → doing → review → done
@@ -18,13 +18,15 @@ reads `review/`, ship `ship` → `done/`.
 ## How it works
 
 1. **A task is a markdown file** describing an outcome in plain language.
-2. **Its folder is its status.** Move the file to change status.
+2. **The file system is the source of truth.** A task's folder is its status;
+   move the file to change it. Git is yours, by hand or automated: agents work
+   from the files, pass on only their own moves and deletes (`git mv || mv`,
+   `git rm || rm`), and do more in git when you ask.
 3. **The AI runs the pipeline:** `chat` defines work; `work` builds, tests and
    polishes it, fixing what it finds. You sign off.
 
-One command drives it: `./sprint.sh`. `./sprint.sh help` lists the commands,
-`./sprint.sh status` shows where work stands, and `GETSTARTED.md` covers
-installing, updating and what each tool is for.
+One command drives it: `./sprint.sh` (`help` lists the commands, `status`
+shows where work stands); `GETSTARTED.md` covers installing and updating.
 
 **Words used here:**
 
@@ -77,12 +79,13 @@ it, follow `docs/sprintbias/ai/start.md` in this chat, running its steps.
    conflicts; sources of truth are the authority, and `docs/history/` says why
    an area is the way it is. No map yet? Ask the person to run
    `./sprint.sh profile`.
-8. **Work alongside other agents.** Every task in `doing/` is an agent at work.
-   Announce yours with one line in its `## Grounding`, full repo-relative paths
-   (`**Touching:** src/auth/login.ts`). Read the others' at the start and whenever
-   a file changes under you, and leave their changes alone. When two tasks rework
-   the same code, the lower id goes first; the higher builds around it and notes
-   the overlap under `## Completed`.
+8. **Work alongside other agents.** In your `## Grounding`, name by
+   repo-relative path the files you change (`**Touching:** src/auth/login.ts`),
+   then the few you rely on unchanged (`**Uses:** src/auth/session.ts` or
+   `none`); keep both current. Read the other `doing/` tasks' lines first and
+   whenever files change under you; leave their changes alone. On shared code
+   the lower id goes first, and the higher builds around it, noting the overlap
+   in `## Completed`.
 9. **Hand off at half your context window**, every session (or at
    `CREW_HANDOFF_TOKENS`): stop at a safe point, land what is done, and write
    what is done, the next step, the open calls and the files to read where the
@@ -122,9 +125,8 @@ closes it and retires it into `docs/history/`. A bare number is a task
 **Task fields** (metadata, not status):
 
 - `Depends on`: prerequisite IDs; a dependent runs once each is in review or
-  `done/`, and `work` works unfinished prerequisites first (one in `backlog/`
-  through the readiness check). `Dependents`
-  is the reverse edge; `Plan` its plan (`none` or an id).
+  `done/`, and `work` works unfinished prerequisites first. `Dependents` is the
+  reverse edge; `Plan` its plan (`none` or an id).
 - `Crew`: the member it is routed to; in `doing/`, the claim.
 - `Tests`: scripts `ship` runs, comma-separated, under `docs/tests/` or a config
   `TEST_ROOTS` folder (non-`.sh` files by `TEST_RUN`); all green → `done/`.
@@ -157,8 +159,7 @@ One task's path:
 For grouped work, use the main path **`chat → work → ship plan:N`**: `plan
 start` commits the tasks, each lands on its passing tests (longest chain first),
 then **polish** runs the full suite, one fixing run per area and the suite again
-(`help polish`), and `ship plan:N` is your sign-off. A member stopped by its
-budget cap returns to `next/` stamped `budget` and the next `work` resumes it.
+(`help polish`), and `ship plan:N` is your sign-off.
 For a plan held on your decision, write the answer under the decision task's
 `## Decision`, then run `./sprint.sh ship --accept <N>`.
 
@@ -196,7 +197,7 @@ For a plan held on your decision, write the answer under the decision task's
 ./sprint.sh status              # where work stands, last run's cost, Next:
 ./sprint.sh status <id>         # one task: folder, plan, deps, proof, why it waits
 ./sprint.sh search <keyword>    # search tasks
-./sprint.sh history [record]    # finished work, newest first (--since <date|tag>); record: write it down
+./sprint.sh history [record]    # finished work, newest first (--since <date>); record: write it down
 ./sprint.sh learn               # a 20-second demo; writes nothing
 
 # keep — config & maintenance
@@ -207,14 +208,15 @@ For a plan held on your decision, write the answer under the decision task's
 ./sprint.sh config              # walk provider + model, or show / set <KEY> <value> / models
 ```
 
-Each run also writes a JSON-lines journal, `docs/tmp/run-<command>-<time>-<pid>.jsonl`;
-its events are listed beside `sprintbias_journal` in `docs/sprintbias/lib.sh`.
+Each run writes a journal, `docs/tmp/run-*.jsonl`; its events are
+listed beside `sprintbias_journal` in `docs/sprintbias/lib.sh`.
 
 ## Crew
 
 One agent at a time saves context; a crew saves time. Each member file,
 `docs/crew/<name>.md`, holds its role, reads, lane and report; `crew setup`
-builds a crew and `crew up plan:N` starts the lead on a plan (`help crew`).
+builds a crew and `crew up plan:N` starts the lead on a plan (`help crew`,
+`docs/sprintbias/guides/crew.md`).
 Every member works by these:
 
 1. **Claim through files.** Moving a task into `doing/` with `Crew` set to your
@@ -226,8 +228,6 @@ Every member works by these:
    the plan in its `## Crew` section, routes each task to the closest lane, and at
    review runs `polish plan:N` and hands you one `./sprint.sh ship plan:N`.
 5. **Hand off by rule 9.**
-
-Full guide: `docs/sprintbias/guides/crew.md`.
 
 ## Provider and model
 
@@ -242,9 +242,8 @@ Your CLI, provider, models and fast mode live in `docs/sprintbias.conf`
 ```
 
 Set `TEST_SUITE` to your full test command (`TEST_SUITE=npm test`) for polish.
-`config set` writes your settings to `docs/sprintbias.local.conf`; `help
-config` covers the team's file and which wins. `BUDGET_WORK` caps spending
-(Claude Code only); empty means no cap.
+`config set` writes yours; `help config` says which wins. `BUDGET_WORK` caps
+spending (Claude Code only); empty means no cap.
 
 ### Fast mode
 

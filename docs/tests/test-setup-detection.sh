@@ -371,6 +371,7 @@ printf '<!-- SprintBias v9.9.9 -->\n# Manual\n' > DOCUMENTATION.md
 assert_eq "our own manual -> DOCUMENTATION.md" "DOCUMENTATION.md" "$(resolve_manual_file)"
 rm -f DOCUMENTATION.md
 assert_eq "absent manual -> DOCUMENTATION.md" "DOCUMENTATION.md" "$(resolve_manual_file)"
+assert_false "setup.sh asks nothing about the person's manual" grep -qE "prompt_manual_conflict|you chose Replace" "$SETUP_SH"
 MANUAL_FILE="$(resolve_manual_file)"
 
 echo "Test 21: README is on the versioned-marker path, like every other scaffold"
@@ -751,17 +752,61 @@ assert_true "dir in the way: nothing moved inside it" test ! -e mig7/docs/projec
 assert_true "relative symlink: still a link" test -L mig8/docs/project.md
 assert_eq "relative symlink: link resolves to the map" "real" "$(cat mig8/docs/project.md 2>/dev/null)"
 assert_true "relative symlink: old link gone" test ! -L mig8/docs/sprintbias/project.md
-# breaker: a tracked relative symlink — the index follows the move
+# breaker: a committed relative symlink — git mv moves it, the link is re-based in place
 ( mkdir -p mig9/docs/sprintbias && cd mig9 && git init -q . && printf 'real\n' > MAP.md \
-  && ln -s ../../MAP.md docs/sprintbias/project.md && git add . && _said="" && migrate_project_map >/dev/null )
+  && ln -s ../../MAP.md docs/sprintbias/project.md && git add . \
+  && git -c user.email=t@t -c user.name=t commit -qm m && _said="" && migrate_project_map >/dev/null )
 assert_eq "tracked symlink: link resolves to the map" "real" "$(cat mig9/docs/project.md 2>/dev/null)"
 assert_eq "tracked symlink: index holds the new path" "docs/project.md" "$(git -C mig9 ls-files docs)"
+assert_true "tracked symlink: git sees a rename, nothing new staged" \
+    sh -c '[ "$(git -C mig9 diff --cached --name-status | cut -c1)" = R ]'
+assert_true "tracked symlink: still a link" test -L mig9/docs/project.md
 # breaker: an absolute symlink keeps its target
 ( mkdir -p mig10/docs/sprintbias && cd mig10 && printf 'real\n' > MAP.md \
   && ln -s "$PWD/MAP.md" docs/sprintbias/project.md && _said="" && migrate_project_map >/dev/null )
 assert_eq "absolute symlink: link resolves to the map" "real" "$(cat mig10/docs/project.md 2>/dev/null)"
 
 rm -rf mig1 mig2 mig3 mig5 mig6 mig7 mig8 mig9 mig10 said1 said2 said3 said4 said6
+
+echo "Test 35: a leftover 5daydocs submodule goes with git rm || rm (task 749)"
+SUBS="$(mktemp)"
+awk '/# >>> SprintBias legacy-submodule removal/{f=1;next} /# <<< SprintBias legacy-submodule removal/{f=0} f' \
+    "$SETUP_SH" > "$SUBS"
+assert_true "submodule block extracts" test -s "$SUBS"
+# shellcheck disable=SC1090
+source "$SUBS"; rm -f "$SUBS"
+assert_false "setup.sh runs no git submodule command" grep -q "git submodule" "$SETUP_SH"
+_g() { git -c user.email=t@t -c user.name=t -c protocol.file.allow=always "$@"; }
+# a registered submodules/5daydocs in a git repo
+( mkdir -p sub-up && cd sub-up && git init -q . && echo up > f && _g add f && _g commit -qm up )
+( mkdir -p sub1 && cd sub1 && git init -q . && echo me > mine && _g add mine && _g commit -qm me \
+  && _g submodule add -q "$WORK/sub-up" submodules/5daydocs >/dev/null 2>&1 && _g commit -qm sub \
+  && git rev-parse HEAD > ../sub1.head && git for-each-ref > ../sub1.refs \
+  && _said="" && remove_legacy_submodules && printf '%s|n=%s' "$_said" "$_legacy_sub_removed" > ../saidsub1 )
+assert_true "git: the submodule was registered" test -s sub1.head
+assert_true "git: submodule folder gone" test ! -e sub1/submodules/5daydocs
+assert_true "git: .gitmodules gone" test ! -e sub1/.gitmodules
+assert_eq "git: index holds no submodule" "" "$(git -C sub1 ls-files submodules .gitmodules)"
+assert_eq "git: HEAD unchanged" "$(cat sub1.head)" "$(git -C sub1 rev-parse HEAD)"
+assert_eq "git: refs unchanged" "$(cat sub1.refs)" "$(git -C sub1 for-each-ref)"
+assert_true "git: names the removal" grep -q "step:Removed leftover submodules/5daydocs submodule" saidsub1
+assert_true "git: counted" grep -q "n=1" saidsub1
+assert_false "git: prints no clean-up for the person" grep -qiE "warn:|review|deinit" saidsub1
+# the same leftover without git, beside another submodule entry
+( mkdir -p sub2/submodules/5daydocs && cd sub2 && echo x > submodules/5daydocs/f \
+  && printf '[submodule "submodules/5daydocs"]\n\tpath = submodules/5daydocs\n\turl = ../up\n[submodule "lib"]\n\tpath = lib\n\turl = ../lib\n' > .gitmodules \
+  && _said="" && remove_legacy_submodules && printf '%s' "$_said" > ../saidsub2 )
+assert_true "no git: submodule folder gone" test ! -e sub2/submodules/5daydocs
+assert_false "no git: its entry gone" grep -q "5daydocs" sub2/.gitmodules
+assert_true "no git: the other entry stays" grep -q "path = lib" sub2/.gitmodules
+assert_false "no git: prints no clean-up for the person" grep -qiE "warn:|review" saidsub2
+# without git, the only entry: .gitmodules goes too
+( mkdir -p sub3/5daydocs && cd sub3 && echo x > 5daydocs/f \
+  && printf '[submodule "5daydocs"]\n\tpath = 5daydocs\n\turl = ../up\n' > .gitmodules \
+  && _said="" && remove_legacy_submodules )
+assert_true "no git, only entry: folder gone" test ! -e sub3/5daydocs
+assert_true "no git, only entry: .gitmodules gone" test ! -e sub3/.gitmodules
+rm -rf sub-up sub1 sub2 sub3 sub1.head sub1.refs saidsub1 saidsub2
 
 # ══════════════════════════════════════════════════════════════════════
 # Test: setup.sh on update turns the exact old shipped handoff mark
@@ -893,6 +938,26 @@ for new in true false; do for live in true false; do
     out="$(run true $new $live)"
     [ "$out" = "HANDOFF=" ] && ok "update new=$new live=$live: silent" || bad "update new=$new live=$live: silent (got: $out)"
 done; done
+
+echo "New-project detection: what counts as an empty folder (polish 2)"
+detect="$(sed -n '/^# >>> SprintBias new-project detection/,/^# <<< SprintBias new-project detection <<</p' "$SETUP_SH")"
+[ -n "$detect" ] && ok "setup.sh carries the detection block" || bad "setup.sh carries the detection block"
+_dt="$(mktemp -d)"
+is_new() {  # is_new LABEL WANT FILE...: a fresh folder holding FILEs
+    local label="$1" want="$2" f; shift 2
+    rm -rf "$_dt/p"; mkdir -p "$_dt/p"
+    for f in "$@"; do mkdir -p "$_dt/p/$(dirname "$f")"; echo x > "$_dt/p/$f"; done
+    TARGET_PATH="$_dt/p"; eval "$detect"
+    [ "$SB_NEW_PROJECT" = "$want" ] && ok "$label" || bad "$label (got $SB_NEW_PROJECT)"
+}
+is_new "nothing: new" true
+is_new "git, README, LICENSE: new" true .git/HEAD .gitignore README.md LICENSE
+is_new "the person's CLAUDE.md only: new (setup points it at the manual)" true CLAUDE.md
+is_new "AGENTS.md and README: new" true AGENTS.md README.md
+is_new "CLAUDE.md beside code: code" false CLAUDE.md package.json
+is_new "a source folder: code" false src/app.js
+is_new "notes.txt: code (anything else is the person's material)" false notes.txt
+rm -rf "$_dt"
 
 echo "The install end calls the helper and execs its one command"
 has "calls the helper" "$(cat "$SETUP_SH")" 'first_run_handoff "$UPDATE_MODE" "$SB_NEW_PROJECT" "$SB_LIVE"'

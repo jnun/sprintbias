@@ -192,3 +192,7 @@ Tests run: `bash docs/tests/test-work-pipeline.sh` (84 pass, new Test 6), `bash 
 - CHANGELOG.md
 
 **Proof**: 2026-11-27 · bash docs/tests/test-work-pipeline.sh; bash docs/tests/test-status-feedback.sh; bash docs/tests/test-run-journal.sh · pass
+
+**Breaker**: 9 cases tried · polish
+
+**Polished**: 2026-12-02 · 2 fixed · 0 filed

@@ -15,6 +15,8 @@
 #   5. pointer_block is the one pointer source (task 713): every AI pointer an
 #      install writes carries its text, src/ holds no copy, and an update
 #      removes the retired docs/tests/.TEMPLATE-test.md.
+#   6. A DOCUMENTATION.md the person wrote stays; ours installs as
+#      SPRINTDOCUMENTATION.md with one line and no question (task 749).
 #
 # Every setup.sh run targets a mktemp folder. No AI.
 
@@ -235,6 +237,24 @@ check "src/ holds no second copy of the pointer sentence" \
 check "an update removes the retired docs/tests/.TEMPLATE-test.md" \
     "$([ -e "$PT/docs/tests/.TEMPLATE-test.md" ] && echo present || echo gone)" "gone"
 check "docs/tests/ stays for the project's own tests" "$([ -d "$PT/docs/tests" ] && echo yes)" "yes"
+
+echo ""
+echo "=== the person's own DOCUMENTATION.md stays, no question (task 749) ==="
+MD="$TMP/own-manual"
+mkdir -p "$MD"
+printf '# Our API docs\n' > "$MD/DOCUMENTATION.md"
+# Answers for the three questions an install asks (continue, which agent, more
+# options), then a line that stays unread unless setup asks about the manual.
+# A regular file, never a pipe: setup rebinds a piped stdin to /dev/tty, so
+# under a terminal it would wait on the keyboard instead of these answers.
+printf 'y\n\n\nunread\n' > "$TMP/manual-answers"
+rc=0; out="$( { bash "$SETUP_SH" "$MD" 2>&1 || echo "rc=$?"; echo "--rest--"; cat; } < "$TMP/manual-answers" )" || rc=$?
+check "an install over the person's manual exits 0" "$(grep -c '^rc=' <<<"$out" || true)" "0"
+check "setup asks nothing about the manual (the extra line is unread)" "$(sed -n '/^--rest--$/{n;p;}' <<<"$out")" "unread"
+check "their DOCUMENTATION.md is kept as it was" "$(cat "$MD/DOCUMENTATION.md")" "# Our API docs"
+has   "ours installs as SPRINTDOCUMENTATION.md" "$(head -n 3 "$MD/SPRINTDOCUMENTATION.md" 2>/dev/null)" "SprintBias v$VERSION"
+check "one line says so" "$(grep -c 'Your DOCUMENTATION.md left in place; installing manual as SPRINTDOCUMENTATION.md' <<<"$out")" "1"
+case "$out" in *Replace*) bad "setup offers Replace" ;; *) ok "setup offers no Replace" ;; esac
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

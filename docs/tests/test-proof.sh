@@ -87,7 +87,8 @@ for f in docs/tasks/doing/*.md; do
     *)       printf '\n## Completed\n\n- Edited sample.txt\n' >> "$f" ;;
   esac
 done
-printf '{"type":"result","subtype":"success","num_turns":1,"duration_ms":10,"total_cost_usd":0}\n'
+v=REVIEW; [ "${STUB_END:-}" = decision ] && v=DECISION
+printf '{"type":"result","subtype":"success","num_turns":1,"duration_ms":10,"total_cost_usd":0,"result":"```json\\n{\\"verdict\\": \\"%s\\"}\\n```"}\n' "$v"
 STUBEOF
     chmod +x "$STUB"
 }
@@ -108,8 +109,10 @@ testmd="$(cat "$REPO/docs/sprintbias/guides/test.md")"
 # the output contract, and points at test.md through the test policy line.
 assert_contains "Rule carries the test policy line" "$rule" "$(sprintbias_policy test)"
 assert_contains "test.md: smallest testable outcome first" "$testmd" "smallest testable outcome first"
-assert_contains "test.md: targeted tests for changed files" "$testmd" "Run the targeted tests for the files you changed"
-assert_contains "test.md: full suite at plan close only" "$testmd" "full suite runs once, at plan close"
+assert_contains "test.md: a task's Tests while it is built" "$testmd" "While a task is built, run its **Tests** until they pass"
+assert_contains "test.md: full suite at plan close and before a release" "$testmd" "the full suite runs at plan close and before a release"
+assert_contains "Rule: the worker runs the task's Tests" "$rule" "Run the task's **Tests** until they pass"
+assert_missing "Rule: no open-ended targeted tests" "$rule" "and targeted tests"
 assert_contains "Test log with its fields" "$rule" "## Test log (command, failing test, error excerpt)"
 assert_contains "A person-only call → decision Outcome" "$rule" "**Result**: decision, **Reason**: <the question>"
 assert_contains "A new problem → a backlog task" "$rule" './sprint.sh newtask "<problem>" --from-plan <its Plan>'
@@ -369,7 +372,7 @@ cat > "$SANDBOX/stub-cli" <<'STUBEOF'
 for f in docs/tasks/doing/*.md; do
   printf '\n## Completed\n\n**Summary**: did it\n\n## Test log\n\n- one failure\n\n### Files changed\na.sh\n\n## Completed\n\n### Decided\n- Decided: y\n' >> "$f"
 done
-printf '{"type":"result","subtype":"success","num_turns":1,"duration_ms":10,"total_cost_usd":0}\n'
+printf '{"type":"result","subtype":"success","num_turns":1,"duration_ms":10,"total_cost_usd":0,"result":"```json\\n{\\"verdict\\": \\"REVIEW\\"}\\n```"}\n'
 STUBEOF
 out="$(run_exec)"
 body="$(cat "$SANDBOX/$R100")"
@@ -489,16 +492,18 @@ n="$(grep -c "^$id\$" docs/tmp/stub-calls)"
 printf '%s' "$prompt" > "docs/tmp/stub-prompt-$id-$n.txt"
 mode="$(eval "printf '%s' \"\${STUB_$id:-done}\"")"
 ok='{"type":"result","subtype":"success","is_error":false,"num_turns":1,"total_cost_usd":0,"result":"done"}'
+# okv WORD -> the success line ending with WORD's JSON result.
+okv() { printf '{"type":"result","subtype":"success","is_error":false,"num_turns":1,"total_cost_usd":0,"result":"```json\\n{\\"verdict\\": \\"%s\\"}\\n```"}\n' "$1"; }
 [ "$mode" = nostart ] && exit 1
 printf '%s\n' '{"type":"system","subtype":"init","session_id":"s1"}'
 case "$mode" in
-  done)    printf '\n## Completed\n\n- Edited sample.txt\n' >> "$f"; printf '%s\n' "$ok" ;;
+  done)    printf '\n## Completed\n\n- Edited sample.txt\n' >> "$f"; okv REVIEW ;;
   crash)   printf '%s\n' '{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":2}' ;;
   turns)   printf '%s\n' '{"type":"result","subtype":"error_max_turns","is_error":true,"num_turns":9}'; exit 1 ;;
   budget)  printf '%s\n' '{"type":"result","subtype":"error_max_budget_usd","is_error":true,"result":null,"errors":["Reached maximum budget ($5)"]}'; exit 1 ;;
   silent)  printf '%s\n' "$ok" ;;
-  late)    [ "$n" -ge 2 ] && printf '\n## Completed\n\n- Finished on the nudge\n' >> "$f"; printf '%s\n' "$ok" ;;
-  decision) printf '\n## Outcome\n**Result**: decision\n**Reason**: needs the production API key\n' >> "$f"; printf '%s\n' "$ok" ;;
+  late)    if [ "$n" -ge 2 ]; then printf '\n## Completed\n\n- Finished on the nudge\n' >> "$f"; okv REVIEW; else printf '%s\n' "$ok"; fi ;;
+  decision) printf '\n## Outcome\n**Result**: decision\n**Reason**: needs the production API key\n' >> "$f"; okv DECISION ;;
 esac
 STUBEOF
     chmod +x "$SANDBOX/bin/claude"
@@ -560,7 +565,7 @@ route_matrix() {
     setup_claude $ids
     out="$(STUB_100=silent run_claude ${extra[@]+"${extra[@]}"})"
     assert_true "resumed exactly once inline (2 calls)" [ "$(calls_for 100)" = "2" ]
-    assert_contains "the resume carries the nudge" "$(cat "$SANDBOX/docs/tmp/stub-prompt-100-2.txt" 2>/dev/null)" "ended without a '## Completed' section"
+    assert_contains "the resume carries the nudge" "$(cat "$SANDBOX/docs/tmp/stub-prompt-100-2.txt" 2>/dev/null)" "ended without ## Completed or its JSON result"
     assert_true "incomplete stays in doing/" in_dir doing 100
     assert_true "incomplete never returns to next/" eval '! in_dir next 100'
     assert_contains "stamped incomplete" "$(cat "$SANDBOX/docs/tasks/doing/100-item.md" 2>/dev/null)" "**Result**: incomplete"

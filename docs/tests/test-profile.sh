@@ -535,7 +535,7 @@ assert_exit_code "Breaker: scan survives set -euo pipefail" "0" "$rc"
 rm -rf "$DP"
 # Task 450 (fixed by the #542 breaker): a map path with a #anchor names the file.
 DP=$(mktemp -d); mkdir -p "$DP/docs/sprintbias"; cp "$SPRINTBIAS_SRC/lib.sh" "$DP/docs/sprintbias/lib.sh"
-_g4() { git -C "$DP" -c user.email=t@t -c user.name=t "$@"; }
+_stamp() { (cd "$1" && bash -c 'source docs/sprintbias/lib.sh >/dev/null 2>&1; sprintbias_map_stamp docs/project.md'); }
 echo "# Rules" > "$DP/CLAUDE.md"
 printf '# M\n\n## Sources of truth\n**Instructions:** `CLAUDE.md#invariants`\n\n**Checked:** 2026-01-01\n' > "$DP/docs/project.md"
 rc=0; (cd "$DP" && bash -c 'source docs/sprintbias/lib.sh >/dev/null 2>&1; sprintbias_profile_check' >/dev/null 2>&1) || rc=$?
@@ -543,11 +543,58 @@ assert_exit_code "#450: CLAUDE.md#invariants with CLAUDE.md present checks clean
 rm "$DP/CLAUDE.md"; output=$(_dp)
 assert_contains "#450: CLAUDE.md absent names the missing file" "$output" "no longer exist: CLAUDE.md "
 echo "# Rules" > "$DP/CLAUDE.md"
-_g4 init -q . && _g4 add -A . && _g4 commit -qm base
-sed -i.bak "s|^\*\*Checked:\*\*.*|**Checked:** 2026-01-01 @ $(_g4 rev-parse --short HEAD)|" "$DP/docs/project.md"; rm -f "$DP"/docs/*.bak
 echo "- new rule" >> "$DP/CLAUDE.md"
 output=$(_dp)
-assert_contains "#450: a change to CLAUDE.md flags a map listing CLAUDE.md#invariants" "$output" "(CLAUDE.md)"
+assert_not_contains "Task 747: a date-only stamp gets no staleness check" "$output" "may be out of date"
+_stamp "$DP"
+assert_contains "Task 747: the stamp carries date @ fingerprint" "$(grep '^\*\*Checked:' "$DP/docs/project.md")" "**Checked:** $(date +%Y-%m-%d) @ "
+rc=0; output=$(_dp) || rc=$?
+assert_exit_code "Task 747: a fresh stamp checks clean" "" "$output"
+echo "- newer rule" >> "$DP/CLAUDE.md"
+output=$(_dp)
+assert_contains "#450: a change to CLAUDE.md flags a map listing CLAUDE.md#invariants" "$output" "Project map may be out of date — files it tracks changed since"
+# The same verdict in a fresh copy of the folder (file times reset) and with a .git folder.
+_stamp "$DP"; _cp=$(mktemp -d); cp -R "$DP/." "$_cp/"; touch "$_cp/CLAUDE.md"
+output=$(cd "$_cp" && bash -c 'source docs/sprintbias/lib.sh >/dev/null 2>&1; sprintbias_profile_check' 2>&1 || true)
+assert_exit_code "Task 747: a fresh copy of the folder checks clean" "" "$output"
+mkdir -p "$_cp/.git"
+output=$(cd "$_cp" && bash -c 'source docs/sprintbias/lib.sh >/dev/null 2>&1; sprintbias_profile_check' 2>&1 || true)
+assert_exit_code "Task 747: a .git folder gives the same clean verdict" "" "$output"
+echo "- x" >> "$_cp/CLAUDE.md"
+output=$(cd "$_cp" && bash -c 'source docs/sprintbias/lib.sh >/dev/null 2>&1; sprintbias_profile_check' 2>&1 || true)
+assert_contains "Task 747: with .git, a change still reads stale" "$output" "may be out of date"
+rm -rf "$_cp"
+# An old stamp carrying a commit reads stale once; a refresh restamps it clean.
+sed -i.bak 's|^\*\*Checked:\*\*.*|**Checked:** 2026-01-01 @ 591fc0e|' "$DP/docs/project.md"; rm -f "$DP"/docs/*.bak
+output=$(_dp)
+assert_contains "Task 747: an old commit stamp reads stale" "$output" "may be out of date"
+_stamp "$DP"; output=$(_dp)
+assert_exit_code "Task 747: restamped, it checks clean" "" "$output"
+# Manifests at the root and in a listed folder, and CI files, are watched.
+echo '{}' > "$DP/package.json"; output=$(_dp)
+assert_contains "Task 747: a new root manifest reads stale" "$output" "may be out of date"
+mkdir -p "$DP/web"; printf '# M\n\n## Code\n**Structure:** `web/` app\n\n## Sources of truth\n**Instructions:** `CLAUDE.md`\n\n**Checked:** 2026-01-01\n' > "$DP/docs/project.md"
+_stamp "$DP"; echo '{}' > "$DP/web/package.json"; output=$(_dp)
+assert_contains "Task 747: a manifest in a listed code folder reads stale" "$output" "may be out of date"
+_stamp "$DP"; echo 'x' > "$DP/web/app.js"; output=$(_dp)
+assert_exit_code "Task 747: code under ## Code is not tracked" "" "$output"
+mkdir -p "$DP/.github/workflows"; echo 'on: push' > "$DP/.github/workflows/ci.yml"; output=$(_dp)
+assert_contains "Task 747: a CI workflow reads stale" "$output" "may be out of date"
+# Polish: Finder or an editor touching the CI folder (unlisted) stays silent too.
+_stamp "$DP"; touch "$DP/.github/workflows/.DS_Store"; echo x > "$DP/.github/workflows/.ci.yml.swp"; output=$(_dp)
+assert_exit_code "Polish 747: dot files in .github/workflows stay silent" "" "$output"
+mkdir -p "$DP/.circleci"; echo 'version: 2' > "$DP/.circleci/config.yml"; output=$(_dp)
+assert_contains "Polish 747: a .circleci config reads stale" "$output" "may be out of date"
+# Breaker: per-machine dot files (Finder's .DS_Store, an editor swap file) inside a listed
+# folder never read stale; a real file there does, and a listed dot folder is still walked.
+mkdir -p "$DP/docs/guides"; echo '# Style' > "$DP/docs/guides/style.md"
+printf '# M\n\n## Sources of truth\n**Standards:** `docs/guides/`, `.github/`\n\n**Checked:** 2026-01-01\n' > "$DP/docs/project.md"
+_stamp "$DP"; touch "$DP/docs/guides/.DS_Store"; echo x > "$DP/docs/guides/.style.md.swp"; output=$(_dp)
+assert_exit_code "Breaker 747: dot files in a listed folder stay silent" "" "$output"
+echo '- rule' >> "$DP/docs/guides/style.md"; output=$(_dp)
+assert_contains "Breaker 747: a change in a listed folder reads stale" "$output" "may be out of date"
+_stamp "$DP"; echo 'x: 1' > "$DP/.github/dependabot.yml"; output=$(_dp)
+assert_contains "Breaker 747: a listed dot folder (.github/) is still watched" "$output" "may be out of date"
 rm -rf "$DP"
 # This repo's own crew files and Policy docs: silent, and fast (under 1s).
 _REPO="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -559,29 +606,22 @@ rm -f "$TMPDIR/dp.out"
 
 # Breaker (task 535): the map now sits at docs/project.md, a top-level docs .md,
 # which the staleness check treats as "new docs the map should know". The map
-# itself must never count — not when untracked right after profile writes it,
-# and not after setup's git mv lands it in a commit after the stamp.
+# itself must never count, and the check reads the files alone (no git).
 echo "Test 11: Breaker: the map never flags itself as a new top-level doc"
-_g() { git -C "$TMPDIR" -c user.email=t@t -c user.name=t "$@"; }
-_g init -q .
-_g add -A . && _g rm -q --cached docs/project.md && rm -f "$TMPDIR"/docs/*.bak
-_g commit -qm base
-_sha=$(_g rev-parse --short HEAD)
-sed -i.bak "s|^\*\*Checked:\*\*.*|**Checked:** 2026-11-11 @ $_sha|" "$TMPDIR/docs/project.md"
 rm -f "$TMPDIR"/docs/*.bak
+(cd "$TMPDIR" && bash -c 'source docs/sprintbias/lib.sh >/dev/null 2>&1; sprintbias_map_stamp docs/project.md')
 rc=0
 output=$(bash "$TMPDIR/docs/sprintbias/scripts/profile.sh" check 2>&1) || rc=$?
-assert_exit_code "Breaker: untracked fresh map checks clean" "0" "$rc"
-_g add docs/project.md
-_g commit -qm "map moved in"
+assert_exit_code "Breaker: freshly stamped map checks clean" "0" "$rc"
+echo "<!-- edited -->" >> "$TMPDIR/docs/project.md"
 rc=0
 output=$(bash "$TMPDIR/docs/sprintbias/scripts/profile.sh" check 2>&1) || rc=$?
-assert_exit_code "Breaker: map committed after its stamp checks clean" "0" "$rc"
+assert_exit_code "Breaker: an edit to the map itself checks clean" "0" "$rc"
 # the neighbor still works: a real new top-level doc is flagged
 echo "# Ops" > "$TMPDIR/docs/OPS.md"
 rc=0
 output=$(bash "$TMPDIR/docs/sprintbias/scripts/profile.sh" check 2>&1) || rc=$?
-assert_contains "Breaker: a new top-level doc is still flagged" "$output" "docs/OPS.md"
+assert_contains "Breaker: a new top-level doc is still flagged" "$output" "Project map may be out of date"
 rm -f "$TMPDIR/docs/OPS.md"
 
 # Task 546: profile check prints one rule coverage line from the project's
@@ -744,6 +784,17 @@ printf '# Cake shop\n\nWe sell cakes.\n\n# Project Profile\n\n**Language:** HTML
 _render
 assert_contains "Again: own text + map updates in place" "$output" "Updating existing profile"
 assert_contains "Again: the person's text above the map is kept" "$prompt" "The text above the map in docs/project.md is the person's own"
+# Breaker (polish 2): the person's text opens with its own ## heading, which
+# is no map heading, so it is still their text above the map.
+printf '## About us\nWe sell cakes.\n\n# Project Profile\n\n**Language:** HTML\n' > "$TMPDIR/docs/project.md"
+_render
+assert_contains "Again: own text under its own ## heading is kept" "$prompt" "The text above the map in docs/project.md is the person's own"
+printf '## Code review\r\nWe pair.\r\n\r\n## Code\r\n**Structure:** src/\r\n' > "$TMPDIR/docs/project.md"
+_render
+assert_contains "Look-alike ## heading above a map heading (CRLF) is kept" "$prompt" "The text above the map in docs/project.md is the person's own"
+printf '## Code\n**Structure:** src/\n' > "$TMPDIR/docs/project.md"
+_render
+assert_not_contains "A map that opens on ## Code gets no keep-above note" "$prompt" "The text above the map"
 printf '\n# Project Profile\r\n\n**Language:** HTML\n' > "$TMPDIR/docs/project.md"
 _render
 assert_not_contains "Title first (CRLF, blank line before): no keep-above note" "$prompt" "The text above the map"
@@ -817,6 +868,23 @@ rc=0
 output=$(bash "$TMPDIR/docs/sprintbias/scripts/profile.sh" check 2>&1) || rc=$?
 assert_exit_code "A map pointing at a missing guide fails" "1" "$rc"
 assert_contains "Names the missing guide" "$output" "docs/guides/build.md"
+
+# Task 747: the session writes the map with a date-only stamp; profile adds the
+# fingerprint after, over the paths the finished map lists, so it checks clean.
+echo "Test 17: a profile run's map is stamped after the session and checks clean"
+echo "# Read me" > "$TMPDIR/README.md"; mkdir -p "$TMPDIR/bin"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "# Project Profile" "" "## Sources of truth" "**Readme:** \\`README.md\\`" "" "**Checked:** 2026-12-01" > "$PWD/docs/project.md"\n' > "$TMPDIR/bin/claude"
+chmod +x "$TMPDIR/bin/claude"
+rc=0
+output=$(cd "$TMPDIR" && env -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID -u AI_AGENT -u SPRINTBIAS_IN_AGENT -u SPRINTBIAS_MODEL_DEFAULT \
+    PATH="$TMPDIR/bin:$PATH" SPRINTBIAS_CLI=claude SPRINTBIAS_MODE=exec NO_COLOR=1 \
+    bash docs/sprintbias/scripts/profile.sh </dev/null 2>&1) || rc=$?
+assert_contains "Profile stamps date @ fingerprint" "$(grep '^\*\*Checked:' "$TMPDIR/docs/project.md")" "**Checked:** $(date +%Y-%m-%d) @ "
+output=$(bash "$TMPDIR/docs/sprintbias/scripts/profile.sh" check 2>&1 || true)
+assert_not_contains "A fresh profile run checks clean" "$output" "may be out of date"
+echo "more" >> "$TMPDIR/README.md"
+output=$(bash "$TMPDIR/docs/sprintbias/scripts/profile.sh" check 2>&1 || true)
+assert_contains "A change to a listed source reads stale" "$output" "may be out of date"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

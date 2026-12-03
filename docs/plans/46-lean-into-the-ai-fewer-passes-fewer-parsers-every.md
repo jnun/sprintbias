@@ -78,3 +78,10 @@ A plan lists task IDs; members stay in their own lifecycle folders. Status is
 DRAFT | READY | STARTED. Keep it plain text — no emoji, color, or ASCII art.
 See docs/sprintbias/guides/doc-style.md
 -->
+
+## Polish
+
+Polished 2026-12-02, one fixing run per area.
+
+- lane 1: 2 fixed · 0 filed
+- suite: green

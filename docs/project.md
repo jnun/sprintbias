@@ -5,7 +5,7 @@
 **Tests:** `docs/tests/` — test-*.sh bash suite (sandboxed mktemp project, stub AI CLI, ends `Results: N passed, M failed`); heavier smoke-*.sh run by the emit tier
 **Style:** `docs/sprintbias/guides/doc-style.md` for docs; scripts run `set -euo pipefail` and stay bash 3.2 safe
 **Error handling:** `set -euo pipefail` per script; `docs/sprintbias/lib.sh` is sourced and guards field reads against `set -e`; optional tools warn and fall back
-**Patterns:** shared helpers in `docs/sprintbias/lib.sh`; folder = status, moved with move_file (git mv || mv); commands defined once in `docs/sprintbias/help/_registry`
+**Patterns:** shared helpers in `docs/sprintbias/lib.sh`; the files are the source of truth: folder = status, moved and deleted through git when present (`git mv || mv`, `git rm || rm`), staging and commits left to the person; commands defined once in `docs/sprintbias/help/_registry`
 
 ## Code
 **Structure:** `docs/sprintbias/` live framework (scripts/, ai/ prompts, help/, cli/, guides/, learning/ demo, shell/ AI status line) · `sprint.sh` launcher · `src/` ship mirror filled by `release.sh` · `setup.sh` / `install.sh` installer · `docs/tests/` suite · `docs/guides/` maintainer guides · `docs/tasks/`, `docs/plans/`, `docs/bugs/`, `docs/ideas/`, `docs/features/`, `docs/crew/`, `docs/history/` our own work (never ships)

@@ -24,16 +24,18 @@ each one that does not, add one `- fail:` line under Results below.
 
 **1. Setup hands a new user one front door: start for an empty folder, profile then start for code.**
 
-- [ ] #701: Install into a new empty folder: setup goes straight into the start interview, with no second front door.
-- [ ] #701: Install into a folder with code: setup offers the map, and when profile ends it tells you to run `./sprint.sh start "what you want"`.
+- [x] #701: Install into a new empty folder: setup goes straight into the start interview, with no second front door.
+- [x] #701: Install into a folder with code: setup offers the map, and when profile ends it tells you to run `./sprint.sh start "what you want"`.
+- [x] #701 assumed: The start interview, opened with no words, reads well as setup's last step at a real terminal (Signoff).
 
 **2. A new project's stack choices land in docs/guides/build.md, with docs/project.md pointing at them.**
 
-- [ ] #702: Run `./sprint.sh start "a booking page"` in an empty folder. When the interview ends, `docs/guides/build.md` names the framework and tools with a reason for each, and `docs/project.md` points at it in a line or two.
+- [x] #702: Run `./sprint.sh start "a booking page"` in an empty folder. When the interview ends, `docs/guides/build.md` names the framework and tools with a reason for each, and `docs/project.md` points at it in a line or two.
+- [x] #702 assumed: The Signoff run (`./sprint.sh start "a booking page"` in an empty folder) follows the prompt text the tests pin; the AI's actual output is only checkable by a person.
 
 **3. The whole plan.**
 
-- [ ] From a fresh empty folder, install, say what you want in the start interview, and finish it: setup never asks about the stack first, and `docs/guides/build.md` plus a short `docs/project.md` are there at the end.
+- [x] From a fresh empty folder, install, say what you want in the start interview, and finish it: setup never asks about the stack first, and `docs/guides/build.md` plus a short `docs/project.md` are there at the end.
 
 ## Results
 

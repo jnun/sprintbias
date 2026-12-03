@@ -41,6 +41,15 @@
 #      step mark and the old multibyte bracket misses; the Linux guide names
 #      the C/POSIX locale class; product code holds no live multibyte mark
 #      bracket.
+#  11. Retired blocked/ (task 715): a decision, a budget stop, a new problem.
+#  12. The worker's JSON result routes its landing (#694): REVIEW with no
+#      ## Completed writes one from the summary; DECISION with no decision
+#      ## Outcome writes one and holds the task on the person's decision task;
+#      a missing or malformed result (no fence, a fence that is not JSON, no
+#      verdict, an unknown word, two fences with the last not a result) gets
+#      one resume asking for it, then doing/ stamped incomplete, even after
+#      ## Completed; a task proven into review/ lands with no result, and the
+#      journal records the missing result.
 #
 # Resume and stall (Tests 1–5) live in test-work-resume.sh.
 #
@@ -74,6 +83,9 @@ trap cleanup EXIT
 # asked to work (in order) and finishes it per STUB_<id> (default done):
 #   done   — ## Completed with a proof line
 #   silent — ends clean, writes nothing
+#   proven — ## Completed with a proof line, then moves itself to review/
+# STUB_RES is the raw result text (default: REVIEW once ## Completed is written,
+# DECISION once a decision ## Outcome is, else none).
 #   crash  — exits 3
 #   slow   — backdates its own file, then takes 3 s (a task this run holds)
 #   hang   — waits 60 s in the foreground (a session Ctrl-C stops)
@@ -140,6 +152,7 @@ case "$(eval "printf '%s' \"\${STUB_$id:-done}\"")" in
   # files — ## Completed with a Files changed list and a proof line.
   files)  : > t.sh; printf '\n## Completed\n\n### Files changed\nt.sh\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n' >> "$f" ;;
   silent) ;;
+  proven) printf '\n## Completed\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n' >> "$f"; mv "$f" docs/tasks/review/ ;;
   # decision — the worker meets a call only the person can make (task 715).
   decision) printf '\n## Outcome\n**Result**: decision\n**Reason**: Which vendor, A or B?\n' >> "$f" ;;
   # newproblem — files a new problem to backlog/ while working, then lands.
@@ -147,9 +160,17 @@ case "$(eval "printf '%s' \"\${STUB_$id:-done}\"")" in
               printf '\n## Completed\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n' >> "$f" ;;
   # bare:N — ## Completed with no proof line (work's proof runs its **Tests**),
   # then exit N.
-  bare:*)  printf '\n## Completed\n\n**Summary**: built it.\n' >> "$f"; exit "${STUB_200#*:}" ;;
+  bare:*)  printf '\n## Completed\n\n**Summary**: built it.\n' >> "$f"; brc="${STUB_200#*:}" ;;
 esac
-printf '{"type":"result","subtype":"success"}\n'
+# The JSON result: STUB_RES (the raw result text) when set; else REVIEW once
+# ## Completed is written, DECISION once a decision ## Outcome is.
+if [ -z "${STUB_RES+x}" ]; then
+  STUB_RES=""
+  if grep -qs '^## Completed' "$f"; then STUB_RES=$'```json\n{"verdict": "REVIEW", "summary": "did it"}\n```'
+  elif grep -qs '^\*\*Result\*\*: decision' "$f"; then STUB_RES=$'```json\n{"verdict": "DECISION", "summary": "Which vendor, A or B?"}\n```'; fi
+fi
+python3 -c 'import json,sys; print(json.dumps({"type":"result","subtype":"success","result":sys.argv[1]}))' "$STUB_RES"
+exit "${brc:-0}"
 STUBEOF
     chmod +x "$SANDBOX/stub-cli"
 }
@@ -749,7 +770,7 @@ else
   esac
 fi
 printf '\n## Completed\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n' >> "$f"
-printf '{"type":"result","subtype":"success","is_error":false,"num_turns":1,"total_cost_usd":0,"session_id":"5e55a0c1-0000","result":"done"}\n'
+printf '{"type":"result","subtype":"success","is_error":false,"num_turns":1,"total_cost_usd":0,"session_id":"5e55a0c1-0000","result":"```json\\n{\\"verdict\\": \\"REVIEW\\"}\\n```"}\n'
 STUBEOF
     chmod +x "$SANDBOX/bin/claude"
 }
@@ -882,6 +903,46 @@ out="$(STUB_200=newproblem run_work)"
 is "new problem: the task lands" "$(where 200)" "review"
 has "new problem: listed for the person" "$out" "New problems filed to backlog/ this run:"
 has "new problem: named by id and title" "$out" "#801 Login times out on slow links"
+
+echo ""
+echo "12. The worker's JSON result routes its landing (#694)"
+setup; task next 200
+out="$(STUB_200=silent STUB_RES=$'Built it.\n```json\n{"verdict": "REVIEW", "summary": "Built the importer."}\n```' run_work)"
+is  "REVIEW, no ## Completed: lands in review/" "$(where 200)" "review"
+has "…its ## Completed is written from the summary" "$(cat "$SANDBOX/docs/tasks/review/200-item.md")" "**Summary**: Built the importer."
+is  "…in one session" "$(calls | wc -l | tr -d ' ')" "1"
+board715
+out="$(STUB_200=silent STUB_RES=$'```json\n{"verdict": "DECISION", "summary": "Which region, EU or US?"}\n```' run_work)"
+is  "DECISION, no ## Outcome: back to next/" "$(where 200)" "next"
+has "…its decision ## Outcome is written" "$(cat "$SANDBOX/docs/tasks/next/200-item.md")" "**Result**: decision"
+has "…the summary is its Reason" "$(cat "$SANDBOX/docs/tasks/next/200-item.md")" "**Reason**: Which region, EU or US?"
+has "…held on the person's decision task" "$(cat "$SANDBOX/docs/tasks/next/200-item.md")" "**Depends on**: 901"
+bad_results=(
+    "no fence|VERDICT: REVIEW"
+    $'a fence that is not JSON|```\nverdict: REVIEW\n```'
+    $'no verdict|```json\n{"summary": "done"}\n```'
+    $'an unknown word|```json\n{"verdict": "LANDED", "summary": "done"}\n```'
+    $'two fences, the last not a result|```json\n{"verdict": "REVIEW"}\n```\nthen\n```sh\nbash t.sh\n```'
+)
+for c in "${bad_results[@]}"; do
+    label="${c%%|*}"
+    setup; task next 200
+    out="$(STUB_RES="${c#*|}" run_work)"
+    is  "$label: one resume (2 sessions)" "$(calls | wc -l | tr -d ' ')" "2"
+    is  "$label: stays in doing/ though it wrote ## Completed" "$(where 200)" "doing"
+    has "$label: stamped incomplete, no JSON result" "$(cat "$SANDBOX/docs/tasks/doing/200-item.md")" "run ended with no JSON result, after one resume"
+done
+has "the run says it resumes for the JSON result" "$out" "ended without its JSON result"
+: > "$SANDBOX/docs/tmp/stub-calls"
+out="$(run_work)"
+is  "the next work resumes it (a session, not the doing/ sweep)" "$(calls | wc -l | tr -d ' ')" "1"
+is  "…and its REVIEW result lands it" "$(where 200)" "review"
+lacks "…with the incomplete stamp dropped" "$(cat "$SANDBOX/docs/tasks/review/200-item.md")" "**Result**: incomplete"
+setup; task next 200
+out="$(STUB_200=proven STUB_RES="" run_work)"
+is  "proven into review/, no result: lands" "$(where 200)" "review"
+is  "…with no resume" "$(calls | wc -l | tr -d ' ')" "1"
+has "…the journal records the missing result" "$(cat "$SANDBOX"/docs/tmp/run-work-*.jsonl)" '"event":"result_missing","task":"200-item.md","folder":"review"'
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

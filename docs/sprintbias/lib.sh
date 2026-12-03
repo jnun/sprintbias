@@ -317,12 +317,14 @@ SPRINTBIAS_CONFIG_FILE="${SPRINTBIAS_CONFIG_FILE:-${_SPRINTBIAS_LIB_DIR%/*}/spri
 SPRINTBIAS_CONFIG_LOCAL_FILE="${SPRINTBIAS_CONFIG_LOCAL_FILE:-${_SPRINTBIAS_LIB_DIR%/*}/sprintbias.local.conf}"
 SPRINTBIAS_CONFIG_DEFAULT_FILE="${SPRINTBIAS_CONFIG_DEFAULT_FILE:-${_SPRINTBIAS_LIB_DIR}/default.conf}"
 # A personal file at the old path (a pull never moves it) moves on first use;
-# an old team or state file means setup.sh has not run since the update.
+# an old team file with no new one, or an old state file, means setup.sh has
+# not run since the update (beside docs/sprintbias.conf it is an older copy).
 if [ -f "${_SPRINTBIAS_LIB_DIR}/config.local" ] && [ ! -e "$SPRINTBIAS_CONFIG_LOCAL_FILE" ]; then
     mv "${_SPRINTBIAS_LIB_DIR}/config.local" "$SPRINTBIAS_CONFIG_LOCAL_FILE" 2>/dev/null \
         && echo "▸ Moved docs/sprintbias/config.local → docs/sprintbias.local.conf (its new home)." >&2
 fi
-if [ -f "${_SPRINTBIAS_LIB_DIR}/config" ] || [ -f "${_SPRINTBIAS_LIB_DIR}/DOC_STATE.md" ]; then
+if { [ -f "${_SPRINTBIAS_LIB_DIR}/config" ] && [ ! -e "$SPRINTBIAS_CONFIG_FILE" ]; } \
+   || [ -f "${_SPRINTBIAS_LIB_DIR}/DOC_STATE.md" ]; then
     echo "⚠ docs/sprintbias/ still holds this project's config or DOC_STATE.md: re-run setup.sh to move them to docs/sprintbias.conf and docs/sprintbias.state." >&2
 fi
 
@@ -335,7 +337,8 @@ _sprintbias_cfg_read_file() {
     local key="$1" file="$2" line val found=0
     [ -f "$file" ] && [ -r "$file" ] || return 1
     while IFS= read -r line || [ -n "$line" ]; do
-        case "$line" in "$key="*) val="${line#"$key="}"; found=1 ;; esac
+        # A file saved with Windows line ends (a config moved whole) reads the same.
+        case "$line" in "$key="*) val="${line#"$key="}"; val="${val%$'\r'}"; found=1 ;; esac
     done < "$file"
     [ "$found" = 1 ] || return 1
     printf '%s\n' "${val}"
@@ -359,6 +362,7 @@ _sprintbias_cfg_preload() {
     for f in "$SPRINTBIAS_CONFIG_DEFAULT_FILE" "$SPRINTBIAS_CONFIG_FILE" "$SPRINTBIAS_CONFIG_LOCAL_FILE"; do
         [ -f "$f" ] && [ -r "$f" ] || continue
         while IFS= read -r line || [ -n "$line" ]; do
+            line="${line%$'\r'}"
             case "$line" in [A-Za-z_]*=*) ;; *) continue ;; esac
             for k in "$@"; do
                 case "$line" in "$k="*) printf -v "_SBC_$k" '%s' "${line#"$k="}" ;; esac
@@ -692,8 +696,9 @@ Test loop: build, test, adjust, resolve, fix, submit, in that order (test.md ## 
 - A failing test: ## Test log (command, failing test, error excerpt).
 - Each edge case or bug you find: ### Edges found: - <class>: <case>.
 - Submit for review: open ## Completed with **Summary**: <one plain sentence: what changed> and the tests you ran;
-  run ./sprint.sh proof <id> "<targeted test command>" (a pass writes the **Proof**: line; its dependents may start) and move to review/. Without it the task is "in review, unproven".
-A Done when line naming the project's full suite: in a plan, plan close (ship plan:N) meets it; run the task's **Tests** and targeted tests. In no plan, run it.
+  run ./sprint.sh proof <id> "<targeted test command>" and move to review/. Without it the task is "in review, unproven".
+- Name what each new test guards (test.md ## Proving work).
+Run the task's **Tests** until they pass; the full suite runs at plan close (ship plan:N), which meets a Done when line naming it. In no plan, run it.
 A new problem: ./sprint.sh newtask "<problem>" --from-plan <its Plan>, fill Problem and Done when, keep going.
 A call only the person can make: ## Outcome, **Result**: decision, **Reason**: <the question>. Stop.
 EOF
@@ -831,8 +836,8 @@ sprintbias_break_attack() {
   those pass.
 - Write tests designed to fail, aimed at the changed code, next to the
   task's tests: first each Break: line of the policy rules the change
-  touches, then the classes in test.md ## Edge cases. Run only them and the task's
-  targeted tests.
+  touches, then the classes in test.md ## Edge cases. Name what each guards
+  (test.md ## Proving work). Run only them and the task's targeted tests.
 EOF
 }
 
@@ -847,7 +852,7 @@ what its change gets wrong before a person sees it.
 $(sprintbias_policy test)
 $(sprintbias_policy audit)
 Task file: $1 — read its ## Done when and ## Completed (### Files changed),
-then the changed code (git diff on those files, or read them).
+then the changed code (read them).
 $(sprintbias_break_attack)
 - Re-prove with ./sprint.sh proof $id "<targeted test command>": it rewrites
   the **Proof**: line. Your notes go on the **Breaker**: line.
@@ -923,16 +928,71 @@ _sprintbias_break_result() {
         && mv "$file.tmp" "$file"
 }
 
-# sprintbias_run_bounded SECS MARK CMD [ARGS…] — run CMD in a subshell marked MARK ("-" = fresh),
-# stdin /dev/null, at most SECS s (0 = no limit). Returns 124 on timeout, else CMD's exit code;
-# nothing CMD started is left running.
+# A session's end on its stream: python3 -c "$_SPRINTBIAS_RESULT_END_PY" LOG OFFSET PID follows
+# LOG from byte OFFSET while PID lives; exits 0 at the first top-level "type":"result" event
+# that is a success (no is_error, no error_* subtype), 1 once PID is gone.
+IFS= read -r -d '' _SPRINTBIAS_RESULT_END_PY <<'PY' || true
+import json, os, sys, time
+log, off, pid = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+part = b""
+def alive():
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+while True:
+    live = alive()
+    try:
+        with open(log, "rb") as f:
+            f.seek(off)
+            data = f.read()
+    except OSError:
+        data = b""
+    off += len(data)
+    lines = (part + data).split(b"\n")
+    part = lines.pop()
+    for ln in lines:
+        if b"result" not in ln:
+            continue
+        try:
+            ev = json.loads(ln)
+        except ValueError:
+            continue
+        if (isinstance(ev, dict) and ev.get("type") == "result" and not ev.get("is_error")
+                and not str(ev.get("subtype") or "").startswith("error")):
+            sys.exit(0)
+    if not live:
+        sys.exit(1)
+    time.sleep(0.5)
+PY
+
+# sprintbias_run_bounded SECS MARK CMD [ARGS…] — CMD in a subshell marked MARK ("-" = fresh), stdin /dev/null, at most SECS s (0 = none);
+# 124 on timeout, else CMD's code, and nothing it started is left running. SPRINTBIAS_END_AT_RESULT=<stream log> ends it at its first
+# success result: SPRINTBIAS_KILL_GRACE s to exit on its own, then its tree is stopped and the call returns 0.
 sprintbias_run_bounded() {
-    local secs="$1" mark="$2" pid watcher="" flag="" rc=0
+    local secs="$1" mark="$2" pid watcher="" flag="" rc=0 rlog="${SPRINTBIAS_END_AT_RESULT:-}"
+    local rwatch="" rflag="" off=0 grace
     shift 2
     [ "$mark" = "-" ] && mark="$(sprintbias_run_mark)"
     case "$secs" in ''|*[!0-9]*) secs=0 ;; esac
-    ( sprintbias_mark_env "$mark"; "$@" ) &
+    [ -n "$rlog" ] && [ -f "$rlog" ] && off="$(wc -c < "$rlog" | tr -d ' ')"
+    ( unset SPRINTBIAS_END_AT_RESULT; sprintbias_mark_env "$mark"; "$@" ) &
     pid=$!
+    if [ -n "$rlog" ]; then
+        rflag="$(mktemp "${TMPDIR:-/tmp}/sb-result.XXXXXX")"; rm -f "$rflag"
+        grace="${SPRINTBIAS_KILL_GRACE:-2}"
+        case "$grace" in ''|*[!0-9]*) grace=2 ;; esac
+        # Result watch: a session that reported success and stays up (a background shell, a
+        # hook) is stopped after the grace, so its slot and files go to the next task. Without a
+        # working python3 the session ends as before.
+        ( python3 -c "$_SPRINTBIAS_RESULT_END_PY" "$rlog" "$off" "$pid" || exit 0
+          sleep "$grace"
+          kill -0 "$pid" 2>/dev/null || exit 0
+          : > "$rflag"
+          sprintbias_kill_marked "$pid" "$mark" ) </dev/null >/dev/null 2>&1 &
+        rwatch=$!
+    fi
     if [ "$secs" -gt 0 ]; then
         flag="$(mktemp "${TMPDIR:-/tmp}/sb-bound.XXXXXX")"; rm -f "$flag"
         # Watchdog: on expiry, mark the timeout and stop the run. Its output is
@@ -950,6 +1010,12 @@ sprintbias_run_bounded() {
         kill "$watcher" 2>/dev/null || true
         wait "$watcher" 2>/dev/null || true
         if [ -f "$flag" ]; then rm -f "$flag"; rc=124; fi
+    fi
+    if [ -n "$rwatch" ]; then
+        pkill -P "$rwatch" 2>/dev/null || true
+        kill "$rwatch" 2>/dev/null || true
+        wait "$rwatch" 2>/dev/null || true
+        if [ -f "$rflag" ]; then rm -f "$rflag"; rc=0; fi
     fi
     sprintbias_kill_marked "$mark"
     return "$rc"
@@ -1446,13 +1512,70 @@ sprintbias_file_doc_followups() {
 }
 
 # The map method: one source of scan, format and rules for every command that writes the map.
-# Run from the project root so the stamp names its HEAD.
+# The line a session writes: the date only. sprintbias_map_stamp adds the fingerprint once the
+# map is written, since the fingerprint covers the paths the finished map lists.
 sprintbias_map_checked_line() {
-    local line head
-    line="**Checked:** $(date +%Y-%m-%d)"
-    head="$(git rev-parse --short HEAD 2>/dev/null || true)"
-    [ -n "$head" ] && line="$line @ $head"
-    printf '%s\n' "$line"
+    printf '**Checked:** %s\n' "$(date +%Y-%m-%d)"
+}
+
+# _sprintbias_map_listed MAP -> "code|src<TAB>path" per backticked, space-free token outside
+# ## Commands and ## Known edges, tagged with its section (code = ## Code).
+_sprintbias_map_listed() {
+    awk '
+        /^## / { sec = $0; next }
+        sec ~ /^## (Commands|Known edges)/ || /^\*\*Checked:\*\*/ { next }
+        { t = (sec ~ /^## Code/) ? "code" : "src"
+          while (match($0, /`[^` ]+`/)) {
+              p = substr($0, RSTART + 1, RLENGTH - 2); $0 = substr($0, RSTART + RLENGTH)
+              sub(/#.*/, "", p)  # CLAUDE.md#rules names CLAUDE.md
+              if (p != "") print t "\t" p } }
+    ' "$1" | grep -vE $'\t''([*<>$]|-|https?:)' || true
+}
+
+# sprintbias_map_fingerprint [MAP] -> cksum of manifests (root, listed folders), CI files, paths
+# listed outside ## Code (path + content, sorted; no dot entries inside a listed folder) and top
+# doc names, map left out. Run from the project root; same files, same value, with or without git.
+sprintbias_map_fingerprint() {
+    local map="${1:-$SPRINTBIAS_PROJECT_MAP}" self listed files p f
+    self="${map#./}"
+    listed=$(_sprintbias_map_listed "$map")
+    files=$(
+        { printf '%s\n' "$listed" | cut -f2 | sed 's#/*$##'; echo .; } | sort -u \
+          | while IFS= read -r p; do
+            [ -d "$p" ] || continue
+            find "$p" -maxdepth 1 -type f \( -name package.json -o -name Cargo.toml -o -name go.mod \
+                -o -name pyproject.toml -o -name Gemfile -o -name pom.xml -o -name 'build.gradle*' \
+                -o -name composer.json -o -name 'requirements*.txt' -o -name Makefile \
+                -o -name 'Dockerfile*' -o -name 'docker-compose*' -o -name 'compose.y*ml' -o -name '*.tf' \) 2>/dev/null
+        done
+        [ -f .gitlab-ci.yml ] && echo .gitlab-ci.yml
+        find .github/workflows .circleci -mindepth 1 -name '.*' -prune -o -type f -print 2>/dev/null
+        printf '%s\n' "$listed" | awk -F'\t' '$1 == "src" { print $2 }' | sed 's#/*$##' | while IFS= read -r p; do
+            if [ -f "$p" ]; then printf '%s\n' "$p"
+            elif [ -d "$p" ]; then
+                # Dot entries (.git, .DS_Store, editor swap files) and node_modules are
+                # per-machine noise; a listed dot folder itself (.github/) is still walked.
+                find "$p" -mindepth 1 \( -name '.*' -o -name node_modules \) -prune -o -type f -print 2>/dev/null
+            fi
+        done
+    )
+    {
+        printf '%s\n' "$files" | sed 's#^\./##' | grep -vxF -- "$self" | sed '/^$/d' | LC_ALL=C sort -u \
+          | while IFS= read -r f; do printf 'F %s\n' "$f"; cat -- "$f" 2>/dev/null; done
+        { find . -maxdepth 1 -type f -name '*.md'; find docs -maxdepth 1 -type f -name '*.md' 2>/dev/null; } \
+            | sed 's#^\./##' | grep -vxF -- "$self" | LC_ALL=C sort | sed 's/^/D /'
+    } | cksum | cut -d' ' -f1
+}
+
+# sprintbias_map_stamp [MAP] -> rewrite the map's **Checked:** line as "<today> @ <fingerprint>";
+# a file with no stamp line is left as it is. Run from the project root after a session writes
+# the map.
+sprintbias_map_stamp() {
+    local map="${1:-$SPRINTBIAS_PROJECT_MAP}" line tmp
+    grep -q '^\*\*Checked:\*\*' "$map" 2>/dev/null || return 0
+    line="**Checked:** $(date +%Y-%m-%d) @ $(sprintbias_map_fingerprint "$map")"
+    tmp=$(SB_L="$line" awk '!d && /^\*\*Checked:\*\*/ { print ENVIRON["SB_L"]; d = 1; next } { print }' "$map")
+    printf '%s\n' "$tmp" > "$map"
 }
 
 sprintbias_map_scan() {
@@ -1623,18 +1746,8 @@ sprintbias_profile_check() {
     # Listed paths: backticked, space-free tokens outside ## Commands and
     # ## Known edges, each tagged with its section. Every path must exist; only paths outside
     # ## Code are tracked for change (code folders change on every task).
-    local tagged paths tracked
-    tagged=$(awk '
-        /^## / { sec = $0; next }
-        sec ~ /^## (Commands|Known edges)/ || /^\*\*Checked:\*\*/ { next }
-        { t = (sec ~ /^## Code/) ? "code" : "src"
-          while (match($0, /`[^` ]+`/)) {
-              p = substr($0, RSTART + 1, RLENGTH - 2); $0 = substr($0, RSTART + RLENGTH)
-              sub(/#.*/, "", p)  # CLAUDE.md#rules names CLAUDE.md
-              if (p != "") print t "\t" p } }
-    ' "$map" | grep -vE $'\t''([*<>$]|-|https?:)' || true)
-    paths=$(printf '%s\n' "$tagged" | cut -f2 | sed '/^$/d' | sort -u)
-    tracked=$(printf '%s\n' "$tagged" | awk -F'\t' '$1 == "src" { print $2 }' | sort -u)
+    local paths
+    paths=$(_sprintbias_map_listed "$map" | cut -f2 | sed '/^$/d' | sort -u)
     while IFS= read -r p; do
         [ -z "$p" ] && continue
         [ -e "${p%/}" ] || missing+=("$p")
@@ -1653,49 +1766,19 @@ sprintbias_profile_check() {
         issues=1
     fi
 
-    local stamp sha date
+    # The stamp's fingerprint (sprintbias_map_fingerprint) against the files now. A date-only
+    # stamp (hand-written or older) gets no staleness check; an old commit stamp reads stale once.
+    local stamp fp date
     stamp=$(grep -m1 '^\*\*Checked:\*\*' "$map" || true)
     if [ -z "$stamp" ]; then
         echo "▸ Project map has no **Checked:** stamp — refresh: ./sprint.sh profile"
         return 1
     fi
     date=$(printf '%s' "$stamp" | grep -oE '[0-9]{4}-[0-9]{2}-[0-9]{2}' | head -1 || true)
-    sha=$(printf '%s' "$stamp" | sed -n 's/.*@ *\([0-9a-fA-F]\{4,40\}\).*/\1/p')
-    if [ -n "$sha" ] && git rev-parse --git-dir >/dev/null 2>&1 \
-       && git cat-file -e "${sha}^{commit}" 2>/dev/null; then
-        local changed added rel=() f l
-        changed=$(git diff --name-only "$sha" -- 2>/dev/null || true)
-        added=$( { git diff --name-only --diff-filter=A "$sha" -- 2>/dev/null; \
-                   git ls-files --others --exclude-standard 2>/dev/null; } || true)
-        while IFS= read -r f; do
-            [ -z "$f" ] && continue
-            [ "$f" = "${map#./}" ] && continue
-            case "${f##*/}" in
-                package.json|Cargo.toml|go.mod|pyproject.toml|Gemfile|pom.xml|build.gradle*|composer.json|requirements*.txt|Makefile|Dockerfile*|docker-compose*|compose.y*ml|*.tf)
-                    rel+=("$f"); continue ;;
-            esac
-            case "$f" in .github/workflows/*|.gitlab-ci.yml|.circleci/*) rel+=("$f"); continue ;; esac
-            while IFS= read -r l; do
-                [ -z "$l" ] && continue
-                l="${l%/}"
-                if [ "$f" = "$l" ] || [ "${f#"$l"/}" != "$f" ]; then rel+=("$f"); break; fi
-            done <<< "$tracked"
-        done <<< "$changed"
-        while IFS= read -r f; do
-            # the map itself sits at docs/project.md, a top-level doc
-            [ "$f" = "${map#./}" ] && continue
-            case "$f" in [!/]*.md) [ "${f%/*}" = "$f" ] && rel+=("$f") ;; esac
-            case "$f" in docs/[!/]*.md) [ "${f#docs/*/}" = "$f" ] && rel+=("$f") ;; esac
-        done <<< "$added"
-        if [ ${#rel[@]} -gt 0 ]; then
-            local uniq shown n
-            uniq=$(printf '%s\n' "${rel[@]}" | sort -u)
-            n=$(printf '%s\n' "$uniq" | wc -l | tr -d ' ')
-            shown=$(printf '%s\n' "$uniq" | head -4 | paste -sd, - | sed 's/,/, /g')
-            [ "$n" -gt 4 ] && shown="$shown, …"
-            echo "▸ Project map may be out of date — $n file(s) it tracks changed since ${date:-its last check} ($shown) — refresh: ./sprint.sh profile"
-            issues=1
-        fi
+    fp=$(printf '%s' "$stamp" | sed -n 's/.*@ *\([0-9A-Za-z]\{1,\}\).*/\1/p')
+    if [ -n "$fp" ] && [ "$fp" != "$(sprintbias_map_fingerprint "$map")" ]; then
+        echo "▸ Project map may be out of date — files it tracks changed since ${date:-its last check} — refresh: ./sprint.sh profile"
+        issues=1
     fi
     return "$issues"
 }
@@ -1932,7 +2015,7 @@ sprintbias_log_path() {
 : <<'EVENTS'
   `session_started`: command, step, task, provider, model, mode, pid, log; `session_ended` adds exit, seconds, result, summary; steps `resume` (rerun), `repair` (repair round).
   `task_waiting`: task, reason (`files`, `deps`). `run_cost`: wall_s, ai_s, sessions, reruns, repairs, wait_files_s, wait_deps_s. `run`: pid, count, parallel, jobs, plan; `run_end`.
-  `task_started`, `post_land_started`, `skipped`: task (mode, reason). `task_landed`: task, folder, proof. `routed`: task, dest, outcome, reason/note.
+  `task_started`, `post_land_started`, `skipped`: task (mode, reason). `task_landed`: task, folder, proof. `result_missing`: task, folder (a finished session gave no JSON result). `routed`: task, dest, outcome, reason/note.
   `crashed`: task, outcome, rc, reason/log. `follow_on`: task, parent, joined, reason. `stall_resumed`: task, age. `decision_filed`: task, decision, question.
 EVENTS
 _SB_JOURNAL="${_SB_JOURNAL:-}"
@@ -3257,15 +3340,19 @@ sprintbias_shared_files_init() {
     SPRINTBIAS_SHARED_SET=1
 }
 
-# sprintbias_declared_files FILE [all] -> the paths on the task's **Touching:** line (or the list
-# under it), one per line, normalized; work and plan check both read paths here. With all, also
+# sprintbias_declared_files FILE [all|uses] -> the paths on the task's **Touching:** line (or the
+# list under it; with uses, its **Uses:** line), one per line, normalized. With all, also
 # References and Files changed, each tagged "T|R|F<TAB>path".
 sprintbias_declared_files() {
-    local f="$1" mode="${2:-}" root="$PWD"
+    local f="$1" mode="${2:-}" root="$PWD" fre
     [ -f "$f" ] || return 0
     sprintbias_shared_files_init
     [ "$root" = "/" ] && root=""
-    awk -v root="$root" -v mode="$mode" -v shared=" ${SPRINTBIAS_SHARED_FILES:-} " "$SPRINTBIAS_AWK_FENCE"'
+    fre='^[[:space:]]*([-*+][[:space:]]+)?([*][*]Touching(:[*][*]|[*][*][[:space:]]*:)|Touching:)'
+    # Uses is read in its bold form only: a plain "Uses:" is prose (a ## Notes bullet sits above ## Grounding).
+    [ "$mode" = uses ] && fre='^[[:space:]]*([-*+][[:space:]]+)?[*][*]Uses(:[*][*]|[*][*][[:space:]]*:)'
+    awk -v root="$root" -v mode="$mode" -v shared=" ${SPRINTBIAS_SHARED_FILES:-} " \
+        -v fre="$fre" "$SPRINTBIAS_AWK_FENCE"'
     function add(p,    lp) {
       if (index(p, "://")) return
       if (p ~ /^([A-Za-z]\.)+[A-Za-z]?\.$/) return            # e.g. i.e. U.S.
@@ -3340,13 +3427,16 @@ sprintbias_declared_files() {
     { gsub(/\r/, "") }
     sb_fence($0, fence) { fence = !fence; next }
     fence { next }
+    # An HTML comment (the template hints) is guidance, not a declaration.
+    cmt { if (index($0, "-->")) cmt = 0; next }
+    /^[[:space:]]*<!--/ { if (!index($0, "-->")) cmt = 1; next }
     list {
       if ($0 ~ /^[[:space:]]*$/ && !started) next
       if ($0 ~ /^[[:space:]]*[-*+][[:space:]]/) { started = 1; s = $0; sub(/^[[:space:]]*[-*+][[:space:]]+/, "", s); tag = "T"; line(s); next }
       if (mode != "all") exit
       list = 0
     }
-    !touched && /^[[:space:]]*([-*+][[:space:]]+)?(\*\*Touching(:\*\*|\*\*[[:space:]]*:)|Touching:)/ {
+    !touched && $0 ~ fre {
       s = $0; sub(/^[^:]*:(\*\*)?/, "", s)
       if (s ~ /^[[:space:]]*$/) { list = 1; touched = 1; next }
       tag = "T"; line(s)
@@ -3367,6 +3457,41 @@ sprintbias_declared_files() {
     }
   ' "$f" 2>/dev/null || true
   return 0
+}
+
+# sprintbias_paths_overlap A B -> 0 when two declared paths name the same file, one is a
+# directory holding the other (migrations/ covers migrations/001.sql), or one is a partial
+# path the other ends in or holds (work.sh names scripts/work.sh); ./ and // collapse first.
+sprintbias_paths_overlap() {
+  local a="$1" b="$2" s=/ d=/./
+  # Variables, not escapes: bash 3.2 keeps a backslash in the replacement.
+  while :; do case "$a" in *//*) a="${a//$s$s/$s}" ;; */./*) a="${a//$d/$s}" ;; ./*) a="${a#./}" ;; *) break ;; esac; done
+  while :; do case "$b" in *//*) b="${b//$s$s/$s}" ;; */./*) b="${b//$d/$s}" ;; ./*) b="${b#./}" ;; *) break ;; esac; done
+  a="${a%/}"; b="${b%/}"
+  [ -n "$a" ] && [ -n "$b" ] || return 1
+  [ "$a" = "$b" ] && return 0
+  case "$b" in "$a"/*|*/"$a"|*/"$a"/*) return 0 ;; esac
+  case "$a" in "$b"/*|*/"$b"|*/"$b"/*) return 0 ;; esac
+  return 1
+}
+
+# sprintbias_files_overlap LIST_A LIST_B -> 0 when any path in one newline list overlaps
+# any in the other; prints the first shared path.
+sprintbias_files_overlap() {
+  local a b
+  [ -n "$1" ] && [ -n "$2" ] || return 1
+  while IFS= read -r a; do
+    [ -n "$a" ] || continue
+    while IFS= read -r b; do
+      [ -n "$b" ] || continue
+      if sprintbias_paths_overlap "$a" "$b"; then printf '%s' "$a"; return 0; fi
+    done <<EOF
+$2
+EOF
+  done <<EOF
+$1
+EOF
+  return 1
 }
 
 # ── Plan shape: critical path, overlap, oversized members ────────────
@@ -3558,7 +3683,7 @@ sprintbias_plan_shape() {
             print s
             if (best >= 2) { chain = ""; for (x = bi; x; x = par[x]) chain = "#" ids[x] (chain == "" ? "" : " → " chain); print "  Path:        " chain }
             if (cyc != "") print "  Cycle:      " cyc " — " (ncyc == 1 ? "its Depends on names itself" : "their Depends on loops") "; left out of the path"
-            # Paths overlap as work.sh _paths_overlap reads them (a folder holds its files, a
+            # Paths overlap as sprintbias_paths_overlap reads them (a folder holds its files, a
             # partial path names the longer one); the shorter folds into the longer, unlisted.
             for (a = 1; a <= np; a++) { pa = porder[a]
                 for (b = 1; b <= np; b++) { pb = porder[b]
@@ -4838,9 +4963,9 @@ _sprintbias_insert_after() {
     ' "$1" > "$1.tmp" && mv "$1.tmp" "$1"
 }
 
-# _sprintbias_human_test_refresh HT CHECKS -> add new checks to HT; a reworded check (same #ID,
-# most words shared, old one gone from the member) replaces its line unchecked. Never reorders
-# or drops a line, so a run with nothing new writes nothing.
+# _sprintbias_human_test_refresh HT CHECKS -> add new checks to HT; a reworded check (same #ID tag,
+# the framework's copy; untagged lines are the person's) replaces a stale line of its tag unchecked,
+# closest wording first. Never reorders or drops a line, so a run with nothing new writes nothing.
 _sprintbias_human_test_refresh() {
     local ht="$1" checks="$2" have new="" line kind a b tmp
     have=$(_sprintbias_items "$ht" signoff)
@@ -4874,16 +4999,19 @@ EOT
             n = split(ENVIRON["SB_HAVE"], h, "\n")
             for (i = 1; i <= n; i++) if (h[i] != "" && !(h[i] in cur) && tag(h[i]) != "") stale[h[i]] = 1
             m = split(ENVIRON["SB_NEW"], w, "\n")
-            for (j = 1; j <= m; j++) {
-                if (w[j] == "") continue
-                t = strip(w[j]); g = tag(t); best = ""; score = 0.5
+            # Close rewordings pair first (half the words shared); then each new check left
+            # takes any stale line still under its tag, so no stale tagged line lingers.
+            for (pass = 1; pass <= 2; pass++) for (j = 1; j <= m; j++) {
+                if (w[j] == "" || (j in done)) continue
+                t = strip(w[j]); g = tag(t); best = ""; score = (pass == 1) ? 0.5 : -1
                 if (g != "") for (o in stale) if (tag(o) == g) {
                     v = overlap(substr(o, length(g) + 1), substr(t, length(g) + 1))
                     if (v >= score) { score = v; best = o }
                 }
-                if (best != "") { printf "swap\t%s\t%s\n", best, t; delete stale[best] }
-                else printf "add\t%s\n", w[j]
+                if (best != "") { out[j] = "swap\t" best "\t" t; delete stale[best]; done[j] = 1 }
+                else if (pass == 2) out[j] = "add\t" w[j]
             }
+            for (j = 1; j <= m; j++) if (j in out) print out[j]
         }')
     new=""
     while IFS=$'\t' read -r kind a b; do
@@ -4891,11 +5019,6 @@ EOT
             add) new="$new$a
 " ;;
             swap)
-                # Only a line the member's own task file once held is a stale
-                # copy; one a person wrote in the test stays, and the new
-                # wording is added beside it.
-                _sprintbias_was_member_check "$a" || { new="$new- [ ] $b
-"; continue; }
                 tmp=$(SB_OLD="$a" SB_NEW="$b" awk '
                     BEGIN { o = ENVIRON["SB_OLD"]; nw = ENVIRON["SB_NEW"] }
                     /^## Signoff \(human\)[[:space:]]*$/ { sec = 1; print; next }
@@ -4912,32 +5035,6 @@ $plan_out
 EOT
     [ -n "$new" ] && SB_ADD="$new" _sprintbias_human_test_place "$ht"
     return 0
-}
-
-# _sprintbias_was_member_check "#ID: text" -> 0 when that check once sat in task ID's file (git
-# history); else 1. awk reads to the end so git never gets SIGPIPE under pipefail.
-_sprintbias_was_member_check() {
-    local id text
-    [[ "$1" =~ ^#([0-9]+)(\ assumed)?:\ ?(.*)$ ]] || return 1
-    id="${BASH_REMATCH[1]}"; text="${BASH_REMATCH[3]}"
-    git rev-parse --git-dir >/dev/null 2>&1 || return 1
-    git log -p -U100000 --format= -- ":(glob)docs/tasks/*/$id-*.md" 2>/dev/null | SB_T="$text" awk '
-        function flush(s) { if (cur[s] == t) hit = 1; cur[s] = "" }
-        function feed(s, l) {
-            sub(/[[:space:]]+$/, "", l)
-            if (l !~ /[^[:space:]]/ || l ~ /^#/ || l ~ /^\*\*[^*]/) { flush(s); return }
-            if (l ~ /^[[:space:]]*[-*][[:space:]]/) {
-                flush(s); sub(/^[[:space:]]*[-*][[:space:]]+(\[[ xX]\][[:space:]]*)?/, "", l); cur[s] = l
-            } else if (cur[s] != "") { sub(/^[[:space:]]+/, "", l); cur[s] = cur[s] " " l }
-        }
-        BEGIN { t = ENVIRON["SB_T"] }
-        /^diff --git / { flush("o"); flush("n"); hdr = 1; next }
-        /^@@/ { flush("o"); flush("n"); hdr = 0; next }
-        hdr || /^\\/ { next }
-        { c = substr($0, 1, 1); l = substr($0, 2)
-          if (c != "+") feed("o", l)
-          if (c != "-") feed("n", l) }
-        END { flush("o"); flush("n"); exit hit ? 0 : 1 }'
 }
 
 # sprintbias_is_deferred_human_test FILE -> 0 for a human test set aside (**Plan**: none,

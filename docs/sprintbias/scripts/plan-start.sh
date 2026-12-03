@@ -153,8 +153,9 @@ RERUN=0
 
 echo "▸ Starting plan: $(basename "$PLAN_FILE")"
 # The gate grounds each member in the project map — flag drift first (no AI;
-# silent when current).
-sprintbias_profile_check >&2 || true
+# silent when current); a run (pipeline.sh) checked once already and says so.
+[ -n "${_SPRINTBIAS_MAP_CHECKED:-}" ] || sprintbias_profile_check >&2 || true
+unset _SPRINTBIAS_MAP_CHECKED
 echo ""
 if [ "$RERUN" -eq 1 ]; then
   echo "  Plan already started — checking members."

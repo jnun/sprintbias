@@ -154,3 +154,7 @@ Tests run: `bash docs/tests/test-work-pipeline.sh` (95 passed), `bash docs/tests
 - CHANGELOG.md
 
 **Proof**: 2026-11-27 · bash docs/tests/test-work-pipeline.sh && bash docs/tests/test-work-landing.sh · pass
+
+**Breaker**: 9 cases tried · polish
+
+**Polished**: 2026-12-02 · 2 fixed · 0 filed

@@ -12,6 +12,11 @@
 #   4. A person's step is filed as the person's task and listed for them.
 #   5. Bounds: at most 3 look-again rounds; a second CLI crash stops the run;
 #      --hours takes a whole number; work N runs the same stages on one task.
+#   6. (#694) A batch session ends with one result for the batch; a member it
+#      left in doing/ gets its own solo resume, and that resume's JSON result
+#      routes it (REVIEW writes its ## Completed).
+#   7. (#783) A stale project map warns once per run, before the first stage;
+#      work count N and plan start N alone warn once each; a current map, never.
 #
 # Discovered by run-all.sh (test-*.sh). Dev-only (does not ship).
 
@@ -98,7 +103,7 @@ out="$(run work)"
 eq  "at most 3 look-again rounds (4 work rounds)" "$(grep -c 'Look again (round' <<<"$out")" "3"
 has "the run says the next work carries on" "$out" "Still workable after 3 look-again rounds"
 board
-echo "STUB_CRASH_101=1" >> "$TMP_ENV"; echo "STUB_CRASH_102=1" >> "$TMP_ENV"
+echo "STUB_FAIL_101=1" >> "$TMP_ENV"; echo "STUB_FAIL_102=1" >> "$TMP_ENV"
 out="$(run work --steady)"
 has "a second CLI crash stops the run" "$out" "stopped: the AI CLI crashed twice"
 hasnt "no polish after the stop" "$out" "Polish plan"
@@ -124,7 +129,56 @@ out="$(run work 201 --no-break)"
 eq  "work N --no-break lands that task" "$(ls "$B/docs/tasks/review")" "201-thing-201.md"
 has "…with its Proof line" "$(cat "$B/docs/tasks/review/201-thing-201.md")" "**Proof**:"
 hasnt "…and no breaker or polish" "$out" "Polish task"
-eq  "…and no AI step after the worker" "$(grep -vc '^work' "$STUB_EVENTS" || true)" "0"
+eq  "…and no AI step after the worker" "$(grep -vEc '^(work|session)' "$STUB_EVENTS" || true)" "0"
+
+echo "Test 6: a batch ends with one result; a member left in doing/ is routed by its solo resume's result"
+board
+rm -f "$B"/docs/tasks/next/*.md "$B"/docs/tasks/backlog/*.md "$B"/docs/plans/*.md
+for i in 501 502; do
+  printf '# Task %s: Small %s\n\n**Size**: small\n**Plan**: none\n**Depends on**: none\n\n## Done when (automated)\n\n- [ ] `true`\n\n## Grounding\n\n**Touching:** src/one.sh\n\n## Questions\n\n**Status: READY**\n' \
+    "$i" "$i" > "$B/docs/tasks/next/$i-small-$i.md"
+done
+printf 'STUB_RESUME_502=1\nSTUB_JSONONLY_502=1\n' >> "$TMP_ENV"
+out="$(run work --no-break)"
+eq  "the batch prompt asks for one result" "$(grep -c 'verdict is one of: REVIEW, DECISION' "$STUB_EVENTS.batch" 2>/dev/null)" "1"
+has "…for the whole batch" "$(cat "$STUB_EVENTS.batch" 2>/dev/null)" "one result for the whole batch"
+eq  "one batch session, then 502's solo resume" "$(grep -c '^work-start 502 ' "$STUB_EVENTS")/$(grep -c '^work-start 501 ' "$STUB_EVENTS")" "2/1"
+eq  "both land in review/" "$(ls "$B/docs/tasks/review" | tr '\n' ' ')" "501-small-501.md 502-small-502.md "
+has "502's ## Completed is written from its resume's result" "$(cat "$B/docs/tasks/review/502-small-502.md" 2>/dev/null)" "**Summary**: resumed alone"
+hasnt "501 keeps its own record" "$(cat "$B/docs/tasks/review/501-small-501.md" 2>/dev/null)" "resumed alone"
+
+echo "Test 7: (#783) the map check prints once per run"
+# map EDGES -> docs/project.md listing t/bug.sh with EDGES ## Known edges lines,
+# stamped current; stale_map makes the stamp's fingerprint stale.
+map() {
+  { printf '# Map\n\n## Sources of truth\n**Tests:** `t/bug.sh`\n\n## Known edges\n'
+    for i in $(seq 1 "$1"); do echo "- edge $i"; done
+    printf '\n**Checked:** 2026-01-01\n'; } > "$B/docs/project.md"
+  (cd "$B" && bash -c 'source docs/sprintbias/lib.sh >/dev/null 2>&1; sprintbias_map_stamp docs/project.md')
+}
+stale_map() { map 16; echo "# changed" >> "$B/t/bug.sh"; }
+once() {  # once LABEL OUT -> each map warning once, every one naming ./sprint.sh profile
+  eq  "$1: the Known edges warning prints once" "$(grep -c 'Known edges lines' <<<"$2" || true)" "1"
+  eq  "$1: the out-of-date warning prints once" "$(grep -c 'may be out of date' <<<"$2" || true)" "1"
+  eq  "$1: each map line names ./sprint.sh profile" "$(grep 'Project map' <<<"$2" | grep -vc './sprint.sh profile' || true)" "0"
+}
+board; stale_map
+out="$(run work --no-break)"
+once "bare work" "$out"
+has "…and the run still starts plan 2" "$out" "Starting plan 2 (all members in backlog/)"
+_w="$(grep -n 'may be out of date' <<<"$out" | head -1 | cut -d: -f1)"
+_s="$(grep -n 'Starting plan 2' <<<"$out" | head -1 | cut -d: -f1)"
+[ -n "$_w" ] && [ -n "$_s" ] && [ "$_w" -lt "$_s" ] && ok "…before the first stage" || bad "…before the first stage (warning line ${_w:-none}, stage line ${_s:-none})"
+board; stale_map
+once "work count 1 on its own" "$(run work count 1)"
+board; stale_map
+once "plan start 2 on its own" "$(run plan start 2)"
+board; map 3
+out="$(run work --no-break)"
+hasnt "a current map: bare work prints no map line" "$out" "Project map"
+hasnt "…work count 1 none" "$(run work count 1)" "Project map"
+board; map 3
+hasnt "…plan start 2 none" "$(run plan start 2)" "Project map"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

@@ -78,12 +78,15 @@ case "$(eval "printf '%s' \"\${STUB_$id:-done}\"")" in
   silent) ;;
   # wrote:N — ## Completed with a proof line, then exit N; bare:N — ## Completed
   # with no proof line (work's proof runs its **Tests**), then exit N.
-  wrote:*) printf '\n## Completed\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n' >> "$f"; exit "${STUB_200#*:}" ;;
-  bare:*)  printf '\n## Completed\n\n**Summary**: built it.\n' >> "$f"; exit "${STUB_200#*:}" ;;
+  wrote:*) printf '\n## Completed\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n' >> "$f"; brc="${STUB_200#*:}" ;;
+  bare:*)  printf '\n## Completed\n\n**Summary**: built it.\n' >> "$f"; brc="${STUB_200#*:}" ;;
 esac
+# The JSON result: REVIEW once ## Completed is written (#694).
+r=""; grep -qs '^## Completed' "$f" && r=',"result":"```json\n{\"verdict\": \"REVIEW\"}\n```"'
 # STUB_AFTER="ID:CMD" runs CMD once task ID's run is done (mid-run scenery).
 if [ -n "${STUB_AFTER:-}" ] && [ "$id" = "${STUB_AFTER%%:*}" ]; then eval "${STUB_AFTER#*:}"; fi
-printf '{"type":"result","subtype":"success"}\n'
+[ "${brc:-0}" = 0 ] || exit "$brc"
+printf '{"type":"result","subtype":"success"%s}\n' "$r"
 STUBEOF
     chmod +x "$SANDBOX/stub-cli"
 }

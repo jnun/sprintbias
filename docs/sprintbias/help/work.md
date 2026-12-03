@@ -72,13 +72,14 @@ BREAK_MAX_TURNS (50) and MODEL_BREAK tune it.
 
 **Parallel and fast.** Fast mode (`config set FAST on`, or `--fast` for one
 run) skips the AI CLI's permission prompts and runs 4 jobs at once. Tasks
-whose **Touching:** files overlap take turns (`⏸ #13 waits: shares x.sh
-with running #12`). Each job gets `SPRINTBIAS_SLOT` (1 to --jobs); map it in
-test setup (`TEST_ENV_NUMBER=$SPRINTBIAS_SLOT`) so jobs keep their data
-apart. `PARALLEL_SHARED_FILES` in config lists files every task may share, and
-up to 4 `**Size**: small` tasks sharing a file run in one session. One queue
-run owns the checkout at a time; `work 1443` and
-`work 1452` can run side by side, one per terminal.
+take turns when one changes a file the other changes or uses (**Touching:**,
+**Uses:**): `⏸ #13 waits: uses lib.sh, which running #12 changes`. Each job
+gets `SPRINTBIAS_SLOT` (1 to --jobs); map it in test setup
+(`TEST_ENV_NUMBER=$SPRINTBIAS_SLOT`) so jobs keep their data apart.
+`PARALLEL_SHARED_FILES` in config lists files every task may share, and up to
+4 `**Size**: small` tasks sharing a file run in one session. One queue run owns
+the checkout at a time; `work 1443` and `work 1452` run side by side, one per
+terminal.
 
 Progress shows each file the agent edits and each command it runs; full
 logs are in docs/tmp/log-work-<task>-*.json.
@@ -112,5 +113,8 @@ Usage:
   ./sprint.sh work --max            # clear the budget cap for this run
   ./sprint.sh work --model opus     # pin the model for this run
 
-Inside an AI session tasks go to fresh subagents; in a terminal they run on
-the CLI in config. `-g`/`-c` and the model order are in `help config`.
+Inside an AI session work runs in emit mode: it prints its prompts for that
+session's agent, which hands each task to a fresh subagent. In a terminal it
+runs the pipeline on the CLI in config; from a session, `SPRINTBIAS_MODE=exec
+./sprint.sh work …` does the same. `-g`/`-c` and the model order are in `help
+config`.

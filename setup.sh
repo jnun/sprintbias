@@ -405,8 +405,8 @@ _seed_from_state_file() {
 
 # >>> SprintBias project-files migration (unit-tested) >>>
 # A project's own files live beside the framework folder, never inside it:
-# docs/sprintbias.state (ids + version), docs/sprintbias.conf (team settings,
-# only what differs from docs/sprintbias/default.conf) and
+# docs/sprintbias.state (ids + version), docs/sprintbias.conf (team settings
+# over docs/sprintbias/default.conf) and
 # docs/sprintbias.local.conf (personal, gitignored). Every step checks its
 # result; sb_fail stops the update with the cause and the fix. Re-running
 # setup.sh after a stop finishes the job.
@@ -452,49 +452,6 @@ sb_state_extra_keys() {
         | grep -vE '^(TASK|BUG|PLAN|EPIC)_ID=' || true
 }
 
-# sb_conf_value FILE KEY -> KEY's value (last line wins); 1 when absent.
-sb_conf_value() {
-    [ -f "$1" ] || return 1
-    grep -q "^${2}=" "$1" || return 1
-    grep "^${2}=" "$1" | tail -n 1 | sed "s/^${2}=//" | tr -d '\r'
-}
-
-# sb_conf_slim OLD DEFAULT -> OLD as the team file holds it: a header, then
-# every KEY=value line whose key DEFAULT does not list or whose value differs
-# from DEFAULT's (an explicit KEY= included when DEFAULT's value is not empty).
-# Comment lines are left out: old shipped comments cannot be told from the
-# person's, and the caller slims only a file git holds, so none are lost.
-sb_conf_slim() {
-    local old="$1" def="$2" line key val dval
-    printf '# SprintBias settings for this project: only the values it changed from\n'
-    printf '# docs/sprintbias/default.conf, which lists every key. Committed; personal\n'
-    printf '# values go in docs/sprintbias.local.conf. Change one: ./sprint.sh config set <KEY> <value>\n'
-    while IFS= read -r line || [ -n "$line" ]; do
-        line="${line%$'\r'}"
-        [ -n "${line//[[:space:]]/}" ] || continue
-        case "$line" in
-            [A-Za-z_]*=*) ;;
-            *) continue ;;
-        esac
-        key="${line%%=*}"; val="${line#*=}"
-        # Only the last line for a key counts, as the reader takes the last.
-        [ "$(sb_conf_value "$old" "$key")" = "$val" ] || continue
-        if dval="$(sb_conf_value "$def" "$key")" && [ "$dval" = "$val" ]; then continue; fi
-        printf '%s=%s\n' "$key" "$val"
-    done < "$old"
-}
-
-# sb_conf_same OLD NEW DEFAULT -> 0 when every key OLD sets reads the same
-# from NEW over DEFAULT; prints each key that differs.
-sb_conf_same() {
-    local old="$1" new="$2" def="$3" key want got rc=0
-    for key in $(grep -oE '^[A-Za-z_][A-Za-z0-9_]*=' "$old" | tr -d '=' | sort -u); do
-        want="$(sb_conf_value "$old" "$key")"
-        got="$(sb_conf_value "$new" "$key")" || got="$(sb_conf_value "$def" "$key")" || got=""
-        [ "$want" = "$got" ] || { printf '  %s: was "%s", would read "%s"\n' "$key" "$want" "$got"; rc=1; }
-    done
-    return $rc
-}
 # <<< SprintBias project-files migration <<<
 
 # ----------------------------------------------------------------------------
@@ -1007,37 +964,6 @@ resolve_manual_file() {
     fi
 }
 
-# prompt_manual_conflict VARNAME — a DOCUMENTATION.md exists that isn't ours and
-# isn't a recognizable version of our own manual. Ask the user, up front, whether
-# to install our manual under a new name (keep theirs) or replace theirs. Sets
-# VARNAME to the filename our manual installs as. Enter, EOF, and non-interactive
-# installs default to the safe New name — a user file is never destroyed without
-# an explicit "r". Replace removes their file (git rm keeps history when tracked).
-prompt_manual_conflict() {
-    local __var="$1" __ans __first
-    __first="$(head -n1 DOCUMENTATION.md 2>/dev/null)"
-    echo ""
-    echo "DOCUMENTATION.md already exists and isn't ours:"
-    [ -n "$__first" ] && echo "  (its first line: $__first)"
-    echo "  [Enter]  New name — install ours as SPRINTDOCUMENTATION.md, keep yours"
-    echo "  r)       Replace  — install ours as DOCUMENTATION.md (yours → git history)"
-    printf "Choose [Enter=New name / r]: "
-    if ! read -r __ans; then __ans=""; echo ""; fi
-    case "$__ans" in
-        r|R)
-            # Remove theirs; install_owned_doc reports the replacement when it
-            # writes ours into the now-empty slot.
-            if _legacy_rm DOCUMENTATION.md; then
-                printf -v "$__var" "%s" "DOCUMENTATION.md"
-            else
-                msg_warning "Could not remove your DOCUMENTATION.md; installing ours as SPRINTDOCUMENTATION.md instead"
-                printf -v "$__var" "%s" "SPRINTDOCUMENTATION.md"
-            fi ;;
-        *)
-            printf -v "$__var" "%s" "SPRINTDOCUMENTATION.md" ;;
-    esac
-}
-
 # apply_deferred_conflicts — the silent default path. Every user-owned file the
 # scaffold_* helpers deferred sits in CONFLICTS as "kind|target|name"; this
 # applies the safe default (prepend) to each. It is the branch almost every
@@ -1073,6 +999,39 @@ CFG
     msg_success "GitHub Issues sync installed"
 }
 
+# >>> SprintBias legacy-submodule removal
+# remove_legacy_submodules — delete a leftover 5daydocs submodule with git rm
+# (rm without git), drop its .gitmodules entry, and drop .gitmodules once it
+# lists no submodule. Sets _legacy_sub_removed to the count removed.
+remove_legacy_submodules() {
+    local p tmp re
+    _legacy_sub_removed=0
+    [ -f .gitmodules ] || return 0
+    for p in submodules/5daydocs 5daydocs; do
+        re="^[[:space:]]*path = ${p}[[:space:]]*$"
+        grep -qE "$re" .gitmodules 2>/dev/null || continue
+        git rm -q -f -- "$p" >/dev/null 2>&1 || rm -rf "$p"
+        # git rm drops the entry itself; without git, the file is edited here.
+        if [ -f .gitmodules ] && grep -qE "$re" .gitmodules 2>/dev/null \
+           && tmp="$(mktemp .gitmodules.XXXXXX)"; then
+            awk -v re="$re" '
+                /^\[submodule/ { if (!hit) printf "%s", blk; blk = $0 "\n"; hit = 0; next }
+                blk != ""       { blk = blk $0 "\n"; if ($0 ~ re) hit = 1; next }
+                { print }
+                END { if (!hit) printf "%s", blk }' .gitmodules > "$tmp" \
+                && cat "$tmp" > .gitmodules
+            rm -f "$tmp"
+        fi
+        _overlay_note "Removed leftover $p submodule"
+        _legacy_sub_removed=$((_legacy_sub_removed + 1))
+    done
+    if [ -f .gitmodules ] && ! grep -q '^\[submodule' .gitmodules 2>/dev/null; then
+        git rm -q -f -- .gitmodules >/dev/null 2>&1 || rm -f .gitmodules
+        _overlay_note "Removed empty .gitmodules"
+    fi
+}
+# <<< SprintBias legacy-submodule removal
+
 # ── Project map → docs/project.md (the framework folder holds only the framework)
 # >>> SprintBias project-map migration
 migrate_project_map() {
@@ -1084,11 +1043,8 @@ migrate_project_map() {
         # a symlinked map: a relative target is re-based one folder up
         local t; t="$(readlink "$old")"
         case "$t" in /*) ;; *) t="sprintbias/$t" ;; esac
-        if ln -s "$t" "$new" 2>/dev/null; then
-            if git ls-files --error-unmatch "$old" >/dev/null 2>&1; then
-                git rm -q --cached "$old" >/dev/null 2>&1; git add "$new" >/dev/null 2>&1
-            fi
-            rm -f "$old"
+        if { git mv "$old" "$new" 2>/dev/null || mv "$old" "$new" 2>/dev/null; } \
+           && ln -sfn "$t" "$new" 2>/dev/null; then
             msg_step "Moved $old → $new (the project map, still a link)"
         else
             msg_warning "Could not move $old to $new"
@@ -1246,13 +1202,17 @@ if is_sprintbias_source "$TARGET_PATH"; then
     exit 1
 fi
 
-# A new project has nothing to map yet: only dotfiles, a README, or a LICENSE
-# before we install. It picks the first-run handoff at the end: start for a
-# new project, profile (then start) for one with code.
+# A new project has nothing to map yet: only dotfiles, a README, a LICENSE,
+# or the CLAUDE.md / AGENTS.md this install points at the manual, before we
+# install. It picks the first-run handoff at the end: start for a new
+# project, profile (then start) for one with code.
+# >>> SprintBias new-project detection (unit-tested) >>>
 SB_NEW_PROJECT=true
-if find "$TARGET_PATH" -mindepth 1 -maxdepth 1 ! -name '.*' ! -iname 'README*' ! -iname 'LICENSE*' 2>/dev/null | grep -q .; then
+if find "$TARGET_PATH" -mindepth 1 -maxdepth 1 ! -name '.*' ! -iname 'README*' ! -iname 'LICENSE*' \
+        ! -name 'CLAUDE.md' ! -name 'AGENTS.md' 2>/dev/null | grep -q .; then
     SB_NEW_PROJECT=false
 fi
+# <<< SprintBias new-project detection <<<
 
 echo ""
 echo "Target directory: $TARGET_PATH"
@@ -1617,16 +1577,10 @@ if drop_legacy_docs_manual; then
     fi
 fi
 
-# resolve_manual_file gives the safe default: DOCUMENTATION.md unless a manual we
-# didn't write is in the way, in which case ours retargets to SPRINTDOCUMENTATION.md.
-# When that conflict is real (a DOCUMENTATION.md the user genuinely wrote — not a
-# stale copy of ours, which drop_legacy_docs_manual already replaced), ask up front
-# whether to keep theirs under a new name or replace it.
+# resolve_manual_file: DOCUMENTATION.md unless the person wrote their own (a
+# stale copy of ours is already gone above); then theirs stays and ours installs
+# as SPRINTDOCUMENTATION.md, said in one line where the manual installs.
 MANUAL_FILE="$(resolve_manual_file)"
-if [ "$MANUAL_FILE" = "SPRINTDOCUMENTATION.md" ]; then
-    prompt_manual_conflict MANUAL_FILE
-    [ "$MANUAL_FILE" = "DOCUMENTATION.md" ] && MANUAL_REPLACED="you chose Replace"
-fi
 
 # --- AI dotfiles (pointer_block) ------------------------------------------
 # Pre-existing dotfiles get a silent version-marked prepend; absent ones are
@@ -1992,37 +1946,10 @@ if [ "${_legacy_pruned:-0}" -gt 0 ]; then
     msg_success "Pruned $_legacy_pruned leftover file(s) from a prior docs system"
 fi
 
-# Deregister a leftover 5daydocs submodule (root or submodules/5daydocs).
-_legacy_sub_removed=0
-for _sub_path in submodules/5daydocs 5daydocs; do
-    _sub_registered=0
-    if [ -f .gitmodules ] && grep -qE "^[[:space:]]*path = ${_sub_path}[[:space:]]*$" .gitmodules 2>/dev/null; then
-        _sub_registered=1
-    fi
-    if [ "$_sub_registered" -eq 1 ]; then
-        git submodule deinit -f -- "$_sub_path" >/dev/null 2>&1 || true
-        if git rm -f -- "$_sub_path" >/dev/null 2>&1; then
-            _overlay_note "Removed leftover $_sub_path submodule"
-            _legacy_sub_removed=$((_legacy_sub_removed + 1))
-        else
-            rm -rf "$_sub_path"
-            _overlay_note "Removed leftover $_sub_path (git rm failed; directory deleted)"
-            _legacy_sub_removed=$((_legacy_sub_removed + 1))
-            if [ -f .gitmodules ] && [ "$(grep -c '^\[submodule' .gitmodules 2>/dev/null || echo 0)" -le 1 ]; then
-                git rm -f -- .gitmodules >/dev/null 2>&1 || rm -f .gitmodules
-            elif [ -f .gitmodules ]; then
-                msg_warning "Review .gitmodules — leftover $_sub_path entry may remain"
-            fi
-        fi
-        rm -rf ".git/modules/$_sub_path"
-    fi
-done
-if [ -f .gitmodules ] && ! grep -q '^\[submodule' .gitmodules 2>/dev/null; then
-    git rm -f -- .gitmodules >/dev/null 2>&1 || rm -f .gitmodules
-    _overlay_note "Removed empty .gitmodules"
-fi
+# A leftover 5daydocs submodule (root or submodules/5daydocs) goes like any
+# other delete; .gitmodules loses its entry, and goes when none is left.
+remove_legacy_submodules
 rmdir submodules 2>/dev/null || true
-unset _sub_path _sub_registered
 if [ "$_legacy_sub_removed" -gt 0 ]; then
     msg_success "Removed leftover 5daydocs submodule"
 fi
@@ -2115,47 +2042,34 @@ unset _cfg_cr
 # ============================================================================
 # PROJECT SETTINGS — docs/sprintbias/config → docs/sprintbias.conf (+ .local)
 # ============================================================================
-# The team file keeps only what differs from the shipped default.conf, and is
-# checked key by key against the old file before the old one goes. A file that
-# differs from its last commit moves whole (git holds no other copy of it). Any failure stops
-# the update with the cause; a re-run finishes it.
+# The old team file moves whole (every line kept). When the new file already
+# exists it is the settings file, and the old one stays for the person to delete.
 [ -f docs/sprintbias/default.conf ] \
     || sb_fail "docs/sprintbias/default.conf is missing after the install step (incomplete source tree?)."
 if [ -f docs/sprintbias/config ]; then
-    [ -e docs/sprintbias.conf ] && sb_fail "both docs/sprintbias/config (old) and docs/sprintbias.conf (new) exist.
-  Keep the one with your settings: delete the other, then re-run ./setup.sh."
-    # Slim only a file whose every line a commit holds: uncommitted or
-    # never-committed lines (a comment, a note) would be lost otherwise.
-    if git cat-file -e HEAD:docs/sprintbias/config 2>/dev/null \
-       && git diff --quiet HEAD -- docs/sprintbias/config 2>/dev/null; then
-        sb_conf_slim docs/sprintbias/config docs/sprintbias/default.conf > docs/sprintbias.conf \
-            || { rm -f docs/sprintbias.conf; sb_fail "cannot write docs/sprintbias.conf."; }
+    if [ -e docs/sprintbias.conf ]; then
+        msg_warning "Kept docs/sprintbias.conf (your settings); docs/sprintbias/config is an older copy — delete it when you like"
     else
-        cp docs/sprintbias/config docs/sprintbias.conf \
-            || { rm -f docs/sprintbias.conf; sb_fail "cannot write docs/sprintbias.conf."; }
-        msg_step "docs/sprintbias/config had lines no commit holds, so it moved whole; trim lines that match docs/sprintbias/default.conf when you like"
+        { git mv docs/sprintbias/config docs/sprintbias.conf 2>/dev/null || mv docs/sprintbias/config docs/sprintbias.conf; } \
+            || sb_fail "cannot move docs/sprintbias/config to docs/sprintbias.conf."
+        msg_step "Moved docs/sprintbias/config → docs/sprintbias.conf (every line kept)"
     fi
-    if ! _diff="$(sb_conf_same docs/sprintbias/config docs/sprintbias.conf docs/sprintbias/default.conf)"; then
-        rm -f docs/sprintbias.conf
-        printf '%s\n' "$_diff" >&2
-        sb_fail "moving docs/sprintbias/config would change the settings above; it is left as it was."
-    fi
-    { git rm -q -f docs/sprintbias/config 2>/dev/null || rm -f docs/sprintbias/config; } \
-        || sb_fail "cannot remove docs/sprintbias/config after writing docs/sprintbias.conf."
-    git add docs/sprintbias.conf 2>/dev/null || true
-    msg_step "Moved docs/sprintbias/config → docs/sprintbias.conf (only the values you changed; git keeps the old file and its comments)"
-    unset _diff
 elif [ ! -f docs/sprintbias.conf ]; then
-    sb_conf_slim /dev/null docs/sprintbias/default.conf > docs/sprintbias.conf \
-        || sb_fail "cannot write docs/sprintbias.conf."
+    printf '%s\n' \
+        '# SprintBias settings for this project: only the values it changed from' \
+        '# docs/sprintbias/default.conf, which lists every key. Committed; personal' \
+        '# values go in docs/sprintbias.local.conf. Change one: ./sprint.sh config set <KEY> <value>' \
+        > docs/sprintbias.conf || sb_fail "cannot write docs/sprintbias.conf."
     msg_step "Created docs/sprintbias.conf"
 fi
 if [ -f docs/sprintbias/config.local ]; then
-    [ -e docs/sprintbias.local.conf ] && sb_fail "both docs/sprintbias/config.local (old) and docs/sprintbias.local.conf (new) exist.
-  Keep the one with your settings: delete the other, then re-run ./setup.sh."
-    mv docs/sprintbias/config.local docs/sprintbias.local.conf \
-        || sb_fail "cannot move docs/sprintbias/config.local to docs/sprintbias.local.conf."
-    msg_step "Moved docs/sprintbias/config.local → docs/sprintbias.local.conf"
+    if [ -e docs/sprintbias.local.conf ]; then
+        msg_warning "Kept docs/sprintbias.local.conf (your settings); docs/sprintbias/config.local is an older copy — delete it when you like"
+    else
+        mv docs/sprintbias/config.local docs/sprintbias.local.conf \
+            || sb_fail "cannot move docs/sprintbias/config.local to docs/sprintbias.local.conf."
+        msg_step "Moved docs/sprintbias/config.local → docs/sprintbias.local.conf"
+    fi
 fi
 # Lock folders now live in docs/tmp/; an empty docs/sprintbias/tmp/ goes.
 rm -rf docs/sprintbias/.sprint-alloc.lock docs/sprintbias/.sprint-flaky.lock 2>/dev/null || true

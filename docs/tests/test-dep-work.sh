@@ -47,7 +47,7 @@ extract_fn() {  # NAME FILE
         grab && /^\}/ { exit }
     ' "$2"
 }
-for fn in _strip_outcome _stamp_outcome _outcome_brief _format_dep _needs_clause _unproven_note; do
+for fn in _strip_section _strip_outcome _stamp_outcome _outcome_brief _format_dep _needs_clause _unproven_note; do
     eval "$(extract_fn "$fn" "$WORK")"
 done
 
@@ -254,6 +254,24 @@ set -e
 assert_eq "once that run's pid is gone, it resumes without --force" "0" "$rc"
 rm -f docs/tmp/run-work-20260801-000000.jsonl "$BOARD/fake-work.sh"
 
+# Task 777: a person reading emit output sees the mode first, and how to run
+# the pipeline themselves.
+echo "work in emit mode says so on its first line"
+out="$(SPRINTBIAS_MODE=emit SPRINTBIAS_CLI=bash bash "$WORK" 9006 2>&1 || true)"
+assert_eq "emit: the first line names the mode and the exec command with the run's args" \
+    "▸ Emit mode: the prompts below are for the agent running this session. To run the pipeline yourself: SPRINTBIAS_MODE=exec ./sprint.sh work 9006" \
+    "$(head -1 <<<"$out")"
+out="$(env -u SPRINTBIAS_MODE -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID -u CURSOR_TRACE_ID -u CURSOR_SESSION_ID \
+    -u GROK_AGENT -u AI_AGENT -u SPRINTBIAS_IN_AGENT SPRINTBIAS_CLI=no-such-cli-777 bash "$WORK" 9006 2>&1 || true)"
+assert_eq "no CLI on PATH: the first line names the CLI and ./sprint.sh config" \
+    "▸ Emit mode: no AI CLI found (no-such-cli-777 is not on PATH), so the prompts below are for an agent to run. To run the pipeline yourself, install no-such-cli-777 or pick another CLI: ./sprint.sh config" \
+    "$(head -1 <<<"$out")"
+out="$(SPRINTBIAS_MODE=emit SPRINTBIAS_CLI=bash bash "$WORK" 9006 --dry-run 2>&1 || true)"
+assert_eq "--dry-run prints no emit line" "0" "$(grep -c 'Emit mode' <<<"$out" || true)"
+out="$(SPRINTBIAS_MODE=exec SPRINTBIAS_CLI=false bash "$WORK" 9062 2>&1 || true)"
+assert_contains "exec: the run reaches its own output" "$out" "9008"
+assert_eq "exec prints no emit line" "0" "$(grep -c 'Emit mode' <<<"$out" || true)"
+
 echo "work N brings its prerequisite chain in first"
 out="$(bash "$WORK" 9051 --dry-run 2>&1)"
 assert_contains "a next/ prereq runs ahead of N" "$out" "would work prerequisites 9003, then #9051"
@@ -312,7 +330,8 @@ case "$(eval "printf '%s' \"\${STUB_$id:-done}\"")" in
   crash)  exit 3 ;;
   silent) ;;
 esac
-printf '{"type":"result","subtype":"success"}\n'
+r=""; grep -qs '^## Completed' "$f" && r=',"result":"```json\n{\"verdict\": \"REVIEW\"}\n```"'
+printf '{"type":"result","subtype":"success"%s}\n' "$r"
 STUBEOF
     chmod +x "$LOOPBOX/stub-cli"
 }
@@ -362,7 +381,7 @@ f="$(grep -oE 'docs/tasks/doing/[0-9]+-item\.md' <<<"$prompt" | head -1)"
 id="$(basename "$f")"; id="${id%%-*}"
 echo "$id" >> docs/tmp/stub-calls
 printf '\n## Completed\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n' >> "$f"
-printf '{"type":"result","subtype":"success"}\n'
+printf '{"type":"result","subtype":"success","result":"```json\\n{\\"verdict\\": \\"REVIEW\\"}\\n```"}\n'
 STUBEOF
     chmod +x "$ORDERBOX/stub-cli"
 }

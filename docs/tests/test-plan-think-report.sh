@@ -189,6 +189,7 @@ has   "prints the change report"              "$OUT" "▸ Changes"
 has   "names the run as partial"              "$REPORT" "Run: partial"
 has   "lists what was half-updated"           "$OUT" "docs/plans/1-p.md"
 lacks "no Review 'git diff' advice"           "$OUT" "git diff"
+lacks "no git restore advice"                "$OUT" "git restore"
 
 echo "Failed run"
 setup; run fail

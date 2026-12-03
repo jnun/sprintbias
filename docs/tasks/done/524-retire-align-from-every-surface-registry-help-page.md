@@ -191,3 +191,7 @@ should do, update the test to match that later decision.
 - [x] **Tests pass: test-no-stale-refs.sh** — `bash docs/tests/test-no-stale-refs.sh` exits 0 (FAIL (exit 1)).
       Hint:   FAIL: no 'setup.sh .' sync claims; Results: 23 passed, 1 failed
 - Decided: fixed outside this task — #703's breaker had named tests `source setup.sh .`, which the stale-claim check flags; the test names in docs/tests/test-setup-guard.sh now say "sourced with a dot argument".
+
+**Breaker**: 9 cases tried · polish
+
+**Polished**: 2026-12-02 · 2 fixed · 0 filed

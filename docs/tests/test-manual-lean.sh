@@ -59,6 +59,18 @@ if grep -qF 'build, test, adjust, resolve, fix, submit, in that order;' "$MAN" \
 else bad "Test loop / Edge cases is restated, or its test.md pointer is gone"; fi
 if grep -qF 'GETSTARTED.md' "$MAN"; then ok "Installing points at GETSTARTED.md"; else bad "no GETSTARTED.md pointer"; fi
 
+# Task 744: item 2 of How it works names the rule the product rests on, and
+# rule 1 keeps the move that passes it to git.
+if grep -qF '2. **The file system is the source of truth.**' "$MAN"; then ok "How it works item 2 names the file system as the source of truth"; else bad "How it works item 2 lost its source-of-truth heading"; fi
+if grep -qF '`git mv SRC DEST || mv SRC DEST`' "$MAN"; then ok "rule 1 keeps git mv || mv"; else bad "rule 1 lost git mv SRC DEST || mv SRC DEST"; fi
+# Item 2 wraps across lines; join it before checking each part of the git split.
+item2="$(awk '/^2\. \*\*The file system/{f=1} f&&/^3\. /{exit} f' "$MAN" | tr '\n' ' ' | tr -s ' ')"
+for part in 'Git is yours' '`git mv || mv`' '`git rm || rm`' 'when you ask'; do
+  if grep -qF -- "$part" <<<"$item2"; then ok "item 2 says: $part"; else bad "item 2 lost: $part"; fi
+done
+# The opening and item 2 name the state one way (the polish found "filesystem" beside "file system").
+if grep -qi 'filesystem' "$MAN"; then bad "manual spells it filesystem beside item 2's file system"; else ok "manual names the file system one way"; fi
+
 echo "2. Retired ideas"
 if grep -qF -- '--why' "$MAN"; then bad "--why still named"; else ok "--why gone"; fi
 for w in 'LANDED' 'SIGNED OFF' 'latches STARTED' 'not started → STARTED'; do

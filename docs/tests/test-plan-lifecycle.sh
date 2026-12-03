@@ -906,7 +906,7 @@ fi
 f="$(printf '%s\n' "$prompt" | sed -n 's/^Task file: \([^ ]*\.md\).*/\1/p' | head -1)"
 [ -n "$f" ] && printf '\n## Completed\n\n**Summary**: did it\n\n**Proof**: 2026-11-29 · true · pass\n' >> "$f"
 echo work >> stub.log
-printf '{"type":"result","subtype":"success","result":"done"}\n'
+printf '{"type":"result","subtype":"success"%s}\n' ',"result":"```json\n{\"verdict\": \"REVIEW\"}\n```"'
 STUB
     chmod +x "$TMPDIR/stub"
 }

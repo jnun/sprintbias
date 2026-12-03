@@ -8,7 +8,7 @@
 #   1. Settings, personal settings and id counters carry over; the old files go;
 #      docs/sprintbias/ holds only framework.
 #   2. A second update changes nothing.
-#   3. A conflict stops the update loudly and changes nothing.
+#   3. Both config files: the update keeps docs/sprintbias.conf and goes on.
 #   4. A fresh install gets the new layout.
 #   5. Missing state heals; a personal file left at the old path moves itself.
 #
@@ -74,6 +74,10 @@ check "previous release left its layout" '[ -f "$P/docs/sprintbias/config" ] && 
   && printf '# Task 9: Hand made\n' > docs/tasks/backlog/9-hand-made.md \
   && git add -A >/dev/null && git commit -qm old >/dev/null)
 before="$(values "$P")"
+# The person's own work in progress: a staged file the update must leave be.
+(cd "$P" && printf 'draft\n' > notes.txt && git add notes.txt)
+old_conf="$(cat "$P/docs/sprintbias/config")"
+head_before="$(git -C "$P" rev-parse HEAD)"; refs_before="$(git -C "$P" for-each-ref)"
 check "old layout reads MODEL_WORK=opus before" 'grep -qx "MODEL_WORK opus" <<<"$before"'
 rc=0; out="$(bash "$NEW/setup.sh" "$P" </dev/null 2>&1)" || rc=$?
 check "update exits 0" '[ "$rc" = 0 ]'
@@ -85,7 +89,13 @@ check "the old files are gone" '[ ! -e "$P/docs/sprintbias/config" ] && [ ! -e "
 check "team pin kept in sprintbias.conf" 'grep -qx "MODEL_WORK=opus" "$P/docs/sprintbias.conf"'
 check "explicit empty kept" 'grep -qx "STALL_MIN=" "$P/docs/sprintbias.conf"'
 check "custom key kept" 'grep -qx "MY_TEAM_KEY=kept" "$P/docs/sprintbias.conf"'
-check "a value equal to its default is not repeated" '! grep -q "^BREAK_TIMEOUT=" "$P/docs/sprintbias.conf"'
+check "every old line kept: the config moved whole" '[ "$old_conf" = "$(cat "$P/docs/sprintbias.conf")" ]'
+[ "$old_conf" = "$(cat "$P/docs/sprintbias.conf")" ] || diff <(printf '%s\n' "$old_conf") "$P/docs/sprintbias.conf" || true
+check "HEAD unchanged" '[ "$head_before" = "$(git -C "$P" rev-parse HEAD)" ]'
+check "every ref unchanged" '[ "$refs_before" = "$(git -C "$P" for-each-ref)" ]'
+check "the staged change is as it was" '[ "$(git -C "$P" diff --cached --name-status -- notes.txt)" = "$(printf "A\tnotes.txt")" ]'
+check "the move stages no new file" '! git -C "$P" diff --cached --name-status | grep -q "^A.*docs/"'
+check "it says the config moved whole" 'grep -qF "Moved docs/sprintbias/config → docs/sprintbias.conf (every line kept)" <<<"$out"'
 check "personal settings moved" 'grep -qx "FAST=on" "$P/docs/sprintbias.local.conf"'
 check "state counters carried, raised to the hand-made 9" 'grep -qx "TASK_ID=9" "$P/docs/sprintbias.state" && grep -qx "BUG_ID=1" "$P/docs/sprintbias.state"'
 check "state names the new version" 'grep -qx "VERSION=$(cat "$NEW/src/VERSION")" "$P/docs/sprintbias.state"'
@@ -102,15 +112,18 @@ check "second update exits 0" '[ "$rc" = 0 ]'
 check "second update leaves every file as it was" '[ "$fp1" = "$(fingerprint "$P")" ]'
 [ "$fp1" = "$(fingerprint "$P")" ] || diff <(printf '%s\n' "$fp1") <(fingerprint "$P") || true
 
-echo "=== 3. a conflict stops loudly and changes nothing ==="
+echo "=== 3. both config files: keep docs/sprintbias.conf and go on ==="
 C="$TMP/conflict"
 mkdir -p "$C" && git -C "$C" init -q
 bash "$OLD/setup.sh" "$C" </dev/null >/dev/null 2>&1 || true
-printf 'CLI=grok\n' > "$C/docs/sprintbias.conf"
+printf 'MY_TEAM_KEY=new\n' > "$C/docs/sprintbias.conf"
 rc=0; out="$(bash "$NEW/setup.sh" "$C" </dev/null 2>&1)" || rc=$?
-check "update exits 1" '[ "$rc" = 1 ]'
-check "it says the update stopped and why" 'grep -qF "Update stopped: both docs/sprintbias/config (old) and docs/sprintbias.conf (new) exist" <<<"$out"'
-check "both files left as they were" '[ -f "$C/docs/sprintbias/config" ] && [ "$(cat "$C/docs/sprintbias.conf")" = "CLI=grok" ]'
+check "update exits 0" '[ "$rc" = 0 ]'
+check "one line names the old file as an older copy" '[ "$(grep -c "⚠ Kept docs/sprintbias.conf (your settings); docs/sprintbias/config is an older copy" <<<"$out")" = 1 ]'
+check "docs/sprintbias.conf stays the settings file" 'grep -qx "MY_TEAM_KEY=new" "$C/docs/sprintbias.conf"'
+check "the old file is left as it is" '[ -f "$C/docs/sprintbias/config" ] && ! grep -q "^MY_TEAM_KEY=" "$C/docs/sprintbias/config"'
+cfg_err="$(cd "$C" && ./sprint.sh config show 2>&1 >/dev/null || true)"
+check "commands run without a re-run-setup warning" '! grep -q "re-run setup.sh" <<<"$cfg_err"'
 
 echo "=== 4. a fresh install gets the new layout ==="
 F="$TMP/fresh"
@@ -118,6 +131,7 @@ mkdir -p "$F"
 rc=0; bash "$NEW/setup.sh" "$F" </dev/null >/dev/null 2>&1 || rc=$?
 check "fresh install exits 0" '[ "$rc" = 0 ]'
 check "fresh install writes the state and team files" '[ -f "$F/docs/sprintbias.state" ] && [ -f "$F/docs/sprintbias.conf" ]'
+check "fresh install's team file opens with its header" 'head -n 1 "$F/docs/sprintbias.conf" | grep -q "^# SprintBias settings for this project"'
 check "fresh install puts nothing project-owned in docs/sprintbias/" 'diff -r -x .gitkeep "$NEW/src/docs/sprintbias" "$F/docs/sprintbias" >/dev/null'
 
 echo "=== 5. missing state heals; a stray personal file moves itself ==="
@@ -133,8 +147,7 @@ printf 'FAST=on\n' > "$F/docs/sprintbias/config.local"
 check "a teammate's old config.local moves on first use" '[ ! -e "$F/docs/sprintbias/config.local" ] && grep -qx "FAST=on" "$F/docs/sprintbias.local.conf"'
 
 echo "=== 6. lines no commit holds move whole (breaker, #536) ==="
-# A tracked config with an uncommitted note, staged but never committed: the
-# slimmed file would drop the note and git rm would leave no copy of it.
+# A tracked config with an uncommitted note, staged but never committed.
 U="$TMP/uncommitted"
 mkdir -p "$U" && git -C "$U" init -q
 bash "$OLD/setup.sh" "$U" </dev/null >/dev/null 2>&1 || true
@@ -144,6 +157,17 @@ rc=0; bash "$NEW/setup.sh" "$U" </dev/null >/dev/null 2>&1 || rc=$?
 check "update exits 0" '[ "$rc" = 0 ]'
 check "the uncommitted note survives in sprintbias.conf" 'grep -qx "# our note: opus for work, agreed in review" "$U/docs/sprintbias.conf"'
 check "and the value carries" 'grep -qx "MODEL_WORK opus" <<<"$(values "$U")"'
+
+echo "=== 7. a config saved with Windows line ends moves whole and reads clean (polish) ==="
+W="$TMP/crlf"
+mkdir -p "$W"
+bash "$OLD/setup.sh" "$W" </dev/null >/dev/null 2>&1 || true
+printf 'MODEL_WORK=opus\r\nSTALL_MIN=7\r\n' >> "$W/docs/sprintbias/config"
+rc=0; bash "$NEW/setup.sh" "$W" </dev/null >/dev/null 2>&1 || rc=$?
+check "update exits 0" '[ "$rc" = 0 ]'
+check "the CRLF lines moved whole" 'grep -q "^MODEL_WORK=opus"$'"'"'\r'"'"'"$" "$W/docs/sprintbias.conf"'
+check "config show reads the value without the CR" 'grep -qx "MODEL_WORK opus" <<<"$(values "$W")"'
+check "a preloaded key reads without the CR" '[ "$(cd "$W" && bash -c "source docs/sprintbias/lib.sh >/dev/null 2>&1; printf %s \"\$_SBC_STALL_MIN\"")" = 7 ]'
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

@@ -217,10 +217,13 @@ has "a cycle keeps member list order" "$body" "**1. Loop A.**"
 has "…and lists both" "$body" "**2. Loop B.**"
 lacks "no plan checks: no The whole plan step" "$body" "The whole plan"
 has "a wrapped check is joined into one line" "$body" "- [ ] #41: a works when the screen is rotated mid-flow"
-# A reworded check is added beside its tag, never in place of the old one.
+# A line tagged #42: is the framework's copy: reworded in the test, it is
+# swapped back to its member's wording.
 sed -i.bak 's/#42: b works/#42: b works well/' "$B/$ht" && rm -f "$B/$ht.bak"
 ensure 4 >/dev/null
-before "a reworded check: the source text comes back after its tag" "$ht" "- [ ] #42: b works well" "- [ ] #42: b works"
+is "a reworded tagged line: one line for the check" "$(grep -c '#42:' "$B/$ht")" "1"
+has "…in its member's wording" "$(cat "$B/$ht")" "- [ ] #42: b works"
+lacks "…and the reworded copy is gone" "$(cat "$B/$ht")" "b works well"
 board
 member 51 next "Only" none ""
 plan 5 51
@@ -384,18 +387,15 @@ unset SPRINTBIAS_BREAK
 
 echo "9. a check reworded in its task replaces the old line"
 board
-git -C "$B" init -q && git -C "$B" config user.email t@t && git -C "$B" config user.name t
 member 81 next "Light" none "- [ ] the light turns green"
 plan 12 81
 ht="$(ensure 12)"
-git -C "$B" add -A >/dev/null && git -C "$B" commit -qm one
 member 81 next "Light" none "- [ ] the light turns green within a second"
 ensure 12 >/dev/null
 has "the new wording is in" "$(cat "$B/$ht")" "- [ ] #81: the light turns green within a second"
 lacks "the old wording is gone" "$(grep -xF -- '- [ ] #81: the light turns green' "$B/$ht" || true)" "green"
 is "one line for the check" "$(grep -c '#81:' "$B/$ht")" "1"
 sed -i.bak 's/^- \[ \] #81: .*/- [x] #81: the light turns green within a second/' "$B/$ht" && rm -f "$B/$ht.bak"
-git -C "$B" add -A >/dev/null && git -C "$B" commit -qm two
 member 81 next "Light" none "- [ ] the light turns green within one second"
 ensure 12 >/dev/null
 has "a reworded check is unchecked again" "$(cat "$B/$ht")" "- [ ] #81: the light turns green within one second"
@@ -410,64 +410,78 @@ is "a re-run after a swap writes nothing" "$(cksum < "$B/$ht")" "$sum"
 
 echo "9b. breaker: rewordings in the forms task files are written in"
 board
-git -C "$B" init -q && git -C "$B" config user.email t@t && git -C "$B" config user.name t
-commit() { git -C "$B" add -A >/dev/null && git -C "$B" commit -qm "$1"; }
 # A check wrapped across lines in its task file, reworded on its second line.
 member 82 next "Wrap" none "- [ ] the screen shows the total after the
   card is tapped"
 plan 16 82
-ht="$(ensure 16)"; commit one
+ht="$(ensure 16)"
 member 82 next "Wrap" none "- [ ] the screen shows the total after the
   card is tapped twice"
 ensure 16 >/dev/null
 has "a wrapped check reworded: the new wording is in" "$(cat "$B/$ht")" "- [ ] #82: the screen shows the total after the card is tapped twice"
 is "…one line for the check" "$(grep -c '#82:' "$B/$ht")" "1"
 # A wrapped check reworded on its first line, its continuation unchanged.
-commit two
 member 82 next "Wrap" none "- [ ] the display shows the total after the
   card is tapped twice"
 ensure 16 >/dev/null
 is "a wrapped check reworded on its first line: one line" "$(grep -c '#82:' "$B/$ht")" "1"
 # An assumption reworded in its task's ### Assumptions.
 board
-git -C "$B" init -q && git -C "$B" config user.email t@t && git -C "$B" config user.name t
 member 83 review "Power" none "" "- The board runs on 5V from USB"
 plan 17 83
-ht="$(ensure 17)"; commit one
+ht="$(ensure 17)"
 member 83 review "Power" none "" "- The board runs on 5V from a USB port"
 ensure 17 >/dev/null
 has "an assumption reworded: the new wording is in" "$(cat "$B/$ht")" "- [ ] #83 assumed: The board runs on 5V from a USB port"
 is "…one line for it" "$(grep -c '#83 assumed:' "$B/$ht")" "1"
 # A member task moved to another folder between the two wordings.
 board
-git -C "$B" init -q && git -C "$B" config user.email t@t && git -C "$B" config user.name t
 member 84 next "Move" none "- [ ] the fan spins up"
 plan 18 84
-ht="$(ensure 18)"; commit one
+ht="$(ensure 18)"
 rm "$B/docs/tasks/next/84-m.md"
 member 84 review "Move" none "- [ ] the fan spins up quietly"
-commit two
 ensure 18 >/dev/null
 is "a member moved between folders: one line for its reworded check" "$(grep -c '#84:' "$B/$ht")" "1"
-# A person rewords the line in the test and the member's check changes too.
+# A person rewords the line in the test, untagged, and the member's check changes too.
 board
-git -C "$B" init -q && git -C "$B" config user.email t@t && git -C "$B" config user.name t
 member 85 next "Edit" none "- [ ] the door locks"
 plan 19 85
-ht="$(ensure 19)"; commit one
-sed -i.bak 's/#85: the door locks/#85: the door locks with the key fob/' "$B/$ht" && rm -f "$B/$ht.bak"
+ht="$(ensure 19)"
+sed -i.bak 's/#85: the door locks/the door locks with the key fob/' "$B/$ht" && rm -f "$B/$ht.bak"
 member 85 next "Edit" none "- [ ] the door locks at once"
 ensure 19 >/dev/null
-has "a person's wording stays" "$(cat "$B/$ht")" "- [ ] #85: the door locks with the key fob"
+has "a person's untagged line stays" "$(cat "$B/$ht")" "- [ ] the door locks with the key fob"
 has "…and the source wording is added" "$(cat "$B/$ht")" "- [ ] #85: the door locks at once"
-# No git at all: the refresh adds, as before.
+# No git at all: the tagged line is swapped for the new wording.
 board
 member 86 next "Nogit" none "- [ ] the bell rings"
 plan 20 86
 ht="$(ensure 20)"
 member 86 next "Nogit" none "- [ ] the bell rings twice"
 ensure 20 >/dev/null
-is "no git: the reworded check is added beside the old" "$(grep -c '#86:' "$B/$ht")" "2"
+is "no git: the reworded check swaps its line" "$(grep -c '#86:' "$B/$ht")" "1"
+has "…in the new wording" "$(cat "$B/$ht")" "- [ ] #86: the bell rings twice"
+# Breaker 747: a check rewritten in new words (little overlap) still swaps its tagged line.
+board
+member 87 next "Chime" none "- [ ] the bell rings"
+plan 21 87
+ht="$(ensure 21)"
+member 87 next "Chime" none "- [ ] a chime plays when someone presses the button"
+ensure 21 >/dev/null
+is "a check rewritten in new words: one line for it" "$(grep -c '#87:' "$B/$ht")" "1"
+has "…in the new wording" "$(cat "$B/$ht")" "- [ ] #87: a chime plays when someone presses the button"
+# Two checks: one rewritten in new words, one kept, one added: no stale line lingers.
+member 87 next "Chime" none "- [ ] a chime plays when someone presses the button
+- [ ] the porch light stays on"
+ensure 21 >/dev/null
+member 87 next "Chime" none "- [ ] the doorbell is heard in every room
+- [ ] the porch light stays on
+- [ ] the camera records the visitor"
+ensure 21 >/dev/null
+is "rewritten, kept and added: one line each" "$(grep -c '#87:' "$B/$ht")" "3"
+lacks "…the stale wording is gone" "$(cat "$B/$ht")" "a chime plays"
+has "…the kept check stays" "$(cat "$B/$ht")" "#87: the porch light stays on"
 
 echo "11. breaker #561: a person-only task's steps never join the human test"
 board

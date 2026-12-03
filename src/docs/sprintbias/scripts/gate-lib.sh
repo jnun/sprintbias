@@ -245,7 +245,11 @@ until each prerequisite lands (review/ with a proof line) or reaches done/.
 
 Touching: every READY task carries one '**Touching:** <paths>' line, first in
 its ## Grounding, naming the files the work will change (your best
-prediction); keep one it already has. Work holds apart tasks that share a file.
+prediction); keep one it already has. Right after it, one '**Uses:** <paths>'
+line names the few files outside Touching whose change would break this work
+(what the change or its tests load, call or run through: a shared library,
+config, the test harness), or '**Uses:** none'. Work holds apart tasks that
+share a file, or where one changes a file the other uses.
 Size: when a READY task is small (a short change in a file or two, no new
 command or design call), also add '**Size**: small' near the top; small tasks
 that share a file run in one worker session.

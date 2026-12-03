@@ -2,7 +2,7 @@
 
 **Owner**: human
 **Created**: 2026-11-18
-**Plan**: 36
+**Plan**: none
 **Depends on**: none
 **Tests**: none
 
@@ -12,6 +12,7 @@ Agents built plan 36 on reasonable assumptions and simulated tests, and kept
 moving. This is the one pass a person makes in the real world: on hardware,
 in the live product, by eye. Run it when `./sprint.sh plan check 36` reads
 review (earlier is fine; what you find feeds the agents sooner).
+When you finish this test, close the plan: `./sprint.sh ship plan:36`.
 
 ## Signoff (human)
 
@@ -27,7 +28,7 @@ each one that does not, add one `- fail:` line under Results below.
 
 **2. import-doc.py turns Word, ODT, HTML, RTF and text files into project .md files, keeping the originals.**
 
-- [ ] #620: Bring in a real Word doc and a real Google Docs export, and read the `.md` versions: nothing important is missing.
+- [ ] #620: Bring in a real Word doc (with a multi-paragraph table cell) and a real Google Docs export, and read the `.md` versions: nothing important is missing.
 - [ ] #620 assumed: Headings in documents that only fake them with big bold text (textutil/TextEdit output) come in as plain paragraphs; real Word and Google Docs exports use heading styles, which the signoff check confirms.
 
 **3. Idea and feature outlines speak owner language.**
@@ -69,6 +70,6 @@ each one that does not, add one `- fail:` line under Results below.
 
 <!-- sb:hint  One line per check that failed, in your words:
        - fail: the LED stays red after pairing
-     ./sprint.sh promote plan:36 files each one as a fix task the agents
+     ./sprint.sh ship plan:36 files each one as a fix task the agents
      build, then asks you to re-run this test. All passed: leave this empty
      and approve the batch. -->

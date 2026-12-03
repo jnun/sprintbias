@@ -77,7 +77,8 @@ for f in docs/tasks/doing/*.md; do
   printf '\n## Completed\n\n**Proof**: 2026-11-12 · bash t.sh · pass\n' >> "$f"
   [ "${STUB_MOVE:-0}" = 1 ] && mv "$f" docs/tasks/review/
 done
-printf '{"type":"result","subtype":"success","num_turns":1,"duration_ms":10,"total_cost_usd":0}\n'
+r=""; case "$prompt" in *"REVIEW, DECISION"*) r=',"result":"```json\n{\"verdict\": \"REVIEW\"}\n```"' ;; esac
+printf '{"type":"result","subtype":"success","num_turns":1,"duration_ms":10,"total_cost_usd":0%s}\n' "$r"
 STUBEOF
     chmod +x "$STUB"
 }

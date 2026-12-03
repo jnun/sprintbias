@@ -135,6 +135,8 @@ None — task is fully defined.
 Tests run: `bash docs/tests/test-setup-detection.sh` (202 passed), `bash docs/tests/test-start.sh` (240 passed), `bash docs/tests/test-profile.sh` (150 passed), `bash docs/tests/test-commands.sh`, `bash docs/tests/test-docs.sh`; a non-terminal `./setup.sh` into a fresh empty folder and a folder with code, then an update run of each (one matching `Next:` line on install, none on update, exit 0).
 
 ### Decided
+- Decided: fixed setup's new-project detection skips the person's own CLAUDE.md and AGENTS.md, and the detection now sits in a tested sentinel block, because a folder holding only CLAUDE.md read as code and was sent to profile's stack questions instead of start, while setup itself writes those two files
+- Decided: fixed a folder holding only the person's CLAUDE.md or AGENTS.md read as a project with code and went to profile; setup's new-project detection (now a tested sentinel block) skips those two files, because setup itself writes them and an empty idea must reach start first (polish 2)
 - Consequence: an empty-folder install opens the start interview instead of the profile session, was profile ("Set up your project's environment now?"), because the idea comes before the stack.
 - Decided: the end-of-install choice lives in `first_run_handoff` inside a `# >>> SprintBias first-run handoff` sentinel block, taking update/new/live as arguments and setting `SB_HANDOFF`, because the test can then run every case without a terminal by stubbing `prompt_yes_no`; the one `exec` line stays outside the helper.
 - Decided: the final `exec` sits in an `if`, because a bare `[ -n ] && exec` as setup's last line would exit 1 whenever no handoff is chosen.
@@ -159,6 +161,7 @@ Tests run: `bash docs/tests/test-setup-detection.sh` (202 passed), `bash docs/te
 **Proof**: 2026-12-01 · bash docs/tests/test-setup-detection.sh && bash docs/tests/test-start.sh && bash docs/tests/test-profile.sh · pass
 
 **Breaker**: 14 cases tried · polish
+
 
 
 **Polished**: 2026-12-02 · 3 fixed · 0 filed

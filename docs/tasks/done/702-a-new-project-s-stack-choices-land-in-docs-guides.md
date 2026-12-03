@@ -146,6 +146,10 @@ None — task is fully defined.
 Tests run: `bash docs/tests/test-start.sh` (248 passed), `bash docs/tests/test-profile.sh` (179 passed), `bash docs/tests/test-help-resolve.sh` (58 passed), `bash docs/tests/test-commands.sh`, `bash docs/tests/test-docs.sh`, `bash docs/tests/test-policy.sh` (245 passed), `bash docs/tests/test-setup-detection.sh` (202 passed).
 
 ### Decided
+- Decided: fixed start.md's map test names all six map headings (adds Sources of truth, Environments, Known edges), because it listed three of profile's six, so the two front doors disagreed on whether a file is the map
+- Decided: fixed profile update mode's keep-above scan stops only at a map heading, because the person's text opening with its own ## heading ("## About us") lost the keep-as-written note on a second run
+- Decided: fixed profile update mode dropped the keep-above note when the person's text opened with its own `##` heading ("## About us"); the scan now stops only at a map heading, because any other heading is the person's text (polish 2)
+- Decided: fixed start.md's map test listed three of profile's six map headings; it now names all six, because the two front doors must agree on what a map is (polish 2)
 - Decided: fixed profile update mode now says to keep the person's text above the map as written, because a second profile run on own text + appended map got no word about that text and "update in place" in the one-screen format could drop it
 - Decided: fixed start.md's short map now ends with a **Checked:** YYYY-MM-DD stamp, because without it `profile check` failed (exit 1) and every work run after start nudged "no **Checked:** stamp", against Done when's "passes profile check"
 - Decided: fixed start.md step 6 now reads a map by any mark of it (title, map heading, Language/Framework/Checked line), the same test profile uses, because a stub map from an earlier run was read as the person's own text and would get a second map appended
@@ -187,6 +191,7 @@ Tests run: `bash docs/tests/test-start.sh` (248 passed), `bash docs/tests/test-p
 **Proof**: 2026-12-01 · bash docs/tests/test-start.sh && bash docs/tests/test-profile.sh && bash docs/tests/test-help-resolve.sh · pass
 
 **Breaker**: 14 cases tried · polish
+
 
 
 **Polished**: 2026-12-02 · 3 fixed · 0 filed

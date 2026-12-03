@@ -38,9 +38,9 @@ sleep "${STUB_PAUSE:-3}"
 if [ -n "${STUB_COMPLETE:-}" ]; then
   prompt=""; while [ $# -gt 0 ]; do case "$1" in -p) prompt="$2"; shift 2 ;; *) shift ;; esac; done
   f="$(printf '%s\n' "$prompt" | sed -n 's/^Task file: \([^ ]*\.md\).*/\1/p' | head -1)"
-  [ -n "$f" ] && printf '\n## Completed\n\n**Summary**: did it\n' >> "$f"
+  [ -n "$f" ] && printf '\n## Completed\n\n**Summary**: did it\n' >> "$f" && r=',"result":"```json\n{\"verdict\": \"REVIEW\"}\n```"'
 fi
-printf '{"type":"result","subtype":"success","num_turns":1,"duration_ms":1,"total_cost_usd":0}\n'
+printf '{"type":"result","subtype":"success","num_turns":1,"duration_ms":1,"total_cost_usd":0%s}\n' "${r:-}"
 STUB
 chmod +x "$STUB"
 

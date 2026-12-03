@@ -7,9 +7,9 @@ map's **Test:** line, adds to these and wins where they differ.
 ## Proving work
 
 - Prove each Done when case with a test that runs without a person.
-- Run the targeted tests for the files you changed; the full suite runs once, at plan close.
+- While a task is built, run its **Tests** until they pass, and a neighbor test only when it answers a question about code you changed; the full suite runs at plan close and before a release.
 - Each test sets up what it needs (its own data, folders and stubs) and runs the same without the local .env, live keys, network or clock.
-- Write a new test from a real failure (a `- fail:` line from a person, a breaker case, a bug report) and name it in the test, never from a guess about what might break.
+- Each test case names, in one line, the real failure or user scenario it guards (a `- fail:` line, a breaker case, a bug report, or a step a person takes), never a guess about what might break.
 - Log a failing test under ## Test log, explain it and fix it before the task lands.
 - A check only a person can make goes under ## Signoff (human) and joins the plan's human test.
 

@@ -157,8 +157,8 @@ _MODEL="$(sprintbias_tier_model PROFILE)"
 _model_args=()
 [ -n "$_MODEL" ] && _model_args=(--model "$_MODEL")
 
-# The stamp the check compares against. Computed here so every session writes
-# the exact same line, whichever mode or provider runs it.
+# The session writes the date-only stamp; the shell adds the fingerprint once
+# the map is written (sprintbias_map_stamp), since it covers the paths the map lists.
 _CHECKED_LINE="$(cd "$PROJECT_ROOT" && sprintbias_map_checked_line)"
 # Offered once: the baseline audit, when this session first gives the map
 # a ## Policy section (sprintbias_baseline_offer).
@@ -188,7 +188,7 @@ if [ -n "$_HAS_TEXT" ] && [ -z "$_OWN_TEXT" ]; then
   # no mark of the map was the person's: an update keeps it as written.
   _KEEP_OWN=""
   awk '{ sub(/\r$/, "") } /^# Project Profile[[:space:]]*$/ { exit }
-       /^(## |\*\*(Language|Framework|Checked):\*\*)/ { exit }
+       /^(## (Code|Commands|Sources of truth|Policy|Environments|Known edges)[[:space:]]*$|\*\*(Language|Framework|Checked):\*\*)/ { exit }
        /[^[:space:]]/ { found = 1; exit } END { exit !found }' "$PROFILE_FILE" \
     && _KEEP_OWN="
 The text above the map in $PROFILE_REL is the person's own: keep it as written."
@@ -278,10 +278,19 @@ if [ "$(sprintbias_ai_mode)" = "exec" ] && ! sprintbias_interactive_ok; then
   echo ""
 fi
 
+_rc=0
+_before="$(cksum < "$PROFILE_FILE" 2>/dev/null || true)"
 sprintbias_run_interactive \
   --append-system-prompt "$APPEND_PROMPT" \
   ${_model_args[@]+"${_model_args[@]}"} \
   --tools "Read,Edit,Write,Bash,Grep,Glob" \
   --permissions "auto" \
   --name "profile" \
-  "Read the project files and start the profile session."
+  "Read the project files and start the profile session." || _rc=$?
+# A map the session wrote gets its fingerprint. Emit mode only prints the prompt:
+# that map is written later and keeps a date-only stamp.
+if [ "${SPRINTBIAS_LAST_MODE:-}" != "emit" ] \
+   && [ "$(cksum < "$PROFILE_FILE" 2>/dev/null || true)" != "$_before" ]; then
+  (cd "$PROJECT_ROOT" && sprintbias_map_stamp "$PROFILE_REL") || true
+fi
+exit "$_rc"

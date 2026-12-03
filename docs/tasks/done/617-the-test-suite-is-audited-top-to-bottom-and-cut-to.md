@@ -209,3 +209,7 @@ References:
 Deleted from `docs/tests/`: test-plan41-checks-consequence.sh, test-create-task.sh, test-create-bug.sh, test-create-feature.sh, test-create-idea.sh, test-chat-stub.sh, test-chat-multi.sh, test-chat-bugs.sh, test-chat-folder.sh, test-crew-up.sh, test-promote-hold.sh, test-proof-loop.sh, test-proof-command.sh, test-start-intake.sh, test-ku19b-grok-stall.sh, test-setup-handoff-default.sh, test-heartbeat.sh, test-lib-pty.sh, test-dep-graph.sh, test-work-plan.sh.
 
 **Proof**: 2026-11-28 · bash docs/tests/run-all.sh · pass
+
+**Breaker**: 9 cases tried · polish
+
+**Polished**: 2026-12-02 · 2 fixed · 0 filed

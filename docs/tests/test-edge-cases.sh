@@ -82,6 +82,7 @@ for f in docs/tasks/doing/*.md docs/tasks/review/*.md docs/tasks/done/*.md; do
       if [ "${STUB_DECIDED:-0}" = "1" ]; then
         printf '\n## Notes\n\n- Decided: decimal hours (1.5h) stay out of scope, because they need a rounding rule; file a newtask if wanted.\n- Decided: duplicates on re-import are out of scope here; filed as task 2\n- Decided: trailing spaces are out of scope, because the parser trims; filed as #7\n' >> "$f"
       fi
+      res=',"result":"```json\n{\"verdict\": \"REVIEW\"}\n```"'
       # STUB_MOVE=1: land like a real worker — move to review/ itself.
       [ "${STUB_MOVE:-0}" = "1" ] && mv "$f" docs/tasks/review/ ;;
   esac

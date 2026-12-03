@@ -11,8 +11,12 @@
 #   2. Touching overlap: two tasks that declare the same file never run at once;
 #      the later one waits (one progress line) and runs once the other lands. A
 #      task that declares nothing runs alongside.
-#   3. The path reader and overlap rule (sourced from work.sh by name): only
-#      **Touching:** counts, links keep their target, prose is not a path.
+#  2b. (#757) Uses: a task waits while a running task changes a file it uses,
+#      or uses a file it changes; tasks that only use the same file, a Uses:
+#      none task and a shared file (CHANGELOG.md) run side by side.
+#   3. The path reader and overlap rule (sourced from work.sh and lib.sh by
+#      name): only **Touching:** (and **Uses:**) count, links keep their
+#      target, prose is not a path.
 #   4. TERM during a background post-landing job kills it, leaves no scratch
 #      files, and leaves the task in doing/.
 #   6. A dependent waits while its prerequisite's worker keeps running after
@@ -27,7 +31,8 @@
 #      check times the chain's handoffs against the run's own start-up, not
 #      wall time, so a loaded machine still passes. Its 6-task run also proves
 #      (#590) each pool job's SPRINTBIAS_SLOT.
-#   9. (#589) Launch order: the task with the longest chain behind it first.
+#   9. (#589) Launch order: the task with the longest chain behind it first;
+#      (#757) then the one whose Touching files other queued tasks use.
 #  10. (#584) The runner proves a task that landed with no Proof line inside
 #      its job slot: green lands proven, **Tests**: none lands unproven with
 #      the recap's proof line, and a slow proof never stalls other launches.
@@ -45,6 +50,9 @@
 #      doing/ with its resume line while the others land. Edges: no small task,
 #      one, six (4 then 2), Size blank or another word, a member that depends
 #      on another, and a small task resumed from doing/.
+#  16. (#776) A worker that prints its success result and stays up is stopped
+#      within seconds; its task lands, and a task sharing its Touching file
+#      starts in the freed slot while the other slot is still busy.
 #
 # Discovered by run-all.sh (test-*.sh). Stub CLI, no live AI.
 
@@ -57,6 +65,9 @@ plan() { printf '# Plan 5: probe\n\n## Member tasks\n\n' > "$B/docs/plans/5-prob
     for m in "$@"; do printf -- '- #%s — Thing %s\n' "$m" "$m" >> "$B/docs/plans/5-probe.md"; done; }
 plantask() { task "$@"; f="$B/docs/tasks/next/$1-thing-$1.md"
     awk 'NR == 2 { print ""; print "**Plan**: 5" } { print }' "$f" > "$f.t" && mv "$f.t" "$f"; }
+# uses ID PATHS — add a **Uses:** line to task ID's ## Grounding.
+uses() { f="$(ls "$B"/docs/tasks/next/"$1"-*.md)"
+    awk -v u="$2" '/^## Questions/ { print "**Uses:** " u; print "" } { print }' "$f" > "$f.t" && mv "$f.t" "$f"; }
 # overlap A B -> 0 when A's and B's work runs overlapped in time
 overlap() { [ "$(at work-start "$1")" -lt "$(at work-end "$2")" ] && [ "$(at work-start "$2")" -lt "$(at work-end "$1")" ]; }
 
@@ -101,15 +112,43 @@ s2() {
         '[[ "$out" != *"launch cap reached"* && "$out" != *"no tasks are currently runnable"* ]]'
 }
 
+# ── 2b. Uses holds a task apart from one changing that file (#757) ─────
+s2b() {
+    echo "A task waits while a running task changes a file it uses"
+    rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
+    task 231 none "src/lib.sh"
+    task 232; uses 232 "src/lib.sh"
+    task 233; uses 233 "src/cfg.sh"; task 234; uses 234 "src/cfg.sh"
+    task 235 none "docs/b.md"; uses 235 none
+    task 236 none "CHANGELOG.md, docs/c.md"; task 237; uses 237 "CHANGELOG.md"
+    out="$(STUB_PAUSE_231=4 STUB_PAUSE_233=2 STUB_PAUSE_234=2 STUB_PAUSE_236=2 STUB_PAUSE_237=2 work --jobs 7 --no-break)"
+    check "232 waits on the file it uses (one line)" \
+        '[ "$(printf "%s\n" "$out" | grep -cF "#232 waits: uses src/lib.sh, which running #231 changes")" -eq 1 ]'
+    check "232 starts after 231 ends" '[ "$(at work-start 232)" -ge "$(at work-end 231)" ]'
+    check "233 and 234 (both use src/cfg.sh) run side by side" 'overlap 233 234'
+    check "235 (Uses: none) runs alongside 231" '[ "$(at work-start 235)" -lt "$(at work-end 231)" ]'
+    check "236 and 237 (a shared file) run side by side" 'overlap 236 237'
+    check "all seven land" '[[ "$out" == *"▸ Done: 7 completed, 0 failed, 0 incomplete"* ]]'
+    rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
+    task 241; uses 241 "src/core.sh"; task 242 none "src/core.sh"; task 243 241
+    out="$(STUB_PAUSE_241=4 work --jobs 3 --no-break)"
+    check "241 launches first: its chain outranks 242's users" '[ "$(at work-start 241)" -le "$(at work-start 242)" ]'
+    check "242 waits on the file 241 uses (one line)" \
+        '[ "$(printf "%s\n" "$out" | grep -cF "#242 waits: changes src/core.sh, which running #241 uses")" -eq 1 ]'
+    check "242 starts after 241 ends" '[ "$(at work-start 242)" -ge "$(at work-end 241)" ]'
+    check "all three land" '[[ "$out" == *"▸ Done: 3 completed, 0 failed, 0 incomplete"* ]]'
+}
+
 # ── 3. Path reader and overlap rule ───────────────────────────────────
 s3() {
     echo "_declared_files and _paths_overlap"
-    fns="$(awk '/^(_declared_files|_brace_paths|_paths_overlap|_files_overlap)\(\) \{/{g=1} g{print} g&&/^\}/{g=0}' "$WORK")"
+    fns="$(awk '/^(_declared_files|_uses_files)\(\) \{/{g=1} g{print} g&&/^\}/{g=0}' "$WORK")"
     eval "$fns"
     # Task 554: _declared_files uses lib.sh's shared fence function; take its one definition.
     eval "$(awk '/^SPRINTBIAS_AWK_FENCE=/{g=1} g{print} g&&/^'\''$/{exit}' "$ROOT/docs/sprintbias/lib.sh")"
     # Task 591: the path reader lives once in lib.sh (sprintbias_declared_files).
-    eval "$(awk '/^(sprintbias_shared_files_init|sprintbias_declared_files)\(\) \{/{g=1} g{print} g&&/^\}/{g=0}' "$ROOT/docs/sprintbias/lib.sh")"
+    eval "$(awk '/^(sprintbias_shared_files_init|sprintbias_declared_files|sprintbias_paths_overlap|sprintbias_files_overlap)\(\) \{/{g=1} g{print} g&&/^\}/{g=0}' "$ROOT/docs/sprintbias/lib.sh")"
+    _paths_overlap() { sprintbias_paths_overlap "$@"; }; _files_overlap() { sprintbias_files_overlap "$@"; }
     SPRINTBIAS_SHARED_SET=1 SPRINTBIAS_SHARED_FILES="CHANGELOG.md"
     # touching LINE -> the paths _declared_files reads from a **Touching:** LINE, space-joined
     touching() { printf '## Grounding\n\n**Touching:** %s\n' "$1" > "$TMP/t.md"; _declared_files "$TMP/t.md" | tr '\n' ' '; }
@@ -118,6 +157,25 @@ s3() {
     check "a References-only task conflicts with nothing" \
         '! _files_overlap "$(_declared_files "$TMP/ref.md")" "migrations/ README.md"'
     check "Touching: none declares nothing" '[ -z "$(touching none)" ]'
+    printf '## Grounding\n\n**Touching:** src/a.sh\n**Uses:** `src/lib.sh`, CHANGELOG.md\n' > "$TMP/u.md"
+    check "Uses reads its own line, apart from Touching" \
+        '[ "$(_uses_files "$TMP/u.md")" = "src/lib.sh" ] && [ "$(_declared_files "$TMP/u.md")" = "src/a.sh" ]'
+    printf '**Uses:** none\n' > "$TMP/un.md"
+    check "Uses: none, or no Uses line, uses nothing" '[ -z "$(_uses_files "$TMP/un.md")" ] && [ -z "$(_uses_files "$TMP/ref.md")" ]'
+    # Breaker (#757): the forms an agent writes, and prose that only looks like the field.
+    printf '**Touching:** a/b.sh\n**Uses:** none (self-contained)\n' > "$TMP/un2.md"
+    check "Uses: none with a note, or N/A, uses nothing" \
+        '[ -z "$(_uses_files "$TMP/un2.md")" ] && printf "**Uses:** N/A\n" > "$TMP/un3.md" && [ -z "$(_uses_files "$TMP/un3.md")" ]'
+    printf '## Grounding\n\n**Touching:**\n- src/a.sh\n- src/b.sh\n**Uses:**\n- src/lib.sh\n- docs/tests/\n\n**Sources:** x.md\n' > "$TMP/ul.md"
+    check "list-form Touching then list-form Uses read apart" \
+        '[ "$(_declared_files "$TMP/ul.md" | tr "\n" " ")" = "src/a.sh src/b.sh " ] && [ "$(_uses_files "$TMP/ul.md" | tr "\n" " ")" = "src/lib.sh docs/tests/ " ]'
+    printf '## Notes\n\n- Uses: the old cfg.sh loader\n\n## Grounding\n\n**Touching:** a.sh\n**Uses:** src/lib.sh\n' > "$TMP/us.md"
+    check "a plain 'Uses:' bullet in ## Notes is prose; the bold Grounding line counts" \
+        '[ "$(_uses_files "$TMP/us.md")" = "src/lib.sh" ]'
+    check "a Uses directory holds against a file changed under it" '_files_overlap "docs/tests/" "docs/tests/test-x.sh" >/dev/null'
+    # Polish (#757): the manual and help keep telling agents to write Uses beside Touching.
+    check "manual rule 8 and help/work.md name **Uses:** beside **Touching:**" \
+        'grep -qF "**Uses:**" "$ROOT/DOCUMENTATION.md" && grep -qF "**Touching:**" "$ROOT/DOCUMENTATION.md" && grep -qF "**Uses:**" "$ROOT/docs/sprintbias/help/work.md"'
     printf '## Grounding\n\n**Touching**: `./lib/x.sh` (helpers), lib/y.sh.\n' > "$TMP/alt.md"
     check "**Touching**: form, backticks, ./ and trailing dot" '[ "$(_declared_files "$TMP/alt.md" | tr "\n" " ")" = "lib/x.sh lib/y.sh " ]'
     check "a markdown link keeps its target"     '[ "$(touching "[the loop](src/loop.sh) and [x](docs/a.md)")" = "src/loop.sh docs/a.md " ]'
@@ -248,6 +306,24 @@ s7b() {
     check "no stub worker is left running" '[ -z "$(pgrep -f "$STUB" || true)" ]'
 }
 
+# ── 16. A session ends at its result (#776) ───────────────────────────
+s16() {
+    echo "A worker that reports its result and stays up frees its slot and files"
+    rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
+    # 761 reports its result at ~1 s, then sleeps 60 s; 762 shares its file;
+    # 763 holds the other slot for 15 s.
+    task 761 none "src/x.sh"; task 762 none "src/x.sh"; task 763
+    out="$(SPRINTBIAS_KILL_GRACE=1 STUB_AFTER_761=60 STUB_PAUSE_763=15 work --jobs 2 --no-break)"
+    check "761 lands in review/" '[ -f "$B/docs/tasks/review/761-thing-761.md" ]'
+    check "761's session was stopped before its sleep ended" '[ -z "$(at after-end 761)" ]'
+    check "762 starts within seconds of 761's result" \
+        '[ -n "$(at work-start 762)" ] && [ "$(at work-start 762)" -le $(( $(at work-end 761) + 8 )) ]'
+    check "762 takes 761's freed slot while 763 still runs" \
+        '[ "$(at work-start 762)" -lt "$(at work-end 763)" ] && [ "$(slot_at work-start 762)" = "$(slot_at work-start 761)" ]'
+    check "all three land" '[[ "$out" == *"▸ Done: 3 completed, 0 failed, 0 incomplete"* ]]'
+    check "no stub worker is left running" '[ -z "$(pgrep -f "$STUB" || true)" ]'
+}
+
 # ── 8. The pool wakes when a job ends ─────────────────────────────────
 s8() {
     echo "The pool wakes when a job ends, and a wait is said once"
@@ -330,6 +406,11 @@ s9() {
     check "the chain head (921) launches first; 920 waits on its shared file" \
         '[ "$(at work-start 921)" -le "$(at work-start 920)" ] && [ "$(at work-start 920)" -ge "$(at work-end 921)" ]'
     check "…and the run still drains" '[[ "$out" == *"▸ Done: 3 completed, 0 failed, 0 incomplete"* ]]'
+    rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
+    task 950; task 951 none "src/a.sh src/b.sh"; uses 951 "src/z.sh"; task 952 none "src/z.sh"; task 953 950
+    out="$(work --dry-run)"
+    check "--dry-run: the chain (950) first, then 952 (951 uses its file), then 951, 953" \
+        '[ "$(printf "%s\n" "$out" | sed -n "s/^    #\([0-9]*\) .*/\1/p" | tr "\n" " ")" = "950 952 951 953 " ]'
 }
 
 # ── 10. The runner's proof runs in the job (task 584) ──────────────────
@@ -452,7 +533,7 @@ s12() {
     mkdir -p "$B/docs/plans"; cp "$ROOT/docs/tasks/.TEMPLATE-task.md" "$B/docs/tasks/"
     rm -f "$B"/docs/tasks/*/[0-9]*.md "$B"/docs/plans/*.md; : > "$STUB_EVENTS"
     plantask 401; plantask 402 401; plantask 403 402; task 404; plan 401 402 403
-    out="$(STUB_FILES=1 work --jobs 3)"
+    out="$(STUB_WORK_FILES=1 work --jobs 3)"
     check "the default (BREAK=plan) runs no breaker on a plan member" \
         '[ -z "$(at break-start 401)" ] && [ -z "$(at break-start 402)" ]'
     check "…and no AI audit (polish takes both once the plan lands)" '[[ "$out" != *"Read-only audit"* ]] && [[ "$out" != *"Audit: running"* ]]'
@@ -462,12 +543,12 @@ s12() {
 
     rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
     plantask 411; plantask 412 411; plan 411 412
-    out="$(SPRINTBIAS_BREAK=on STUB_FILES=1 STUB_BREAK_PAUSE_411=3 work --jobs 3)"
+    out="$(SPRINTBIAS_BREAK=on STUB_WORK_FILES=1 STUB_BREAK_PAUSE_411=3 work --jobs 3)"
     check "BREAK=on: a plan member gets today's breaker, its dependent waits" \
         '[ -n "$(at break-start 411)" ] && [ "$(at work-start 412)" -ge "$(at break-end 411)" ]'
     rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
     plantask 421; plan 421
-    out="$(STUB_FILES=1 work --no-break)"
+    out="$(STUB_WORK_FILES=1 work --no-break)"
     check "--no-break: no breaker" '[ -z "$(at break-start 421)" ]'
     rm -rf "$B"/docs/tasks/*/[0-9]*.md "$B"/docs/plans/*.md "$B/src" "$B/docs/tasks/.TEMPLATE-task.md"
 }
@@ -609,6 +690,7 @@ OUT="$(mktemp -d)"
 trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$OUT"' EXIT
 GROUPS_RUN=(
     "s1 s3"
+    "s2b s16"
     "s2 s4 s6"
     "s7 s7b"
     "s8"

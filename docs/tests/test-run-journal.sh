@@ -50,7 +50,8 @@ PY
 }
 
 # One stub for both providers. A worker prompt (Task file: X.md) writes
-# ## Completed and a proof line; STUB_RC sets the exit; it prints one result.
+# ## Completed and a proof line and ends with the worker's JSON result (REVIEW);
+# STUB_RC sets the exit; it prints one result.
 BIN="$TMP/bin"
 mkdir -p "$BIN"
 cat > "$BIN/claude" <<'STUB'
@@ -62,7 +63,8 @@ if [ -n "$f" ] && [ -f "$f" ] && ! grep -q '^## Completed' "$f"; then
     printf '\n## Completed\n\n**Summary**: did it\n\n**Proof**: 2026-11-27 · true · pass\n' >> "$f"
 fi
 echo "stub said hello"
-printf '{"type":"result","subtype":"success","num_turns":1,"duration_ms":1,"total_cost_usd":0,"result":"VERDICT: PASS"}\n'
+r='VERDICT: PASS'; [ -n "$f" ] && r='```json\n{\"verdict\": \"REVIEW\", \"summary\": \"did it\"}\n```'
+printf '{"type":"result","subtype":"success","num_turns":1,"duration_ms":1,"total_cost_usd":0,"result":"%s"}\n' "$r"
 exit "${STUB_RC:-0}"
 STUB
 chmod +x "$BIN/claude"

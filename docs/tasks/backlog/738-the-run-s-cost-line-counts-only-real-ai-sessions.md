@@ -2,29 +2,32 @@
 
 **Feature**: none
 **Created**: 2026-11-29
-**Plan**: none
-**From plan**: 48
+**Plan**: 52
+**From plan**: none
 **Depends on**: none
-**Dependents**: none
+**Dependents**: 737, 774, 775, 756, 759
 **Parent**: none
 **Fixes**: none
 **Crew**: none
-**Tests**: none
+**Tests**: docs/tests/test-work-cost.sh
 **Refined**: 0
 **Reworked**: 0
 
 ## Problem
 
-The end-of-run Cost line on plan 48 read '107h 50m AI in 1861 sessions' for a 3h 25m run with 2 jobs, and later '274h 40m AI in 3468 sessions'. The counts look like they include test-suite stub sessions or nested runs, so the line misleads anyone weighing what a run cost.
+The Cost line reports the wrong totals. A three-hour run once showed hundreds of AI hours. The line also leaves out rework, the cost that matters most. One honest line per run shows whether work is getting faster.
+
 ## Done when (automated)
 
-- [ ] The Cost line's AI hours and session count include only sessions the run itself launched (workers, gate, proof, breaker, polish lanes)
-- [ ] A run with --jobs 2 for 3 hours reports at most about 6 AI hours
-- [ ] A test with a stub run journal holding nested and test sessions proves the count
+- [ ] The Cost line counts only the AI sessions its own run launched. A three-hour run with two jobs shows about six AI hours or less. `bash docs/tests/test-work-cost.sh`
+- [ ] A plan run's Cost line shows how many fix tasks the plan's work filed. The count comes from the task files. `bash docs/tests/test-work-cost.sh`
 
 ## Signoff (human)
 
 ## Notes
 
 ## References
+
+docs/sprintbias/lib.sh
+docs/sprintbias/scripts/work.sh
 

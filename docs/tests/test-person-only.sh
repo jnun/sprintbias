@@ -73,7 +73,8 @@ esac
 if [ -n "$f" ]; then
   printf '{"type":"result","subtype":"success","num_turns":1,"duration_ms":1,"total_cost_usd":0,"result":"```json\\n{\\"verdict\\": \\"READY\\", \\"summary\\": \\"ok\\"}\\n```"}\n'; exit 0
 fi
-printf '{"type":"result","subtype":"success","num_turns":1,"duration_ms":1,"total_cost_usd":0}\n'
+r=""; case "$prompt" in *"REVIEW, DECISION"*) r=',"result":"```json\n{\"verdict\": \"REVIEW\"}\n```"' ;; esac
+printf '{"type":"result","subtype":"success","num_turns":1,"duration_ms":1,"total_cost_usd":0%s}\n' "$r"
 STUBEOF
 chmod +x "$STUB"
 

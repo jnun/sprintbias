@@ -24,7 +24,7 @@ each one that does not, add one `- fail:` line under Results below.
 
 **1. The manual names the file system as the source of truth.**
 
-- [ ] #744: Read "How it works" in `DOCUMENTATION.md`: a new user sees that git is theirs, agents work from the files, and an agent does more in git only when asked.
+- [x] #744: Read "How it works" in `DOCUMENTATION.md`: a new user sees that git is theirs, agents work from the files, and an agent does more in git only when asked.
 
 ## Results
 

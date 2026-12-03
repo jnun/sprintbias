@@ -2,29 +2,33 @@
 
 **Feature**: none
 **Created**: 2026-11-29
-**Plan**: none
-**From plan**: 48
-**Depends on**: none
+**Plan**: 52
+**From plan**: none
+**Depends on**: 738
 **Dependents**: none
 **Parent**: none
 **Fixes**: none
 **Crew**: none
-**Tests**: none
+**Tests**: docs/tests/test-session-handoff.sh
 **Refined**: 0
 **Reworked**: 0
 
 ## Problem
 
-On plan 48 (21 tasks), `plan think 48` stopped at error_max_turns (51) before adding its new tasks to the plan, and polish lane 1 stopped at max_turns (50) twice ('the lane did not finish'). Each cut-off pass left work half done that a person then finished by hand.
+An AI pass can hit its turn limit mid-job. Its files stay half edited. A person then finishes the job by hand. Every AI pass should finish what it starts.
+
 ## Done when (automated)
 
-- [ ] plan think, polish lanes and the breaker either scale their turn budget with the plan's size or hand off a summary and resume, so a 20-task plan finishes in one command
-- [ ] A pass that still hits its limit says so in one line naming what is left, and the next run picks it up
-- [ ] A stub test with a low turn cap proves the hand-off
+- [ ] A pass that hits its turn limit resumes from its saved work and finishes. It resumes at most twice. This holds in every command that runs AI passes. `bash docs/tests/test-session-handoff.sh`
+- [ ] A pass that still cannot finish prints one line naming the work left. The next run picks it up. `bash docs/tests/test-session-handoff.sh`
+- [ ] The Cost line counts a resume as part of its pass, not as a rerun. `bash docs/tests/test-session-handoff.sh`
 
 ## Signoff (human)
 
 ## Notes
 
 ## References
+
+docs/sprintbias/lib.sh
+docs/guides/provider-reality.md
 

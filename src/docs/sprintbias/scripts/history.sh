@@ -2,7 +2,7 @@
 # history.sh — List finished work, turn it into release notes, or record
 # finished tasks no plan record covers. See: ./sprint.sh help history
 #
-# Invoked as: ./sprint.sh history [--since <YYYY-MM-DD | git ref>]
+# Invoked as: ./sprint.sh history [--since <YYYY-MM-DD>]
 #             ./sprint.sh history record
 #
 # Pure shell, NO AI. Reads two kinds of record in docs/history/:
@@ -16,12 +16,11 @@
 #
 #   bare             one line per record, newest first
 #   --since DATE     Markdown release notes for records finished on/after DATE
-#   --since REF      release notes for records the git REF's tree lacks
-#                    (committed since REF, or not committed yet)
 #   record           write a tasks record for every done/ task that no record
 #                    names yet and that is planless or in a retired plan
 #                    (plan file gone from docs/plans/); open plans' members
-#                    wait for `plan done`. The only mode that writes a file.
+#                    wait for `plan done`. The only mode that writes a file;
+#                    it writes that one file and nothing else.
 # Notes list plans oldest first: one ### heading per plan, the first sentence
 # of its Goal, then its What changed lines; tasks records follow, their
 # ### Plan N groups then ### Other work.
@@ -34,7 +33,7 @@ cd "$PROJECT_ROOT"
 
 HISTORY_DIR="docs/history"
 
-usage() { echo "Usage: ./sprint.sh history [--since <YYYY-MM-DD | git ref>] | history record"; }
+usage() { echo "Usage: ./sprint.sh history [--since <YYYY-MM-DD>] | history record"; }
 
 SINCE=""
 HAVE_SINCE=0
@@ -46,7 +45,8 @@ fi
 while [ $# -gt 0 ]; do
   case "$1" in
     --since)
-      [ -n "${2:-}" ] || { echo "Error: --since needs a date (YYYY-MM-DD) or a git ref." >&2; usage >&2; exit 1; }
+      [[ "${2:-}" =~ ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$ ]] || {
+        echo "Error: --since takes a date (YYYY-MM-DD), e.g. --since 2026-10-01." >&2; exit 1; }
       SINCE="$2"; HAVE_SINCE=1; shift 2 ;;
     *)
       echo "Error: unknown argument '$1'." >&2; usage >&2; exit 1 ;;
@@ -136,8 +136,6 @@ tasks_notes() {
 if [ "$RECORD_MODE" -eq 1 ]; then
   source "$PROJECT_ROOT/docs/sprintbias/lib.sh"
   DONE_DIR="docs/tasks/done"
-  IN_GIT=0
-  git rev-parse --is-inside-work-tree >/dev/null 2>&1 && IN_GIT=1
 
   # Task ids already written down: every `- #ID —` line in a record, except a
   # plan record's ## Follow-ups (those name open work, not finished work).
@@ -175,23 +173,18 @@ if [ "$RECORD_MODE" -eq 1 ]; then
     exit 0
   fi
 
-  # retired_plan_title N — the deleted plan file's title from git: HEAD when the
-  # deletion is not committed yet, else the parent of the deleting commit.
-  # Paths stay relative to the board (`--relative`, `rev:./path`), so a board
-  # in a subfolder of a larger repo reads the same.
+  # retired_plan_title N — the title in the plan's own history record
+  # (`# Plan N: title` in docs/history/*-plan-N-*.md), the file that outlives
+  # the plan; empty when it has none, so the caller writes "Plan N". The glob
+  # also matches a record whose slug names plan N (plan-29-plan-28-…), so only
+  # a record headed `# Plan N:` answers.
   retired_plan_title() {
-    [ "$IN_GIT" -eq 1 ] || return 0
-    local log rev path
-    path="$(git ls-tree --name-only HEAD -- docs/plans/ 2>/dev/null | grep -m1 "^docs/plans/$1-.*\.md$" || true)"
-    if [ -n "$path" ]; then
-      rev="HEAD"
-    else
-      log="$(git log --relative --diff-filter=D --format=%H --name-only -1 -- "docs/plans/$1-*.md" 2>/dev/null || true)"
-      rev="$(sed -n 1p <<<"$log")^"
-      path="$(grep -m1 "^docs/plans/$1-" <<<"$log" || true)"
-    fi
-    [ -n "$path" ] && [ "$rev" != "^" ] || return 0
-    git show "$rev:./$path" 2>/dev/null | grep -m1 '^# ' | sed -E 's/^# *(Plan *[0-9]+: *)?//' || true
+    local f
+    for f in "$HISTORY_DIR"/*-plan-"$1"-*.md; do
+      [ -f "$f" ] || continue
+      awk -v n="$1" '{ sub(/\r$/, "") } /^# / { if ($0 ~ "^# Plan " n ":") { sub(/^# Plan [0-9]+:[ \t]*/, ""); print; found = 1 } exit } END { exit !found }' "$f" && return 0
+    done
+    return 0
   }
 
   TODAY="$(date +%Y-%m-%d)"
@@ -230,9 +223,7 @@ if [ "$RECORD_MODE" -eq 1 ]; then
   mv -f "$TMP_REC" "$RECORD"
   trap - EXIT
 
-  [ "$IN_GIT" -eq 1 ] && { git add -- "$RECORD" 2>/dev/null || true; }
   echo "✓ Recorded $COUNT finished task(s) in $RECORD."
-  [ "$IN_GIT" -eq 1 ] && echo "  (The record is staged; the commit is yours.)"
   exit 0
 fi
 
@@ -254,24 +245,8 @@ if [ "$HAVE_SINCE" -eq 0 ]; then
   exit 0
 fi
 
-# ── --since: pick the records in range ───────────────────────────────
-if [[ "$SINCE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
-  SELECTED="$(awk -F'\t' -v d="$SINCE" '$1 >= d' <<<"$ROWS")"
-else
-  if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    echo "Error: '$SINCE' is not a date (YYYY-MM-DD) and this is not a git work tree, so it cannot be a git ref." >&2
-    exit 1
-  fi
-  if ! git rev-parse --verify -q "$SINCE^{tree}" >/dev/null 2>&1; then
-    echo "Error: '$SINCE' is not a date (YYYY-MM-DD) or a git ref this repo knows." >&2
-    exit 1
-  fi
-  # Records already in the ref's tree shipped with it; the rest are new.
-  OLD="$(git ls-tree -r --name-only "$SINCE" -- "$HISTORY_DIR" 2>/dev/null | sed 's#.*/##')"
-  SELECTED="$(OLD="$OLD" awk -F'\t' '
-    BEGIN { n = split(ENVIRON["OLD"], a, "\n"); for (i = 1; i <= n; i++) seen[a[i]] = 1 }
-    { b = $5; sub(/.*\//, "", b); if (!(b in seen)) print }' <<<"$ROWS")"
-fi
+# ── --since: the records finished on or after the date ───────────────
+SELECTED="$(awk -F'\t' -v d="$SINCE" '$1 >= d' <<<"$ROWS")"
 
 if [ -z "$SELECTED" ]; then
   echo "No history records since $SINCE."

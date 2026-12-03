@@ -123,6 +123,11 @@ echo "━━━━━━━━━━━━━━━━━━━━━━━━�
 echo "▸ Work: ${SCOPE_PLAN:+plan $SCOPE_PLAN}${SCOPE_TASK:+task #$SCOPE_TASK}$([ -n "$_SCOPE_IDS" ] || echo everything) → sign-off$([ "$HOURS" -gt 0 ] && echo " (at most ${HOURS}h)")"
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 echo ""
+# The project map check runs once per run, here; each stage this run starts
+# (plan start, every round's work.sh) is told it ran (_SPRINTBIAS_MAP_CHECKED).
+_map_lines="$(sprintbias_profile_check || true)"
+[ -z "$_map_lines" ] || printf '%s\n\n' "$_map_lines" >&2
+unset _map_lines
 
 # ── Stages 1–4: start, work, look again ─────────────────────────────
 # Ctrl-C/TERM ends the run: the stage running finishes its own stop (work.sh
@@ -138,7 +143,7 @@ while :; do
       [ -n "$_rp" ] || continue
       _TRIED_PLANS="$_TRIED_PLANS $_rp"
       echo "▸ Starting plan $(sprintbias_plan_file_id "$_rp") (all members in backlog/): ${_rp##*/}"
-      bash "$SCRIPT_DIR/plan-start.sh" "$(sprintbias_plan_file_id "$_rp")" < /dev/null \
+      _SPRINTBIAS_MAP_CHECKED=1 bash "$SCRIPT_DIR/plan-start.sh" "$(sprintbias_plan_file_id "$_rp")" < /dev/null \
         || echo "  ⚠ plan start $(sprintbias_plan_file_id "$_rp") did not finish; its members stay where they are"
       echo ""
     done <<EOF
@@ -150,7 +155,7 @@ EOF
   _journal="docs/tmp/run-work-$(date +%Y%m%d-%H%M%S)-pipeline$$-$ROUND.jsonl"
   JOURNALS+=("$_journal")
   _rc=0
-  _SPRINTBIAS_RUN_JOURNAL="$_journal" _SPRINTBIAS_RUN_HOLD="$_HOLD" _SPRINTBIAS_PIPELINE=1 \
+  _SPRINTBIAS_RUN_JOURNAL="$_journal" _SPRINTBIAS_RUN_HOLD="$_HOLD" _SPRINTBIAS_PIPELINE=1 _SPRINTBIAS_MAP_CHECKED=1 \
     bash "$SCRIPT_DIR/work.sh" ${PASS[@]+"${PASS[@]}"} || _rc=$?
   echo ""
   if [ "$_INT" -eq 1 ] || [ "$_rc" -eq 130 ] || [ "$_rc" -eq 143 ]; then STOP="$INTERRUPTED"; break; fi

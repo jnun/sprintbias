@@ -11,7 +11,9 @@
 # time and --slowest lists the slowest after the totals; -j 4 prints the same
 # blocks, totals and exit as -j 1 and runs two scripts at once; bad job counts exit 2; SIGINT stops every
 # slot; a run-alone script starts after the batch and every list entry is
-# real; --help names the default cap. Fixtures: docs/tests/fixtures/run-all/. Each case runs a
+# real; the summary leads with each failure's cause (FAIL line, last output,
+# time-out) and rerun command; --fail-fast stops at the first failure with
+# nothing left; --help names the default cap. Fixtures: docs/tests/fixtures/run-all/. Each case runs a
 # copy of run-all.sh in a mktemp sandbox suite; a sleep linked under a unique
 # name is the marker pgrep looks for.
 
@@ -335,8 +337,75 @@ if [ "$RC" -eq 1 ] && ! printf '%s\n' "$OUT" | grep -qF "alone (test-01-fail.sh)
     pass "RUN_ALL_RETRY_MAX=0: no re-run"
 else fail "RUN_ALL_RETRY_MAX=0: no re-run (rc $RC)" "$OUT"; fi
 
+# ── 15. The summary leads with each failure's cause ───────────────────────
+echo "Test 15: each failure kind gets its cause and rerun command in the summary"
+ra="$(suite t15 hang-tree fail fail-case silent pass)"
+run_suite "$ra" RUN_ALL_TIMEOUT=3 -- -j 4 --slowest
+sum="$(printf '%s\n' "$OUT" | sed -n '/^▸ Suite:/,$p')"
+block() { printf '%s\n' "$sum" | awk -v n="    - $1" 'index($0, n) == 1 { on = 1; print; next } on && /^    - / { exit } on && /^  [^ ]/ { exit } on'; }
+b="$(block test-03-fail-case.sh)"
+if printf '%s\n' "$b" | grep -qxF "        FAIL: sum of 2 and 2" && printf '%s\n' "$b" | grep -qF "expected: 4" \
+   && printf '%s\n' "$b" | grep -qF "got: 5" && ! printf '%s\n' "$b" | grep -qF "a second case" \
+   && printf '%s\n' "$b" | grep -qxF "        rerun: bash docs/tests/test-03-fail-case.sh"; then
+    pass "FAIL line: the first failing case with expected and actual, and its rerun command"
+else fail "FAIL line: the first failing case with expected and actual, and its rerun command" "$sum"; fi
+b="$(block test-02-fail.sh)"
+if printf '%s\n' "$b" | grep -qF "exit 3 with no FAIL line; its last output:" && printf '%s\n' "$b" | grep -qF "fail fixture" \
+   && printf '%s\n' "$b" | grep -qxF "        rerun: bash docs/tests/test-02-fail.sh"; then
+    pass "non-zero exit with no FAIL line: its last output lines"
+else fail "non-zero exit with no FAIL line: its last output lines" "$sum"; fi
+b="$(block test-04-silent.sh)"
+if printf '%s\n' "$b" | grep -qF "exit 4 with no output"; then pass "non-zero exit with no output says so"
+else fail "non-zero exit with no output says so" "$sum"; fi
+b="$(block "test-01-hang-tree.sh (timed out)")"
+if printf '%s\n' "$b" | grep -qxF "        timed out after 3s" \
+   && printf '%s\n' "$b" | grep -qxF "        rerun: bash docs/tests/test-01-hang-tree.sh"; then
+    pass "time-out: timed out after Ns"
+else fail "time-out: timed out after Ns" "$sum"; fi
+if [ "$RC" -eq 1 ] && [ "$(printf '%s\n' "$sum" | grep -n '^  Failed:' | cut -d: -f1)" -lt "$(printf '%s\n' "$sum" | grep -n '^  Slowest:' | cut -d: -f1)" ] \
+   && ! printf '%s\n' "$sum" | sed -n '/^  Failed:/,/^  Slowest:/p' | grep -qF "test-05-pass.sh"; then
+    pass "the failures come first after the totals, the passing script is not listed, exit 1"
+else fail "the failures come first after the totals (rc=$RC)" "$sum"; fi
+printf '%s\n' "$OUT" > "$WORK/t15/suite.log"
+names="$(cd "$WORK/t15" && bash -c 'source docs/sprintbias/lib.sh && source docs/sprintbias/scripts/polish-lib.sh && sprintbias_failing_tests "" suite.log')"
+if [ "$names" = "docs/tests/test-01-hang-tree.sh, docs/tests/test-02-fail.sh, docs/tests/test-03-fail-case.sh, docs/tests/test-04-silent.sh" ]; then
+    pass "sprintbias_failing_tests reads the same script FAIL names"
+else fail "sprintbias_failing_tests reads the same script FAIL names" "$names"; fi
+ra="$(suite t15b twice flaky pass)"
+run_suite "$ra" RUN_ALL_TIMEOUT=30 -- -j 3
+sum="$(printf '%s\n' "$OUT" | sed -n '/^▸ Suite:/,$p')"
+if printf '%s\n' "$sum" | grep -qF "FAIL: alone run" && ! printf '%s\n' "$sum" | grep -qF "FAIL: batch run" \
+   && ! printf '%s\n' "$sum" | grep -qF "lost its race" && printf '%s\n' "$sum" | grep -qxF "    - test-02-flaky.sh"; then
+    pass "a script failing again alone shows the alone run's cause; a flaky one has no cause block"
+else fail "a script failing again alone shows the alone run's cause; a flaky one has no cause block" "$OUT"; fi
+
+# ── 16. --fail-fast ───────────────────────────────────────────────────────
+echo "Test 16: --fail-fast stops at the first failing script"
+ra="$(suite t16 hang-tree fail-after-mark pass)"
+t0=$SECONDS
+run_suite "$ra" RUN_ALL_TIMEOUT=40 -- -j 2 --fail-fast
+took=$((SECONDS - t0))
+sum="$(printf '%s\n' "$OUT" | sed -n '/^▸ Suite:/,$p')"
+if [ "$RC" -eq 1 ] && [ "$took" -lt 30 ] && marker_gone; then
+    pass "exits 1 well before the cap, the running hang's tree stopped (${took}s)"
+else fail "exits 1 well before the cap, the running hang's tree stopped (rc=$RC, ${took}s)" "$OUT
+$(pgrep -fl "$MARK" || true)"; fi
+if ! printf '%s\n' "$OUT" | grep -qF "test-03-pass.sh" && ! printf '%s\n' "$OUT" | grep -qF "Re-running"; then
+    pass "no more scripts launched, no alone retry"
+else fail "no more scripts launched, no alone retry" "$OUT"; fi
+if printf '%s\n' "$sum" | grep -qF "Stopped at the first failure (test-02-fail-after-mark.sh, --fail-fast)" \
+   && printf '%s\n' "$sum" | grep -qF "FAIL: fails beside a running hang" \
+   && printf '%s\n' "$sum" | grep -qF "rerun: bash docs/tests/test-02-fail-after-mark.sh" \
+   && printf '%s\n' "$OUT" | grep -qF "script FAIL (test-02-fail-after-mark.sh)"; then
+    pass "the summary names the stop and carries that failure's cause"
+else fail "the summary names the stop and carries that failure's cause" "$sum"; fi
+run_suite "$(suite t16b pass pass)" -- -j 2 --fail-fast
+if [ "$RC" -eq 0 ] && printf '%s\n' "$OUT" | grep -qF "Suite: 2 passed, 0 failed" && ! printf '%s\n' "$OUT" | grep -qF "Stopped"; then
+    pass "--fail-fast on a green suite runs it all, exit 0"
+else fail "--fail-fast on a green suite runs it all (rc=$RC)" "$OUT"; fi
+
 # ── 13. The cap default ───────────────────────────────────────────────────
-echo "Test 13: --help and running-tests.md show the default cap"
+echo "Test 13: --help and running-tests.md show the default cap, the cause summary and --fail-fast"
 def="$(sed -n 's/^CAP_DEFAULT=\([0-9]*\)$/\1/p' "$ROOT/docs/tests/run-all.sh")"
 if [ -n "$def" ] && bash "$ROOT/docs/tests/run-all.sh" --help | grep -qF "RUN_ALL_TIMEOUT seconds (default $def;"; then
     pass "--help names the default cap ($def s)"
@@ -344,6 +413,11 @@ else fail "--help names the default cap (${def:-none})"; fi
 if grep -qF "\`RUN_ALL_TIMEOUT\` seconds (${def:-none};" "$ROOT/docs/guides/running-tests.md"; then
     pass "running-tests.md states the same cap ($def s)"
 else fail "running-tests.md states the same cap (${def:-none})"; fi
+help="$(bash "$ROOT/docs/tests/run-all.sh" --help)"
+if printf '%s\n' "$help" | grep -qF -- "--fail-fast" && printf '%s\n' "$help" | grep -qF "rerun command" \
+   && grep -qF -- "--fail-fast" "$ROOT/docs/guides/running-tests.md" && grep -qF "rerun" "$ROOT/docs/guides/running-tests.md"; then
+    pass "--help and running-tests.md describe the cause summary and --fail-fast"
+else fail "--help and running-tests.md describe the cause summary and --fail-fast" "$help"; fi
 
 # ══════════════════════════════════════════════════════════════════════
 # Test: docs/tests/lib-pty.sh — the one pseudo-terminal runner the tests share.

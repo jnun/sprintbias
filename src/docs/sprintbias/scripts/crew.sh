@@ -967,10 +967,16 @@ ${fast}"
   if [ "$(sprintbias_ai_mode)" = "exec" ] && sprintbias_interactive_ok; then
     echo -e "${DIM}Starting crew setup. When finished, type /quit to end the session.${NC}"
   fi
+  local rc=0
   sprintbias_run_interactive \
     --append-system-prompt "$rules" \
     --name "crew-setup" \
-    "Read the project and any existing crew, then build the crew now; this message is the go-ahead. Close with the table, your calls and the start commands."
+    "Read the project and any existing crew, then build the crew now; this message is the go-ahead. Close with the table, your calls and the start commands." || rc=$?
+  # A map this session built gets its fingerprint now that it lists its paths.
+  if [ -n "$map_block" ] && [ "${SPRINTBIAS_LAST_MODE:-}" != "emit" ]; then
+    sprintbias_map_stamp "$SPRINTBIAS_PROJECT_MAP" || true
+  fi
+  return "$rc"
 }
 
 # ── Dispatch ─────────────────────────────────────────────────────────

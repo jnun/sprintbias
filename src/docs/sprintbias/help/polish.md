@@ -22,8 +22,11 @@ but a plan N, polish stops: `No task N. Did you mean: ./sprint.sh polish plan:N?
 Polish runs once every worker on the scope has finished (a live run holds
 it). For each scope:
 
-  1. The full suite once (config TEST_SUITE; reruns per PROOF_RERUNS, and a
-     pass on rerun files a flaky-test bug and counts green).
+  1. The full suite once (config TEST_SUITE). On red, each script its log
+     names as `script FAIL (<name>)` runs once more, alone: a pass files a
+     flaky-test bug, a second fail goes to the fix. When every named script
+     passes alone the suite counts green; a log that names no script goes
+     straight to the fix.
   2. One fixing run per area: tasks that changed a common code file share an
      area and run in turn; areas run side by side (2 at a time, 4 in fast
      mode, --jobs N, --steady one). Each run audits the change against the

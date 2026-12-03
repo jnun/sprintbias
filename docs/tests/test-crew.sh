@@ -259,7 +259,7 @@ assert_contains "Filed tasks carry their plan" "$out" "--from-plan <that plan's 
 assert_contains "Lead serializes runs on a shared resource" "$out" "Shared runtime resources count as touched too"
 # Task 570: the rule lives in test.md; the member prompt points at it.
 assert_contains "Member prompt points at test.md" "$member" 'We test by `docs/sprintbias/guides/test.md`'
-assert_contains "test.md: full suite once at plan close" "$(cat "$SPRINTBIAS_SRC/guides/test.md")" "the full suite runs once, at plan close"
+assert_contains "test.md: full suite at plan close" "$(cat "$SPRINTBIAS_SRC/guides/test.md")" "the full suite runs at plan close"
 assert_contains "Lead uses the project's own agent type" "$out" "the project's own agent, such as .claude/agents/api-engineer.md"
 assert_contains "Lead runs pass reviewers itself" "$out" "you run each pass's reviewers"
 assert_contains "Subagents return a short report" "$out" "return only the task id, its proof line"
@@ -455,12 +455,9 @@ assert_contains "Method step 0 builds the map first" "$out" "0. **Build the map 
 assert_contains "Reads first names the map's Policy docs" "$out" "the policy docs the map's"
 assert_contains "Reads first gives a pass member Audit" "$out" "**Audit:** for a pass member"
 assert_contains "Hand-off ends on the start command as Next" "$out" "Next: ./sprint.sh crew <lead> plan:N"
-mkdir -p "$TMPDIR/.fakebin"
-printf '#!/usr/bin/env bash\n[ "$*" = "rev-parse --short HEAD" ] && { echo abc1234; exit 0; }\nexec %s "$@"\n' "$(command -v git)" > "$TMPDIR/.fakebin/git"
-chmod +x "$TMPDIR/.fakebin/git"
-out="$(cd "$TMPDIR" && PATH="$TMPDIR/.fakebin:$PATH" SPRINTBIAS_PROVIDER=claude-code SPRINTBIAS_MODE=emit bash docs/sprintbias/scripts/crew.sh setup 2>&1)"
-assert_contains "No map, repo with a HEAD: stamp names it" "$out" "End the file with exactly this line: $stamp @ abc1234"
-rm -rf "$TMPDIR/.fakebin"
+# Task 747: the prompt's stamp is the date only; the shell adds the fingerprint after the session.
+assert_contains "No map: the session writes a date-only stamp" "$out" "End the file with exactly this line: $stamp
+"
 printf '# Project Profile\n\n**Language:** bash\n' > "$TMPDIR/docs/project.md"
 out="$(cd "$TMPDIR" && SPRINTBIAS_PROVIDER=claude-code SPRINTBIAS_MODE=emit bash docs/sprintbias/scripts/crew.sh setup 2>&1)"
 assert_not_contains "Map present: no build-the-map block" "$out" "BUILD THE PROJECT MAP FIRST"

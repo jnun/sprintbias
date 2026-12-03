@@ -39,6 +39,13 @@ has "banner reads positive" "$OUT" "A recording: your project stays exactly as i
 first="$(grep -oE '\./sprint\.sh [a-z]+' <<<"$OUT" | head -1)"
 if [ "$first" = "./sprint.sh start" ]; then ok "opens with ./sprint.sh start"; else bad "opens with: $first"; fi
 for step in "start" "work" "review/" "ship"; do has "walks $step" "$OUT" "$step"; done
+# Task 744: the files are the source of truth; git is the person's record.
+# Lines are joined first: the docstring once wrapped "so git / already knows".
+src="$(tr '\n' ' ' < "$LEARN/example.py")"
+if grep -qiE 'git[[:space:]]+([a-z]+[[:space:]]+)?knows' <<<"$src"; then
+  bad "demo still says git knows the status or where work stands"
+else ok "demo leaves status and where work stands to the folders, not git"; fi
+has "demo says the folder is the status" "$OUT" "the folder is the status"
 
 echo "example names only registered commands"
 reg="$(awk -F'|' '!/^#/ && NF>1 { gsub(/[[:space:]]/, "", $1); print $1 }' "$REGISTRY" | sort -u)"

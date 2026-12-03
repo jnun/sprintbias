@@ -212,8 +212,8 @@ status							Board by folder, each with its meaning (Next counts the tasks held 
 status <id>						One task, no AI (`status-task.sh`): folder and meaning, `Plan: N` (`N (also in M)` when several plans list it, else none), Depends on with each id's folder, Dependents from the other tasks' **Depends on** lines (never the stored field), **Proof** or else **Tests**, the cause records plan check prints (lib.sh sprintbias_task_causes) or else the why line (sprintbias_member_why), then a result line and Next: ./sprint.sh …. `007` and `#7` read as 7; an unknown id prints `No task N.` and exits 1; a plan of the same id gets `Plan N: ./sprint.sh plan check N`
 search \<kw\>					Find tasks by keyword
 history							Finished work from docs/history/ (plan records and tasks records), newest first, no AI
-history --since \<date|ref\>	Markdown release notes for the work finished since a date or git ref (oldest first; writes nothing)
-history record					Write every `done/` task no record names yet — planless, or in a retired plan — into `docs/history/YYYY-MM-DD-tasks.md` and stage it; open plans' members wait for `plan done`. The one `history` form that writes
+history --since \<date\>	Markdown release notes for the work finished on or after a date, YYYY-MM-DD (oldest first; writes nothing)
+history record					Write every `done/` task no record names yet — planless, or in a retired plan — into `docs/history/YYYY-MM-DD-tasks.md`; open plans' members wait for `plan done`. The one `history` form that writes
 learn							Watch the loop run — a 20-second recording of start → work → review → ship
 
 `learn` plays the one demo, `learning/example.py`: a recording that writes

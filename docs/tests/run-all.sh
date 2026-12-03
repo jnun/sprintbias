@@ -9,10 +9,13 @@
 #   bash docs/tests/run-all.sh --emit       # unit + emit/matrix smokes
 #   bash docs/tests/run-all.sh -j N         # N scripts at once (RUN_ALL_JOBS; default: CPU count)
 #   bash docs/tests/run-all.sh --slowest    # after the totals, the ten slowest scripts
+#   bash docs/tests/run-all.sh --fail-fast  # stop at the first failing script
 #   bash docs/tests/run-all.sh --list       # print what would run
 #   bash docs/tests/run-all.sh --live       # print pointer to dual-provider guide
 #
 # Each script is capped at RUN_ALL_TIMEOUT seconds (default 400; 0 = no cap).
+# The summary leads with each failing script: its cause (its first FAIL line
+# and detail, its last output lines, or the time-out) and its rerun command.
 # Exit 0 only if every selected script exits 0; 2 on a bad option.
 
 set -euo pipefail
@@ -22,7 +25,7 @@ TESTS="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
 
 CAP_DEFAULT=400
-USAGE="Usage: run-all.sh [--unit|--emit|--live] [-j N] [--slowest] [--list] [--help]"
+USAGE="Usage: run-all.sh [--unit|--emit|--live] [-j N] [--slowest] [--fail-fast] [--list] [--help]"
 
 # Scripts that cannot share the machine run alone, one at a time, after the
 # parallel batch. One per line: the file name, then the reason. Fix a script
@@ -33,6 +36,7 @@ RUN_ALONE='
 MODE=unit
 LIST_ONLY=0
 SLOWEST=0
+FAIL_FAST=0
 jobs="${RUN_ALL_JOBS:-}"
 
 bad_jobs() { echo "run-all.sh: the job count must be a whole number above 0 (got: ${1:-nothing})" >&2; echo "$USAGE" >&2; exit 2; }
@@ -44,10 +48,11 @@ while [ $# -gt 0 ]; do
     --live)  MODE=live ;;
     --list)  LIST_ONLY=1 ;;
     --slowest) SLOWEST=1 ;;
+    --fail-fast) FAIL_FAST=1 ;;
     -j)      [ $# -ge 2 ] || bad_jobs; jobs="$2"; shift ;;
     -j*)     jobs="${1#-j}" ;;
     -h|--help)
-      sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -201,9 +206,30 @@ trap 'rm -rf "$BUF"' EXIT
 
 PASS_S=0
 FAIL_S=0
-FAILED_NAMES=(); FAILED_IDX=()
+FAILED_IDX=(); RETRY_IDX=()
 TIMES=""
 t_start=$SECONDS
+
+# write_cause OUT RC TIMED — why a script failed, read from its own output:
+# its first FAIL / ✗ / not ok line and the more-indented lines under it (the
+# unit-script contract prints expected and actual there), else its last
+# output lines, else the time-out. At most 6 lines.
+write_cause() {
+  if [ "$3" -eq 1 ]; then echo "timed out after ${cap}s"; return 0; fi
+  local hit
+  hit="$(awk '
+    function ind(l) { match(l, /^[ \t]*/); return RLENGTH }
+    found { if (NF && ind($0) > base) { print substr($0, base + 1); next } exit }
+    /^[ \t]*(FAIL|✗|not ok)/ { found = 1; base = ind($0); print substr($0, base + 1) }
+  ' "$1" | head -6)"
+  if [ -n "$hit" ]; then printf '%s\n' "$hit"; return 0; fi
+  if grep -q '[^[:space:]]' "$1" 2>/dev/null; then
+    echo "exit $2 with no FAIL line; its last output:"
+    grep '[^[:space:]]' "$1" | tail -5 | sed 's/^[[:space:]]*/  /'
+  else
+    echo "exit $2 with no output"
+  fi
+}
 
 # print_block I — the script's whole output and its result line.
 print_block() {
@@ -217,14 +243,16 @@ print_block() {
   if [ "$timed" -eq 1 ]; then
     echo "  ▸ script FAIL ($name) timed out after ${cap}s · ${secs}s"
     FAIL_S=$((FAIL_S + 1))
-    FAILED_NAMES+=("$name (timed out)")
+    FAILED_IDX+=("$1")
+    write_cause "$BUF/$1.out" "$rc" "$timed" > "$BUF/$1.cause"
   elif [ "$rc" = 0 ]; then
     echo "  ▸ script OK ($name) · ${secs}s"
     PASS_S=$((PASS_S + 1))
   else
     echo "  ▸ script FAIL ($name) exit=$rc · ${secs}s"
     FAIL_S=$((FAIL_S + 1))
-    FAILED_NAMES+=("$name"); FAILED_IDX+=("$1")
+    FAILED_IDX+=("$1"); RETRY_IDX+=("$1")
+    write_cause "$BUF/$1.out" "$rc" "$timed" > "$BUF/$1.cause"
   fi
   echo ""
 }
@@ -249,7 +277,7 @@ while [ "$i" -lt "$total" ]; do start+=("$i"); i=$((i + 1)); done
 # each running pid with kill -0, and print each block once it and every
 # script before it have finished. The run-alone scripts start only when the
 # batch has finished, one at a time.
-launched=0; printed=0; active=0
+launched=0; printed=0; active=0; STOPPED=""
 pid_of=(); state=()
 while [ "$printed" -lt "$total" ]; do
   while [ "$launched" -lt "$total" ]; do
@@ -271,9 +299,24 @@ while [ "$printed" -lt "$total" ]; do
     if kill -0 "${pid_of[$i]}" 2>/dev/null; then still="$still ${pid_of[$i]}"; else
       wait "${pid_of[$i]}" 2>/dev/null || true
       state[$i]=fin; active=$((active - 1)); changed=1
+      if [ "$FAIL_FAST" -eq 1 ] && [ -z "$STOPPED" ]; then
+        read -r rc timed _ 2>/dev/null < "$BUF/$i.rc" || { rc=1; timed=0; }
+        [ "$rc" = 0 ] && [ "$timed" -eq 0 ] || STOPPED="$(basename "${order[$i]}")"
+      fi
     fi
   done
   live="$still"
+  if [ -n "$STOPPED" ]; then
+    # --fail-fast: launch nothing more, stop every running slot's tree, print
+    # what finished, and go to the summary.
+    # shellcheck disable=SC2086
+    [ -n "$live" ] && { sprintbias_kill_tree $live; for p in $live; do wait "$p" 2>/dev/null || true; done; }
+    live=""
+    for i in "${!state[@]}"; do
+      [ "$i" -ge "$printed" ] && [ "${state[$i]}" = fin ] && print_block "$i"
+    done
+    break
+  fi
   while [ "$printed" -lt "$total" ] && [ "${state[$printed]:-}" = fin ]; do
     print_block "$printed"
     printed=$((printed + 1)); changed=1
@@ -290,9 +333,9 @@ mkdir -p "$ROOT/docs/tmp" && printf '%s' "$TIMES" > "$TIMES_FILE" 2>/dev/null ||
 FLAKY_NAMES=()
 retry_max="${RUN_ALL_RETRY_MAX:-5}"
 case "$retry_max" in ''|*[!0-9]*) retry_max=5 ;; esac
-if [ "${#FAILED_IDX[@]}" -gt 0 ] && [ "$FAIL_S" -le "$retry_max" ] && [ "$total" -gt 1 ]; then
-  echo "▸ Re-running ${#FAILED_IDX[@]} failed script(s) alone"
-  for i in "${FAILED_IDX[@]}"; do
+if [ -z "$STOPPED" ] && [ "${#RETRY_IDX[@]}" -gt 0 ] && [ "$FAIL_S" -le "$retry_max" ] && [ "$total" -gt 1 ]; then
+  echo "▸ Re-running ${#RETRY_IDX[@]} failed script(s) alone"
+  for i in "${RETRY_IDX[@]}"; do
     name="$(basename "${order[$i]}")"
     run_slot "r$i" "${order[$i]}" > "$BUF/r$i.out" 2>&1
     read -r rc timed secs < "$BUF/r$i.rc"
@@ -300,11 +343,11 @@ if [ "${#FAILED_IDX[@]}" -gt 0 ] && [ "$FAIL_S" -le "$retry_max" ] && [ "$total"
       echo "  ▸ script OK alone ($name) · ${secs}s — flaky beside the others"
       FAIL_S=$((FAIL_S - 1)); PASS_S=$((PASS_S + 1)); FLAKY_NAMES+=("$name")
       kept=()
-      for n in "${FAILED_NAMES[@]}"; do [ "$n" = "$name" ] || kept+=("$n"); done
-      FAILED_NAMES=(); [ "${#kept[@]}" -gt 0 ] && FAILED_NAMES=("${kept[@]}")
+      for k in "${FAILED_IDX[@]}"; do [ "$k" = "$i" ] || kept+=("$k"); done
+      FAILED_IDX=(${kept[@]+"${kept[@]}"})
     else
       echo "  ▸ script FAIL alone ($name) exit=$rc · ${secs}s"
-      grep -E '^[[:space:]]*(FAIL|✗|not ok)' "$BUF/r$i.out" | head -20 | sed 's/^/    /' || true
+      write_cause "$BUF/r$i.out" "$rc" "$timed" > "$BUF/$i.cause"
     fi
   done
   echo ""
@@ -312,17 +355,28 @@ fi
 
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 echo "▸ Suite: $PASS_S passed, $FAIL_S failed (of $total scripts) · $((SECONDS - t_start))s"
-if [ "$SLOWEST" -eq 1 ]; then
-  echo "  Slowest:"
-  printf '%s' "$TIMES" | sort -rn -k1,1 | head -10 | awk '{printf "    %4ss  %s\n", $1, $2}'
+if [ -n "$STOPPED" ]; then
+  echo "  Stopped at the first failure ($STOPPED, --fail-fast): $((total - PASS_S - FAIL_S)) script(s) not run or stopped."
+fi
+# Each failing script first, in discovery order: its cause and how to rerun it.
+if [ "$FAIL_S" -gt 0 ]; then
+  echo "  Failed:"
+  for i in $(printf '%s\n' "${FAILED_IDX[@]}" | sort -n); do
+    name="$(basename "${order[$i]}")"
+    if grep -q '^timed out after' "$BUF/$i.cause"; then echo "    - $name (timed out)"; else echo "    - $name"; fi
+    sed 's/^/        /' "$BUF/$i.cause"
+    echo "        rerun: bash ${order[$i]#$ROOT/}"
+  done
 fi
 if [ "${#FLAKY_NAMES[@]}" -gt 0 ]; then
   echo "  Flaky (failed beside the others, passed alone):"
   for n in "${FLAKY_NAMES[@]}"; do echo "    - $n"; done
 fi
+if [ "$SLOWEST" -eq 1 ]; then
+  echo "  Slowest:"
+  printf '%s' "$TIMES" | sort -rn -k1,1 | head -10 | awk '{printf "    %4ss  %s\n", $1, $2}'
+fi
 if [ "$FAIL_S" -gt 0 ]; then
-  echo "  Failed:"
-  for n in "${FAILED_NAMES[@]}"; do echo "    - $n"; done
   echo "  See docs/guides/running-tests.md"
   exit 1
 fi

@@ -205,6 +205,21 @@ check '\./sprint\.sh settle\b' \
 check '\./sprint\.sh (align|newtest|deps|split)\b' \
     "no ./sprint.sh align/newtest/deps/split on live surface (retired)"
 
+# newtest's test-loop template is retired with it (task 693). The test guide
+# and the user checklist name neither; only setup.sh's retired list, the
+# changelog and the two tests that prove an update removes it name the file.
+_hits=$(grep -nHwE 'newtest|\.TEMPLATE-test\.md' docs/guides/running-tests.md docs/tests/user-testing.md 2>/dev/null)
+_hits="$_hits$(grep -InF '.TEMPLATE-test.md' "${FILES[@]}" setup.sh 2>/dev/null \
+    | grep -vE '^(setup\.sh|CHANGELOG\.md|docs/tests/(test-setup-guard|test-files-only|test-no-stale-refs)\.sh):')"
+if [ -z "$_hits" ]; then
+    echo "  PASS: newtest and .TEMPLATE-test.md are gone from the test guides (retired)"
+    PASS=$((PASS + 1))
+else
+    echo "  FAIL: newtest and .TEMPLATE-test.md are gone from the test guides (retired)"
+    echo "$_hits" | sed 's/^/        /'
+    FAIL=$((FAIL + 1))
+fi
+
 # shell retired in plan 48 (setup.sh offers the AI status line). The changelog
 # and docs/history/ record what shipped then, so they keep the old name.
 _hits=$(grep -InE '\./sprint\.sh (help )?shell\b' "${FILES[@]}" setup.sh 2>/dev/null \
@@ -312,7 +327,8 @@ fi
 
 # The manual reads a plan's state from its members' folders (task 716);
 # a plan that needs you keeps its folder word and the note names the cause
-# (held on a decision); a budget stop returns to next/ and resumes (task 715).
+# (held on a decision); the Folders table names next/ as where a budget stop
+# waits (task 715; help work carries the resume).
 # Matched on the manual joined into one line, whitespace squeezed, so a
 # rewrap of the prose never fails it.
 _manual_flat=$(tr '\n' ' ' < DOCUMENTATION.md | tr -s '[:space:]' ' ')
@@ -320,7 +336,7 @@ _manual_ok=1
 for want in "A plan whose members all sit in \`backlog/\` is one \`work\` may start" \
             "A plan that needs you keeps its word" "\`next (held on #N: <question>)\`" \
             "\`plan check\` exits 3" \
-            "returns to \`next/\` stamped \`budget\` and the next \`work\` resumes it"; do
+            "or paused at its budget cap"; do
     case "$_manual_flat" in *"$want"*) ;; *) false ;; esac || { echo "  FAIL: DOCUMENTATION.md says: $want"; _manual_ok=0; }
 done
 if [ "$_manual_ok" -eq 1 ]; then

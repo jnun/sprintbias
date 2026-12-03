@@ -584,7 +584,7 @@ if run_pass "$PROMPT"; then
     echo "⚠ plan think ended without a completion marker — the run may be partial."
     print_change_report "partial (no completion marker)"
     echo ""
-    echo "  The files above may be half-updated. 'git restore <path>' undoes a tracked edit."
+    echo "  The files above may be half-updated; re-run the pass or fix them by hand."
     echo "  Analysis (may be missing/partial): $REVIEW_FILE"
     echo "  Full run log: $LOG_FILE"
     echo "  Re-run it:  ./sprint.sh plan think $PLAN_ID"

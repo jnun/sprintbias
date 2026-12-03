@@ -2,13 +2,13 @@
 # Each check is a string run by eval, so its $vars expand at check time.
 # shellcheck disable=SC2016
 # Test: `./sprint.sh history` (scripts/history.sh, task 423) — the newest-first
-# list of plan records in docs/history/, and `--since <date | git ref>` release
-# notes (oldest first; ### per plan, Goal's first sentence, What changed lines).
-# Covers: date filter, ref filter splitting two same-day records by a commit,
-# uncommitted records, empty range, bad ref, non-plan files skipped, no writes.
-# `history record` (task 439): planless / no **Plan** line / retired-plan tasks
-# written once, open-plan members and recorded ids skipped, retired-plan title
-# from git history (else `Plan N`), same-day suffix, empty run, and the list and
+# list of plan records in docs/history/, and `--since <date>` release notes
+# (oldest first; ### per plan, Goal's first sentence, What changed lines).
+# Covers: date filter, anything but a date refused in one line (in git or out),
+# empty range, non-plan files skipped, no writes. `history record` (task 439):
+# planless / no **Plan** line / retired-plan tasks written once, open-plan
+# members and recorded ids skipped, retired-plan title from its history record
+# (else `Plan N`), nothing staged, same-day suffix, empty run, and the list and
 # --since notes reading tasks records.
 
 set -euo pipefail
@@ -92,27 +92,24 @@ check "Goal first sentence only"            '[[ "$out" == *"Same day A for every
 check "What changed lines, ids/paths gone"  'grep -qx -- "- First of 11: Users can do the first thing." <<<"$out" && grep -qx -- "- Second of 11" <<<"$out"'
 check "no Decided / Follow-ups in notes"    '[[ "$out" != *"Decided"* && "$out" != *"Later work"* ]]'
 
-echo "Since a git ref"
-out="$(sb history --since v2)"
-check "same-day split: B in, A out"         '[[ "$out" == *"### Same day B"* && "$out" != *"Same day A"* ]]'
-check "uncommitted record included"         '[[ "$out" == *"### Not committed"* ]]'
-out="$(sb history --since v1)"
-check "v1 picks 11, 12, 13 but not 10"      '[ "$(grep -c "^###" <<<"$out")" = 3 ] && [[ "$out" != *"Old work"* ]]'
+echo "Since anything but a date"
+for arg in v2 HEAD no-such-ref 2026-9-1 2026-09-01x 2026-13-01 2026-10-32 2026-00-10; do
+  rc=0; out="$(sb history --since "$arg")" || rc=$?
+  check "--since $arg in git: one date-form line, exit 1" '[ $rc -eq 1 ] && [ "$out" = "Error: --since takes a date (YYYY-MM-DD), e.g. --since 2026-10-01." ]'
+done
 
 echo "Empty range"
 out="$(sb history --since 2030-01-01)"; rc=$?
 check "future date: notice, exit 0"         '[ $rc -eq 0 ] && [ "$(wc -l <<<"$out" | tr -d " ")" = 1 ] && [[ "$out" == *"No history records since"* ]]'
 
 echo "Errors"
-rc=0; out="$(sb history --since no-such-ref)" || rc=$?
-check "bad ref: one error line, non-zero"   '[ $rc -ne 0 ] && [ "$(wc -l <<<"$out" | tr -d " ")" = 1 ] && [[ "$out" == *"no-such-ref"* ]]'
 rc=0; out="$(sb history --since)" || rc=$?
-check "--since without a value fails"       '[ $rc -ne 0 ]'
+check "--since without a value: date-form line, exit 1" '[ $rc -eq 1 ] && [[ "$out" == *"takes a date (YYYY-MM-DD)"* ]]'
 rc=0; out="$(sb history --bogus)" || rc=$?
 check "unknown flag fails"                  '[ $rc -ne 0 ]'
 rm -rf "$B/.git"
 rc=0; out="$(sb history --since v1)" || rc=$?
-check "ref outside a git tree fails"        '[ $rc -ne 0 ]'
+check "tag outside git: one date-form line, exit 1" '[ $rc -eq 1 ] && [ "$(wc -l <<<"$out" | tr -d " ")" = 1 ] && [[ "$out" == *"takes a date (YYYY-MM-DD)"* ]]'
 out="$(sb history --since 2026-09-01)"
 check "date form works without git"         '[ "$(grep -c "^###" <<<"$out")" = 4 ]'
 
@@ -154,11 +151,11 @@ M="$TMP/mono"
 mkdir -p "$M"
 cp -R "$B" "$M/app"
 mg() { git -C "$M" -c user.name=t -c user.email=t@t "$@"; }
-mg init -q && mg add -A && mg commit -qm base && mg tag m1
+mg init -q && mg add -A && mg commit -qm base
 record 2026-09-30 14 nested "Nested"
 cp "$B/docs/history/2026-09-30-plan-14-nested.md" "$M/app/docs/history/"
-out="$( (cd "$M/app" && ./sprint.sh history --since m1 2>&1) )"
-check "subfolder install: ref picks only new" '[ "$(grep -c "^###" <<<"$out")" = 1 ] && grep -qx "### Nested" <<<"$out"'
+out="$( (cd "$M/app" && ./sprint.sh history --since 2026-09-30 2>&1) )"
+check "subfolder install: date picks only new" '[ "$(grep -c "^###" <<<"$out")" = 1 ] && grep -qx "### Nested" <<<"$out"'
 
 # ── history record ───────────────────────────────────────────────────
 R="$TMP/rboard"
@@ -194,6 +191,11 @@ rg add -A && rg commit -qm base
 rg rm -q docs/plans/7-p7.md && rg commit -qm "retire 7"
 rm "$R/docs/plans/12-p12.md"
 mkdir -p "$R/docs/history"
+# Retired plans 7 and 12 have history records; plan 8 has none.
+printf '# Plan 7: Retired seven\n\n**Finished**: 2026-08-01\n\n## What changed\n\n' > "$R/docs/history/2026-08-01-plan-7-p7.md"
+printf '# Plan 12: Twelve, from its record\r\n\r\n**Finished**: 2026-08-02\r\n' > "$R/docs/history/2026-08-02-plan-12-p12.md"
+# Breaker: plan 3's slug names plan 7 and its record sorts first; plan 7 keeps its own title.
+printf '# Plan 3: Plan 7 follow-ups\n\n**Finished**: 2026-07-01\n' > "$R/docs/history/2026-07-01-plan-3-plan-7-follow-ups.md"
 cat > "$R/docs/history/2026-09-01-plan-5-x.md" <<'EOF'
 # Plan 5: Earlier
 
@@ -217,17 +219,17 @@ check "heading + Finished line with count"  '[ "$(head -1 "$REC")" = "# Work rec
 check "planless task, summary rule"         'grep -qx -- "- #1 — Task 1 title: Users can log in. (docs/tasks/done/1-t1.md)" "$REC"'
 check "no **Plan** line counts as none"     'grep -qx -- "- #2 — Task 2 title (docs/tasks/done/2-t2.md)" "$REC"'
 check "follow-up mention is not recorded"   '[ "$(grep -c "^- #2 " "$REC")" = 1 ]'
-check "retired plan: title from git"        'grep -qx "### Plan 7: Retired seven" "$REC" && grep -q "^- #3 — Task 3 title: Gone plan work. " "$REC"'
-check "uncommitted deletion: title from HEAD" 'grep -qx "### Plan 12: Twelve, deleted not committed" "$REC" && grep -q "^- #7 " "$REC"'
-check "retired plan, no git file: Plan N"   'grep -qx "### Plan 8: Plan 8" "$REC" && grep -q "^- #4 " "$REC"'
+check "retired plan: title from its record"  'grep -qx "### Plan 7: Retired seven" "$REC" && grep -q "^- #3 — Task 3 title: Gone plan work. " "$REC"'
+check "CRLF plan record: title, not git's"   'grep -qx "### Plan 12: Twelve, from its record" "$REC" && grep -q "^- #7 " "$REC"'
+check "retired plan, no record: Plan N"     'grep -qx "### Plan 8: Plan 8" "$REC" && grep -q "^- #4 " "$REC"'
 check "open-plan member left for plan done" '! grep -q "^- #5 " "$REC"'
 check "already-recorded task skipped"       '! grep -q "^- #6 " "$REC"'
-check "plan groups, then Other work last"   '[ "$(grep "^### " "$REC" | tr "\n" "|")" = "### Plan 7: Retired seven|### Plan 8: Plan 8|### Plan 12: Twelve, deleted not committed|### Other work|" ]'
-check "record is staged"                    'rg diff --cached --name-only | grep -qx "docs/history/$TODAY-tasks.md"'
+check "plan groups, then Other work last"   '[ "$(grep "^### " "$REC" | tr "\n" "|")" = "### Plan 7: Retired seven|### Plan 8: Plan 8|### Plan 12: Twelve, from its record|### Other work|" ]'
+check "nothing staged, no staged line"      '[ -z "$(rg diff --cached --name-only)" ] && [[ "$out" != *staged* ]]'
 
 echo "Record again"
 out="$(rb history record)"; rc=$?
-check "nothing new: notice, exit 0, no file" '[ $rc -eq 0 ] && [ "$out" = "History is up to date with done/." ] && [ "$(ls "$R/docs/history" | wc -l | tr -d " ")" = 2 ]'
+check "nothing new: notice, exit 0, no file" '[ $rc -eq 0 ] && [ "$out" = "History is up to date with done/." ] && [ "$(ls "$R/docs/history" | wc -l | tr -d " ")" = 5 ]'
 task 10 none "Later work."
 out="$(rb history record)"
 check "same day: -2 suffix, only the new task" '[ -f "$R/docs/history/$TODAY-tasks-2.md" ] && grep -q "^- #10 " "$R/docs/history/$TODAY-tasks-2.md" && [ "$(grep -c "^- #" "$R/docs/history/$TODAY-tasks-2.md")" = 1 ]'
@@ -240,17 +242,14 @@ check "list: <date> · tasks · <count> tasks" 'grep -qx "$TODAY · tasks · 5 t
 check "list keeps plan records"              'grep -q "^2026-09-01  Plan 5" <<<"$out"'
 out="$(rb history --since 2026-09-01)"
 check "notes: plan section first"            '[ "$(grep "^### " <<<"$out" | head -1)" = "### Earlier" ]'
-check "notes: Plan N groups, Other work last" '[ "$(grep "^### " <<<"$out" | tail -4 | tr "\n" "|")" = "### Plan 7: Retired seven|### Plan 8: Plan 8|### Plan 12: Twelve, deleted not committed|### Other work|" ]'
+check "notes: Plan N groups, Other work last" '[ "$(grep "^### " <<<"$out" | tail -4 | tr "\n" "|")" = "### Plan 7: Retired seven|### Plan 8: Plan 8|### Plan 12: Twelve, from its record|### Other work|" ]'
 check "notes: records merged, pointers gone" 'grep -qx -- "- Task 1 title: Users can log in." <<<"$out" && grep -qx -- "- Task 10 title: Later work." <<<"$out" && [[ "$out" != *"docs/tasks"* ]]'
-rg add -A && rg commit -qm recorded && rg tag r1
-task 11 none
-rb history record >/dev/null
-out="$(rb history --since r1)"
-check "--since ref: only the new tasks record" '[ "$(grep -c "^- " <<<"$out")" = 1 ] && grep -qx -- "- Task 11 title" <<<"$out"'
+rc=0; out="$(rb history --since r1)" || rc=$?
+check "--since a tag: refused, exit 1"         '[ $rc -eq 1 ] && [[ "$out" == *"takes a date (YYYY-MM-DD)"* ]]'
 
 # ── Breaker (task 439): history record in real-world shapes ──────────
 echo "Record breaker"
-# Subfolder install: git paths are repo-root relative, the board is not.
+# Subfolder install: the title comes from the board's own record, not git.
 M2="$TMP/mono2"
 mkdir -p "$M2/app/docs/sprintbias" "$M2/app/docs/tasks/done" "$M2/app/docs/plans"
 cp -R "$ROOT/docs/sprintbias/." "$M2/app/docs/sprintbias/"
@@ -263,11 +262,13 @@ printf '# Task 2: Two\n\n**Plan**: 6\n' > "$M2/app/docs/tasks/done/2-two.md"
 m2 init -q && m2 add -A && m2 commit -qm base
 m2 rm -q app/docs/plans/4-n.md && m2 commit -qm "retire 4"
 rm "$M2/app/docs/plans/6-u.md"
+mkdir -p "$M2/app/docs/history"
+printf '# Plan 4: Nested retired\n\n**Finished**: 2026-08-01\n' > "$M2/app/docs/history/2026-08-01-plan-4-n.md"
 (cd "$M2/app" && ./sprint.sh history record >/dev/null 2>&1)
 NREC="$(ls "$M2/app/docs/history/"*-tasks.md 2>/dev/null | head -1)"
-check "subfolder install: committed deletion keeps its title"   'grep -qx "### Plan 4: Nested retired" "$NREC"'
-check "subfolder install: uncommitted deletion keeps its title" 'grep -qx "### Plan 6: Nested uncommitted" "$NREC"'
-check "subfolder install: record is staged"  'm2 diff --cached --name-only | grep -q "^app/docs/history/.*-tasks.md$"'
+check "subfolder install: title from the plan's record"  'grep -qx "### Plan 4: Nested retired" "$NREC"'
+check "subfolder install: no record, git file ignored: Plan N" 'grep -qx "### Plan 6: Plan 6" "$NREC"'
+check "subfolder install: nothing staged"   '[ -z "$(m2 diff --cached --name-only)" ]'
 
 # No git, no docs/history yet, CRLF task, zero-padded and #-prefixed plan ids.
 N="$TMP/nogit"

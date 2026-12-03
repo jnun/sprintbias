@@ -3,10 +3,9 @@
 **Feature**: none
 **Created**: 2026-10-22
 **Docs**: docs/ideas/super-newb-get-started.md
-**Plan**: 36
+**Plan**: none
 **From plan**: none
 **Depends on**: none
-**Held**: fix #698
 **Dependents**: 479, 480
 **Parent**: none
 **Fixes**: none
@@ -134,10 +133,6 @@ None — no matching implementation found. Checked:
 
 ### Questions for the developer
 None — task is fully defined.
-
-## Test log
-
-- 2026-11-28 · sent back: human: read a fresh idea template and feature template as a non-engineer and confirm no heading needs translating — a reader's judgment, the task's Signoff (human) → fix #698
 
 ## Completed
 

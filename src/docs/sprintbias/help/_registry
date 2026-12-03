@@ -29,7 +29,7 @@ proof         | work     | <id> ["<cmd>" …] [--dry-run] | Run a task's targete
 status        | look     |                     | Show project status
 status        | look     | <id>                | One task: where it is, what it waits on, next step
 search        | look     | <keyword>           | Search tasks by keyword
-history       | look     | [--since <date / ref>] / record | Finished work, newest first; release notes; record planless work
+history       | look     | [--since <date>] / record | Finished work, newest first; release notes; record planless work
 learn         | look     |                     | Watch a 20-second demo of the flow; writes nothing
 
 profile       | keep     |                     | Create or update the project map (interactive)

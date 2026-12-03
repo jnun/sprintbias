@@ -249,3 +249,7 @@ Tests run: `bash docs/tests/test-run-journal.sh` (63 pass, also 3 copies at once
 - CHANGELOG.md
 
 **Proof**: 2026-11-27 · bash docs/tests/test-run-journal.sh; bash docs/tests/test-agents.sh; bash docs/tests/test-work-resume.sh; bash docs/tests/test-dep-work.sh · pass
+
+**Breaker**: 9 cases tried · polish
+
+**Polished**: 2026-12-02 · 2 fixed · 0 filed

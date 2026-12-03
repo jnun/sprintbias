@@ -9,6 +9,33 @@ renames that section to the new version and date on each bump.
 
 ## Unreleased
 
+## 0.0.163 — 2026-12-02
+
+### Changed
+
+- `work` run from inside an agent session now opens with one line saying it is in emit mode (its prompts are for that session's agent) and the command that runs the pipeline yourself, `SPRINTBIAS_MODE=exec ./sprint.sh work …` with your own arguments. When no AI CLI is installed, the line names the missing CLI and `./sprint.sh config` instead. `help work` explains the two modes.
+- A failing suite in `polish` now runs once, and each script its log names as failed reruns once, alone, in place of rerunning the whole suite up to `PROOF_RERUNS` times. A script that passes alone is filed as a flaky-test bug; one that fails again goes straight to the fix, and the filed fix task's **Tests** name only those scripts. A suite log that names no scripts goes straight to the fix. `PROOF_RERUNS` now governs `proof` only.
+- Each new test case names the real failure or user step it guards: test.md ## Proving work holds the rule, and the worker, breaker and polish prompts point at it.
+- A `work` session now ends the moment its worker reports a successful result. A worker that stays up afterwards (a background shell, a hook) is stopped within a few seconds with everything it started, so its task lands and its slot and files go to the next task at once instead of minutes later. An error result keeps the retry and resume path.
+- A task now names the files its work relies on without changing, in a `**Uses:**` line right after `**Touching:**` (the readiness check writes it). A parallel `work` run keeps a task apart from one changing a file it uses (`⏸ #13 waits: uses lib.sh, which running #12 changes`), so no worker builds or tests against a half-finished edit, and launches first the task others rely on. Tasks that only use the same file still run side by side; a task with no `**Uses:**` line runs as before.
+- The manual now names the rule SprintBias rests on: the file system is the source of truth. A task's folder is its status, git is yours to use by hand or automated, and agents pass on only their own moves and deletes, doing more in git when you ask. The `learn` demo says the folder is the status.
+- A `work` worker now runs its task's **Tests** until they pass and leaves the full suite to plan close, in place of open-ended "targeted tests". The test guide says when each level runs: a task's **Tests** while it is built, the full suite at plan close and before a release.
+- `./sprint.sh history --since` takes a date (YYYY-MM-DD) only; a tag or commit now prints one line naming the date form. `history record` writes its file without staging it in git, and reads a retired plan's title from its record in `docs/history/`.
+- SprintBias commands no longer stage new files in your git index. `newtask`, `newbug`, `newplan`, `newidea`, `newfeature`, the bug inbox and `plan done`'s record now leave their new files untracked for you to add, so a change you staged stays only yours. Moves and removals still reach git (`git mv`, `git rm`), and a discarded bug report is deleted.
+- The project map's **Checked:** stamp now holds the date and a fingerprint of the files the map tracks, in place of a git commit, so `profile check` gives the same answer with or without git and in a fresh copy of the project. A map stamped with a commit reads out of date once; `./sprint.sh profile` restamps it. In a plan's human test, a line tagged with a member id (`#12:`) follows that member's wording, and your own checks go in untagged.
+- `polish` now copies your project's files before a pass and puts a failed fix back from that copy, instead of from a `git stash` snapshot. Tracked and untracked files return byte for byte, a file the fix added is removed, and ignored files, work items, the id counter and paths outside the project are left alone, however the path is spelled. Its lanes read the changed files directly.
+- Setup no longer asks to replace a `DOCUMENTATION.md` you wrote: it keeps yours, installs the manual as `SPRINTDOCUMENTATION.md` and says so in one line. An upgrade moves an old `docs/sprintbias/config` whole to `docs/sprintbias.conf` (every line and comment kept) and stages nothing new in git. When both config files exist, setup keeps `docs/sprintbias.conf`, names the old one as a copy to delete, and carries on instead of stopping. A leftover 5daydocs submodule is removed with `git rm` (or a plain delete without git) and needs no clean-up from you.
+- A `work` session now ends with one JSON result, `REVIEW` or `DECISION`, the same way the other AI steps do, and `work` lands the task by it. A worker that leaves out its `## Completed` or its decision `## Outcome` gets one written from the result's summary. A session that ends with no result gets one resume asking for it, then stays in doing/ marked incomplete; a task the worker already proved into review/ lands as before.
+
+### Fixed
+
+- A bare `./sprint.sh work` now prints each project-map warning (too many Known edges, map out of date) once, at the top of the run, instead of again at every plan start and work round. `work count N` and `plan start N` run on their own still warn once.
+- `plan check` and `work` no longer read the example **Touching:** line in a new task's hint comment as files the task changes, so fresh tasks stop showing a false overlap.
+- Settings saved with Windows line endings read cleanly, so an old config that setup moves whole keeps working.
+- A `.DS_Store` or editor swap file in `.github/workflows/` no longer marks the project map out of date.
+- A folder that holds only your own `CLAUDE.md` or `AGENTS.md` now counts as a new project, so setup opens `./sprint.sh start` there instead of the project map.
+- `./sprint.sh profile` keeps your own text above the map on a second run even when that text opens with its own `##` heading.
+
 ## 0.0.162 — 2026-12-02
 
 ### Changed

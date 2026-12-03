@@ -177,3 +177,7 @@ Cost line on the stub plan of four small tasks on `src/same.sh` (`test-work-pipe
 - CHANGELOG.md
 
 **Proof**: 2026-11-27 · bash docs/tests/test-work-parallel.sh; bash docs/tests/test-person-only.sh; bash docs/tests/test-policy.sh · pass
+
+**Breaker**: 9 cases tried · polish
+
+**Polished**: 2026-12-02 · 2 fixed · 0 filed

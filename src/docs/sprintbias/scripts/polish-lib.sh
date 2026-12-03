@@ -27,24 +27,33 @@ sprintbias_suite_cmd() {
   printf '%s' "$v"
 }
 
-# sprintbias_tree_fingerprint SUITE [code] — one hash of the working tree as
-# the suite sees it (tracked and untracked, non-ignored files, the executable
-# bit, the SUITE command; docs/tmp/ left out). With "code", the work-item
-# folders (docs/tasks, docs/plans, docs/bugs) and the id counters
-# (docs/sprintbias.state, bumped by every new task) are left out too. Prints nothing
-# when git cannot take it.
-sprintbias_tree_fingerprint() {
-  local list ex=(':(exclude)docs/tmp')
-  [ "${2:-}" = code ] && ex+=(':(exclude)docs/tasks' ':(exclude)docs/plans' ':(exclude)docs/bugs' \
+# sprintbias_tree_list [code] — the files on disk the suite sees, NUL-separated:
+# tracked and untracked, non-ignored, docs/tmp/ left out. With "code", the
+# work-item folders (docs/tasks, docs/plans, docs/bugs) and the id counters
+# (docs/sprintbias.state, bumped by every new task) are left out too. git only
+# lists the work tree here; prints nothing outside a git work tree.
+sprintbias_tree_list() {
+  local p ex=(':(exclude)docs/tmp')
+  [ "${1:-}" = code ] && ex+=(':(exclude)docs/tasks' ':(exclude)docs/plans' ':(exclude)docs/bugs' \
     ':(exclude)docs/sprintbias.state')
   command -v git >/dev/null 2>&1 || return 0
   git rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
-  list=$(mktemp "${TMPDIR:-/tmp}/sprintbias-fp.XXXXXX")
   git ls-files -z -co --exclude-standard -- . "${ex[@]}" 2>/dev/null \
-    | while IFS= read -r -d '' p; do
-        [ -f "$p" ] || continue
-        if [ -x "$p" ]; then printf 'x %s\n' "$p"; else printf -- '- %s\n' "$p"; fi
-      done | LC_ALL=C sort -k2 > "$list"
+    | while IFS= read -r -d '' p; do [ -f "$p" ] && printf '%s\0' "$p"; done
+  return 0
+}
+
+# sprintbias_tree_fingerprint SUITE [code] — one hash of the files
+# sprintbias_tree_list names (their bytes and executable bit) and the SUITE
+# command. Prints nothing when git cannot take it.
+sprintbias_tree_fingerprint() {
+  local list p
+  command -v git >/dev/null 2>&1 || return 0
+  git rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
+  list=$(mktemp "${TMPDIR:-/tmp}/sprintbias-fp.XXXXXX")
+  sprintbias_tree_list "${2:-}" | while IFS= read -r -d '' p; do
+      if [ -x "$p" ]; then printf 'x %s\n' "$p"; else printf -- '- %s\n' "$p"; fi
+    done | LC_ALL=C sort -k2 > "$list"
   {
     printf 'suite %s\n' "$1"
     cut -c3- "$list" | git hash-object --stdin-paths 2>/dev/null | paste -d' ' "$list" -
@@ -145,7 +154,7 @@ $(sprintbias_policy test)
 $(sprintbias_policy audit)
 Task files:$list
 Read each one's ## Done when and ### Files changed, then the changed code as
-one change (one git diff on all those files, or read them).
+one change: read them.
 - Audit the change against each audit rule it touches.
 EOF
   [ -n "$fail" ] && printf -- '- The full suite fails; find the cause in this area. Its failing output:\n%s\n' \
@@ -204,24 +213,49 @@ open(p, "w").write(t)
 PY
 }
 
-# _sb_polish_suite LOG — the full suite once (reruns per PROOF_RERUNS; a pass
-# on rerun files a flaky-test bug and counts green). Sets SB_SUITE_RC (0 green
-# or no suite) and SB_SUITE_FAIL (the failing lines).
+# _sb_polish_suite LOG — the full suite once. On red, each script its log
+# names ('script FAIL (<name>)') reruns once, alone: a pass files a flaky-test
+# bug, a second fail is real. Every named script passing counts green; a log
+# with no names gets no rerun. Sets SB_SUITE_RC (0 green or no suite),
+# SB_SUITE_FAIL (the real failing lines) and SB_SUITE_TESTS (their paths).
 _sb_polish_suite() {
-  local suite; suite="$(sprintbias_suite_cmd)"
-  SB_SUITE_RC=0; SB_SUITE_FAIL=""
+  local suite log="$1" rc tail p cmd rl real="" fail="" flaky=0
+  suite="$(sprintbias_suite_cmd)"
+  SB_SUITE_RC=0; SB_SUITE_FAIL=""; SB_SUITE_TESTS=none
   if [ -z "$suite" ]; then echo "  Suite: none (TEST_SUITE is empty in docs/sprintbias.conf)"; return 0; fi
   echo "  Suite: $suite"
-  sprintbias_run_reruns "$suite" "$1" "$(sprintbias_proof_reruns)"
-  SB_SUITE_RC=$SB_RC
-  if [ "$SB_RC" -eq 0 ]; then
-    [ "$SB_FAILS" -gt 0 ] && { sprintbias_flaky_bug "$suite" "polish" "$SB_FAIL_TAIL" || true
-      echo "  ⚠ Flaky: it failed $SB_FAILS of $SB_RUNS runs, then passed (${SB_FLAKY_BUG:-no bug filed})"; }
-    echo "  ✓ Suite green"; return 0
+  sprintbias_run_reruns "$suite" "$log" 0
+  rc=$SB_RC
+  [ "$rc" -eq 0 ] && { echo "  ✓ Suite green"; return 0; }
+  tail="$(sprintbias_tail_block "$log")"
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    cmd="$(sprintbias_test_cmd "$p")"; rl="${log%.log}-rerun-$(basename "$p").log"
+    echo "  ↻ $(basename "$p") failed; rerun alone: $cmd"
+    sprintbias_run_reruns "$cmd" "$rl" 0
+    if [ "$SB_RC" -eq 0 ]; then
+      SB_RUNS=2 SB_FAILS=1 SB_FAIL_RC=$rc
+      sprintbias_flaky_bug "$cmd" "polish" "$tail" || true
+      echo "  ⚠ Flaky: $(basename "$p") failed in the suite, then passed alone (${SB_FLAKY_BUG:-no bug filed})"
+      flaky=$((flaky + 1))
+    else
+      real="${real:+$real, }$p"
+      fail="${fail:+$fail
+}      script FAIL ($(basename "$p")) again alone: $cmd
+$(sprintbias_tail_block "$rl")"
+    fi
+  done <<EOF
+$(sprintbias_failing_tests "" "$log" | tr ',' '\n' | sed 's/^ *//' | grep -v '^none$')
+EOF
+  if [ "$flaky" -gt 0 ] && [ -z "$real" ]; then echo "  ✓ Suite green (every failed script passed alone)"; return 0; fi
+  SB_SUITE_RC=$rc
+  if [ -n "$real" ]; then
+    SB_SUITE_FAIL="$fail"; SB_SUITE_TESTS="$real"
+  else
+    SB_SUITE_FAIL="$tail"; SB_SUITE_TESTS="$(sprintbias_failing_tests "$suite" "$log")"
   fi
-  SB_SUITE_FAIL="$(sprintbias_tail_block "$1")"
-  [ -n "$SB_SUITE_FAIL" ] || SB_SUITE_FAIL="\`$suite\` exited $SB_RC with no output"
-  echo "  ✗ Suite red (exit $SB_RC). Output: $1"
+  [ -n "$SB_SUITE_FAIL" ] || SB_SUITE_FAIL="\`$suite\` exited $rc with no output"
+  echo "  ✗ Suite red (exit $rc). Output: $log"
 }
 
 # _sb_polish_file ID REPORT TITLE — file ONE task for a finding: on member ID
@@ -291,18 +325,42 @@ Report file: $rep — write it last: fixed: <what> because <why>, or open: <why 
   return 1
 }
 
-# _sb_polish_restore PATH — PATH as it stood when the pass began: an untracked
-# copy, else the snapshot commit, else (new since) removed.
+# _sb_polish_snapshot DIR — a copy of every file sprintbias_tree_list code
+# names, so a fix that never holds goes back. SB_POLISH_SNAP_OK=1 only when
+# every file copied; a partial copy still reverts, but removes nothing.
+_sb_polish_snapshot() {
+  SB_POLISH_SNAP_OK=0
+  sprintbias_tree_list code | {
+    bad=0
+    while IFS= read -r -d '' p; do
+      mkdir -p "$1/$(dirname "./$p")" && cp -p "./$p" "$1/$p" || bad=1
+    done
+    exit "$bad"
+  } && SB_POLISH_SNAP_OK=1
+  [ "$SB_POLISH_SNAP_OK" = 1 ]
+}
+
+# _sb_polish_restore PATH — PATH as it stood when the pass began, from the
+# snapshot copy alone: copied back when its bytes or executable bit differ or
+# it is gone, removed when the fix added it (absent from a whole copy, and
+# named byte for byte by sprintbias_tree_list code now).
 _sb_polish_restore() {
-  local p="$1"
+  local p="$1" s
+  [ -n "${SB_POLISH_SNAP:-}" ] && [ -d "$SB_POLISH_SNAP" ] || return 0
+  while [ "${p#./}" != "$p" ]; do p="${p#./}"; done
+  while case "$p" in *//*) true ;; *) false ;; esac; do p="${p%%//*}/${p#*//}"; done
   # Only a path inside the project: a reported /abs or ../ path is left alone.
-  case "$p" in docs/tasks/*|docs/plans/*|docs/bugs/*|docs/tmp/*|""|/*|..|../*|*/../*) return 0 ;; esac
-  if [ -f "$SB_POLISH_SNAP/$p" ]; then cmp -s "$SB_POLISH_SNAP/$p" "$p" || { cp -p "$SB_POLISH_SNAP/$p" "$p"; echo "    reverted $p"; }
-  elif [ -n "$SB_POLISH_GIT" ] && git cat-file -e "$SB_POLISH_GIT:$p" 2>/dev/null; then
-    git show "$SB_POLISH_GIT:$p" | cmp -s - "$p" || { git show "$SB_POLISH_GIT:$p" > "$p"; echo "    reverted $p"; }
-  elif [ -f "$p" ] && ! grep -qxF -- "$p" "$SB_POLISH_SNAP.untracked" 2>/dev/null; then
-    rm -f "$p"; echo "    removed $p (new in the reverted fix)"
+  case "$p" in docs/tasks/*|docs/plans/*|docs/bugs/*|docs/tmp/*|docs/sprintbias.state|""|/*|..|../*|*/../*|*/./*) return 0 ;; esac
+  s="$SB_POLISH_SNAP/$p"
+  if [ -f "$s" ]; then
+    if ! cmp -s "$s" "./$p" 2>/dev/null || { [ -x "$s" ] && [ ! -x "./$p" ]; } || { [ ! -x "$s" ] && [ -x "./$p" ]; }; then
+      mkdir -p "$(dirname "./$p")" && cp -p "$s" "./$p" && echo "    reverted $p"
+    fi
+  elif [ "${SB_POLISH_SNAP_OK:-0}" = 1 ] && [ -f "./$p" ] \
+    && sprintbias_tree_list code | { n=1; while IFS= read -r -d '' q; do [ "$q" = "$p" ] && n=0; done; exit "$n"; }; then
+    rm -f -- "./$p" && echo "    removed $p (new in the reverted fix)"
   fi
+  return 0
 }
 
 # _sb_polish_finding KIND ID TEXT CMD FILES — settle one report line.
@@ -380,16 +438,10 @@ sprintbias_polish_pass() {
   rm -f "docs/tmp/polish-$key.pass"
   echo "▸ Polish $label: $# task(s)$([ "$safe" -eq 1 ] && echo " (--safe: report, change nothing)")"
   _sb_polish_suite "$SB_POLISH_LOG-suite.log"
-  # Snapshot the tree, so a fix that never holds goes back: tracked files
-  # through git stash create (HEAD when clean), untracked ones copied.
+  # Snapshot the tree as files, so a fix that never holds goes back.
   SB_POLISH_SNAP="$(mktemp -d "${TMPDIR:-/tmp}/sb-polish.XXXXXX")"
-  SB_POLISH_GIT="$(git stash create 2>/dev/null || true)"
-  [ -n "$SB_POLISH_GIT" ] || SB_POLISH_GIT="$(git rev-parse -q --verify HEAD 2>/dev/null || true)"
-  git ls-files -o --exclude-standard -- . ':(exclude)docs/tmp' ':(exclude)docs/tasks' ':(exclude)docs/plans' \
-    ':(exclude)docs/bugs' 2>/dev/null > "$SB_POLISH_SNAP.untracked" || true
-  while IFS= read -r k; do
-    [ -f "$k" ] && mkdir -p "$SB_POLISH_SNAP/$(dirname "$k")" && cp -p "$k" "$SB_POLISH_SNAP/$k"
-  done < "$SB_POLISH_SNAP.untracked"
+  _sb_polish_snapshot "$SB_POLISH_SNAP" \
+    || echo "  ⚠ Some files could not be copied; a failed fix is reverted, but files it added stay."
   brk=0; sprintbias_break_on && brk=1
   lanes=$(sprintbias_break_areas "$@")
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/sb-polish-rc.XXXXXX")"
@@ -432,7 +484,7 @@ $(sprintbias_polish_rule "$label" "$area" "$rep" "$safe" "$brk" "$fail" "${lf[@]
       sleep 1
     done
   done <<<"$lanes"
-  [ "$out" = emit ] && { rm -rf "$tmp" "$SB_POLISH_SNAP" "$SB_POLISH_SNAP.untracked"; return 1; }
+  [ "$out" = emit ] && { rm -rf "$tmp" "$SB_POLISH_SNAP"; return 1; }
   wait
   # Settle each lane's findings, one at a time (repairs run in turn).
   n=0; local _ann_filed=0 _ann_id=""
@@ -479,7 +531,7 @@ Fix the cause and run the suite: $(sprintbias_suite_cmd). Add under the task's #
     if [ "$SB_SUITE_RC" -ne 0 ]; then
       _sb_polish_file "" "Full suite \`$(sprintbias_suite_cmd)\` fails after polish:
 $(printf '%s\n' "$SB_SUITE_FAIL" | sed 's/^/> /')" "Fix ${plan:+plan $(sprintbias_plan_file_id "$plan"): }full suite fails after polish" \
-        "$(sprintbias_failing_tests "$(sprintbias_suite_cmd)" "$SB_POLISH_LOG-suite.log")" \
+        "$SB_SUITE_TESTS" \
         && SB_POLISH_SUITE_FILED="#$SPRINTBIAS_FIX_ID" || true
     fi
   elif [ "$SB_SUITE_RC" -ne 0 ]; then
@@ -488,7 +540,7 @@ $(printf '%s\n' "$SB_SUITE_FAIL" | sed 's/^/> /')" "Fix ${plan:+plan $(sprintbia
     echo "  The suite failure is filed already (${SB_POLISH_SUITE_FILED})."
     [ "$_ann_filed" -gt 0 ] || SB_POLISH_FILED=$((SB_POLISH_FILED + 1))
   fi
-  rm -rf "$SB_POLISH_SNAP" "$SB_POLISH_SNAP.untracked"
+  rm -rf "$SB_POLISH_SNAP"
   at="${SPRINTBIAS_TODAY:-$(date +%Y-%m-%d)}"
   for f in "$@"; do
     [ -f "$f" ] && _sprintbias_set_polished "$f" "$at · $SB_POLISH_FIXED fixed · $SB_POLISH_FILED filed"

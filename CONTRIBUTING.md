@@ -102,8 +102,11 @@ Agents move tasks as far as `review/` with:
 git mv SRC DEST || mv SRC DEST
 ```
 
-Plain `mv` covers a new, untracked file. `./sprint.sh ship <id>` takes a
-task whose Tests pass on to `done/`; `ship --accept` stays the human's.
+Plain `mv` covers a new, untracked file. The files are the source of truth: the
+framework moves and deletes through git when present (`git mv || mv`,
+`git rm || rm`) and leaves staging and commits to the person.
+`./sprint.sh ship <id>` takes a task whose Tests pass on to `done/`;
+`ship --accept` stays the human's.
 `./sprint.sh status` shows where everything stands and ends with the next
 command; `./sprint.sh help <command>` covers each one.
 

@@ -3,10 +3,9 @@
 **Feature**: none
 **Created**: 2026-11-18
 **Docs**: docs/ideas/super-newb-get-started.md
-**Plan**: 36
+**Plan**: none
 **From plan**: none
 **Depends on**: none
-**Held**: fix #697
 **Dependents**: 478
 **Parent**: none
 **Fixes**: none
@@ -52,8 +51,8 @@ pip packages. One unreadable file must cost one line, never the batch.
 
 ## Signoff (human)
 
-- [ ] Bring in a real Word doc and a real Google Docs export, and read the `.md`
-  versions: nothing important is missing.
+- [ ] Bring in a real Word doc (with a multi-paragraph table cell) and a real
+  Google Docs export, and read the `.md` versions: nothing important is missing.
 
 ## Notes
 
@@ -117,7 +116,6 @@ docs/guides/running-tests.md (## Unit Script Contract)
 - 2026-11-18 · sent back: Done when: `.html` keeps lists — fail (`import-doc.py:334-335`): a block tag inside `<li>` calls `flush()`, which resets `kind` to `"p"`. So `<ul><li><p>Loose one</p></li></ul>`, the loose-list HTML that Markdown renderers, Notion and Confluence write, comes out as plain paragraphs with no `- ` marker. `<ol><li><div>Div step</div></li></ol>` loses its `1.` the same way. I reproduced both. → fix #624
 - 2026-11-18 · sent back: Done when: `.html` keeps headings and paragraphs; an unreadable file costs one line — fail (`import-doc.py:297`, `:312-316`): `head` is in `SKIP`, and only `</head>` ends the skip. HTML lets you leave out `</head>`, so `<html><head><meta charset="utf-8"><body><h1>No head close</h1><p>Body text</p>` drops the whole body. The output is header-only, yet it prints `converted` and counts as came in: silent content loss. I reproduced it. → fix #625
 - 2026-11-18 · sent back: `.docx` content survives once — fail (`import-doc.py:112-122`): `docx_text` walks `el.iter()`, which reads both `mc:Choice` and `mc:Fallback` of a Word text box. A text box holding "Box text" comes out as `Box textBox text`. I reproduced it. → fix #626
-- 2026-11-28 · sent back: human: import a real Word doc (with a multi-paragraph table cell and a text box) and a real Google Docs export and read the .md — only a person has those real files and can judge that nothing important is missing → fix #697
 
 
 

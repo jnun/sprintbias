@@ -183,7 +183,7 @@ for f in docs/tasks/doing/*.md; do
   [ -f "$f" ] || continue
   printf '\n## Completed\n\n**Summary**: built it.\n\n### Decided\n\n- Decided: a flush order, because speed\n- Consequence: "Holder" names the person with a unit, was\n  "operator", because the UI names what a person holds\n\n**Proof**: 2026-11-12 · bash t.sh · pass\n' >> "$f"
 done
-printf '{"type":"result","subtype":"success","num_turns":1,"duration_ms":1,"total_cost_usd":0}\n'
+printf '{"type":"result","subtype":"success","num_turns":1,"duration_ms":1,"total_cost_usd":0%s}\n' ',"result":"```json\n{\"verdict\": \"REVIEW\"}\n```"'
 STUB
 chmod +x "$W/stub"
 WOUT="$(cd "$W" && env -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID -u AI_AGENT -u SPRINTBIAS_IN_AGENT \

@@ -3,8 +3,8 @@
 SprintBias in twenty seconds: start → work → review → ship.
 
 Say what you want, and the AI files a first small plan and builds it. Each
-task moves backlog → next → doing → review as a file between folders, so git
-already knows the status. You review the change, then ship signs it off
+task moves backlog → next → doing → review as a file between folders, so
+the folder is the status. You review the change, then ship signs it off
 into done/. A recording: your project stays exactly as it is.
 
 No dependencies. Just:  ./sprint.sh learn
@@ -155,7 +155,7 @@ def outro():
     print()
     rule("═")
     line(f"  {DIM}the loop:{RESET} {CYAN}start → work → review → ship{RESET}")
-    line(f"  {DIM}status is a folder, so git always knows where work stands.{RESET}")
+    line(f"  {DIM}the folder is the status, so ls shows where work stands.{RESET}")
     print()
     line(f"  {DIM}your turn:{RESET} {CYAN}./sprint.sh start{RESET}")
     print()

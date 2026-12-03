@@ -80,7 +80,7 @@ to that area. Each line is an action and what you should see.
 
 ## Creating work
 
-- `newidea`, `newfeature`, `newbug`, `newtest` each create a templated file with the right name and ID.
+- `newidea`, `newfeature`, `newbug` each create a templated file with the right name and ID.
 - `newidea` / `newfeature` with no name → AI Q&A that writes the file.
 - Two terminals running `newtask` at the same moment → two different IDs.
 - `newplan "Auth" 12 13` → plan file listing both tasks; `newplan "Next" backlog` binds every unplanned backlog task.

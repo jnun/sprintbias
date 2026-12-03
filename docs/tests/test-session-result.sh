@@ -4,7 +4,8 @@
 # (build.md ## Session result); sprintbias_session_result reads it for every
 # provider. Proves the reader's cases (no fence, a fence that is not JSON, no
 # verdict, an unknown word, two fences) and one stub-output case per step:
-# gate and breaker. The worker's landing result is #694.
+# gate, breaker and the worker (#694; its landing cases are in
+# test-work-landing.sh).
 # Dev-only (does not ship).
 set -euo pipefail
 
@@ -105,6 +106,21 @@ has "breaker: the prompt asks for the JSON result" "$(cat "$TMP/prompt")" '"case
 has "breaker: a matching line keeps its notes" "$(STUB_RESULT="$(res CLEAN c ', "cases": 2, "fixed": 0, "filed": 0')" brk $'**Breaker**: 2 cases tried · 0 fixed · 0 filed — my note\n')" "**Breaker**: 2 cases tried · 0 fixed · 0 filed — my note"
 eq "breaker: a line that disagrees is rewritten once" "$(STUB_RESULT="$(res FILED f ', "cases": 3, "fixed": 0, "filed": 1')" brk $'**Breaker**: 3 cases tried · 0 fixed · 0 filed\n' | wc -l | tr -d ' ')/$(grep -c '1 filed' "$B/docs/tasks/review/7-t.md")" "1/1"
 has "breaker: no JSON result reads not run" "$(STUB_RESULT='**Breaker**: 9 cases tried' brk $'**Breaker**: 9 cases tried · 0 fixed · 0 filed\n')" "**Breaker**: not run (no result,"
+
+echo "=== worker: the landing routes by the JSON verdict (#694) ==="
+wrk() {
+    printf '# Task 5: W\n\nDo it.\n\n## Questions\n\n**Status: READY**\n' > "$B/docs/tasks/next/5-w.md"
+    (cd "$B" && SPRINTBIAS_BREAK=off SPRINTBIAS_RUN_JOURNAL= bash docs/sprintbias/scripts/work.sh 5 </dev/null >/dev/null 2>&1 || true)
+    find "$B/docs/tasks" -name 5-w.md | sed 's|.*/tasks/\([a-z]*\)/.*|\1|'
+}
+eq  "worker: REVIEW with no ## Completed lands in review/" "$(STUB_RESULT="$(res REVIEW 'Built it.')" wrk)" "review"
+has "worker: the prompt ends with the shared contract" "$(tail -n 6 "$TMP/prompt")" "verdict is one of: REVIEW, DECISION."
+has "worker: ## Completed is written from the summary" "$(cat "$B/docs/tasks/review/5-w.md")" "**Summary**: Built it."
+rm -f "$B/docs/tasks/review/5-w.md"
+eq  "worker: no JSON result stays in doing/" "$(STUB_RESULT='Done, all good.' wrk)" "doing"
+has "worker: stamped incomplete after one resume" "$(cat "$B/docs/tasks/doing/5-w.md")" "run ended with no JSON result, after one resume"
+has "worker: the resume prompt asks for the JSON result" "$(cat "$TMP/prompt")" "ended without ## Completed or its JSON result"
+rm -f "$B/docs/tasks/doing/5-w.md"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
