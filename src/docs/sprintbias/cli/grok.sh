@@ -150,7 +150,27 @@ sprintbias_provider_exec() {
     cmd+=("${extra_args[@]}")
   fi
 
-  "${cmd[@]}"
+  # What stopped the pass, for the run layer's turn-limit continuation (lib.sh
+  # _sprintbias_continue): max_turns | budget | empty. Grok has no proven resume
+  # (KU-30), so no session id; the run layer starts a fresh pass instead. The
+  # pass streams as before; a copy of its output and stderr is read after.
+  SPRINTBIAS_EXEC_STOP="" SPRINTBIAS_EXEC_SESSION=""
+  local out errf rc=0
+  if [ -z "$max_turns" ] || ! out="$(mktemp 2>/dev/null)"; then
+    "${cmd[@]}"
+    return
+  fi
+  errf="$(mktemp 2>/dev/null)" || errf=/dev/null
+  "${cmd[@]}" 2>"$errf" | tee "$out" && rc="${PIPESTATUS[0]}" || rc="${PIPESTATUS[0]}"
+  [ "$errf" = /dev/null ] || cat "$errf" >&2
+  profile_interpret_run "$out"
+  case "$SPRINTBIAS_RUN_OUTCOME" in
+    max_turns|budget) SPRINTBIAS_EXEC_STOP="$SPRINTBIAS_RUN_OUTCOME" ;;
+    *) grep -qiE 'max.?turns (reached|exceeded)|reached.{0,8}max.?turns' "$errf" 2>/dev/null \
+         && SPRINTBIAS_EXEC_STOP=max_turns ;;
+  esac
+  rm -f "$out"; [ "$errf" = /dev/null ] || rm -f "$errf"
+  return "$rc"
 }
 
 # This provider can host a live interactive session (see sprintbias_interactive_ok

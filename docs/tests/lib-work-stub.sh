@@ -42,7 +42,9 @@
 #            STUB_DONE (DONE) with unmet=STUB_UNMET.
 #   worker   anything else: each "Task file:" in turn (a batch logs its prompt
 #            to $STUB_EVENTS.batch). Per task: logs work-start/work-end, sleeps
-#            STUB_PAUSE_<id> (default STUB_PAUSE, else 0) and writes
+#            STUB_PAUSE_<id> (default STUB_PAUSE, else 0), waits for each
+#            events line STUB_UNTIL_<id> names, comma-separated (60 s at
+#            most), and writes
 #            ## Completed with a proof line (STUB_WORK_FILES: also src/w-<id>.sh
 #            and ### Files changed). STUB_NOPROOF_<id>: no proof line.
 #            STUB_FAIL_<id>: no ## Completed, error result, exit 1.
@@ -184,10 +186,17 @@ _stub_done() { stub_end "${STUB_DONE:-DONE}" "" "unmet=${STUB_UNMET:-}"; }
 
 # _stub_one FILE: the worker on one task; 1 when it fails.
 _stub_one() {
-    local t="$1" i sp m r pl fo own n k p
+    local t="$1" i sp m r pl fo own n k p u
     i="${t##*/}"; i="${i%%-*}"
     _stub_log "work-start $i $(date +%s) ${SPRINTBIAS_SLOT:-}"
     p="$(_stub_var "STUB_PAUSE_$i")"; sleep "${p:-${STUB_PAUSE:-0}}"
+    u="$(_stub_var "STUB_UNTIL_$i")"
+    if [ -n "$u" ]; then
+        for _ in $(seq 1 600); do
+            (IFS=,; for e in $u; do grep -q "^$e " "$STUB_EVENTS" || exit 1; done) && break; sleep 0.1
+        done
+        sleep 1   # ends a clock second after it, so a seconds compare sees the order
+    fi
     if [ -n "$(_stub_var "STUB_FAIL_$i")" ] || [ -n "$(_stub_var "STUB_SKIP_$i")" ]; then
         :   # a failing or skipping worker writes no ## Completed
     elif [ -n "$(_stub_var "STUB_RESUME_$i")" ] && case "$prompt" in *"ended without ## Completed or its JSON result"*) false ;; *) true ;; esac; then

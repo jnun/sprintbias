@@ -9,6 +9,7 @@
 #   - plan done dedups a member id listed twice (harmless when its one file is done/)
 
 set -euo pipefail
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh" --stub  # the shared AI stub: stub_result, STUB_LIB
 # touch -t backdates only the modified time; the claim clock also reads the
 # changed time, so the stall fixtures read the modified time alone (#602).
 export _SPRINTBIAS_CLAIM_MTIME=1
@@ -420,7 +421,7 @@ assert_eq "fix landed → original reads landed" "landed" "$(standing 870)"
 make_plan 126 STARTED "- [ ] #870 — a" "- [ ] #872 — c" >/dev/null
 assert_contains "held fix landed → plan can read review" "$(plan_check 126)" "Plan state:  review "
 
-echo "Test: plan start gathers every person-only check into one human test in review/"
+echo "Test: plan start moves every person-only check into one human test in review/"
 setup
 cp "$SPRINTBIAS_SRC/../tasks/.TEMPLATE-task.md" "$TMPDIR/docs/tasks/.TEMPLATE-task.md"
 f=$(make_plan 127 READY "- [ ] #890 — a" "- [ ] #891 — b")
@@ -747,10 +748,35 @@ echo "Test: breaker — a plan whose only member is its human test reads as no a
 setup
 cp "$SPRINTBIAS_SRC/../../sprint.sh" "$TMPDIR/sprint.sh"
 make_plan 136 STARTED "- [ ] #960 — human test" >/dev/null
-printf '# Task 960: human test\n\n**Owner**: human\n' > "$TMPDIR/docs/tasks/review/960-human.md"
+printf '# Task 960: human test\n\n**Owner**: human\n\n## Results\n' > "$TMPDIR/docs/tasks/review/960-human.md"
 out=$(plan_check 136)
 assert_not_contains "no held-fix wording for a human-only plan" "$out" "held member's fix"
 assert_contains "human test is named as the person's turn" "$out" "human test — yours to run"
+
+echo "Test: plan start moves each check into the human test; plan check moves a later one"
+setup
+cp "$SPRINTBIAS_SRC/../tasks/.TEMPLATE-task.md" "$TMPDIR/docs/tasks/"
+make_plan 141 READY "- [ ] #970 — a" "- [ ] #971 — b" >/dev/null
+make_task 970 backlog; make_task 971 backlog
+printf '\n## Signoff (human)\n\n- [ ] it glows\n' >> "$TMPDIR/docs/tasks/backlog/970-member.md"
+out=$( (cd "$TMPDIR" && bash docs/sprintbias/scripts/plan.sh start 141 --commit-only </dev/null 2>&1) || true)
+assert_contains "plan start names the human test" "$out" "Human test: docs/tasks/review/"
+ht=$(ls "$TMPDIR"/docs/tasks/review/*human-test* 2>/dev/null | head -1)
+assert_contains "the check is in the human test, tagged" "$(cat "$ht")" "- [ ] #970: it glows"
+assert_not_contains "…and left its member" "$(cat "$TMPDIR/docs/tasks/next/970-member.md")" "it glows"
+printf -- '- [ ] it hums\n' >> "$TMPDIR/docs/tasks/next/970-member.md"
+plan_check 141 >/dev/null
+assert_contains "plan check moves a check added later" "$(cat "$ht")" "- [ ] #970: it hums"
+assert_not_contains "…out of the member" "$(cat "$TMPDIR/docs/tasks/next/970-member.md")" "it hums"
+before=$(cksum <"$ht")
+plan_check 141 >/dev/null
+assert_eq "a second plan check writes nothing" "$before" "$(cksum <"$ht")"
+setup
+make_plan 142 READY "- [ ] #972 — a" >/dev/null
+make_task 972 backlog
+printf '\n## Signoff (human)\n\n- [ ] it glows\n' >> "$TMPDIR/docs/tasks/backlog/972-member.md"
+plan_check 142 >/dev/null
+assert_contains "plan check on a plan not yet started moves nothing" "$(cat "$TMPDIR/docs/tasks/backlog/972-member.md")" "- [ ] it glows"
 
 echo "Test: plan check prints each cause record, then why each other member is not landed"
 setup
@@ -900,18 +926,20 @@ if [ -n "$g" ] && [ -f "$g" ]; then
   v="${STUB_GATE:-READY}"
   printf '\n## Questions\n\n**Status: %s**\n\n### Questions for the developer\nNone — task is fully defined.\n' "$v" >> "$g"
   echo gate >> stub.log
-  printf '{"type":"result","subtype":"success","result":"```json\\n{\\"verdict\\": \\"%s\\"}\\n```"}\n' "$v"
+  . "$STUB_LIB" --stub; stub_end "$v"
   exit 0
 fi
 f="$(printf '%s\n' "$prompt" | sed -n 's/^Task file: \([^ ]*\.md\).*/\1/p' | head -1)"
 [ -n "$f" ] && printf '\n## Completed\n\n**Summary**: did it\n\n**Proof**: 2026-11-29 · true · pass\n' >> "$f"
 echo work >> stub.log
-printf '{"type":"result","subtype":"success"%s}\n' ',"result":"```json\n{\"verdict\": \"REVIEW\"}\n```"'
+. "$STUB_LIB" --stub; stub_end REVIEW
 STUB
     chmod +x "$TMPDIR/stub"
 }
+# Its ## Grounding carries all six lines (#760 added Touching and Uses), so the
+# gate grades it with no grounding-repair session in between.
 _vetted_shape() {  # _vetted_shape ID → a next/ task the gate can grade READY
-    printf '# Task %s: member\n\n**Depends on**: none\n\n## Problem\n\nX\n\n## Done when (automated)\n\n- [ ] it works (`true`)\n\n## Grounding\n\n**Sources:** none\n**Standards:** None — no design calls.\n**Terms:**\n- None.\n**Conflicts:**\n- None found.\n' "$1" \
+    printf '# Task %s: member\n\n**Depends on**: none\n\n## Problem\n\nX\n\n## Done when (automated)\n\n- [ ] it works (`true`)\n\n## Grounding\n\n**Touching:** src/app.sh\n**Uses:** none\n**Sources:** none\n**Standards:** None — no design calls.\n**Terms:**\n- None.\n**Conflicts:**\n- None found.\n' "$1" \
         > "$TMPDIR/docs/tasks/next/$1-member.md"
 }
 _work_n() {  # _work_n ID [ENV…] → the run's output

@@ -125,6 +125,19 @@ sprintbias_plan_live_member() {
   return 1
 }
 
+# sprintbias_polish_members PLAN_FILE — the members a plan's pass covers:
+# landed (review/ or done/ with a proof line), no human task. One per line.
+sprintbias_polish_members() {
+  local mid p
+  for mid in $(sprintbias_plan_member_ids "$1"); do
+    p="$(sprintbias_task_path "$mid" 2>/dev/null || true)"
+    case "$p" in docs/tasks/review/*|docs/tasks/done/*) ;; *) continue ;; esac
+    sprintbias_is_human_task "$p" && continue
+    sprintbias_has_proof "$p" && printf '%s\n' "$p"
+  done
+  return 0
+}
+
 # sprintbias_polish_key PLAN_FILE|"" — the scope's stamp name: plan-N, or tasks.
 sprintbias_polish_key() {
   if [ -n "$1" ]; then printf 'plan-%s' "$(sprintbias_plan_file_id "$1")"; else printf 'tasks'; fi

@@ -15,12 +15,11 @@ lists under it name a command per item:
   your sign-off, `./sprint.sh ship --accept <id>`. A human test is yours to
   run; write what you saw under its `## Results`.
 
-Plans print one line each, the same line bare `./sprint.sh plan check`
-prints: `plan N  <word>  <title>  (note)`, in the folder words backlog, next,
-doing (running or paused), review and done; a plan that needs you keeps its
-word and the note names the first cause (`next (held on #N: <question>)`); `./sprint.sh help plan` defines each word. `./sprint.sh plan check
-<id>` is the drill-down: each cause, each member, and its command. The
-folders are the status.
+Plans print one line each, as bare `./sprint.sh plan check` does:
+`plan N  <word>  <title>  (note)`, in the folder words; a plan that needs you
+keeps its word and the note names the first cause (`next (held on #N:
+<question>)`). `./sprint.sh plan check <id>` is the drill-down: each cause,
+each member, and its command.
 
 It ends like every command: one plain result line, then
 `Next: ./sprint.sh …`, the single best step for the whole project (ready work
@@ -31,7 +30,7 @@ needs you, a plan with open work, the backlog).
 
     ./sprint.sh status <id>
 
-Read-only, no AI. Answers why one task sits where it does:
+Read-only, no AI. Why one task sits where it does:
 
 - **Folder** and what it means.
 - **Plan**: `Plan: 12`, `Plan: 12 (also in 15)` when several plans list it,
@@ -39,6 +38,9 @@ Read-only, no AI. Answers why one task sits where it does:
 - **Depends on** with each id's folder, and **Dependents**: the tasks whose
   Depends on line names this one.
 - **Proof** when it has one, else its **Tests**.
+- **Done when**: boxes checked of total. **Signoff**: the checks only you
+  can make, and the plan's human test that gathers them; `none` when tests
+  prove it all.
 - **Needs you**: the same cause lines `plan check <id>` prints, each with its
   command; or **Why**: the reason it is not in review yet.
 

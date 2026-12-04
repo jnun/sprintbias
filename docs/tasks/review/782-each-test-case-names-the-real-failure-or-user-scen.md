@@ -26,8 +26,6 @@ Some test cases guard no failure that ever happened and no scenario a person mee
 
 ## Signoff (human)
 
-- [ ] Read the new test cases a plan adds: each one's name or comment says which failure or user step it guards.
-
 ## Notes
 
 - Decided: the rule applies to new cases, and plan close trims old ones as it touches them, because a suite-wide rewrite would be one large sweep.
@@ -98,3 +96,7 @@ None — task is fully defined.
 - `bash docs/tests/test-policy.sh` — "lib.sh comment blocks are 1-3 line contracts" failed on lib.sh `sprintbias_run_bounded` (5-line comment, pre-existing); fixed as decided above.
 - `bash docs/tests/test-proof.sh` — "Unproven label" failed after a first trim dropped the "in review, unproven" sentence; restored it and trimmed the Proof aside instead.
 
+
+**Breaker**: 14 cases tried · polish
+
+**Polished**: 2026-12-04 · 5 fixed · 0 filed

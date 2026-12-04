@@ -13,6 +13,7 @@
 #      provider banner for the run.
 
 set -euo pipefail
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh" --stub  # the shared AI stub: stub_result, STUB_LIB
 
 PASS=0
 FAIL=0
@@ -38,9 +39,9 @@ sleep "${STUB_PAUSE:-3}"
 if [ -n "${STUB_COMPLETE:-}" ]; then
   prompt=""; while [ $# -gt 0 ]; do case "$1" in -p) prompt="$2"; shift 2 ;; *) shift ;; esac; done
   f="$(printf '%s\n' "$prompt" | sed -n 's/^Task file: \([^ ]*\.md\).*/\1/p' | head -1)"
-  [ -n "$f" ] && printf '\n## Completed\n\n**Summary**: did it\n' >> "$f" && r=',"result":"```json\n{\"verdict\": \"REVIEW\"}\n```"'
+  [ -n "$f" ] && printf '\n## Completed\n\n**Summary**: did it\n' >> "$f" && r=REVIEW
 fi
-printf '{"type":"result","subtype":"success","num_turns":1,"duration_ms":1,"total_cost_usd":0%s}\n' "${r:-}"
+. "$STUB_LIB" --stub; stub_end ${r:-}
 STUB
 chmod +x "$STUB"
 
@@ -87,7 +88,7 @@ check "Grok described command reads the same"    '[ "$out" = "  ran: Run the tes
 odd="$( { printf '%s\n' '{"type":"assistant","message":"x"}' \
     '{"type":"assistant","message":{"content":[{"type":"text","text":null}]}}' \
     '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":"ls"}]}}' \
-    '{"type":"result","subtype":"success","duration_ms":null,"total_cost_usd":"0.5"}'
+    "$(stub_result --drop num_turns --set duration_ms=null --set 'total_cost_usd="0.5"')"
     ev '{"type":"text","text":"after"}'; } | (source "$ROOT/docs/sprintbias/lib.sh"; sprintbias_stream_filter) 2>&1)"
 check "odd events skip themselves, later lines still show" '[ "$odd" = "$(printf "  == success: ? turns, 0m 00s, \$0.50\n  after")" ]'
 out="$(ev '{"type":"tool_use","name":"Bash","input":{"command":"ls","description":"   "}}' | plain)"

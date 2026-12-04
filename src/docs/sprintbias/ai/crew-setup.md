@@ -49,31 +49,28 @@ docs/sprintbias/guides/crew.md → Recommended crews; start from the closest one
    (`./sprint.sh newtask "Write down the project's invariants"`) and list them
    in the lead's Job until it lands. The map's ## Known edges stays the record of cases that broke; rules
    live in their own document. A solo lane with a clear queue needs no crew:
-   say so, recommend `./sprint.sh work`, and stop. A plan whose widest wave
-   fits four jobs, or whose changes mostly land in one file, needs no crew
-   either: recommend `./sprint.sh work plan:N --fast`, and stop. Everything the crew needs
+   say so, recommend `./sprint.sh work`, and stop. A plan of clear tasks
+   that needs no member's power needs no crew either: recommend
+   `./sprint.sh work plan:N`, and stop. Everything the crew needs
    lives in these project files; members read the files, not your memory notes.
 4. **Name the active set** for each open plan: the members it needs running,
    about four to six per lead, or fewer where your CLI's notes below say so.
 5. **Hand off** in a short table (name, lead, role, May touch, active), then the
    calls you made (each `- Decided:` line, with `./sprint.sh newtask "<the
    change you want>"` to change one), then the start command: the lead on a plan,
-   as the closing line `Next: ./sprint.sh crew <lead> plan:N`. The lead runs the active members as
-   subagents; `./sprint.sh crew <name>` in its own terminal is for a member the
-   person wants to watch or steer.
+   as the closing line `Next: ./sprint.sh crew <lead> plan:N`. The lead routes
+   power tasks and starts `work plan:N` for the rest; `./sprint.sh crew up
+   plan:N` opens each active member in its own session.
 
 Ownership rules every crew follows: one owner per kind of work; a shared file
 (an API contract, a schema) has one named owner and the others read it and ask;
-only one member, or none, holds production credentials. Draw lanes so the
-plan's tasks split into disjoint **Touching:** sets: tasks that would touch the
-same files go to one member or run in order through Depends on, lower id first.
-A pass member's Job names its command (`polish --break` for stress and edge
+only one member, or none, holds production credentials. A pass member's Job names its command (`polish --break` for stress and edge
 cases, `polish <id>` for security) and its lanes; its May touch is review/
 work in those lanes, and the fix tasks it files go back to the builder.
 
 How the crew runs, so the files you fill support it: the lead writes the
-active set on the plan's ## Crew board, routes each task the moment its
-prerequisites land (review/ with a **Proof**: line), sends each landing to its
+active set on the plan's ## Crew board, sets **Crew** on each task that needs a
+member's power at start, starts `work plan:N` for the rest, sends each landing to its
 pass owners before plan close, keeps every member's next task queued on the
 board, and sends a task no lane covers to the member whose lane is closest,
 widening its May touch (a new member only for a new kind of work or a new
@@ -92,11 +89,8 @@ report each landing to the lead with the task id and its proof line.
   line), and the lead routes what it releases in that turn.
 - The proof line in the task file is the record; the message is the nudge. A
   restarted session reads its state from the files and the ## Crew board.
-- The lead runs members as background subagents, a whole wave at once, using
-  the project's own agent type from `.claude/agents/` when the member's file
-  names one. Subagents start none of their own, so the lead starts each pass's
-  reviewer agents itself. A member in its own terminal (`crew <name>`) gets a
-  message instead; three or four of those run comfortably on one machine.
+- Each active member runs in its own session (`crew up plan:N`, or `crew
+  <name>`); three or four run comfortably on one machine.
 - Give the lead the strongest model available; members do well on the default.
 
 ## Grok Build
@@ -112,8 +106,6 @@ report each landing to the lead with the task id and its proof line.
   each "built on #N (in review)" mark on the board, since members learn their
   work only from it.
 - Run two or three members at once; each one coordinates through files.
-- A member may spawn subagents one level deep; those children do the work and
-  spawn none of their own. The lead may give the plan-close suite run to one.
 
 ## Other CLIs
 

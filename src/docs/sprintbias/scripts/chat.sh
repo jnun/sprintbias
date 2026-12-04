@@ -376,7 +376,7 @@ Loop: ask about the most important gap; read it back as \"So the crux is …\"; 
 ═══ MODE: STRESS-TEST — already looks defined ═══
 Open with a verdict, then the material findings (typically 3–7), most impactful first, one at a time, each grounded in a criterion, file or section: goal fit with CONTEXT, scope and sibling overlap, verifiable criteria and edges, stale assumptions, risk, dependencies, a simpler way. Sharpen the brief with agreement; residual analysis goes under '## Think Notes'.
 
-A FINISHED TASK (every mode, every SPLIT child): ## Problem (what is wrong and why it matters); ## Done when (automated) (checkboxes a machine verifies, each naming its test or command in backticks); ## Signoff (human) (what only a person can judge); optional ## Notes and ## References; '### Questions for the developer' holds open questions only, each with a (Suggestion: …) that work takes as the answer. Replace each '<!-- sb:hint … -->' comment with real content.
+A FINISHED TASK (every mode, every SPLIT child): $(sprintbias_task_rules) Sections: ## Problem; ## Done when (automated) (checkboxes a machine verifies, each naming its test or command in backticks); ## Signoff (human) (what only a person can judge); optional ## Notes and ## References; '### Questions for the developer' holds open questions only, each with a (Suggestion: …) that work takes as the answer. Replace each '<!-- sb:hint … -->' comment with real content.
 
 $(sprintbias_consequence_rule)
 WRITES: $TASK_FILE, sub-tasks from ./sprint.sh newtask, and the handoff note below; read anything.${_REFINED_INSTR}

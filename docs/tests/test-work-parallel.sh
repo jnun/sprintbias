@@ -13,7 +13,12 @@
 #      task that declares nothing runs alongside.
 #  2b. (#757) Uses: a task waits while a running task changes a file it uses,
 #      or uses a file it changes; tasks that only use the same file, a Uses:
-#      none task and a shared file (CHANGELOG.md) run side by side.
+#      none task and a shared file (CHANGELOG.md) run side by side: 236 and
+#      237 each wait for the other to start, so a loaded machine still passes.
+#      (2b and 2c hold the running task with STUB_UNTIL, never a fixed pause.)
+#  2c. (#760) A task's own Tests scripts naming a file another task changes
+#      count as a use (path or file name); a missing or folder Tests path,
+#      and a task with no lines, run as before.
 #   3. The path reader and overlap rule (sourced from work.sh and lib.sh by
 #      name): only **Touching:** (and **Uses:**) count, links keep their
 #      target, prose is not a path.
@@ -50,6 +55,20 @@
 #      doing/ with its resume line while the others land. Edges: no small task,
 #      one, six (4 then 2), Size blank or another word, a member that depends
 #      on another, and a small task resumed from doing/.
+#  17. (#785) A doing/ task a live crew member holds (its **Crew** names a
+#      member with a live session here) holds a queued task sharing its file:
+#      the wait line names the task and the member, the run polls on, and the
+#      task starts once the member's task leaves doing/. A task with no lines
+#      runs alongside; a dead member's claim holds nothing.
+#  19. (#774) A landed task's undeclared changed file that a running task
+#      declares under Touching gets one repair round naming the file and that
+#      task; the Files line after it reads what is left. An undeclared file
+#      no other task declares reads findings with no repair round.
+#  18. (#786) A next/ task whose **Crew** names a member is that member's:
+#      work and work plan N never claim it and name it, with its member, at
+#      run end; Crew: none stays work's. work plan N keeps polling while a plan
+#      task waits on a routed one and starts it once the member lands it in
+#      review/; plan check then names ship plan N.
 #  16. (#776) A worker that prints its success result and stays up is stopped
 #      within seconds; its task lands, and a task sharing its Touching file
 #      starts in the freed slot while the other slot is still busy.
@@ -68,6 +87,10 @@ plantask() { task "$@"; f="$B/docs/tasks/next/$1-thing-$1.md"
 # uses ID PATHS — add a **Uses:** line to task ID's ## Grounding.
 uses() { f="$(ls "$B"/docs/tasks/next/"$1"-*.md)"
     awk -v u="$2" '/^## Questions/ { print "**Uses:** " u; print "" } { print }' "$f" > "$f.t" && mv "$f.t" "$f"; }
+# tests ID PATH [TEXT] — give task ID a **Tests** line; with TEXT, write PATH as a script holding it.
+tests() { f="$(ls "$B"/docs/tasks/next/"$1"-*.md)"
+    awk -v t="$2" 'NR == 2 { print ""; print "**Tests**: " t } { print }' "$f" > "$f.t" && mv "$f.t" "$f"
+    if [ -n "${3:-}" ]; then mkdir -p "$B/${2%/*}"; printf '%s\nexit 0\n' "$3" > "$B/$2"; fi; }
 # overlap A B -> 0 when A's and B's work runs overlapped in time
 overlap() { [ "$(at work-start "$1")" -lt "$(at work-end "$2")" ] && [ "$(at work-start "$2")" -lt "$(at work-end "$1")" ]; }
 
@@ -121,7 +144,7 @@ s2b() {
     task 233; uses 233 "src/cfg.sh"; task 234; uses 234 "src/cfg.sh"
     task 235 none "docs/b.md"; uses 235 none
     task 236 none "CHANGELOG.md, docs/c.md"; task 237; uses 237 "CHANGELOG.md"
-    out="$(STUB_PAUSE_231=4 STUB_PAUSE_233=2 STUB_PAUSE_234=2 STUB_PAUSE_236=2 STUB_PAUSE_237=2 work --jobs 7 --no-break)"
+    out="$(STUB_UNTIL_231="work-start 235" STUB_UNTIL_233="work-start 234" STUB_UNTIL_234="work-start 233" STUB_UNTIL_236="work-start 237" STUB_UNTIL_237="work-start 236" work --jobs 7 --no-break)"
     check "232 waits on the file it uses (one line)" \
         '[ "$(printf "%s\n" "$out" | grep -cF "#232 waits: uses src/lib.sh, which running #231 changes")" -eq 1 ]'
     check "232 starts after 231 ends" '[ "$(at work-start 232)" -ge "$(at work-end 231)" ]'
@@ -137,6 +160,155 @@ s2b() {
         '[ "$(printf "%s\n" "$out" | grep -cF "#242 waits: changes src/core.sh, which running #241 uses")" -eq 1 ]'
     check "242 starts after 241 ends" '[ "$(at work-start 242)" -ge "$(at work-end 241)" ]'
     check "all three land" '[[ "$out" == *"▸ Done: 3 completed, 0 failed, 0 incomplete"* ]]'
+}
+
+# ── 2c. A task's own Tests scripts count as uses (#760) ───────────────
+s2c() {
+    echo "A task waits while a running task changes a file its Tests script names"
+    rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
+    task 261 none "src/lib.sh, src/cfg.sh"
+    task 262; tests 262 docs/tests/t262.sh 'source src/lib.sh'
+    task 263; tests 263 docs/tests/t263.sh '. "$ROOT/cfg.sh"'
+    task 264; tests 264 docs/tests/nope-264.sh
+    task 265; tests 265 docs/tests/
+    task 266; tests 266 docs/tests/t266.sh 'source src/other.sh'
+    task 267
+    out="$(STUB_UNTIL_261="work-start 264,work-start 265,work-start 266,work-start 267" work --jobs 7 --no-break)"
+    check "262 waits: its Tests script names src/lib.sh (reads as a Uses hold)" \
+        '[ "$(printf "%s\n" "$out" | grep -cF "#262 waits: uses src/lib.sh, which running #261 changes")" -eq 1 ]'
+    check "262 starts after 261 ends" '[ "$(at work-start 262)" -ge "$(at work-end 261)" ]'
+    check "263 waits: its Tests script names cfg.sh by file name" \
+        '[ "$(printf "%s\n" "$out" | grep -cF "#263 waits: uses src/cfg.sh, which running #261 changes")" -eq 1 ]'
+    check "264 (missing Tests path) runs alongside 261" '[ "$(at work-start 264)" -lt "$(at work-end 261)" ]'
+    check "265 (a folder as Tests) runs alongside 261" '[ "$(at work-start 265)" -lt "$(at work-end 261)" ]'
+    check "266 (its script names another file) runs alongside 261" '[ "$(at work-start 266)" -lt "$(at work-end 261)" ]'
+    check "267 (no Touching, Uses or Tests) runs alongside 261" '[ "$(at work-start 267)" -lt "$(at work-end 261)" ]'
+    check "all seven land" '[[ "$out" == *"▸ Done: 7 completed, 0 failed, 0 incomplete"* ]]'
+    rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
+    task 271; tests 271 docs/tests/t271.sh 'bash src/x.sh'; task 272 none "src/x.sh"
+    out="$(STUB_PAUSE_272=4 work --jobs 2 --no-break)"
+    check "272 launches first: 271's Tests script uses its file" '[ "$(at work-start 272)" -le "$(at work-start 271)" ]'
+    check "271 waits on the file its Tests script names" \
+        '[ "$(printf "%s\n" "$out" | grep -cF "#271 waits: uses src/x.sh, which running #272 changes")" -eq 1 ]'
+    rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
+    task 281; tests 281 docs/tests/t281.sh 'bash src/y.sh'; task 282 none "src/y.sh"; task 283 281
+    out="$(STUB_PAUSE_281=4 work --jobs 3 --no-break)"
+    check "282 waits while running 281's Tests script names its file" \
+        '[ "$(printf "%s\n" "$out" | grep -cF "#282 waits: changes src/y.sh, which running #281 uses")" -eq 1 ]'
+    # The helper alone (lib.sh): a word match, so homework.sh does not name work.sh.
+    printf '**Tests**: `docs/tests/t9.sh`\n' > "$B/docs/tmp/t9.md"; printf 'bash homework.sh\n' > "$B/docs/tests/t9.sh"
+    tu() { (cd "$B" && . docs/sprintbias/lib.sh && sprintbias_tests_use docs/tmp/t9.md "$1"); }
+    check "helper: a longer name holding the file name is no match" '! tu docs/scripts/work.sh'
+    check "helper: the full name matches, printed as given" '[ "$(tu "a.sh
+docs/x/homework.sh")" = docs/x/homework.sh ]'
+    check "helper: no paths, no match" '! tu ""'
+}
+
+# ── 17. The hold runs both ways: a crew member's doing/ task (#785) ───
+# held_by_member ID PATHS -> a doing/ task ID touching PATHS, **Crew**: dill.
+held_by_member() { local f="$B/docs/tasks/doing/$1-thing-$1.md"; task "$1" none "$2"
+    awk 'NR == 3 { print "**Crew**: dill" } { print }' "$B/docs/tasks/next/$1-thing-$1.md" > "$f"; rm "$B/docs/tasks/next/$1-thing-$1.md"; }
+s17() {
+    echo "A crew member's doing/ task holds a queued task sharing its file"
+    rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
+    local reg="$TMP/claude-17" here spid out17="$TMP/out17"
+    mkdir -p "$reg/sessions"; here="$(cd "$B" && pwd -P)"
+    sleep 60 >/dev/null 2>&1 & spid=$!; sleep 1
+    printf '{"pid":%s,"cwd":"%s","name":"dill"}\n' "$spid" "$here" > "$reg/sessions/$spid.json"
+    held_by_member 290 "src/hold.sh"
+    task 291 none "src/hold.sh"; task 292
+    (CLAUDE_CONFIG_DIR="$reg" work --jobs 2 --no-break > "$out17") &
+    local wpid=$! n=0
+    while [ -z "$(at work-end 292)" ] && [ "$n" -lt 30 ]; do sleep 1; n=$((n + 1)); done; sleep 2
+    check "291 has not started while dill holds 290" '[ -z "$(at work-start 291)" ]'
+    mv "$B/docs/tasks/doing/290-thing-290.md" "$B/docs/tasks/review/"
+    n=0; while kill -0 "$wpid" 2>/dev/null && [ "$n" -lt 40 ]; do sleep 1; n=$((n + 1)); done
+    out="$(cat "$out17")"
+    check "the wait line names the task and the member (one line)" \
+        '[ "$(printf "%s\n" "$out" | grep -cF "#291 waits: shares src/hold.sh with #290 (crew: dill)")" -eq 1 ]'
+    check "292 (no lines) runs while dill holds 290" '[ -n "$(at work-end 292)" ]'
+    check "291 runs once 290 leaves doing/" '[ -n "$(at work-start 291)" ]'
+    check "both land" '[[ "$out" == *"▸ Done: 2 completed, 0 failed, 0 incomplete"* ]]'
+    rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
+    kill "$spid" 2>/dev/null; wait "$spid" 2>/dev/null || true
+    held_by_member 293 "src/hold.sh"; task 294 none "src/hold.sh"
+    out="$(CLAUDE_CONFIG_DIR="$reg" work --jobs 2 --no-break)"
+    check "a dead member's claim holds nothing: 294 runs" '[ -n "$(at work-end 294)" ] && [[ "$out" != *"#294 waits"* ]]'
+    check "…and the claim stays with its member (#786)" \
+        '[ -f "$B/docs/tasks/doing/293-thing-293.md" ] && [ -z "$(at work-start 293)" ] && [[ "$out" == *"#293 is routed to a crew member (crew: dill)"* ]]'
+    rm -f "$B"/docs/tasks/*/[0-9]*.md; rm -rf "$reg"
+}
+
+# ── 19. Undeclared changed files at landing (#774) ───────────────────
+s19() {
+    echo "A landed task's undeclared file that a running task declares gets one repair round"
+    rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
+    local hook="$TMP/hook19" STUB="$TMP/stub19"
+    # The repair resume adds the file to the task's Touching line.
+    cat > "$hook" <<'HOOK'
+case "$prompt" in *"running task declares them under"*)
+    _stub_log "files-repair $id"; printf '%s' "$prompt" > "$STUB_EVENTS.files-$id"
+    sed -i.b "s|^\*\*Touching:\*\* .*|&, src/w-$id.sh|" "$f" && rm -f "$f.b"
+    stub_end REVIEW "declared it" ;;
+esac
+HOOK
+    stub_cli "$STUB" "$hook"
+    task 501 none "src/a501.sh"; task 502 none "src/w-501.sh"
+    out="$(STUB_WORK_FILES=1 STUB_PAUSE=0 STUB_PAUSE_502=4 work --jobs 2 --no-break)"
+    check "501 gets one repair round" '[ "$(grep -c "^files-repair 501" "$STUB_EVENTS")" -eq 1 ]'
+    check "…whose nudge names the file and the task" \
+        'grep -qF -- "- src/w-501.sh (#502)" "$STUB_EVENTS.files-501"'
+    check "…after a findings line naming the overlap" \
+        '[[ "$out" == *"⚠ Files: findings — not declared: src/w-501.sh (#502 Touching)"* ]]'
+    check "…and the Files line after it passes" \
+        '[[ "$out" == *"✓ Files: pass — every changed file is declared"* ]]'
+    check "502's own extra file (no other task declares it) reads findings, no repair" \
+        '[[ "$out" == *"⚠ Files: findings — not declared: src/w-502.sh"* ]] && ! grep -q "^files-repair 502" "$STUB_EVENTS"'
+    check "both land" '[[ "$out" == *"▸ Done: 2 completed, 0 failed, 0 incomplete"* ]]'
+    rm -f "$B"/docs/tasks/*/[0-9]*.md
+}
+
+# ── 18. A task routed to a crew member is the member's (#786) ─────────
+# route ID NAME -> set next/ task ID's **Crew** to NAME.
+route() { f="$B/docs/tasks/next/$1-thing-$1.md"
+    awk -v c="$2" 'NR == 3 { print "**Crew**: " c } { print }' "$f" > "$f.t" && mv "$f.t" "$f"; }
+s18() {
+    echo "A task routed to a crew member stays with it; a plan run waits on it"
+    mkdir -p "$B/docs/plans"
+    rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
+    task 401; route 401 dill; task 402; task 403; route 403 none
+    out="$(work --jobs 2 --no-break)"
+    check "work never claims a routed task" '[ -f "$B/docs/tasks/next/401-thing-401.md" ] && [ -z "$(at work-start 401)" ]'
+    check "its end-of-run lines name the task and the member" \
+        '[[ "$out" == *"task(s) in docs/tasks/next/ left to the crew member each names:"* && "$out" == *"#401  Thing 401  (crew: dill)"* ]]'
+    check "Crew: none and no Crew stay work's" '[ -n "$(at work-end 402)" ] && [ -n "$(at work-end 403)" ]'
+    rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
+    task 404; route 404 dill
+    out="$(work)"
+    check "a queue of only routed tasks names them and claims none" \
+        '[[ "$out" == *"No tasks to work"* && "$out" == *"#404  Thing 404  (crew: dill)"* ]] && [ -z "$(at work-start 404)" ]'
+
+    rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
+    plantask 411; route 411 dill; plantask 412 411; plantask 413; plan 411 412 413
+    local out18="$TMP/out18" wpid n=0
+    (SPRINTBIAS_BREAK=off work plan 5 > "$out18") & wpid=$!
+    while ! grep -qF "#412 waits on #411 (crew: dill)" "$out18" 2>/dev/null && [ "$n" -lt 30 ]; do sleep 1; n=$((n + 1)); done
+    while [ -z "$(at work-end 413)" ] && [ "$n" -lt 30 ]; do sleep 1; n=$((n + 1)); done; sleep 2
+    check "plan run: 412 waits, named with the routed task and its member" 'grep -qF "#412 waits on #411 (crew: dill)" "$out18"'
+    check "plan run: still running while 411 sits with dill" 'kill -0 "$wpid" 2>/dev/null && [ -z "$(at work-start 412)" ]'
+    check "plan run: never claims 411" '[ -f "$B/docs/tasks/next/411-thing-411.md" ]'
+    # dill lands 411 by hand: review/ with a proof line.
+    printf '\n## Completed\n\n**Proof**: 2026-12-04 · bash t.sh · PASS\n' >> "$B/docs/tasks/next/411-thing-411.md"
+    mv "$B/docs/tasks/next/411-thing-411.md" "$B/docs/tasks/review/"
+    n=0; while kill -0 "$wpid" 2>/dev/null && [ "$n" -lt 40 ]; do sleep 1; n=$((n + 1)); done
+    out="$(cat "$out18")"
+    check "plan run: 412 starts once 411 lands, and the run ends" \
+        '[ -n "$(at work-end 412)" ] && ! kill -0 "$wpid" 2>/dev/null && [ -f "$B/docs/tasks/review/412-thing-412.md" ]'
+    check "plan run: both of work's tasks land" '[[ "$out" == *"▸ Done: 2 completed, 0 failed, 0 incomplete"* ]]'
+    out="$(cd "$B" && bash docs/sprintbias/scripts/plan-check.sh 5 </dev/null 2>&1 || true)"
+    check "plan check names ship plan:5 once work lands the last task" '[[ "$out" == *"./sprint.sh ship plan:5"* ]]'
+    kill "$wpid" 2>/dev/null || true
+    rm -f "$B"/docs/tasks/*/[0-9]*.md
 }
 
 # ── 3. Path reader and overlap rule ───────────────────────────────────
@@ -692,6 +864,10 @@ GROUPS_RUN=(
     "s1 s3"
     "s2b s16"
     "s2 s4 s6"
+    "s2c"
+    "s17"
+    "s19"
+    "plan s18"
     "s7 s7b"
     "s8"
     "plan s9 s10"

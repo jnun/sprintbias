@@ -10,6 +10,7 @@
 # run-all.sh. Later plan-32 tasks add their surfaces below.
 
 set -euo pipefail
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh" --stub  # the shared AI stub: stub_result, STUB_LIB
 
 PASS=0
 FAIL=0
@@ -125,7 +126,7 @@ mkdir -p "$W_SB"/docs/tasks/{next,doing,review,backlog,done} "$W_SB/docs/tmp"
 cat > "$W_SB/stub" <<'STUB'
 #!/usr/bin/env bash
 while [ $# -gt 0 ]; do case "$1" in -p) printf '%s' "$2" > docs/tmp/prompt.txt; shift 2 ;; *) shift ;; esac; done
-printf '{"type":"result","subtype":"success","num_turns":1,"duration_ms":1,"total_cost_usd":0}\n'
+. "$STUB_LIB" --stub; stub_end
 STUB
 chmod +x "$W_SB/stub"
 seed_task() { printf '# Task 100: Thing\n\nDo it.\n\n## Questions\n\n**Status: READY**\n' > "$W_SB/docs/tasks/next/100-thing.md"; }
@@ -174,7 +175,7 @@ cat > "$W_SB/stub2" <<'STUB'
 #!/usr/bin/env bash
 p=""; while [ $# -gt 0 ]; do case "$1" in -p) p="$2"; shift 2 ;; *) shift ;; esac; done
 n=$(ls docs/tmp/p.*.txt 2>/dev/null | wc -l | tr -d ' '); printf '%s' "$p" > "docs/tmp/p.$n.txt"
-printf '{"type":"result","subtype":"success","num_turns":1,"duration_ms":1,"total_cost_usd":0}\n'
+. "$STUB_LIB" --stub; stub_end
 STUB
 chmod +x "$W_SB/stub2"
 rm -f "$W_SB"/docs/tasks/*/*.md; seed_task

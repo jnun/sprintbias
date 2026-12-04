@@ -10,12 +10,11 @@ One `work` runs every stage, in order:
   6. print the sign-off list: what is ready for you, what needs you, and the
      exact commands
 
-`work N` runs the same stages on task N, `work plan N` on plan N. `count N`
-and `--dry-run` run only the queue (stage 3).
+`count N` and `--dry-run` run only the queue (stage 3).
 
 **The queue.** Each task in next/ runs in a fresh AI session, the one most
-others wait on first. A task without `Status: READY` goes through the
-readiness check first (the one `plan start` runs). A question with a `(Suggestion: …)` is
+others wait on first. A task without `Status: READY` gets the readiness
+check first. A question with a `(Suggestion: …)` is
 taken as the answer and recorded as `- Decided:`. A question with no
 suggestion becomes a decision task for you (**Owner**: human); the task waits on
 it in next/. `--force` skips the readiness check.
@@ -34,8 +33,7 @@ prerequisite needs you: in review/ without a proof line, a person-only task
 with a **Safety hold** line, or a dependency cycle.
 
 **Dependencies** are met in review (review/ with a proof line, or done/). A
-prerequisite in next/ or doing/ runs first, so a chain A→B→C drains in one
-run. One in backlog/ gets the readiness check once per run; READY joins the
+prerequisite in next/ or doing/ runs first. One in backlog/ gets the readiness check once per run; READY joins the
 run first. It holds the dependent when person-only, untested, or kept in
 backlog/ by an earlier check and unchanged since.
 
@@ -58,9 +56,11 @@ context, a worker files the rest as a follow-on (`↳ #12 continued as #15`).
   ran past WORK_TIMEOUT        → stopped (7200 s; 0 = none); review/ when
                                  ## Completed and its Tests pass, else doing/
 
-**Landing steps**, each one line: **Proof** (its **Tests**), **Checks** (the
-policy docs' `Check:` commands, 2 repair rounds), then the **Breaker**. A
-step that crashes or runs past BREAK_TIMEOUT (2400 s) reads skipped.
+**Landing steps**, each one line: **Proof** (its **Tests**), **Files** (each
+path under `### Files changed` that Touching, Uses and Tests leave out; one
+repair round when a running task declares it), **Checks** (the policy docs'
+`Check:` commands, 2 repair rounds), then the **Breaker**. A step that crashes
+or runs past BREAK_TIMEOUT (2400 s) reads skipped.
 
     ✓ Checks: pass — 3 passed
     ⚠ Breaker: findings — 4 cases tried · 1 fixed · 1 filed
@@ -71,23 +71,23 @@ in no plan as it lands; `on` breaks every task; `off` or `--no-break` none.
 BREAK_MAX_TURNS (50) and MODEL_BREAK tune it.
 
 **Parallel and fast.** Fast mode (`config set FAST on`, or `--fast` for one
-run) skips the AI CLI's permission prompts and runs 4 jobs at once. Tasks
-take turns when one changes a file the other changes or uses (**Touching:**,
-**Uses:**): `⏸ #13 waits: uses lib.sh, which running #12 changes`. Each job
+run) skips permission prompts and runs 4 jobs. Tasks take turns
+when one changes a file the other changes or uses (**Touching:**, **Uses:**,
+or a file its **Tests** scripts name): `⏸ #13 waits: uses lib.sh, which
+running #12 changes`. Each job
 gets `SPRINTBIAS_SLOT` (1 to --jobs); map it in test setup
-(`TEST_ENV_NUMBER=$SPRINTBIAS_SLOT`) so jobs keep their data apart.
-`PARALLEL_SHARED_FILES` in config lists files every task may share, and up to
+(`TEST_ENV_NUMBER=$SPRINTBIAS_SLOT`) to keep job data apart.
+`PARALLEL_SHARED_FILES` in config lists files all tasks share, and up to
 4 `**Size**: small` tasks sharing a file run in one session. One queue run owns
-the checkout at a time; `work 1443` and `work 1452` run side by side, one per
-terminal.
+the checkout; `work N` runs beside it in another terminal.
 
-Progress shows each file the agent edits and each command it runs; full
-logs are in docs/tmp/log-work-<task>-*.json.
+Full logs: docs/tmp/log-work-<task>-*.json.
 
-**The sign-off list** ends every run, with the cost and one next command:
+**The sign-off list** ends every run, with the cost (a plan run counts its
+**Fixes** tasks) and one next command:
 
     ▸ Sign-off — 12m 40s, 2 work round(s)
-    ▸ Cost: 12m wall · 18m AI in 5 sessions · 1 rerun · 0 repair rounds · 3m waiting
+    ▸ Cost: 12m wall · 18m AI in 5 sessions · 1 rerun · 0 repair rounds · 3m waiting · 1 fix task
       Ready for you:
         plan 32: polished, suite green → ./sprint.sh ship plan:32
         #311 Add CSV export → ./sprint.sh ship 311
@@ -113,8 +113,7 @@ Usage:
   ./sprint.sh work --max            # clear the budget cap for this run
   ./sprint.sh work --model opus     # pin the model for this run
 
-Inside an AI session work runs in emit mode: it prints its prompts for that
-session's agent, which hands each task to a fresh subagent. In a terminal it
-runs the pipeline on the CLI in config; from a session, `SPRINTBIAS_MODE=exec
-./sprint.sh work …` does the same. `-g`/`-c` and the model order are in `help
+Inside an AI session work prints its prompts for that session's agent, which
+hands each task to a fresh subagent; `SPRINTBIAS_MODE=exec ./sprint.sh work …`
+runs the CLI in config instead. `-g`/`-c` and the model order are in `help
 config`.

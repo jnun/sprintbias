@@ -26,8 +26,6 @@ In plan 46's run, #693's worker reported success at 3 minutes. `work` saw it fin
 
 ## Signoff (human)
 
-- On a live `./sprint.sh work --jobs 2` run under Claude Code, watch a task whose worker finishes early. Its `▸ Finished` line follows the worker's final message within seconds, not minutes.
-
 ## Notes
 
 - Decided: "reported its result" means the session's first `"type":"result"` event with a success subtype, because both providers end their stream with that event (`docs/guides/provider-reality.md` KK-19b, #382). The pick reads it the same way (`_SPRINTBIAS_RESULT_PICK_PY`).
@@ -98,3 +96,7 @@ Tests run: `bash docs/tests/test-work-parallel.sh` (204 passed, new section 16; 
 - CHANGELOG.md
 
 **Proof**: 2026-12-02 · bash docs/tests/test-work-parallel.sh · pass
+
+**Breaker**: 14 cases tried · polish
+
+**Polished**: 2026-12-04 · 5 fixed · 0 filed

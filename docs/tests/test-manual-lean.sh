@@ -114,7 +114,7 @@ file_has "help work: --parallel"             "$SRC/help/work.md"    '--parallel'
 file_has "help config: banner"               "$SRC/help/config.md"  'banner'
 file_has "help config: dev server advice"    "$SRC/help/config.md"  'dev\s+server|clean git'
 file_has "help crew: tmux session names"     "$SRC/help/crew.md"    'plan-N'
-file_has "guide crew: lead read-back"       "$SRC/guides/crew.md"  'online'
+file_has "guide crew: lead hands off in place" "$SRC/guides/crew.md"  'resumes from ## Crew'
 file_has "guide crew: fast-on takeover"      "$SRC/guides/crew.md"  'take(s)? (the task )?over|takeover'
 file_has "help chat: folder-sweep card"      "$SRC/help/chat.md"    'NEEDS UPDATE'
 # Task 713 moved these out of the manual.
@@ -126,7 +126,7 @@ file_has "guide test: edge classes"          "$SRC/guides/test.md"  'Empty, one,
 file_has "lib.sh: run journal events"        "$SRC/lib.sh"          "^  \`session_started\`"
 file_has "GETSTARTED: install and update"    "$REPO/GETSTARTED.md"  'Run it again any time to update'
 file_has "GETSTARTED: status line backup"    "$REPO/GETSTARTED.md"  'sprintbias-bak'
-file_has "help crew: subagents and emit"     "$SRC/help/crew.md"    'subagent'
+file_has "help crew: emit"                  "$SRC/help/crew.md"    'emit mode'
 file_has "help newplan: from: and backlog"   "$SRC/help/newplan.md" 'from:'
 
 echo "5. Person-owned invariants"

@@ -9,20 +9,34 @@ A person starts a plan and walks away. The plan runs start to finish with no per
 
 ## Why
 
-Most rework here has four causes. The shell misreads AI-written text; plan 46 fixes that. Tasks miss edge cases. Passes stop at their turn limit. Workers change files they did not declare. This plan fixes the last two and sharpens the brief. It also clears the person out of the run: their checks wait in one task at the end. It leaves one way to run a plan: `work`. It adds nothing new for an agent to learn.
+Most rework here has four causes. The shell misreads AI-written text; plan 46 fixes that. Tasks miss edge cases. Passes stop at their turn limit. Workers change files they did not declare. This plan fixes the last two and sharpens the brief. It also clears the person out of the run: their checks wait in one task at the end. It leaves one way to run a plan: `work`. Crew keeps only members with powers `work` lacks. It adds nothing new for an agent to learn.
 
 ## Member tasks
 
-- #737 — AI passes finish their job instead of stopping at the turn limit
+- #760 — The uses hold rests on shell checks, not the AI alone
 - #738 — The run's Cost line is honest and counts rework
-- #774 — A landed task's changed files are checked against the files it declared
 - #775 — Tasks state the problem and point at guides, never at line numbers
+- #772 — Ship plan:N runs polish itself when the code moved
+- #737 — AI passes finish their job instead of stopping at the turn limit
 - #756 — Plan start moves every person check into the plan's one human test and names the person's steps up front
-- #759 — Crew narrows to members with different powers
+- #785 — The file hold runs both ways between work and crew members
+- #774 — A landed task's changed files are checked against the files it declared
+- #786 — A crew lead routes power tasks and hands the rest of its plan to work
+- #787 — Crew sheds what repeats work and the lead handover
+- #788 — Human test for plan 52
+
+## Order
+
+The plan starts once plan 53's #778 lands. #778 rewrites the tests that #737, #756, #774 and #785 change.
+
+1. Start at once: #760, #738, #775, #772. They share no prerequisite.
+2. Then: #737 after #738 (the Cost line counts its resumes); #756 after #778; #785 after #760 and #778.
+3. Then: #774 after #760 and #785 (its landing check reads the same hold); #786 after #785 and #772.
+4. Last: #787 after #786. It cuts what #786 leaves unused.
+
+The critical path is #760 → #785 → #786 → #787. Tasks that share a file and no prerequisite run in turn under `work`'s file hold.
 
 ## Signoff (human)
-
-- [ ] Run the next plan with `./sprint.sh work plan:<id>` and read its Cost line: fewer fix tasks per task than plans 45 and 48.
 
 <!--
 AI: Plan guidance is in DOCUMENTATION.md → The pipeline and ./sprint.sh help plan.
@@ -30,3 +44,11 @@ A plan lists task IDs; members stay in their own lifecycle folders, and the
 plan's state reads from theirs. Keep it plain text — no emoji, color, or ASCII art.
 See docs/sprintbias/guides/doc-style.md
 -->
+
+## Polish
+
+Polished 2026-12-04, one fixing run per area.
+
+- docs: 4 fixed · 0 filed
+- docs: 3 fixed · 0 filed
+- suite: green

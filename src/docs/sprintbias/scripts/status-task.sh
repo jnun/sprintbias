@@ -85,6 +85,27 @@ if sprintbias_has_proof "$FILE"; then
     ' | sed -E 's/^[^:]*:(\*\*)?[[:space:]]*//')" || PROOF=""
 fi
 
+# Done when: checked of total boxes that carry text (an empty template "- [ ]" is no check).
+read -r DW_X DW_N <<EOF
+$(sprintbias_done_when "$FILE" | tr -d '\r' | awk '
+    /^[[:space:]]*[-*][[:space:]]+\[[ xX]\][[:space:]]*[^[:space:]]/ { n++; if ($0 ~ /\[[xX]\]/) x++ }
+    END { print x + 0, n + 0 }')
+EOF
+DW_LINE="none"; [ "$DW_N" -gt 0 ] && DW_LINE="$DW_X/$DW_N checked"
+# Signoff: the items a person checks, read as the plan's human test gathers them.
+SIGNOFF="$(_sprintbias_items "$FILE" signoff)"
+SO_LINE="none"
+if [ -n "$SIGNOFF" ]; then
+  SO_N="$(printf '%s\n' "$SIGNOFF" | grep -c .)"; SO_1="$(printf '%s\n' "$SIGNOFF" | head -1)"
+  [ "${#SO_1}" -gt 60 ] && SO_1="${SO_1:0:57}…"
+  SO_LINE="$SO_N for you: $SO_1"
+  # A plan member's checks run in the plan's one human test.
+  if [ -n "$PLAN" ] && ! sprintbias_is_human_task "$FILE" \
+     && _pf="$(sprintbias_find_plan "$PLAN")" && _ht="$(sprintbias_plan_human_test "$_pf")" && [ -n "$_ht" ]; then
+    _ht="$(basename "$_ht")"; SO_LINE="$SO_N for you, in human test #$((10#${_ht%%-*})): $SO_1"
+  fi
+fi
+
 _sprintbias_standing "$ID"; STANDING="$_sb_standing"
 CAUSES="$(sprintbias_task_causes "$PLAN" "$ID" "$SPRINTBIAS_STALL_MIN")"
 SPRINTBIAS_WHY_TEXT="" SPRINTBIAS_WHY_CMD=""
@@ -101,6 +122,8 @@ if [ -n "$PROOF" ]; then
 else
   printf '  %-12s %s\n' "Tests:" "${TESTS:-none}"
 fi
+printf '  %-12s %s\n' "Done when:" "$DW_LINE"
+printf '  %-12s %s\n' "Signoff:" "$SO_LINE"
 if [ -n "$CAUSES" ]; then
   echo ""
   echo "  Needs you:"

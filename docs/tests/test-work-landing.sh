@@ -50,6 +50,11 @@
 #      one resume asking for it, then doing/ stamped incomplete, even after
 #      ## Completed; a task proven into review/ lands with no result, and the
 #      journal records the missing result.
+#  13. The Files landing step (#774): between Proof and Checks, one line
+#      compares ### Files changed with Touching, Uses and Tests (a folder or
+#      partial path covers what it holds); extras read findings and the task
+#      still lands; shared files and the task's own file never count; no
+#      list, or nothing declared, prints no Files line.
 #
 # Resume and stall (Tests 1–5) live in test-work-resume.sh.
 #
@@ -58,6 +63,7 @@
 # Discovered by run-all.sh.
 
 set -euo pipefail
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh" --stub  # the shared AI stub: stub_result, STUB_LIB
 
 PASS=0
 FAIL=0
@@ -137,7 +143,7 @@ fi
 if [ "$call" = break ]; then
   case "${STUB_BREAK:-}" in crash) exit 3 ;; exit:*) exit "${STUB_BREAK#exit:}" ;; esac
   [ -f "$f" ] && printf '\n**Breaker**: 1 cases tried · 0 fixed · 0 filed · 2026-10-10 · nothing broke\n' >> "$f"
-  printf '{"type":"result","subtype":"success","result":"```json\\n{\\\"verdict\\\": \\\"CLEAN\\\", \\\"cases\\\": 1, \\\"fixed\\\": 0, \\\"filed\\\": 0}\\n```"}\n'
+  . "$STUB_LIB" --stub; stub_end CLEAN "" cases=1 fixed=0 filed=0
   exit 0
 fi
 echo "$id $f" >> docs/tmp/stub-calls
@@ -151,6 +157,10 @@ case "$(eval "printf '%s' \"\${STUB_$id:-done}\"")" in
   slow)   touch -t 202601010000 "$f"; sleep 3; printf '\n## Completed\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n' >> "$f" ;;
   # files — ## Completed with a Files changed list and a proof line.
   files)  : > t.sh; printf '\n## Completed\n\n### Files changed\nt.sh\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n' >> "$f" ;;
+  # list — ## Completed with a ### Files changed list naming STUB_LIST (#774).
+  list)   printf '\n## Completed\n\n### Files changed\n' >> "$f"
+          for p in $STUB_LIST; do printf -- '- %s\n' "$p" >> "$f"; done
+          printf '\n**Proof**: 2026-10-10 · bash t.sh · pass\n' >> "$f" ;;
   silent) ;;
   proven) printf '\n## Completed\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n' >> "$f"; mv "$f" docs/tasks/review/ ;;
   # decision — the worker meets a call only the person can make (task 715).
@@ -169,7 +179,7 @@ if [ -z "${STUB_RES+x}" ]; then
   if grep -qs '^## Completed' "$f"; then STUB_RES=$'```json\n{"verdict": "REVIEW", "summary": "did it"}\n```'
   elif grep -qs '^\*\*Result\*\*: decision' "$f"; then STUB_RES=$'```json\n{"verdict": "DECISION", "summary": "Which vendor, A or B?"}\n```'; fi
 fi
-python3 -c 'import json,sys; print(json.dumps({"type":"result","subtype":"success","result":sys.argv[1]}))' "$STUB_RES"
+. "$STUB_LIB" --stub; stub_result --raw "$STUB_RES"
 exit "${brc:-0}"
 STUBEOF
     chmod +x "$SANDBOX/stub-cli"
@@ -766,11 +776,11 @@ else
     gap)  for i in 1 2 3; do sleep 2; ev tool_progress "$i"; done ;;
     quiet:*) python3 -c 'import sys, time; time.sleep(float(sys.argv[1]))' "${STUB_W#quiet:}" "$STUB_MARK" ;;
     # budget — the session spends its cap (task 715).
-    budget) printf '{"type":"result","subtype":"error_max_budget_usd","is_error":true,"num_turns":1,"total_cost_usd":1,"session_id":"5e55a0c1-0000"}\n'; exit 1 ;;
+    budget) . "$STUB_LIB" --stub; STUB_RC=1 stub_end --error error_max_budget_usd --set total_cost_usd=1 --set 'session_id="5e55a0c1-0000"' ;;
   esac
 fi
 printf '\n## Completed\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n' >> "$f"
-printf '{"type":"result","subtype":"success","is_error":false,"num_turns":1,"total_cost_usd":0,"session_id":"5e55a0c1-0000","result":"```json\\n{\\"verdict\\": \\"REVIEW\\"}\\n```"}\n'
+. "$STUB_LIB" --stub; stub_end --set is_error=false --set 'session_id="5e55a0c1-0000"' REVIEW
 STUBEOF
     chmod +x "$SANDBOX/bin/claude"
 }
@@ -943,6 +953,42 @@ out="$(STUB_200=proven STUB_RES="" run_work)"
 is  "proven into review/, no result: lands" "$(where 200)" "review"
 is  "…with no resume" "$(calls | wc -l | tr -d ' ')" "1"
 has "…the journal records the missing result" "$(cat "$SANDBOX"/docs/tmp/run-work-*.jsonl)" '"event":"result_missing","task":"200-item.md","folder":"review"'
+
+echo "Test 13: the Files landing step checks changed files against declared ones (#774)"
+declare_lines() {  # ID TOUCHING USES TESTS -> those lines on next/ task ID (empty skips one)
+    local f="$SANDBOX/docs/tasks/next/$1-item.md"
+    { [ -z "$2" ] || printf '\n**Touching:** %s\n' "$2"
+      [ -z "$3" ] || printf '**Uses:** %s\n' "$3"
+      [ -z "$4" ] || printf '**Tests**: %s\n' "$4"; } >> "$f"
+}
+FILESRE='^  (✓|⚠|·) Files: '
+files_lines() { grep -cE "$FILESRE" <<<"$1" || true; }
+setup; guide true; task next 200
+declare_lines 200 "src/a.sh, scripts/run.sh" "lib/" "docs/tests/t-x.sh"
+out="$(STUB_200=list STUB_LIST="src/a.sh tools/scripts/run.sh lib/b.sh docs/tests/t-x.sh CHANGELOG.md" run_work)"
+is  "all declared: one Files line" "$(files_lines "$out")" "1"
+has "…it passes (a folder and a partial path cover their files)" "$out" "✓ Files: pass — every changed file is declared"
+is  "…between Proof and Checks" "$(grep -E '^  (✓|⚠|·) (Proof|Files|Checks):' <<<"$out" | sed -E 's/^  [^ ]+ ([A-Za-z]+):.*/\1/' | tr '\n' ' ')" "Proof Files Checks "
+setup; guide true; task next 200
+declare_lines 200 "src/a.sh" "" ""
+out="$(STUB_200=list STUB_LIST="src/a.sh src/x.sh docs/y.md" run_work)"
+is  "extras: one Files line" "$(files_lines "$out")" "1"
+has "…naming every extra path" "$out" "⚠ Files: findings — not declared: src/x.sh, docs/y.md"
+is  "…and the task still lands" "$(where 200)" "review"
+lacks "…no repair round with no other task" "$out" "repair round 1 of 1"
+setup; task next 200
+declare_lines 200 "src/a.sh" "" ""
+out="$(STUB_200=list STUB_LIST="CHANGELOG.md docs/tasks/doing/200-item.md" run_work)"
+has "shared files and the task's own file: pass" "$out" "✓ Files: pass — every changed file is declared"
+setup; task next 200
+declare_lines 200 "src/a.sh" "" ""
+out="$(run_work)"
+is  "no ### Files changed list: no Files line" "$(files_lines "$out")" "0"
+is  "…lands as before" "$(where 200)" "review"
+setup; task next 200
+out="$(STUB_200=list STUB_LIST="src/x.sh" run_work)"
+is  "nothing declared: no Files line" "$(files_lines "$out")" "0"
+is  "…lands as before" "$(where 200)" "review"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

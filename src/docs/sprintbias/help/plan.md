@@ -8,21 +8,20 @@ the plan to that sketch: a stronger member replaces a weaker one, a gap gets
 a new member. As **Chief Platform Architect** it checks each unstarted member
 against the code and gives a verdict: KEEP, TRIM (scope cut in place), or
 DONE ALREADY / NOT REAL / OFF GOAL (taken out of the plan with file:line
-evidence; the task file stays). Each kept member is reworked until it is
-the most elegant, efficient, provable build, and names its files on a
-**Touching:** line.
+evidence; the task file stays). Each kept member is reworked into the
+leanest provable build and names its files on a **Touching:** line.
 
-It reads the plan's Shape block (the one `plan check` prints) as facts: each member flagged `split` becomes tasks that each fit one worker session, wired with **Depends on**, and each `sweep` moves into its own task after the change.
-It applies the result to the plan and to unstarted members (backlog/,
-next/); a sound plan comes through a second pass as it was. A member already
+It reads `plan check`'s Shape block as facts: a `split` member becomes tasks that each fit one session, wired with **Depends on**; a `sweep` moves into its own task after the change.
+It applies the result to the plan and its unstarted members; a sound plan
+passes a second time unchanged. A member already
 in doing/, review/ or done/ stays as it is; more from it becomes a new task.
 
 Each call is written once, in the file it governs: a member's in its
 `## Notes`, the plan's under `## Decided` (`- Decided: X, because Y`), and a
 call that changes what people read or can do as `- Consequence: X, was Y,
 because Z`. It ends with a **Changes** list (every file touched, `+N −M`)
-and a **Deleted** list (each part it removed, and why). A question that
-changes the plan's goal goes to `chat plan <id>`, one at a time.
+and a **Deleted** list (each part it removed, and why). A goal question
+goes to `chat plan <id>`.
 `plan think` leaves task files in their folders; `plan start` moves them.
 
 **plan start [id] [--commit-only]** — check, then move the plan's workable
@@ -44,13 +43,18 @@ question>`; the member waits on it in `next/`. Answer it under
 
 `--commit-only` moves `backlog → next` without the readiness check; the
 dependency rule still holds. When the plan or a member lists
-`## Signoff (human)` items, the start also writes the plan's **human
-test**: one `**Owner**: human` task in `review/` holding every check only a
-person can make. You run it once the plan lands; agents work around it.
+`## Signoff (human)` items, the start moves them, tagged `#ID:`, into the
+plan's **human test**: one `**Owner**: human` task in `review/` you run once
+the plan lands. A check added later moves on the next `plan start`, `work plan N` or
+`plan check N`.
+It ends with one line per person-only task:
+
+  You need to do #ID <title> before plan N can close → ./sprint.sh ship --accept ID
+
 Bare `plan start` asks which plan.
 
 **plan check [id]** — a plan health report from the files; it calls no AI
-and changes no file.
+and changes no file but the human test.
 
 Bare, it prints one line per plan, the line `status` prints, in the folder
 words:
@@ -75,6 +79,7 @@ an id it reports:
     `split` (3 or more kinds of change among migration, rule, UI and suite
     update; over 8 Done when items; or over 15 Touching paths) or `sweep`
     (one item updates 10 or more suites). Shape is advice.
+  - **Person steps** — the `You need to do` lines, while open.
   - **Needs you** — `#ID cause: evidence` and the command that clears it:
     `held`, `failed`, `stalled` (an idle `doing/` claim, STALL_MIN 15
     minutes), `sent-back` (twice or more), `missing`, `unproven`.
@@ -82,8 +87,8 @@ an id it reports:
     question, the prerequisite it waits on, its `## Rework` reason, or its
     last `## Outcome`.
 
-Each report ends with `Next: ./sprint.sh …`. Once the plan reads review, it
-lists the steps that close it:
+Each report ends with `Next: ./sprint.sh …`; a review plan lists its close
+steps:
 
     Plan 27 reads review: every member in review. To close it:
       1. Run the human test #534 (2 open check(s)), top to bottom:
@@ -99,10 +104,9 @@ needs you. Under `set -e`, read 3 as a finding: `plan check 4 || rc=$?`.
 **plan done [id]** — retire a plan once every member is in `done/`. It
 writes `docs/history/YYYY-MM-DD-plan-N-<slug>.md` (Goal, Why, Decided, one
 line per member with its `**Summary**:`), removes the plan file, and prints
-a changelog line. While a member is open it reports what remains and writes
-nothing. `ship plan:N` runs it on your `y`. Tasks filed from the plan's work
-(**From plan**: N) are named with the command that groups them:
-`./sprint.sh newplan "… — follow-ups" from:N`. Pure shell, no AI.
+a changelog line. With a member open it reports what remains. `ship plan:N` runs it on your `y`. Tasks filed from the plan's work
+(**From plan**: N) are named with `./sprint.sh newplan "… — follow-ups"
+from:N`. Pure shell, no AI.
 
 Usage:
   ./sprint.sh plan think  [id] [--model <id>]

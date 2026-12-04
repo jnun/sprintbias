@@ -39,73 +39,6 @@ review finds the rule unclear or silent, write or improve it before you file the
 EOF
 }
 
-# sprintbias_plan_waves PLAN_FILE -> the plan's open members laid out in waves
-# for parallel work: wave 1 has no open in-plan prerequisite, wave N waits only
-# on earlier waves. Each line names the task, its stage, its **Crew** holder,
-# and what it waits on. Finished members (review/, done/) are left out. A
-# dependency cycle is listed as Unordered rather than looping. bash 3.2: plain
-# space-padded strings, no associative arrays. Always returns 0.
-sprintbias_plan_waves() {
-    local plan="$1" id path stage open=" " deps=" " remaining wave=0 ready line
-    local d crew after outside
-    for id in $(sprintbias_plan_member_ids "$plan"); do
-        stage="$(sprintbias_task_stage "$id" 2>/dev/null || true)"
-        case "$stage" in backlog|next|doing) open="$open$id " ;; esac
-    done
-    [ "$open" = " " ] && { echo "Every member is finished (review/ or done/)."; return 0; }
-    # deps: "id:dep,dep;" pairs, in-plan open prerequisites only.
-    for id in $open; do
-        path="$(sprintbias_task_path "$id" 2>/dev/null || true)"
-        d=""
-        while read -r kind tok; do
-            [ "$kind" = id ] && case "$open" in *" $tok "*) d="$d$tok," ;; esac
-        done <<EOF
-$(sprintbias_iter_id_list "$(sprintbias_meta_value "$path" "Depends on")")
-EOF
-        deps="$deps$id:$d; "
-    done
-    remaining="$open"
-    while [ -n "${remaining// /}" ]; do
-        ready=""
-        for id in $remaining; do
-            d="${deps#* $id:}"; d="${d%%;*}"
-            local held=0 x
-            for x in ${d//,/ }; do
-                case "$remaining" in *" $x "*) held=1 ;; esac
-            done
-            [ "$held" -eq 0 ] && ready="$ready$id "
-        done
-        if [ -z "$ready" ]; then
-            echo "Unordered (a dependency cycle holds these; settle it first):"
-            for id in $remaining; do echo "- #$id"; done
-            break
-        fi
-        wave=$((wave + 1))
-        if [ "$wave" -eq 1 ]; then
-            echo "Wave 1 (start together):"
-        else
-            echo "Wave $wave (each starts when its own prerequisites land in review/ with proof):"
-        fi
-        for id in $ready; do
-            path="$(sprintbias_task_path "$id" 2>/dev/null || true)"
-            stage="$(sprintbias_task_stage "$id" 2>/dev/null || true)"
-            line="- #$id $(task_title "$path") [$stage/]"
-            crew="$(sprintbias_meta_value "$path" Crew)"
-            case "$crew" in ''|[Nn]one) ;; *) line="$line crew: $crew" ;; esac
-            d="${deps#* $id:}"; d="${d%%;*}"; d="${d%,}"
-            [ -n "$d" ] && line="$line, after #${d//,/, #}"
-            outside=""
-            for x in $(sprintbias_unmet_deps "$path"); do
-                case "$open" in *" $x "*) ;; *) outside="$outside #$x" ;; esac
-            done
-            [ -n "$outside" ] && line="$line, waits outside the plan on$outside"
-            echo "$line"
-            remaining="${remaining/ $id / }"
-        done
-    done
-    return 0
-}
-
 CREW_DIR="docs/crew"
 TEMPLATE="$CREW_DIR/.TEMPLATE-crew.md"
 
@@ -294,6 +227,15 @@ cmd_add() {
 }
 
 # ── crew <name> (start a session) ────────────────────────────────────
+# wait_hold FILE — name a live-held doing/ task overlapping FILE once, then wait out the hold (emit stops: the agent takes other work).
+wait_hold() {
+  local why rid rby rpath
+  read -r why rid rby rpath <<<"$(sprintbias_doing_hold "$1")"; [ -n "$why" ] || return 0
+  echo "⏸ #$(task_id "$1") waits: $(sprintbias_hold_why "$why" "$rpath" "#$rid (${rby/:/: })")" >&2
+  [ "$(sprintbias_ai_mode)" = emit ] && exit 1
+  while sprintbias_doing_hold "$1" >/dev/null; do sleep "${CREW_HOLD_POLL:-5}"; done
+}
+
 cmd_start() {
   local name="$1" target="${2:-}" file role lead="no"
   if [ $# -gt 2 ]; then
@@ -330,14 +272,10 @@ cmd_start() {
         echo -e "${RED}✗ No plan $pid in docs/plans/${NC}" >&2; exit 1
       fi
       work_line="Your work is plan $pid: $pfile."
-      [ "$lead" = "yes" ] || work_line="${work_line} Take the tasks the lead routes to you (**Crew**: ${name}). Until one arrives, run ./sprint.sh crew to see what you hold; if it is nothing, take the lowest-id plan $pid task in docs/tasks/next/ that fits your role, has no **Crew** yet, is not **Owner**: human, and whose **Depends on** tasks are all in review/ or done/ (./sprint.sh plan check $pid names what each one waits on); set its **Crew** to ${name}, and tell the lead."
+      [ "$lead" = "yes" ] || work_line="${work_line} Take each task routed to you (**Crew**: ${name}) once its **Depends on** tasks are all in review/ or done/ (./sprint.sh plan check $pid names what each one waits on); you need no word from the lead. ./sprint.sh crew shows what you hold. The plan's tasks with no **Crew** are work's: ./sprint.sh work plan:$pid builds them."
       if [ "$lead" = "yes" ]; then
         assign_plan "$pfile" "$name"
-        if handoff_ready "$(handoff_line "$pfile")"; then
-          echo -e "${DIM}▸ Taking over plan ${pid}: the last lead handed off in ${pfile}${NC}"
-        elif grep -q '^## Crew' "$pfile"; then
-          echo -e "${DIM}▸ Resuming plan ${pid} from its ## Crew section${NC}"
-        fi
+        grep -q '^## Crew' "$pfile" && echo -e "${DIM}▸ Resuming plan ${pid} from its ## Crew section${NC}"
         # Older leads kept their state in docs/tmp; fold it into the plan once.
         local old_progress="docs/tmp/plan-${pid}-progress.md" start_line=""
         [ -f "$old_progress" ] && start_line="
@@ -345,13 +283,11 @@ cmd_start() {
         [ "$(sprintbias_plan_state "$pfile")" = backlog ] \
           && start_line="${start_line}
 - The plan reads backlog: every member is still in backlog/. Run ./sprint.sh plan start $pid first: it gates the members into next/."
-        plan_block="Parallel build: plan $pid is assigned to you. Build as much at once as its dependencies allow. Layout from each member's Depends on, when you started:
-$(sprintbias_plan_waves "$pfile")
-${start_line}
-- Route all of wave 1 at once. No one idles: every member has a task now and one queued next on the board, and works them one at a time.
-- Route on landing: when a member reports one, check its **Proof**: line (./sprint.sh plan check $pid shows it in review) and route the tasks it releases in that same turn. Review releases it, ahead of done/.
-- Mark each released task on the board \"built on #N (in review)\", so a rejection of #N traces to everything it affects.
-- A stuck member (waiting on an answer, a resource or another lane) hands what it needs to that lane's owner (or you) and starts its next task. A member with nothing runnable writes its next task's ## Grounding with **Touching:**, ready to start the moment it is free.
+        plan_block="Plan $pid is assigned to you. Route its power tasks, then hand the rest to work:${start_line}
+- At start, all at once: set **Crew** on every plan $pid task that needs a member's power (a step only one member may run, such as a migration, a deploy, production or a device), each to that member. Each member takes its tasks once their Depends on are in review/ or done/, with no word from you.
+- Then start work on the rest, in the background: SPRINTBIAS_MODE=exec ./sprint.sh work plan:$pid </dev/null. It builds every plan task with no **Crew**, leaves each routed task to its member, and starts a task waiting on a routed one once that lands in review/. Its hold, landing check and Cost line cover the plan.
+- Mark each task built on another's landing on the board \"built on #N (in review)\", so a rejection of #N traces to everything it affects.
+- A stuck member (waiting on an answer, a resource or another lane) hands what it needs to that lane's owner (or you).
 - The plan's human test (**Owner**: human, in review/) is the person's. No member waits on it or works it; the fix tasks its ## Results file route like any other."
       fi ;;
     *)
@@ -365,49 +301,29 @@ ${start_line}
         exit 1
       fi
       work_line="Your work is task $target: $tfile. Claim it before you start."
-      self="$tfile" ;;
+      self="$tfile"; wait_hold "$tfile" ;;
   esac
 
-  # Context handoff. Where crew can count this session's context (Claude Code
-  # writes it to the session transcript, and each subagent's to its own), a
-  # watcher compares it with the handoff mark (sprintbias_handoff_mark: half
-  # the crew model's window, or CREW_HANDOFF_TOKENS when set; the lead and
-  # each subagent share it) and, past it, writes the handoff note a hook hands
-  # that session or subagent. Elsewhere the session judges its own context.
-  # The flag is keyed on this crew.sh ($$), so two terminals running one
-  # member never share one.
+  # Context handoff: on Claude Code the shared --handoff hook (lib.sh) hands
+  # the session one note past its mark (sprintbias_handoff_mark: half the
+  # crew model's window, or CREW_HANDOFF_TOKENS when set). Elsewhere the
+  # session judges its own context. Either way it hands off in place: it
+  # writes what the next session needs and names the command that starts it.
   local model; model="$(sprintbias_tier_model CREW)"
-  local counted=0 limit src flag="docs/tmp/crew-${name}-$$-handoff"
+  local limit src
   IFS=$'\t' read -r limit src <<<"$(sprintbias_handoff_mark "$model")"
-  limit="${limit:-0}"
-  if [ "$limit" -gt 0 ] && sprintbias_interactive_ok && sprintbias_handoff_counted; then
-    counted=1
-  fi
-  # Overlap: inside tmux, crew opens the new lead in its own window while the
-  # outgoing one still runs, so the old one briefs and vets it before it ends.
-  # The read-back travels by message, so it needs Claude Code. A plain
-  # terminal holds one session, so there the new lead starts after.
-  local overlap=0
-  if [ "$lead" = "yes" ] && [ -n "${TMUX:-}" ] && command -v tmux >/dev/null 2>&1 \
-     && sprintbias_interactive_ok && [ "$(sprintbias_ai_tier)" = "claude-code" ]; then
-    case "$target" in plan:*) overlap=1 ;; esac
-  fi
   local when_full="when about half your context window is used (half still free)"
-  if [ "$counted" -eq 1 ]; then
-    when_full="when crew tells you (a note in your context, or the file ${flag}) or about half your context window is used, whichever comes first"
-  elif [ "$lead" != "yes" ] && [ "$limit" -gt 0 ] && [ "$(sprintbias_ai_mode)" = "emit" ] \
-       && [ "$(sprintbias_ai_tier)" = "claude-code" ]; then
-    # Printed for a subagent: the lead's crew counts it and the note arrives
-    # through the lead's hook.
-    when_full="when a Crew context handoff note arrives after a tool call or about half your context window is used, whichever comes first"
+  if [ "${limit:-0}" -gt 0 ] && [ "$(sprintbias_ai_mode)" = exec ] && sprintbias_handoff_counted; then
+    when_full="when a SprintBias context handoff note arrives in your context or about half your context window is used, whichever comes first"
   fi
+  local restart="./sprint.sh crew ${name}${target:+ ${target}}"
 
   # Rules 2 and 3: steady keeps holds and lanes firm; fast lets a member take
   # over a stalled hold and treats May touch as a routing preference.
   # The lead is the authority a member's takeover waits on, so a fast lead
   # takes over by its own line (lead_build below) instead.
-  local hold_rules take_held="To take a held task, message the holder or the lead first. Take it only when the lead confirms the holder has stalled (the lead tracks its subagents, which ./sprint.sh crew never lists), or when ./sprint.sh crew shows neither the holder nor the lead running. Then"
-  [ "$lead" = "yes" ] && take_held="You take one over only as your takeover line below says; then"
+  local hold_rules take_held="To take a held task, message the holder or the lead first. Take it only when the lead confirms the holder has stalled, or when ./sprint.sh crew shows neither the holder nor the lead running. Then"
+  [ "$lead" = "yes" ] && take_held="You take one over only as your build line below says; then"
   if sprintbias_fast_on; then
     hold_rules="2. Claim a task before you work it: move it into docs/tasks/doing/ (git mv SRC DEST || mv SRC DEST) and set its **Crew** field to ${name}. A task in doing/ whose Crew names another member is theirs while they work it. ${take_held} set **Crew** to ${name}, add one takeover line to the plan's ## Crew board (Takeover: #id from <holder> to ${name}, because <why>), and continue.
 3. May touch in your member file is your routing preference: work there first and hand other lanes to their owner (./sprint.sh crew lists everyone). When that owner is idle or stalled and the work waits, do it yourself."
@@ -424,17 +340,14 @@ ${work_line}
 Crew rules:
 1. The files are the shared state: anything that must last goes in a task file or the plan file, never only in a message or your memory notes. A task you file while working a plan carries it: ./sprint.sh newtask \"<the task>\" --from-plan <that plan's id>, so plan done lists it as a follow-up. Other members are reachable by their crew name; messages are for nudges and questions."
   # A steady lead builds nothing, so the builder rules go to the members only.
-  # A subagent gets them by running SPRINTBIAS_MODE=emit crew <member> <id>
-  # (the lead's rules say so); emit prints them without starting a nested CLI.
   if [ "$lead" != "yes" ] || sprintbias_fast_on; then
     rules="${rules}
 ${hold_rules}
 4. Land the normal way: fill its ## Completed section, prove the task with ./sprint.sh proof <id> \"<targeted test command>\" (a pass writes its proof line), move it to review/, and report the landing (task id and proof line) to the lead by message, or on the plan's ## Crew board when your CLI cannot message. Then start your next task; when stuck, tell the lead and the owner what you need and take your next.
 5. A shared runtime resource (the iOS Simulator and its build folder, a dev database, a server port) serves one test run at a time: before you run against it, check that no other run is using it (for the Simulator, pgrep xcodebuild) and wait for that run to finish."
-    # A lead hands off by its own steps (below); this one is a member's,
-    # in its own terminal or as the lead's subagent.
+    # A lead hands off by its own steps (below).
     [ "$lead" = "yes" ] || rules="${rules}
-6. Stay fresh: ${when_full}, stop at a safe point. Land the task if it is done; otherwise write what the next worker needs under its ## Notes (done so far, the next step, open calls) and leave it in doing/ with your **Crew**. Then end: as a subagent, return Handoff: #<task id> and the lead starts a fresh one on it; in your own terminal, tell the person in one line to run ./sprint.sh crew ${name}."
+6. Stay fresh: ${when_full}, stop at a safe point. Land the task if it is done; otherwise write what the next worker needs under its ## Notes (done so far, the next step, open calls) and leave it in doing/ with your **Crew**. Then end: tell the person in one line to run ${restart}."
     rules="${rules}
 
 $(sprintbias_parallel_rule "$self")
@@ -459,38 +372,30 @@ $(sprintbias_assume_rule)"
 
 ${fast}"
 
+  local steps="hand off as crew rule 6 says: stop at a safe point, land the task if it is done or write what the next worker needs under its ## Notes, then tell the person in one line to run ${restart}"
   if [ "$lead" = "yes" ]; then
     local close_plan="<N>"
     case "$target" in plan:*) close_plan="${target#plan:}" ;; esac
+    steps="finish your current step, then hand off as your lead rules say: rewrite ### Lead notes, tell the members, then tell the person in one line to run ${restart}"
     local lead_build="- Leave product code to the members. You plan, route, unblock and check work in review."
-    # Steps 2-4 of the handoff: with overlap the outgoing lead keeps its work
-    # running and ends on done; without, ready ends it and running work first lands.
-    local handoff_steps="  2. Tell the crew: start no new subagents or work runs, and let a running work --parallel run finish; message each subagent still running, and each member in its own terminal, that a new lead is coming online: finish the current task, land it with its proof line, and report on the ## Crew board. Wait for the running subagents to land (they end with this session).
-  3. Mark the plan last: set its line **Handoff:** ready (YYYY-MM-DD HH:MM), first in ## Crew. That line ends this session; crew starts the new lead by itself in this terminal. Tell the person in one line that a fresh lead is taking over, and, if it does not start, to run ./sprint.sh crew ${name} plan:${close_plan} to bring the new lead online."
-    [ "$overlap" -eq 1 ] && handoff_steps="  2. Tell the crew: start no new subagents or work runs, and let running ones go on; message each member in its own terminal that a new lead is coming online and to report landings on the ## Crew board until it says it orchestrates.
-  3. Mark the plan: set its line **Handoff:** ready (YYYY-MM-DD HH:MM), first in ## Crew. Crew opens the new lead by itself in a new tmux window beside you. Tell the person in one line that a fresh lead is coming online there, and, if no window opens, to run ./sprint.sh crew ${name} plan:${close_plan} in a new terminal.
-  4. Brief and vet: the new lead messages you its read-back. Answer its questions, fix in ### Lead notes what it got wrong, and pass on each landing your subagents report. When the read-back matches and your subagents have all returned, set **Handoff:** done (YYYY-MM-DD HH:MM) while the line still reads your successor's online; when it reads a newer ready or online, leave it as it is and end. That line ends this session; you stay until then."
-    sprintbias_fast_on && lead_build="- You plan, route, unblock and check work in review, and you build too: take a task yourself when a lane is idle, and take over a held task only once its subagent has returned or stopped (a member in its own terminal: once ./sprint.sh crew shows it not running)."
+    sprintbias_fast_on && lead_build="- You plan, route, unblock and check work in review, and you build too: take a task yourself when a lane is idle, and take over a held task only once ./sprint.sh crew shows its member not running."
     rules="${rules}
 
 You are this crew's lead. Like a coxswain, you keep everyone rowing in time:
-- Hold the central idea of how the plan gets solved. Keep it in the plan file under ## Crew (after ## Member tasks): the approach in a few lines, an Active: line naming only the members with a task they can start now (its Depends on tasks in review/ or done/) or a job that needs its own live session (the rest run as your subagents), then one line per member: name, task now, task next, state. Members write landings and takeovers there too: re-read the file right before each edit and change only your lines.
-- ## Crew is your whole state, so a fresh lead catches up from it alone: read it first and resume from Next. Rewrite it after each landing and each routing: beside the member lines keep Done (task, the member and agent type that built it, proof line), Next (what each pending landing releases and to whom) and Open calls.
+- Hold the central idea of how the plan gets solved. Keep it in the plan file under ## Crew (after ## Member tasks): the approach in a few lines, an Active: line naming only the members with a routed task or a job that needs its own live session (./sprint.sh crew up plan:N opens them; work runs the rest), then one line per member: name, task now, task next, state. Members write landings and takeovers there too: re-read the file right before each edit and change only your lines.
+- ## Crew is your whole state, so a fresh lead catches up from it alone: read it first, its ### Lead notes included (### Orcha notes on an older board), and resume from Next. Rewrite it after each landing and each routing: beside the member lines keep Done (task, the member or work run that built it, proof line), Next (what each pending landing releases) and Open calls.
 - Decide and record like every agent, by the finishing rule above. Ask the human only goal questions.
-- Split for parallel work: tasks that run at once need disjoint **Touching:** sets. Overlapping tasks go to one member, or run in order through **Depends on**, lower id first. Shared runtime resources count as touched too: builds, passes and reviewers that test against the same Simulator, dev database or port run one after another.
-- Route a task by setting its **Crew** field to the member whose lane fits, then message that member the task id. A lane is a kind of work: the member's May touch covers what the task changes; a step only one member may run (a migration, a deploy) sends the task to that member.
+- Route a task by setting its **Crew** field to the member whose power it needs; the member takes it once its Depends on land. A lane is a kind of work: the member's May touch covers what the task changes; a step only one member may run (a migration, a deploy) sends the task to that member.
 - A task with **Owner**: human is the person's work (a store listing, a production switch, an approval): route it to no one, and list it on the board with its close command, ./sprint.sh ship --accept <id>. It holds no member: a task that needs it builds to the assumption it happens, unless it carries a **Safety hold** line.
 - A task no lane covers goes to the member whose lane is closest: widen that member's May touch to cover it and record a - Decided: line on the board. Add a member (./sprint.sh crew add <name> \"<role>\") only for a new kind of work or a new power (a codebase, production, the database).
 - A member whose Job is a pass over work in review (stress, security, UI and UX) gets each landing in its lanes before plan close; the fix tasks it files go back to the builder.
-- Run the members yourself as subagents (where your CLI has them). A member running in its own session (./sprint.sh crew) gets a message instead. For each other task you route, start a background subagent: the agent type its member file's Reads first names (the project's own agent, such as .claude/agents/api-engineer.md), or the general-purpose agent. Its prompt: run SPRINTBIAS_MODE=emit ./sprint.sh crew <member> <task id> and follow what it prints (the member rules: claim, build, prove with ./sprint.sh proof, land in review/), then return only the task id, its proof line and any - Decided: lines, so your context stays small. A subagent that returns Handoff: #<id> ran low on context: start a fresh one on the same task; it resumes from the task file. Vet the brief first: the task's ## Notes name what is done, the next step and open calls; when one is missing, message the returned subagent (it still answers) to add it, then start the fresh one and let the returned one go.
-- Subagents start none of their own, so you run each pass's reviewers: when a pass member's Job names reviewer agents (security, contracts, gates), start those agents on the landing directly.
-- One coordination path per stretch of the plan: when every plan task left in next/ needs no particular member (no lane-only step such as a migration or deploy, no member with a live session holding one), drain them with the shell pool instead of subagents: SPRINTBIAS_MODE=exec ./sprint.sh work --parallel plan:${close_plan} </dev/null, run in the background. It trades each member's specialist context (member file, agent type) for speed, so it suits generic tasks. It claims each task, keeps dependents waiting until their prerequisites land, and runs a few at a time in fresh sessions; start no subagent on a next/ task while it runs. Record its landings as built by the work pool and route what they release as usual.
 - Stay light and hand off early: work runs fastest and cheapest while most of the context window is free, so read state from the files when you need it instead of holding it. Hand off ${when_full}, or once your context has been compacted:
   1. Brain dump: rewrite ### Lead notes (the last part of ## Crew) with everything in your context a new lead would need and could not read from the files: why each routing call was made, what each member is doing and how far it got, problems seen and how they were handled, what to check next, anything surprising. Keep each line the next lead still needs; drop what the files now show (work in review, settled calls).
-${handoff_steps}
-- Taking over: when the plan's **Handoff:** line reads ready, you are the new lead. Read ## Crew, its notes included (### Lead notes, or ### Orcha notes on an older board); change that line to **Handoff:** online (YYYY-MM-DD HH:MM); leave in doing/ each task there with no live session and no **Crew** field, because the next ./sprint.sh work run resumes it in place with its log and ## Outcome, and start that run for each one in the background: SPRINTBIAS_MODE=exec ./sprint.sh work <id> </dev/null (it leaves a task another run still holds to that run); message each member in its own terminal that you orchestrate now; when the outgoing lead still runs (./sprint.sh crew shows ${name} running beside you), message it your read-back in a few lines (the approach, Next, what is in flight, any question its notes leave open) and act on its answers, as it sets **Handoff:** done and ends; and continue from Next.
+  2. Tell each member in its own terminal that a new lead is coming online and to report landings on the ## Crew board meanwhile. A running work plan:${close_plan} run carries on by itself.
+  3. End: tell the person in one line to run ${restart}. The fresh lead starts in this terminal or tmux window and resumes from ## Crew.
+- Starting on a plan whose ## Crew board is filled in, you take over from the last lead: read it, message each member in its own terminal that you lead now, start work plan:${close_plan} as above unless one already runs (a second run stops and names the live one), and continue from Next.
 ${lead_build}
-- Plan close: when ./sprint.sh plan check ${close_plan} reads review, run the full suite once (./sprint.sh ship plan:${close_plan} </dev/null runs it, files a fix task per failure and, with no answer, moves nothing), or have a member run it. Route each fix to the member who built the original in that turn, and run the suite again once they land, as many rounds as green takes. When green, open the plan's human test (the **Owner**: human task listed last in the plan) and arrange its ## Signoff (human) as one walkthrough: rewrite **Before you start.** with the real setup (projects, devices, accounts, data), and regroup and order the bold numbered steps in the order a person meets them, each setting up the next. Move whole check lines only: keep each check's exact text and its #ID tag, because the refresh matches by text. Then list for the human, first, every - Consequence: line in the plan file and its member tasks, each with its file, then the crew's calls (each - Decided: line; ./sprint.sh newtask \"<the change you want>\" changes one), and hand the human the close steps ./sprint.sh plan check ${close_plan} prints (run the human test, do any person-only task, read the calls), ending in one sign-off: ./sprint.sh ship plan:${close_plan}. That approval is the human's; never answer it."
+- Plan close: when ./sprint.sh plan check ${close_plan} reads review, run the full suite once (./sprint.sh ship plan:${close_plan} </dev/null runs it through polish, which fixes what it can and files a task for the rest, and with no answer moves nothing), or have a member run it. Route each fix to the member who built the original in that turn, and run the suite again once they land, as many rounds as green takes. When green, open the plan's human test (the **Owner**: human task listed last in the plan) and arrange its ## Signoff (human) as one walkthrough: rewrite **Before you start.** with the real setup (projects, devices, accounts, data), and regroup and order the bold numbered steps in the order a person meets them, each setting up the next. Move whole check lines only: keep each check's exact text and its #ID tag, because the refresh matches by text. Then list for the human, first, every - Consequence: line in the plan file and its member tasks, each with its file, then the crew's calls (each - Decided: line; ./sprint.sh newtask \"<the change you want>\" changes one), and hand the human the close steps ./sprint.sh plan check ${close_plan} prints (run the human test, do any person-only task, read the calls), ending in one sign-off: ./sprint.sh ship plan:${close_plan}. That approval is the human's; never answer it."
     [ -n "$plan_block" ] && rules="${rules}
 
 ${plan_block}"
@@ -503,242 +408,20 @@ ${plan_block}"
     echo -e "${DIM}Starting ${name}. When finished, type /quit to end the session.${NC}"
   fi
 
-  # A lead on a plan that crew runs (a terminal or headless) hands off by itself: when the plan's
-  # **Handoff:** line turns to ready, crew starts a fresh lead. With overlap it
-  # opens in a new tmux window and this session ends on done; without, this
-  # session ends and the fresh lead starts here.
-  local plan_file=""
-  if [ "$lead" = "yes" ] && [ "$(sprintbias_ai_mode)" = "exec" ]; then
-    case "$target" in plan:*) plan_file="$(sprintbias_find_plan "${target#plan:}")" || plan_file="" ;; esac
-  fi
-  # The watchers end with this crew.sh: on exit, Ctrl-C or kill (they also
-  # check it each poll, for a kill -9). Background jobs ignore SIGINT.
-  CREW_WATCHERS=""; CREW_FLAG="$flag"; CREW_COUNTED="$counted"
-  trap 'stop_watchers' EXIT
-  trap 'stop_watchers; exit 130' INT
-  trap 'stop_watchers; exit 143' TERM HUP
-
-  # Claude Code delivers the handoff note through hooks passed with --settings:
-  # after each tool call, and on the person's next prompt. These hooks fire for
-  # the session's subagents too (their events carry agent_id), so each
-  # subagent gets its own note (proven on Claude Code 2.1.310).
-  local -a hook_args=()
-  if [ "$counted" -eq 1 ]; then
-    local hook_settings
-    hook_settings="$(handoff_hook_settings "$PWD/$flag")" && hook_args=(--settings "$hook_settings")
-  fi
-
-  local round=0 started first
-  while :; do
-    first=""; [ -n "$plan_file" ] && first="$(handoff_line "$plan_file")"
-    started="$(date +%s)"
-    local watcher="" counter=""
-    if [ -n "$plan_file" ]; then
-      rm -f "$flag.next" 2>/dev/null || true
-      watch_handoff "$plan_file" "$first" "$$" "$overlap" "$flag.next" "$name" "$target" </dev/null >/dev/null 2>&1 &
-      watcher=$!
-    fi
-    if [ "$counted" -eq 1 ]; then
-      rm -rf "$flag" "$flag.sent" "$flag.tmp" "$flag.sub" 2>/dev/null || true
-      watch_context "$name" "$flag" "$limit" "$lead" "$$" "$src" </dev/null >/dev/null 2>&1 &
-      counter=$!
-    fi
-    CREW_WATCHERS="$watcher $counter"
-    # No --tools list: a crew member needs the full toolset, including whatever
-    # the CLI offers for messaging other sessions.
-    sprintbias_run_interactive \
-      --append-system-prompt "$rules" \
-      ${model_args[@]+"${model_args[@]}"} \
-      ${hook_args[@]+"${hook_args[@]}"} \
-      --name "$name" \
-      "Read your member file and your work. Tell me in one or two lines who you are and what you are starting, then start it now; this message is the go-ahead." || true
-    [ -n "$watcher" ] && { kill "$watcher" 2>/dev/null || true; wait "$watcher" 2>/dev/null || true; }
-    [ -n "$counter" ] && { kill "$counter" 2>/dev/null || true; wait "$counter" 2>/dev/null || true; }
-    CREW_WATCHERS=""
-    [ -n "$plan_file" ] || break
-    stty sane 2>/dev/null || true
-    # A fresh lead opened in its own window carries on; this terminal is done.
-    if [ -f "$flag.next" ]; then
-      rm -f "$flag.next" 2>/dev/null || true
-      echo -e "${DIM}▸ Handed off: the fresh lead for ${target} runs in tmux window ${name}.${NC}"
-      break
-    fi
-    # Only a fresh Handoff: ready line starts another lead; a session that
-    # ended any other way (/quit, Ctrl-C) ends the loop.
-    handoff_ready "$(handoff_line "$plan_file")" || break
-    [ "$(handoff_line "$plan_file")" != "$first" ] || break
-    round=$((round + 1))
-    if [ $(( $(date +%s) - started )) -lt "${CREW_HANDOFF_MIN:-60}" ] || [ "$round" -ge "${CREW_HANDOFFS:-50}" ]; then
-      echo -e "${YELLOW}⚠ The lead handed off again within a minute (or ${CREW_HANDOFFS:-50} times). Stopping.${NC}"
-      echo "Next: ./sprint.sh crew ${name} ${target}"
-      break
-    fi
-    echo -e "${DIM}▸ Handoff ${round}: starting a fresh lead for ${target} from ${plan_file}${NC}"
-  done
-  stop_watchers
-  trap - EXIT INT TERM HUP
+  # No --tools list: a crew member needs the full toolset, including whatever
+  # the CLI offers for messaging other sessions.
+  sprintbias_run_interactive \
+    --append-system-prompt "$rules" \
+    ${model_args[@]+"${model_args[@]}"} \
+    --handoff "$steps" \
+    --name "$name" \
+    "Read your member file and your work. Tell me in one or two lines who you are and what you are starting, then start it now; this message is the go-ahead." || true
   # Emit mode printed a prompt for the agent already running; it reads no footer.
   if [ "$(sprintbias_ai_mode)" = "exec" ]; then
     echo "${name}'s session ended."
-    echo "Next: ./sprint.sh crew ${name}${target:+ ${target}} to resume, or ./sprint.sh crew to see who holds what."
+    echo "Next: ${restart} to resume, or ./sprint.sh crew to see who holds what."
   fi
   return 0
-}
-
-# stop_watchers: end this crew.sh's watchers and clear its handoff flag.
-stop_watchers() {
-  local p
-  for p in ${CREW_WATCHERS:-}; do kill "$p" 2>/dev/null || true; done
-  CREW_WATCHERS=""
-  [ "${CREW_COUNTED:-0}" -eq 1 ] && rm -rf "$CREW_FLAG" "$CREW_FLAG.sent" "$CREW_FLAG.tmp" "$CREW_FLAG.sub" 2>/dev/null
-  rm -f "$CREW_FLAG.next" 2>/dev/null
-  return 0
-}
-
-# handoff_line PLAN_FILE -> the plan's **Handoff:** line (the lead's marker), or nothing.
-handoff_line() { grep -m1 '^\*\*Handoff:\*\*' "$1" 2>/dev/null || true; }
-
-# handoff_ready LINE: true for a **Handoff:** ready line.
-handoff_ready() { [[ "$1" =~ ^\*\*Handoff:\*\*[[:space:]]*ready ]]; }
-
-# handoff_done LINE: true for a **Handoff:** done line (the outgoing lead's last).
-handoff_done() { [[ "$1" =~ ^\*\*Handoff:\*\*[[:space:]]*done ]]; }
-
-# crew_secs VALUE DEFAULT [int] -> VALUE when it is a number of seconds above 0
-# (whole seconds with int), else DEFAULT. A bad poll or grace setting never
-# fires a handoff early.
-crew_secs() {
-  local re='^[0-9]*\.?[0-9]+$'
-  [ "${3:-}" = int ] && re='^[0-9]+$'
-  if [[ "$1" =~ $re ]] && [[ "$1" =~ [1-9] ]]; then printf '%s' "$1"; else printf '%s' "$2"; fi
-}
-
-# watch_handoff PLAN_FILE START_LINE SHELL_PID [OVERLAP NEXT_FLAG NAME TARGET]
-# Runs beside a lead session. When the plan's **Handoff:** line becomes a new
-# ready line: with OVERLAP 1, open the fresh lead in a new tmux window (this
-# window renamed NAME-outgoing) and mark NEXT_FLAG. A successor that is not
-# online within CREW_HANDOFF_ONLINE seconds (300) is closed and the handoff
-# falls back to the in-place restart; one that is online is given until the
-# done line, capped at CREW_HANDOFF_OVERLAP seconds (1800). Then wait for the
-# lead's last words and end the session (the CLI is a child of SHELL_PID;
-# this watcher is skipped). Ends with SHELL_PID.
-watch_handoff() {
-  local file="$1" start="$2" shell="$3" overlap="${4:-0}" next="${5:-}" name="${6:-}" target="${7:-}"
-  local line="" self poll grace win cap online now since
-  poll="$(crew_secs "${CREW_HANDOFF_POLL:-}" 5)"
-  grace="$(crew_secs "${CREW_HANDOFF_GRACE:-}" 20)"
-  cap="$(crew_secs "${CREW_HANDOFF_OVERLAP:-$(sprintbias_cfg CREW_HANDOFF_OVERLAP)}" 1800 int)"
-  online="$(crew_secs "${CREW_HANDOFF_ONLINE:-}" 300 int)"
-  self="$(sh -c 'echo $PPID')"
-  while :; do
-    sleep "$poll"
-    kill -0 "$shell" 2>/dev/null || return 0
-    line="$(handoff_line "$file")"
-    handoff_ready "$line" && [ "$line" != "$start" ] && break
-  done
-  if [ "$overlap" = "1" ] && win="$(open_successor "$name" "$target")"; then
-    write_note "$next" "$line"
-    since="$(date +%s)"
-    while :; do
-      sleep "$poll"
-      kill -0 "$shell" 2>/dev/null || return 0
-      now="$(handoff_line "$file")"
-      handoff_done "$now" && break
-      if [ "$now" = "$line" ] && [ $(( $(date +%s) - since )) -ge "$online" ]; then
-        # Never came online: close it, and the loop restarts in place.
-        close_successor "$win" "$name"
-        rm -f "$next" 2>/dev/null || true
-        break
-      fi
-      [ $(( $(date +%s) - since )) -lt "$cap" ] || break
-    done
-  fi
-  sleep "$grace"
-  kill -0 "$shell" 2>/dev/null || return 0
-  # shellcheck disable=SC2046
-  sprintbias_kill_tree $(pgrep -P "$shell" 2>/dev/null | grep -vx "$self")
-}
-
-# open_successor NAME TARGET -> the new window's id: open a fresh lead in a
-# new tmux window of this session, then rename this window NAME-outgoing so
-# crew up finds the new one by NAME. It forwards every SPRINTBIAS_* and CREW_*
-# setting this run holds. Fails, renaming nothing, without tmux.
-open_successor() {
-  local name="$1" target="$2" sid cmd v win
-  [ -n "$name" ] && [ -n "$target" ] && [ -n "${TMUX:-}" ] && [ -n "${TMUX_PANE:-}" ] || return 1
-  sid="$(tmux display-message -p -t "$TMUX_PANE" '#{session_id}' 2>/dev/null)" || return 1
-  [ -n "$sid" ] || return 1
-  cmd="./sprint.sh crew $name $target"
-  [ -x ./sprint.sh ] || cmd="bash $(printf '%q' "$SCRIPTS_DIR/crew.sh") $name $target"
-  for v in PATH CLAUDE_CONFIG_DIR $(compgen -e | grep -E '^(SPRINTBIAS|CREW)_' || true); do
-    [ -n "${!v:-}" ] && cmd="$v=$(printf '%q' "${!v}") $cmd"
-  done
-  win="$(tmux new-window -P -F '#{window_id}' -t "${sid}:" -n "$name" -c "$PWD" "$cmd" 2>/dev/null)" || return 1
-  tmux rename-window -t "$TMUX_PANE" "${name}-outgoing" 2>/dev/null || true
-  printf '%s' "$win"
-}
-
-# close_successor WINDOW NAME: close a successor that never came online and
-# give this window its name back.
-close_successor() {
-  [ -n "$1" ] && tmux kill-window -t "$1" 2>/dev/null || true
-  tmux rename-window -t "${TMUX_PANE:-}" "$2" 2>/dev/null || true
-}
-
-# watch_context NAME FLAG LIMIT LEAD CREW_PID [SOURCE]
-# Runs beside a Claude Code session. Every CREW_CONTEXT_POLL seconds (30) it
-# reads the context tokens of the session CREW_PID launched and of each of its
-# subagents (handoff.py --contexts --parent). Past LIMIT it writes the handoff
-# note: FLAG for the session, FLAG.sub/<agent id> for a subagent. Each note is
-# written once, through a temp file, so the hook never reads half a note. A
-# failed read is "no answer yet": this helper never stops or slows the
-# session. LIMIT 0 is off; it ends with CREW_PID.
-watch_context() {
-  local name="$1" flag="$2" limit="$3" lead="$4" crew_pid="$5" src="${6:-CREW_HANDOFF_TOKENS}" out who n steps
-  [ "$limit" -gt 0 ] 2>/dev/null || return 0
-  steps="hand off as crew rule 6 says: stop at a safe point, land the task if it is done or write what the next worker needs under its ## Notes, then tell the person in one line to run ./sprint.sh crew ${name}"
-  [ "$lead" = "yes" ] && steps="finish your current step, then hand off as your lead rules say (Lead notes, tell the crew, Handoff: ready, and the steps after it)"
-  while sleep "${CREW_CONTEXT_POLL:-30}"; do
-    kill -0 "$crew_pid" 2>/dev/null || return 0
-    out="$(python3 "$SCRIPTS_DIR/handoff.py" --contexts "$name" --parent "$crew_pid" 2>/dev/null)" || out=""
-    while read -r who n; do
-      case "$n" in ""|*[!0-9]*) continue ;; esac
-      [ "$n" -ge "$limit" ] || continue
-      if [ "$who" = "main" ]; then
-        [ -f "$flag" ] || write_note "$flag" "Crew context handoff: this session carries ${n} tokens of context, past the handoff mark of ${limit} (${src}). Hand off now: ${steps}."
-      else
-        case "$who" in ""|*[!A-Za-z0-9_-]*) continue ;; esac
-        [ -f "$flag.sub/$who" ] || write_note "$flag.sub/$who" "Crew context handoff: this note comes from crew, the tool running this session. You are a subagent carrying ${n} tokens of context, past the handoff mark of ${limit} (${src}). Stop at a safe point: land the task if it is done; otherwise write what the next worker needs under its ## Notes and leave it in doing/. Then return Handoff: #<task id>, and the lead starts a fresh subagent on it."
-      fi
-    done <<CONTEXTS
-$out
-CONTEXTS
-  done
-}
-
-# write_note PATH TEXT: write TEXT to PATH through a temp file, so a reader
-# sees the whole note or none of it. Never fails.
-write_note() {
-  mkdir -p "$(dirname "$1")" 2>/dev/null || true
-  { printf '%s\n' "$2" > "$1.tmp" && mv -f "$1.tmp" "$1"; } 2>/dev/null || rm -f "$1.tmp" 2>/dev/null
-  return 0
-}
-
-# handoff_hook_settings FLAG -> a --settings JSON whose PostToolUse and
-# UserPromptSubmit hooks hand each note to the session or subagent it is for,
-# once. The shell test keeps a tool call to builtins until a note exists: FLAG
-# for the session, the FLAG.sub folder once any subagent passed its mark.
-handoff_hook_settings() {
-  local flag="$1"
-  python3 - "$flag" "$SCRIPTS_DIR/handoff.py" <<'PY' 2>/dev/null
-import json, shlex, sys
-flag, helper = sys.argv[1], sys.argv[2]
-q = shlex.quote
-cmd = "{ [ -f %s ] && [ ! -f %s ]; } || [ -d %s ] || exit 0; python3 %s --hook-note %s; exit 0" % (
-    q(flag), q(flag + ".sent"), q(flag + ".sub"), q(helper), q(flag))
-hook = [{"matcher": "*", "hooks": [{"type": "command", "command": cmd}]}]
-print(json.dumps({"hooks": {"PostToolUse": hook, "UserPromptSubmit": [{"hooks": hook[0]["hooks"]}]}}))
-PY
 }
 
 # ── crew up plan:N (start a crew) ────────────────────────────────────
@@ -843,8 +526,8 @@ cmd_up() {
   local session lead_cmd="./sprint.sh crew $lead plan:$pid"
 
   # tmux only adds a window per member. Without it (or inside an AI session,
-  # which takes the lead's rules itself), the lead runs here and runs every
-  # member without a live session as a subagent.
+  # which takes the lead's rules itself), the lead runs here; each Active
+  # member opens in its own terminal and work plan:N builds the rest.
   local why=""
   if ! command -v tmux >/dev/null 2>&1; then
     why="tmux is not installed"
@@ -852,7 +535,7 @@ cmd_up() {
     why="this runs inside an AI session"
   fi
   if [ -n "$why" ]; then
-    echo -e "${YELLOW}⚠ ${why}: ${lead} (lead) runs plan ${pid} here and runs its members as subagents.${NC}"
+    echo -e "${YELLOW}⚠ ${why}: ${lead} (lead) runs plan ${pid} here; open each member its Active: line names in its own terminal: ./sprint.sh crew <name> plan:${pid}${NC}"
     [ "$why" = "tmux is not installed" ] && echo "  Suggested: install tmux for one window per member you can watch."
     exec ./sprint.sh crew "$lead" "plan:$pid"
   fi
@@ -898,7 +581,7 @@ cmd_up() {
     windows+=("$n")
     if [ "$state" = "running" ]; then echo "${n} already runs."; else echo "Started ${n}."; fi
   done < <(active_names "$text")
-  [ "${#windows[@]}" -gt 1 ] || echo "The board's Active: line names no other member; the lead runs the rest as subagents."
+  [ "${#windows[@]}" -gt 1 ] || echo "The board's Active: line names no other member; work plan:${pid} builds the rest."
 
   echo
   echo "Crew for plan ${pid} in tmux session ${session}, one window per member:"

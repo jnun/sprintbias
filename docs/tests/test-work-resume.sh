@@ -27,6 +27,7 @@
 # Discovered by run-all.sh.
 
 set -euo pipefail
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh" --stub  # the shared AI stub: stub_result, STUB_LIB
 
 PASS=0
 FAIL=0
@@ -82,11 +83,11 @@ case "$(eval "printf '%s' \"\${STUB_$id:-done}\"")" in
   bare:*)  printf '\n## Completed\n\n**Summary**: built it.\n' >> "$f"; brc="${STUB_200#*:}" ;;
 esac
 # The JSON result: REVIEW once ## Completed is written (#694).
-r=""; grep -qs '^## Completed' "$f" && r=',"result":"```json\n{\"verdict\": \"REVIEW\"}\n```"'
+r=""; grep -qs '^## Completed' "$f" && r=REVIEW
 # STUB_AFTER="ID:CMD" runs CMD once task ID's run is done (mid-run scenery).
 if [ -n "${STUB_AFTER:-}" ] && [ "$id" = "${STUB_AFTER%%:*}" ]; then eval "${STUB_AFTER#*:}"; fi
 [ "${brc:-0}" = 0 ] || exit "$brc"
-printf '{"type":"result","subtype":"success"%s}\n' "$r"
+. "$STUB_LIB" --stub; stub_end ${r:-}
 STUBEOF
     chmod +x "$SANDBOX/stub-cli"
 }

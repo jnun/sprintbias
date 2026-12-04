@@ -28,8 +28,6 @@ At plan 46's close, the suite failed on a real bug. Polish reran the whole suite
 
 ## Signoff (human)
 
-- Break one test on purpose in a plan's code, run `./sprint.sh polish plan:N`, and check the log shows one suite run, one rerun of that script, then the fix lane.
-
 ## Notes
 
 - Decided: each failed script reruns once, because one rerun tells flaky from real and `run-all.sh` already retries its own failures alone; `PROOF_RERUNS` keeps governing `proof` only.
@@ -85,6 +83,7 @@ None — task is fully defined.
 Tests run: `bash docs/tests/test-polish-routing.sh` (65 pass), `test-commands.sh`, `test-docs.sh`, `test-run-all.sh` (79), `test-proof.sh` (407), `test-profile.sh` (215), `test-promote.sh` (220), `test-work-pipeline.sh` (78) — all green.
 
 ### Decided
+- Decided: fixed help/proof.md now says polish's full suite reruns only its failed scripts, once each, alone, because it still promised "the full suite in polish follows the same rule" (PROOF_RERUNS), which #780 replaced
 - Decided: `_sb_polish_suite` reads the failed scripts through `sprintbias_failing_tests "" LOG`, because that keeps one parser for the `script FAIL (<name>)` line and the empty suite argument stops it from falling back to the suite command.
 - Decided: `_sb_polish_suite` sets `SB_SUITE_TESTS` and the after-lanes filing uses it, because the filed **Tests** must name only the scripts that failed again, which the raw suite log cannot tell apart.
 - Decided: a flaky script's bug note reads "1 of 2 runs failed" with the suite's exit code and failing output, because that is the run that failed and `sprintbias_flaky_bug` reads its counts from `SB_RUNS`/`SB_FAILS`.
@@ -105,3 +104,7 @@ Tests run: `bash docs/tests/test-polish-routing.sh` (65 pass), `test-commands.sh
 - CHANGELOG.md
 
 **Proof**: 2026-12-02 · bash docs/tests/test-polish-routing.sh · pass
+
+**Breaker**: 14 cases tried · polish
+
+**Polished**: 2026-12-04 · 5 fixed · 0 filed

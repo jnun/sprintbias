@@ -371,6 +371,21 @@ names="$(cd "$WORK/t15" && bash -c 'source docs/sprintbias/lib.sh && source docs
 if [ "$names" = "docs/tests/test-01-hang-tree.sh, docs/tests/test-02-fail.sh, docs/tests/test-03-fail-case.sh, docs/tests/test-04-silent.sh" ]; then
     pass "sprintbias_failing_tests reads the same script FAIL names"
 else fail "sprintbias_failing_tests reads the same script FAIL names" "$names"; fi
+ra="$(suite t15c fail-long pass)"
+run_suite "$ra" RUN_ALL_TIMEOUT=30 -- -j 2
+sum="$(printf '%s\n' "$OUT" | sed -n '/^▸ Suite:/,$p')"
+b="$(block test-01-fail-long.sh)"
+# fail: a FAIL line over a long dump ended the suite (exit 141) before its summary
+if [ "$RC" -eq 1 ] && printf '%s\n' "$b" | grep -qxF "        ✗ long dump" \
+   && [ "$(printf '%s\n' "$b" | grep -c 'dump line')" -eq 5 ] \
+   && printf '%s\n' "$b" | grep -qxF "        rerun: bash docs/tests/test-01-fail-long.sh"; then
+    pass "a ✗ line over a long dump: summary printed, cause capped at 6 lines, exit 1"
+else fail "a ✗ line over a long dump: summary printed, cause capped at 6 lines, exit 1 (rc=$RC)" "$(printf '%s\n' "$OUT" | tail -15)"; fi
+run_suite "$(suite "t15d [a] b" fail)"
+# fail: a repo path with brackets or spaces left the rerun command absolute and unpasteable
+if printf '%s\n' "$OUT" | grep -qxF "        rerun: bash docs/tests/test-01-fail.sh"; then
+    pass "a repo path with brackets and a space still gives a relative rerun command"
+else fail "a repo path with brackets and a space still gives a relative rerun command" "$OUT"; fi
 ra="$(suite t15b twice flaky pass)"
 run_suite "$ra" RUN_ALL_TIMEOUT=30 -- -j 3
 sum="$(printf '%s\n' "$OUT" | sed -n '/^▸ Suite:/,$p')"

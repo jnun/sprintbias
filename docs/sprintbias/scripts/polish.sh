@@ -191,16 +191,6 @@ fi
 {
   [ ${#POSITIONAL[@]} -le 1 ] || _usage
   _target="${POSITIONAL[0]:-}"
-  # _plan_files PLAN_FILE — the members the pass covers: landed, no human task.
-  _plan_files() {
-    local mid p
-    for mid in $(sprintbias_plan_member_ids "$1"); do
-      p="$(sprintbias_task_path "$mid" 2>/dev/null || true)"
-      case "$p" in docs/tasks/review/*|docs/tasks/done/*) ;; *) continue ;; esac
-      sprintbias_is_human_task "$p" && continue
-      sprintbias_has_proof "$p" && printf '%s\n' "$p"
-    done
-  }
   _rc=0; _scopes=0
   # _pass LABEL PLAN_FILE FILE… — one scope; counts what is left.
   _pass() {
@@ -219,7 +209,7 @@ fi
         echo "  next: ./sprint.sh work plan ${_target#plan:}"
         exit 0
       fi
-      while IFS= read -r _p; do [ -n "$_p" ] && _files+=("$_p"); done < <(_plan_files "$_pf")
+      while IFS= read -r _p; do [ -n "$_p" ] && _files+=("$_p"); done < <(sprintbias_polish_members "$_pf")
       _pass "plan ${_target#plan:}" "$_pf" ${_files[@]+"${_files[@]}"}
       ;;
     "")
@@ -228,7 +218,7 @@ fi
         [ -n "$_pf" ] && [ "$(sprintbias_plan_state "$_pf")" = review ] || continue
         sprintbias_polish_fresh "$(sprintbias_polish_key "$_pf")" && continue
         _files=()
-        while IFS= read -r _p; do [ -n "$_p" ] && _files+=("$_p"); done < <(_plan_files "$_pf")
+        while IFS= read -r _p; do [ -n "$_p" ] && _files+=("$_p"); done < <(sprintbias_polish_members "$_pf")
         [ ${#_files[@]} -gt 0 ] && _pass "plan $(sprintbias_plan_file_id "$_pf")" "$_pf" "${_files[@]}"
       done < <(sprintbias_plan_files 2>/dev/null)
       # Landed tasks in no open plan that polish has not seen.

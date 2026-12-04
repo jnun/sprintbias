@@ -29,8 +29,6 @@ A bare `./sprint.sh work` runs `plan-start.sh` for each ready plan and `work.sh`
 
 ## Signoff (human)
 
-- Run `./sprint.sh work` on a plan in this repo and read the top of the output: each map warning shows once, and the stage lines below read clean.
-
 ## Notes
 
 - Decided: the run (`pipeline.sh`) runs the map check once at its start and tells the stages it spawns (`plan-start.sh`, each round's `work.sh`) that the check already ran, so they skip it; a stage run on its own still checks, because each command needs to warn once when the person starts it.
@@ -97,3 +95,7 @@ Tests run: `bash docs/tests/test-work-pipeline.sh` (78 passed), `bash docs/tests
 - CHANGELOG.md
 
 **Proof**: 2026-12-02 · bash docs/tests/test-work-pipeline.sh && bash docs/tests/test-profile.sh · pass
+
+**Breaker**: 14 cases tried · polish
+
+**Polished**: 2026-12-04 · 5 fixed · 0 filed

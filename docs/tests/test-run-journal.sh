@@ -7,6 +7,7 @@
 # round trip).
 
 set -euo pipefail
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh" --stub  # the shared AI stub: stub_result, STUB_LIB
 
 PASS=0
 FAIL=0
@@ -63,8 +64,7 @@ if [ -n "$f" ] && [ -f "$f" ] && ! grep -q '^## Completed' "$f"; then
     printf '\n## Completed\n\n**Summary**: did it\n\n**Proof**: 2026-11-27 · true · pass\n' >> "$f"
 fi
 echo "stub said hello"
-r='VERDICT: PASS'; [ -n "$f" ] && r='```json\n{\"verdict\": \"REVIEW\", \"summary\": \"did it\"}\n```'
-printf '{"type":"result","subtype":"success","num_turns":1,"duration_ms":1,"total_cost_usd":0,"result":"%s"}\n' "$r"
+. "$STUB_LIB" --stub; [ -n "$f" ] && stub_end REVIEW "did it"; stub_end --raw "VERDICT: PASS"
 exit "${STUB_RC:-0}"
 STUB
 chmod +x "$BIN/claude"

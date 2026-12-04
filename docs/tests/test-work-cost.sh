@@ -6,6 +6,9 @@
 #   6. Cost (task 683): the reader's numbers from known session seconds, the
 #      ▸ Cost: line under ▸ Sign-off and ▸ Done:, one run_cost per run, the
 #      task_waiting / resume / repair records, and the edge cases.
+#   6b. (#738) The run counts only the sessions it launched: a journaled
+#      command a session runs (nested) journals apart; a plan run's line and
+#      run_cost carry its fix-task count, status shows it.
 #   7. (#686) Small tasks that share a file: the cost line's sessions drop.
 #   8. (#685) One review per plan: a plan member lands on proof and checks
 #      with no Audit step, `--audit` stops as unknown, and the plan's AI
@@ -133,6 +136,48 @@ eq  "--dry-run writes no run_cost" "$(runcost | grep -c . || true)" "0"
 out="$(cd "$B" && SPRINTBIAS_MODE=emit SPRINTBIAS_CLI="$STUB" bash sprint.sh work </dev/null 2>&1 || true)"
 hasnt "emit mode prints no cost line" "$out" "▸ Cost:"
 eq  "emit mode writes no run_cost" "$(runcost | grep -c . || true)" "0"
+
+echo "Test 6b: only the run's own sessions count; a plan run counts its fix tasks (task 738)"
+# A worker session runs a nested command that journals a 10-hour AI session,
+# the way a test suite on a stub CLI or a nested chat did.
+cat > "$TMP/nested.sh" <<'NESTED'
+source docs/sprintbias/lib.sh
+sprintbias_journal session_started command nested step worker task 9-nested.md pid 99
+sprintbias_journal session_ended command nested step worker task 9-nested.md pid 99 exit 0 seconds 36000
+NESTED
+printf '[ "$step" = worker ] && bash %q\n' "$TMP/nested.sh" > "$TMP/nest-hook"
+own() { cat "$B"/docs/tmp/run-work-*.jsonl 2>/dev/null | grep -c '"event":"session_started"' || true; }
+nested() { cat "$B"/docs/tmp/run-nested-*.jsonl 2>/dev/null | grep -c '"event":"session_started"' || true; }
+# fixes ID FOLDER PLAN TARGET -> a task with **Fixes**: #TARGET
+fixes() { mk "$1" "$2" "$3"; sed -i.b "s/^\*\*Depends on\*\*: none/&\n**Fixes**: #$4/" "$B/docs/tasks/$2/$1-thing-$1.md"; rm -f "$B/docs/tasks/$2/$1-thing-$1.md.b"; }
+board
+echo "STUB_HOOK=$TMP/nest-hook" >> "$TMP_ENV"
+out="$(run work count 1 201 --no-break)"
+[ "$(nested)" -ge 1 ] && ok "queue: the nested command journaled on its own" || bad "queue: the nested command journaled on its own (got $(nested))"
+eq  "queue: run_cost sessions are the run's own" "$(rcval sessions)" "$(own)"
+[ "$(rcval ai_s)" -lt 36000 ] && ok "queue: the nested 10 hours stay out of ai_s" || bad "queue: nested hours counted (ai_s $(rcval ai_s))"
+[ "$(own)" -ge 1 ] && ok "queue: the worker still counts" || bad "queue: the worker still counts"
+hasnt "queue: a run with no plan prints no fix-task count" "$(grep '▸ Cost:' <<<"$out")" "fix task"
+hasnt "queue: run_cost holds no fix_tasks" "$(runcost)" "fix_tasks"
+board
+echo "STUB_HOOK=$TMP/nest-hook" >> "$TMP_ENV"
+fixes 401 done 1 101; fixes 402 done 1 102; fixes 403 backlog 2 301
+printf '**Fixes**: none\n' >> "$B/docs/tasks/next/101-thing-101.md"
+out="$(run work plan 1)"
+[ "$(nested)" -ge 1 ] && ok "plan: the nested command journaled on its own" || bad "plan: the nested command journaled on its own"
+eq  "plan: run_cost sessions are the pipeline's own (worker, polish, gate)" "$(rcval sessions)" "$(own)"
+[ "$(rcval ai_s)" -lt 36000 ] && ok "plan: the nested 10 hours stay out of ai_s" || bad "plan: nested hours counted (ai_s $(rcval ai_s))"
+has "plan: the polish pass still counts" "$(cat "$B"/docs/tmp/run-work-*.jsonl)" '"command":"polish"'
+has "plan: the Cost line ends with the fix-task count (done/ counts, plan 2's does not)" \
+  "$(grep '▸ Cost:' <<<"$out")" "waiting · 2 fix tasks"
+eq  "plan: run_cost carries fix_tasks" "$(rcval fix_tasks)" "2"
+st="$(cd "$B" && bash sprint.sh status 2>&1 || true)"
+has "plan: status's Last run line shows it" "$st" "· 2 fix tasks"
+eq  "one fix task reads singular" "$(costline 60 0 0 0 0 0 0 1 | sed 's/.*· //')" "1 fix task"
+board
+rm -f "$B"/docs/tasks/review/*.md
+out="$(run work plan 1 --no-break)"
+has "plan with none: · 0 fix tasks" "$(grep '▸ Cost:' <<<"$out")" "· 0 fix tasks"
 
 echo "Test 7: small tasks that share a file cost fewer sessions (task 686)"
 # small_board [SIZE] -> four tasks on src/same.sh in plan 1, with **Size**: SIZE

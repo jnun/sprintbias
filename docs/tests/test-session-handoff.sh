@@ -18,6 +18,7 @@
 # Discovered by run-all.sh (test-*.sh). Stub CLI, no live AI.
 
 set -euo pipefail
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh" --stub  # the shared AI stub: stub_result, STUB_LIB
 
 PASS=0
 FAIL=0
@@ -60,7 +61,7 @@ cmd=$(python3 -c 'import json,sys;a=sys.argv[1:];print(json.loads(a[a.index("--s
     echo "again hook: [$(ev '' | sh -c "$cmd")]"
   fi
 } > "$log" 2>&1
-printf '{"type":"result","subtype":"success","num_turns":1,"duration_ms":1,"total_cost_usd":0,"result":"VERDICT: PASS"}\n'
+. "$STUB_LIB" --stub; stub_result --raw "VERDICT: PASS"
 STUB
 chmod +x "$BIN/claude"
 

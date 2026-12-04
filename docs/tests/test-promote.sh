@@ -13,8 +13,9 @@
 #   - plan fully in done/        → prints the plan-retire hint
 #   - --reject <id> "report"     → linked fix task (**Fixes**, Crew, Plan),
 #     original Held in review/, dependent trace, hold until the fix closes
-#   - ship plan:N             → sign-off only: a plan that reads review and that
-#     polish left green on this code; it runs no suite or breaker; combined
+#   - ship plan:N             → sign-off: a plan that reads review; it polishes
+#     first unless polish left it green on this code (a fresh stamp runs no
+#     suite or breaker); combined
 #     Signoff (human) checklist; one y moves every member to done/; a held
 #     original reads "held: fix #N" once
 #
@@ -434,25 +435,78 @@ assert_eq "the human test in done/" "true" "$(in_done "$(basename "$HT")")"
 assert_contains "the y retires the plan" "$OUT" "✓ Plan 90 complete — every member in done/. Retired"
 assert_eq "the plan file is gone" "false" "$([ -f "$BOARD/docs/plans/90-batch.md" ] && echo true || echo false)"
 
-echo "Test 14: sign-off waits for polish: no stamp, or code changed since, refuses and runs nothing"
+echo "Test 14: no stamp, or code changed since: ship polishes first, then asks the close question"
+# The polish lanes run on the suite's one AI stub (lib-work-stub.sh).
+. "$(dirname "$0")/lib-work-stub.sh" --stub
+POLISH_STUB_DIR="$(mktemp -d)"; POLISH_STUB="$POLISH_STUB_DIR/stub"; stub_cli "$POLISH_STUB"
+run_polish_ship() { SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$POLISH_STUB" SPRINTBIAS_RETRIES=0 run_promote "$@"; }
 plan_board
 set_suite 0 "all green"
-run_promote plan:90 <<< "y"
-assert_eq "unpolished: exit 1" "1" "$RC"
-assert_contains "unpolished: names polish plan:90" "$OUT" "./sprint.sh polish plan:90"
-assert_eq "unpolished: runs no suite" "0" "$(suite_runs)"
-assert_eq "unpolished: nothing moved, even with y" "true" "$(all_review)"
-polish_stamp 90
+run_polish_ship plan:90 </dev/null
+assert_eq "missing stamp: exit 0" "0" "$RC"
+assert_contains "missing stamp: says it polishes first" "$OUT" "Not polished on this code yet: polishing first"
+assert_contains "missing stamp: the plan's polish pass runs" "$OUT" "Polish plan 90: 3 task(s)"
+assert_eq "missing stamp: the suite ran" "1" "$(suite_runs)"
+assert_contains "missing stamp: green polish reaches the close question" "$OUT" "Close plan 90: move 4 task(s) to done/ and retire the plan? [y/N]"
+assert_eq "missing stamp: the pass left its stamp" "true" "$([ -f "$BOARD/docs/tmp/polish-plan-90.pass" ] && echo true || echo false)"
+assert_eq "missing stamp: nothing moved without a y" "true" "$(all_review)"
 echo "// edit" > "$BOARD/src-edit.js"
-run_promote plan:90 <<< "y"
-assert_eq "code changed since polish: exit 1" "1" "$RC"
-assert_contains "…and says it is not polished on this code" "$OUT" "Not polished on this code yet"
-assert_eq "…nothing moved" "true" "$(all_review)"
+run_polish_ship plan:90 <<< "y"
+assert_eq "stale stamp: exit 0" "0" "$RC"
+assert_contains "stale stamp: polishes first" "$OUT" "Polish plan 90: 3 task(s)"
+assert_eq "stale stamp: the suite ran again" "2" "$(suite_runs)"
+assert_contains "stale stamp: then the y closes the plan" "$OUT" "✓ Plan 90 complete"
+assert_eq "stale stamp: 741 in done/" "true" "$(in_done 741-api.md)"
+
+echo "Test 14b: polish that stays red moves nothing, exits 1, names what it filed and ./sprint.sh work"
+plan_board
+set_suite 1 "FAIL: totals are off"
+run_polish_ship plan:90 <<< "y"
+assert_eq "red polish: exit 1" "1" "$RC"
+assert_contains "red polish: says nothing moved" "$OUT" "Polish did not end green, so nothing moved. It filed:"
+FIXID=$(printf '%s\n' "$OUT" | sed -nE 's/^    #([0-9]+)  Fix plan 90: full suite fails after polish.*/\1/p' | head -1)
+assert_eq "red polish: names the task it filed" "true" "$([ -n "$FIXID" ] && echo true || echo false)"
+assert_contains "red polish: names the next command" "$OUT" "./sprint.sh work"
+assert_not_contains "red polish: never asks the close question" "$OUT" "Close plan 90:"
+assert_eq "red polish: nothing moved, even with y" "true" "$(all_review)"
+assert_eq "red polish: no stamp" "false" "$([ -f "$BOARD/docs/tmp/polish-plan-90.pass" ] && echo true || echo false)"
+
+echo "Test 14c: a fresh stamp skips polish; --dry-run on a missing or stale stamp runs nothing"
+plan_board
+set_suite 0 "all green"
 polish_stamp 90
 printf -- '- Decided: a later note\n' >> "$BOARD/docs/tasks/review/741-api.md"
-run_promote plan:90 --dry-run </dev/null
+run_polish_ship plan:90 --dry-run </dev/null
 assert_contains "a task-file edit keeps the stamp" "$OUT" "✓ Polished"
+assert_not_contains "fresh stamp: no polish pass" "$OUT" "Polish plan 90"
+assert_eq "fresh stamp: no suite" "0" "$(suite_runs)"
 assert_contains "--dry-run names the sign-off" "$OUT" "(dry-run) Nothing moved. Sign off:  ./sprint.sh ship plan:90"
+echo "// edit" > "$BOARD/src-edit.js"
+run_polish_ship plan:90 --dry-run </dev/null
+assert_eq "stale --dry-run: exit 0" "0" "$RC"
+assert_contains "stale --dry-run: says ship polishes first" "$OUT" "ship polishes first"
+assert_not_contains "stale --dry-run: no polish pass" "$OUT" "Polish plan 90"
+assert_eq "stale --dry-run: no suite" "0" "$(suite_runs)"
+rm -f "$BOARD/docs/tmp/polish-plan-90.pass"
+run_polish_ship plan:90 --dry-run </dev/null
+assert_contains "missing --dry-run: says ship polishes first" "$OUT" "ship polishes first"
+assert_eq "missing --dry-run: no suite" "0" "$(suite_runs)"
+assert_eq "--dry-run: nothing moved" "true" "$(all_review)"
+# fail: a person types the documented `ship plan 90` form on a stale stamp.
+run_polish_ship plan 90 --dry-run </dev/null
+assert_contains "plan N form: says ship polishes first" "$OUT" "ship polishes first"
+
+echo "Test 14d: the help a person reads names the step ship takes"
+# fail: help told the person to run polish by hand before ship (plan 36).
+SHIP_HELP=$(cat "$SPRINTBIAS_SRC/help/ship.md")
+POLISH_HELP=$(cat "$SPRINTBIAS_SRC/help/polish.md")
+assert_contains "help ship quotes ship's own line" "$SHIP_HELP" "Not polished on this code"
+assert_contains "help ship names ship polishes first" "$SHIP_HELP" "ship polishes"
+assert_contains "help ship names the next command" "$SHIP_HELP" "./sprint.sh work"
+assert_contains "help polish says ship runs the pass itself" "$POLISH_HELP" "runs this pass itself"
+assert_not_contains "help polish sends no one back to polish" "$POLISH_HELP" "asks for polish again"
+
+rm -rf "$POLISH_STUB_DIR"
 
 echo "Test 15: a held original and its open fix read once each; plan:N takes no other arguments"
 plan_board

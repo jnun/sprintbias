@@ -57,8 +57,8 @@ source; `src/` holds no copy.
 1. **Edit the live file**: under `docs/`, `setup.sh`, or `src/.github/`.
    Guides follow [doc-style.md](docs/sprintbias/guides/doc-style.md).
 2. **Run it**: the real `./sprint.sh` command, `bash
-   docs/tests/test-commands.sh`, and the test scripts for what you changed (the task's
-   **Tests** and their neighbors). The full suite (`bash docs/tests/run-all.sh`)
+   docs/tests/test-commands.sh`, and the task's **Tests** until they pass (a neighbor
+   script only when it answers a question about code you changed). The full suite (`bash docs/tests/run-all.sh`)
    runs once at plan close (`ship plan:N`) or by the maintainer before
    `./release.sh`; a task's worker leaves it to them. The full ladder is
    [docs/guides/running-tests.md](docs/guides/running-tests.md).

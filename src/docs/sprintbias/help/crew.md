@@ -1,17 +1,20 @@
-Crew — run several named AI sessions on one project, each with a role.
+Crew — named AI sessions with different powers, or sessions you steer.
 
-A member is a file, docs/crew/<name>.md: its role, what it reads first,
-what it may touch, and how it reports. One member is the orchestrator,
-lead for short (**Lead**: yes). The lead
-decides and records like every agent, holds the plan, routes tasks to members by
-setting their **Crew** field, and keeps a ## Crew section in the plan
-file current. Members claim a task by moving it into doing/ and setting
-**Crew** to their own name, and report each landing (review/ with a proof
-line) to the lead, who routes what it releases in the same turn. A task with
-**Owner**: human is yours (a store listing, a production switch, an approval):
-the lead leaves it to you, and it holds a member only when it carries a
-**Safety hold** line; close it with ship --accept <id>. At plan close the lead runs the suite and hands you one
-sign-off: ship plan:N.
+Use crew when a task needs a member's power: production access, a provider
+CLI, credentials, a device. Or when you want to steer a session yourself.
+A plan of clear tasks needs no crew: ./sprint.sh work plan:N runs its tasks in
+parallel, safely, with no setup.
+
+A member is a file, docs/crew/<name>.md: its role, what it reads first, what
+it may touch (its lane), and how it reports. One member is the lead
+(**Lead**: yes). The lead sets **Crew** on each plan task that needs a
+member's power, starts work plan:N for the rest, and keeps the plan's ## Crew
+section current. A member takes each task routed to it once its Depends on are
+in review/ or done/, and reports each landing (review/ with a proof line). A
+task with **Owner**: human is yours (a store listing, a production switch, an
+approval): the lead leaves it to you, and it holds a member only when it
+carries a **Safety hold** line; close it with ship --accept <id>. At plan close
+the lead runs the suite and hands you one sign-off: ship plan:N.
 
 Usage:
   ./sprint.sh crew                          list members, the tasks each holds, and running or
@@ -23,101 +26,55 @@ Usage:
                                             add the lead (its file arrives filled in)
   ./sprint.sh crew <name>                   start a session as that member
   ./sprint.sh crew <name> 42                start it on task 42
-  ./sprint.sh crew <name> plan:5            start it on plan 5; for the lead this assigns the
-                                            plan and lays its tasks out in parallel waves
+  ./sprint.sh crew <name> plan:5            start it on plan 5; the lead takes the plan,
+                                            routes its power tasks and starts work plan:5
   ./sprint.sh crew up plan:5                open the lead on plan 5 in tmux session plan-5,
                                             wait for its Active: line, then open a window per
-                                            member it names, each on plan 5; again later starts
-                                            only new ones.
-                                            Without tmux it warns and runs the lead here;
-                                            the lead runs the members as subagents
+                                            member it names; again later starts only new ones.
+                                            Without tmux it runs the lead here
 
 Old forms still read as the lead for one release: --orcha, **Orcha**: yes, sb:orcha, ### Orcha notes.
 
-Names use lowercase letters, digits and dashes. The session is named
-after the member, so other sessions can message it by that name when
-the AI CLI supports messaging between sessions.
+Names use lowercase letters, digits and dashes. The session is named after
+the member, so other sessions can message it by that name when the AI CLI
+supports it.
 
 How do I:
-  set up a crew           ./sprint.sh crew setup, or by hand: a lead with
-                          --lead, then one member per lane (a kind of work with
-                          its own files or powers, or a pass such as security);
-                          fill in Job and May touch so each lane has one owner.
-                          Shapes: guide → Recommended crews
-  route work no lane fits the lead sends it to the member whose lane is
-                          closest and widens that member's May touch (a
-                          - Decided: line on the board); a new member only for
-                          a new kind of work or a new power
-  start the day           ./sprint.sh crew <lead> plan:N: the lead runs each
-                          member as a subagent (the project's own agent when
-                          its file names one); open crew <name> in another
-                          terminal only for a member you want to watch or
-                          steer. Later, crew <lead> alone resumes its plan
-                          (one plan per lead). A bare number is a task;
-                          plan:N is a plan
-  catch up on a plan      the plan file's ## Crew section: each member's task
-                          now and next, what is done and by which member and
-                          agent, what each landing releases next, open calls,
-                          and the lead's ### Lead notes. The lead rewrites it
-                          as work lands
-  hand off the lead       at half its context window (CREW_HANDOFF_TOKENS,
-                          config; empty = half the crew model's window,
-                          the mark for every session; 0 turns the count
-                          off) the lead
-                          rewrites its ### Lead notes, tells the crew a new
-                          lead is coming and sets **Handoff:** ready in
-                          ## Crew. In tmux, crew opens the new lead in a new
-                          window; it messages its read-back, the outgoing one
-                          vets it, lets its subagents return, and sets
-                          **Handoff:** done to end. In a plain terminal,
-                          running work lands first and the new lead starts in
-                          place. Any session also hands off at about half its
-                          window. /quit or Ctrl-C ends the loop;
-                          crew <lead> plan:N resumes it
-  restart a member        a member out of context lands its task if done, else
-                          writes what the next worker needs in the task's
-                          ## Notes. A subagent returns Handoff: #id; the lead
-                          checks those Notes, asks the returned subagent to
-                          fill any gap, then starts a fresh one; in its own terminal it asks you
-                          to run crew <name>
-  drain a free wave       when no plan task left in next/ needs a particular
-                          member, the lead runs work --parallel plan:N in the
-                          background instead of subagents
-  hand a task to someone  set the task's **Crew** field to their name (the
-                          lead does this) and tell them
-  see who holds what      ./sprint.sh crew: each member's tasks, and running (a
-                          live session here or its crew up window) or not running
+  set up a crew           ./sprint.sh crew setup, or by hand: a lead with --lead,
+                          then one member per power or lane; fill in Job and May
+                          touch. Shapes: guide → Recommended crews
+  start the day           ./sprint.sh crew <lead> plan:N, then crew up plan:N
+                          for the members it routed to. crew <lead> alone
+                          resumes its plan (one plan per lead)
+  catch up on a plan      the plan's ## Crew section: each member's task now and
+                          next, what is done and by whom, what each landing
+                          releases, open calls, and the lead's ### Lead notes
+  hand off a session      at half its context window (CREW_HANDOFF_TOKENS, config;
+                          empty = half the crew model's window; 0 turns the count
+                          off) a session hands off in place. The lead rewrites
+                          ### Lead notes and names crew <lead> plan:N; the fresh
+                          lead resumes from ## Crew. A member lands its task or
+                          writes its ## Notes and names crew <name>
+  hand a task to someone  set its **Crew** field to their name; they take it once
+                          its Depends on land, and work leaves it to them
   take a task             move it into doing/, set **Crew** to your name, and list
-                          your files as **Touching:** in its ## Grounding; a task
-                          in doing/ held by someone else is theirs
-  take over a stalled task  fast mode only: message the holder or the lead;
-                          take it when the lead confirms the stall (it tracks
-                          subagent holders), or when ./sprint.sh crew shows
-                          neither running; then set **Crew** to your name and add
-                          one takeover line to the plan's ## Crew board (who
-                          took what from whom, and why)
-  finish a task           land it: proof line under ## Completed, move it to
-                          review/, then tell the lead the task id and proof (or
-                          write it on the plan's ## Crew board); take your next
+                          your files as **Touching:** in its ## Grounding
+  take over a stalled task  fast mode only: when the lead confirms the stall, or
+                          ./sprint.sh crew shows neither holder nor lead running;
+                          set **Crew** to your name and add one takeover line to
+                          the plan's ## Crew board
   close a plan            when ./sprint.sh plan check N reads review, the lead
                           runs the full suite and routes fixes; you sign off
-                          the whole plan with ./sprint.sh ship plan:N
-  run agents, no crew     ./sprint.sh work N in each terminal (work 12, work 15);
-                          the same doing/ claim and Touching lines keep them apart
-  run a crew on a server  one clone on one branch in a fixed path; ./sprint.sh
-                          crew up plan:N opens a tmux window per member
-                          (tmux attach -t plan-N to watch, Ctrl-b d to leave,
-                          the crew keeps running); ./sprint.sh crew on
-                          the server shows who is running; the human commits
-                          and pushes from the server
+                          with ./sprint.sh ship plan:N
+  run a crew on a server  one clone in a fixed path; crew up plan:N opens a tmux
+                          window per member (tmux attach -t plan-N to watch,
+                          Ctrl-b d to leave); the human commits and pushes
 
-In fast mode (./sprint.sh config set FAST on), May touch is a routing preference: a
-member works its lane first and picks up an idle or stalled lane's work.
-The lead builds too and asks you only goal questions. `ship plan:N` stays
-your sign-off.
+In fast mode (./sprint.sh config set FAST on), May touch is a routing
+preference, and the lead builds too. `ship plan:N` stays your sign-off.
 
-Inside an AI session `crew <name>` prints the member's prompt instead of
-opening a session, and `crew up` prints the commands to run by hand. Files are the shared state; messages only nudge. You
-approve, commit and ship.
+Inside an AI session (emit mode) `crew <name>` prints the member's prompt
+instead of opening a session, and `crew up` runs the lead there. Files are the
+shared state; messages only nudge. You approve, commit and ship.
 
 Guide: docs/sprintbias/guides/crew.md

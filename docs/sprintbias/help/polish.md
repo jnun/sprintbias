@@ -47,7 +47,8 @@ it). For each scope:
 Each task gets `**Polished**: <date> · N fixed · N filed`; a plan gets a
 `## Polish` section, one line per area. A green pass with nothing filed stamps
 docs/tmp/polish-plan-N.pass with the code's fingerprint: `ship plan:N`
-signs off only on that stamp, so any later code change asks for polish again.
+signs off on that stamp, and runs this pass itself first when a later code
+change left the stamp stale.
 
 --safe: analyze and report; every finding is filed as one task and the code
 stays as it is.

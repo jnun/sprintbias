@@ -4,7 +4,7 @@
 # Invoked as: ./sprint.sh ship [id] [--dry-run]
 #             ./sprint.sh ship --accept <id>     (your sign-off: closes a task with no Tests)
 #             ./sprint.sh ship --reject <id> "what is wrong"
-#             ./sprint.sh ship plan:N   (sign off a whole plan once polish is green)
+#             ./sprint.sh ship plan:N   (sign off a whole plan; polishes first when needed)
 #
 # Pure shell, except the breaker: before sign-off, each landed task with no
 # **Breaker**: line gets one breaker pass (sprintbias_break_signoff; off with
@@ -26,10 +26,11 @@
 # closes over successive runs — single pass, no --drain). --reject files the
 # fix task through sprintbias_file_fix_task in lib.sh.
 #
-# plan:N is the sign-off: on a plan that reads review and that polish left
-# green on this code (its docs/tmp/polish-plan-N.pass stamp), it shows the
-# plan's combined Signoff (human) checklist; one "y" moves every member to
-# done/. It runs no suite and no breaker: polish does (polish-lib.sh).
+# plan:N is the sign-off: on a plan that reads review it makes sure polish
+# left the plan green on this code (its docs/tmp/polish-plan-N.pass stamp),
+# running the polish pass (polish-lib.sh) first when the stamp is missing or
+# stale, then shows the plan's combined Signoff (human) checklist; one "y"
+# moves every member to done/. A fresh stamp runs no suite and no breaker.
 #
 # After shipping, name any plan whose every member now sits in done/ so the
 # developer can retire it with `./sprint.sh plan done <id>`. ship plan:N is
@@ -573,7 +574,8 @@ send_back() {
 # ═════════════════════════════════════════════════════════════════════
 # MODE: plan:N — the sign-off batch. A plan signs off as one unit:
 #   1. only a plan that reads review (every member landed, no open fix task)
-#      and that polish left green on this code proceeds;
+#      proceeds; with no green polish stamp on this code it polishes first,
+#      and a pass that files work or stays red stops here;
 #   2. it shows the plan's human test (created or refreshed here from every
 #      ## Signoff (human) and ### Assumptions) and asks once — "y" moves every
 #      member and the human test to done/. No answer moves nothing: humans
@@ -793,14 +795,46 @@ EOF
   CHECK_FILES=()
   for mid in $ORDER; do CHECK_FILES+=("$(sprintbias_task_path "$mid")"); done
   promote_checks "${CHECK_FILES[@]}"
-  # Sign-off only: polish ran the suite and the fixing pass on this code.
+  # The plan closes on code polish proved: a fresh green stamp skips the
+  # pass; a missing or stale one runs it here (polish plan:N's own pass).
   if sprintbias_polish_fresh "plan-$PLAN_ID"; then
     read -r _ _at < "docs/tmp/polish-plan-$PLAN_ID.pass" || true
     echo "  ✓ Polished $_at: suite green, nothing left to fix."
+  elif [ "$DRY_RUN" -eq 1 ]; then
+    echo "  (dry-run) Not polished on this code yet: ship polishes first (the suite and a fixing pass), then asks to close."
+    echo "  (dry-run) Nothing ran and nothing moved. Sign off:  ./sprint.sh ship plan:$PLAN_ID"
+    exit 0
   else
-    echo "  Not polished on this code yet: polish runs the suite and fixes what it finds."
-    echo "  Nothing moved. Run:  ./sprint.sh polish plan:$PLAN_ID   (or ./sprint.sh work plan $PLAN_ID)"
-    exit 1
+    echo "  Not polished on this code yet: polishing first (the suite and a fixing pass)."
+    echo ""
+    POLISH_FILES=()
+    while IFS= read -r _p; do [ -n "$_p" ] && POLISH_FILES+=("$_p"); done < <(sprintbias_polish_members "$PLAN_FILE")
+    POLISH_JOBS=2; sprintbias_fast_on && POLISH_JOBS=4
+    mkdir -p docs/tmp
+    POLISH_FILED="docs/tmp/ship-filed-$$.list"; : > "$POLISH_FILED"
+    POLISH_RC=0
+    SPRINTBIAS_POLISH_FILED_LIST="$POLISH_FILED" \
+      sprintbias_polish_pass "plan $PLAN_ID" "$PLAN_FILE" "$POLISH_JOBS" 0 ${POLISH_FILES[@]+"${POLISH_FILES[@]}"} || POLISH_RC=$?
+    if [ "$POLISH_RC" -ne 0 ]; then
+      echo ""
+      if [ "$(sprintbias_ai_mode)" = emit ]; then
+        echo "  Nothing moved. Run the polish steps above, then:  ./sprint.sh ship plan:$PLAN_ID"
+      else
+        echo "  Polish did not end green, so nothing moved. It filed:"
+        _nf=0
+        while IFS= read -r _t; do
+          [ -n "$_t" ] || continue; _nf=$((_nf + 1))
+          echo "    #$(task_id "$_t")  $(task_title "$_t")"
+        done < "$POLISH_FILED"
+        [ "$_nf" -gt 0 ] || echo "    nothing new (read the polish lines above)"
+        echo "  Build what polish filed:  ./sprint.sh work   — then:  ./sprint.sh ship plan:$PLAN_ID"
+      fi
+      [ -z "${SPRINTBIAS_POLISH_FILED_LIST:-}" ] || cat "$POLISH_FILED" >> "$SPRINTBIAS_POLISH_FILED_LIST"
+      rm -f "$POLISH_FILED"
+      exit 1
+    fi
+    rm -f "$POLISH_FILED"
+    echo "  ✓ Polished: suite green, nothing left to fix."
   fi
   if [ "$DRY_RUN" -eq 1 ]; then
     echo "  (dry-run) Nothing moved. Sign off:  ./sprint.sh ship plan:$PLAN_ID"

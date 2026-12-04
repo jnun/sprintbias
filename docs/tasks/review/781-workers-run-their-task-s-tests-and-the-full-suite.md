@@ -27,8 +27,6 @@ A worker runs its task's Tests and often many related tests as well, again and a
 
 ## Signoff (human)
 
-- Run one task through `./sprint.sh work` and read its session: the worker runs the task's Tests, not the whole suite.
-
 ## Notes
 
 - Decided: plan close catches what a task's Tests miss, because polish already runs the full suite and fixes what breaks.
@@ -84,6 +82,7 @@ None — task is fully defined.
 **Summary**: The worker's test rule and test.md now name the task's **Tests** as the worker's set, with the full suite at plan close (and, in test.md, before a release); running-tests.md matches. Tests run: `bash docs/tests/test-policy.sh` (246 passed), `bash docs/tests/test-proof.sh` (407 passed), `bash docs/tests/test-crew.sh`.
 
 ### Decided
+- Decided: fixed CONTRIBUTING.md step 2 now says run the task's **Tests** until they pass, a neighbor only when it answers a question about changed code, and running-tests.md points at test.md ## Proving work (with "before a release"), because CONTRIBUTING still said "the task's Tests and their neighbors" and running-tests.md cited a DOCUMENTATION.md rule that DOCUMENTATION.md does not hold
 - Decided: the rule line reads "Run the task's **Tests** until they pass; the full suite runs at plan close (ship plan:N), which meets a Done when line naming it. In no plan, run it.", because it replaces the old full-suite line word for word in size (29 words against 30) and the work prompt had 8 words of headroom under its 1155 ceiling.
 - Decided: the one-neighbor-script allowance lives in test.md, not the prompt, because the prompt points at test.md and its word budget is spent.
 - Decided: test-policy.sh caps the proof rule at 181 words, its size before this change, because the Done when asks for a word cap and none existed for this fragment.
@@ -102,3 +101,7 @@ None — task is fully defined.
 - CHANGELOG.md
 
 **Proof**: 2026-12-02 · bash docs/tests/test-policy.sh · pass
+
+**Breaker**: 14 cases tried · polish
+
+**Polished**: 2026-12-04 · 5 fixed · 0 filed

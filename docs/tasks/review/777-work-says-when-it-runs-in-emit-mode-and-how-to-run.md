@@ -27,8 +27,6 @@
 
 ## Signoff (human)
 
-- Run `./sprint.sh work` from inside a Claude Code session and read the first line: it is clear the run handed its prompts to the session and how to run the pipeline yourself.
-
 ## Notes
 
 - Consequence: `work` output gains one first line in emit mode, `▸ Emit mode: …`, was none (the mode showed only in the long-run provider banner, which emit never prints), because a person reading emit output could think the run did nothing.
@@ -87,6 +85,7 @@ None — task is fully defined.
 Tests run: `bash docs/tests/test-dep-work.sh` (152 passed), `bash docs/tests/test-docs.sh`, `bash docs/tests/test-commands.sh` (both clean).
 
 ### Decided
+- Decided: fixed the emit line's exec command now keeps the run's leading global flags (`./sprint.sh -g --fast work 9006` prints `SPRINTBIAS_MODE=exec ./sprint.sh -g --fast work 9006`), because sprint.sh consumed -g/-c/--fast/--steady before work.sh saw them, so the copy-paste hint ran the configured CLI instead of the one the person picked
 - Consequence: `work` output gains one first line in emit mode, `▸ Emit mode: …`, was none, because a person reading emit output could think the run did nothing.
 - Decided: the no-CLI form prints whenever the configured CLI is missing from PATH, including inside an agent session, because `SPRINTBIAS_MODE=exec` fails there too.
 - Decided: the line prints right after `AI_MODE` resolves in preflight, from the arguments as `sprintbias_plan_args` normalized them, so every emit path (gate, prereqs, plan start, queue) shows it first.
@@ -105,3 +104,7 @@ Tests run: `bash docs/tests/test-dep-work.sh` (152 passed), `bash docs/tests/tes
 - CHANGELOG.md
 
 **Proof**: 2026-12-02 · bash docs/tests/test-dep-work.sh && bash docs/tests/test-docs.sh && bash docs/tests/test-commands.sh · pass
+
+**Breaker**: 14 cases tried · polish
+
+**Polished**: 2026-12-04 · 5 fixed · 0 filed

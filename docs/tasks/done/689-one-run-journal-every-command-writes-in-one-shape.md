@@ -252,4 +252,5 @@ Tests run: `bash docs/tests/test-run-journal.sh` (63 pass, also 3 copies at once
 
 **Breaker**: 9 cases tried · polish
 
-**Polished**: 2026-12-02 · 2 fixed · 0 filed
+
+**Polished**: 2026-12-04 · 1 fixed · 0 filed

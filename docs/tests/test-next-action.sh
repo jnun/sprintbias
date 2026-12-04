@@ -17,6 +17,7 @@
 # Sandboxed boards with a stub CLI; no live AI. Discovered by run-all.sh.
 
 set -euo pipefail
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh" --stub  # the shared AI stub: stub_result, STUB_LIB
 # The breaker before sign-off has its own test (test-edge-cases.sh); these
 # fixtures check the shell gates, so it stays off here.
 export SPRINTBIAS_BREAK=off
@@ -67,7 +68,7 @@ if [ -n "$f" ] && [ -f "$f" ]; then
 fi
 # The review ends with its JSON result, the verdict it stamped (#684).
 v="$(sed -n 's/^\*\*Status: \([A-Z]*\)\*\*$/\1/p' "$f" 2>/dev/null | tail -1)"
-printf '{"type":"result","subtype":"success","num_turns":1,"duration_ms":1,"total_cost_usd":0,"result":"```json\\n{\\"verdict\\": \\"%s\\"}\\n```"}\n' "${v:-READY}"
+. "$STUB_LIB" --stub; stub_end "${v:-READY}"
 STUB
 chmod +x "$TMP/gate-stub"
 

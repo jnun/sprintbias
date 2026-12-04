@@ -8,33 +8,18 @@ set -euo pipefail
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib.sh"
 # The shared gate (gate-lib.sh, also run by `plan start`); work N screens a task through it.
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/gate-lib.sh"
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/work-lib.sh"
 
 # ── Argument parsing ────────────────────────────────────────────────
 # One plan-target reader (lib.sh): plan N / plan:N is a plan; a bare number is
 # a task. A bare N with no task but a plan N stops with "Did you mean".
 sprintbias_plan_args --bare "$@"
 set -- ${SPRINTBIAS_ARGS[@]+"${SPRINTBIAS_ARGS[@]}"}
-MAX_TASKS=999
-PARALLEL=0
-MAX_JOBS=2
-# BREAK (plan | on | off) picks when the breaker runs; --no-break (or
-# BREAK=off) skips it.
-NO_BREAK=0
-FORCE=0
-# --dry-run prints the queue this run would work (and the person-only tasks it
-# leaves alone), then stops: no gate, no moves, no AI.
-DRY_RUN=0
-_NO_LIMITS=0
-_next_is_jobs=0
-_next_is_count=0
-_next_is_plan=0
-_STEADY=0
-# A bare number is a task id (work N); `count N` caps the run. _SINGLE marks work N.
-TASK_ID=""
-_SINGLE=0
-# `plan N` narrows the queue to plan N's members; the rest of next/ waits.
-PLAN_ID=""
-_JOBS=""
+MAX_TASKS=999 PARALLEL=0 MAX_JOBS=2 NO_BREAK=0 FORCE=0 DRY_RUN=0 _NO_LIMITS=0 _STEADY=0
+_next_is_jobs=0 _next_is_count=0 _next_is_plan=0
+# A bare number is a task id (work N, _SINGLE); `count N` caps the run; `plan N`
+# narrows the queue to plan N's members while the rest of next/ waits.
+TASK_ID="" _SINGLE=0 PLAN_ID="" _JOBS=""
 for arg in "$@"; do
   if [ "$_next_is_jobs" -eq 1 ]; then
     case "$arg" in
@@ -116,7 +101,6 @@ FAIL_DELIM=$'\x1f'
 TO_FAIL=()
 
 # ── Config ───────────────────────────────────────────────────────────
-# (lib.sh is sourced at the top: the plan-target reader needs it.)
 
 # Fast mode runs the queue in parallel at 4 jobs with no flag. --jobs N sets
 # the count (whatever its position); --steady runs one task at a time.
@@ -137,13 +121,10 @@ _CHECKS_LIST="$(sprintbias_policy_checks)"
 
 # Strip the task template's authoring scaffolding (its <!-- … --> guidance
 # comments, the after-work how-to block, the "AI:" footer) from a task file:
-# dead weight on every later read. An author's own HTML notes survive.
-# Idempotent.
+# dead weight on every later read. An author's own HTML notes survive. Idempotent.
 sprintbias_scrub_template_scaffold() {
-    local file="$1"
+    local file="$1" tmp
     [ -f "$file" ] || return 0
-    command -v awk >/dev/null 2>&1 || return 0
-    local tmp
     tmp="$(mktemp 2>/dev/null)" || return 0
     # A hint carries the "sb:hint" marker (docs/tasks/.TEMPLATE-task.md); the
     # frozen phrases match tasks minted before it. Only the blanks right after
@@ -158,7 +139,6 @@ sprintbias_scrub_template_scaffold() {
                     s ~ /Optional helpful hints that assist the developer/ ||
                     s ~ /Direct paths to docs or files known to be related/)
         }
-        BEGIN { inc = 0; buf = ""; eat = 0 }
         {
             if (inc) {                          # accumulating a multi-line comment
                 buf = buf $0 "\n"
@@ -188,11 +168,9 @@ sprintbias_scrub_template_scaffold() {
     return 0
 }
 
-# The write side of the same policy: orient points at build.md ## Docs in step
-# (the rule's one home); this adds the governing list and the Doc follow-ups
-# format. Used by
-# work (exec + emit). Follow-ups are collected into one backlog task by
-# sprintbias_file_doc_followups, so no gap is lost in a done/ file.
+# The write side of build.md ## Docs in step: the governing list and the Doc
+# follow-ups format, for work (exec + emit). sprintbias_file_doc_followups
+# collects follow-ups into one backlog task, so no gap is lost in done/.
 sprintbias_doc_sync_rule() {
     local ph d list="\`docs/sprintbias/guides/build.md\`, \`test.md\`, \`audit.md\`"
     for ph in build test audit; do
@@ -272,12 +250,12 @@ AI_MODE="$(sprintbias_ai_mode)"
 # run prints no prompts, so it gets no line.
 if [ "$AI_MODE" = emit ] && [ "$DRY_RUN" -eq 0 ]; then
   if command -v "$SPRINTBIAS_CLI" >/dev/null 2>&1; then
-    echo "▸ Emit mode: the prompts below are for the agent running this session. To run the pipeline yourself: SPRINTBIAS_MODE=exec ./sprint.sh work$_RUN_ARGS"
+    echo "▸ Emit mode: the prompts below are for the agent running this session. To run the pipeline yourself: SPRINTBIAS_MODE=exec ./sprint.sh${_SPRINTBIAS_RUN_FLAGS:+ $_SPRINTBIAS_RUN_FLAGS} work$_RUN_ARGS"
   else
     echo "▸ Emit mode: no AI CLI found ($SPRINTBIAS_CLI is not on PATH), so the prompts below are for an agent to run. To run the pipeline yourself, install $SPRINTBIAS_CLI or pick another CLI: ./sprint.sh config"
   fi
 fi
-unset _RUN_ARGS
+unset _RUN_ARGS _SPRINTBIAS_RUN_FLAGS
 
 mkdir -p "$LOG_DIR"
 
@@ -640,21 +618,22 @@ fi
 fi
 # The one queue builder: next/ in id order, narrowed to plan N's members when
 # set. An **Owner**: human task is never agent work: it stays in next/ and
-# `_queue_files person` lists it for the end of the run.
+# `_queue_files person` lists it for the end of the run. A task routed to a
+# crew member stays in next/ for that member; `_queue_files routed` lists it.
 _queue_files() {
-  local f
+  local f kind
   ls -1 "$NEXT_DIR"/*.md 2>/dev/null | sed 's|.*/||' | sort -t- -k1,1n \
     | while IFS= read -r f; do
         sprintbias_is_task_name "$f" || continue
         if [ -n "$PLAN_ID" ]; then
           case "$_PLAN_MEMBERS" in *" ${f%%-*} "*) ;; *) continue ;; esac
         fi
-        if sprintbias_is_human_task "$NEXT_DIR/$f"; then
-          [ "${1:-}" = "person" ] && printf '%s\n' "$NEXT_DIR/$f"
-          continue
-        fi
-        [ "${1:-}" = "person" ] || printf '%s\n' "$NEXT_DIR/$f"
+        kind=agent
+        if sprintbias_is_human_task "$NEXT_DIR/$f"; then kind=person
+        elif _routed_to "$NEXT_DIR/$f" >/dev/null; then kind=routed; fi
+        [ "$kind" = "${1:-agent}" ] && printf '%s\n' "$NEXT_DIR/$f"
       done
+  return 0
 }
 
 # _declared_files FILE -> its **Touching:** paths, one per line; _uses_files, its
@@ -670,9 +649,9 @@ _uses_files() { sprintbias_declared_files "$1" uses; }
 #   the edges inside the run do not change while it runs.
 _CHAIN=" "
 _rank_tasks() {
-  local f id deps size doing i=0 k used kind dep rows="" _t=() _u=()
+  local f id deps size doing i=0 k used kind dep rows="" _t=() _u=() _e=()
   [ ${#TASK_FILES[@]} -gt 1 ] || { _CHAIN=" "; return 0; }
-  for f in "${TASK_FILES[@]}"; do _t+=("$(_declared_files "$f")"); _u+=("$(_uses_files "$f")"); done
+  for f in "${TASK_FILES[@]}"; do _t+=("$(_declared_files "$f")"); _u+=("$(_uses_files "$f")"); _e+=("$(sprintbias_tests_entries "$(sprintbias_task_tests "$f")")"); done
   for f in "${TASK_FILES[@]}"; do
     id="$(task_id "$f")"; id=$((10#${id:-0}))
     deps=""
@@ -683,7 +662,8 @@ $(sprintbias_iter_id_list "$(sprintbias_meta_value "$f" "Depends on")")
 REOF
     size="$(printf '%s' "${_t[$i]}" | grep -c . || true)"; used=0
     for ((k = 0; k < ${#TASK_FILES[@]}; k++)); do
-      if [ "$k" -ne "$i" ] && sprintbias_files_overlap "${_u[$k]}" "${_t[$i]}" >/dev/null; then used=$((used + 1)); fi
+      [ "$k" -ne "$i" ] || continue
+      if sprintbias_files_overlap "${_u[$k]}" "${_t[$i]}" >/dev/null || sprintbias_tests_use "${TASK_FILES[$k]}" "${_t[$i]}" "${_e[$k]}" >/dev/null; then used=$((used + 1)); fi
     done
     if [[ "$f" == "$WORKING_DIR"/* ]]; then doing=0; else doing=1; fi
     rows="$rows$i	$id	${size:-0}	$doing	$deps	$f	$used
@@ -757,21 +737,6 @@ _load_person() {
 }
 _load_person
 
-# Once, at the end of the run: each person-only task left in next/, with the
-# command that closes it.
-_report_person() {
-  local f id
-  [ ${#PERSON_FILES[@]} -gt 0 ] || return 0
-  echo ""
-  echo "▸ Yours — ${#PERSON_FILES[@]} task(s) in $NEXT_DIR/ only a person can do (**Owner**: human), left for you:"
-  for f in "${PERSON_FILES[@]}"; do
-    id=$(task_id "$f")
-    echo "    #$id  $(sed -n '1s/^# Task [0-9]*: *//p' "$f" 2>/dev/null)"
-    echo "      Done it? → $(sprintbias_human_close "$f")"
-  done
-  echo ""
-}
-
 # ── Resume doing/ first ──────────────────────────────────────────────
 # A doing/ task whose run is over is resumed in place, once, ahead of next/;
 # one a live run holds is left to it; one with ## Completed moves on to
@@ -796,6 +761,11 @@ if [ "$_SINGLE" -eq 0 ]; then
       echo "▸ #$(task_id "$_n") is in flight in another work run or session — left to it in $WORKING_DIR/."
       continue
     fi
+    # One routed to a crew member stays with that member, live or not.
+    if _crew="$(_routed_to "$f")"; then
+      echo "▸ #$(task_id "$_n") is routed to a crew member (crew: $_crew) — left to it in $WORKING_DIR/."
+      continue
+    fi
     # One held for failing **Tests** after an early end resumes instead.
     if _done_in_doing "$f"; then
       if [ "$DRY_RUN" -eq 1 ]; then
@@ -815,7 +785,7 @@ if [ "$_SINGLE" -eq 0 ]; then
     done
     echo ""
   fi
-  unset _n _oc
+  unset _n _oc _crew
 fi
 
 if [ "$_SINGLE" -eq 0 ]; then
@@ -834,9 +804,11 @@ if [ ${#TASK_FILES[@]} -eq 0 ] && [ ${#_DOING_RESUME[@]} -eq 0 ]; then
     echo "Next: $(sprintbias_human_close "${PERSON_FILES[0]}")   # close what only you can do"
   elif [ -n "$PLAN_ID" ]; then
     echo "▸ No plan $PLAN_ID tasks to work in $NEXT_DIR."
+    _report_routed
     echo "Next: ./sprint.sh plan check $PLAN_ID"
   else
     echo "▸ No tasks to work in $NEXT_DIR."
+    _report_routed
     echo "Next: ./sprint.sh status   # see what to start or sign off"
   fi
   exit 0
@@ -967,8 +939,14 @@ fi
 # backlog/ hold the dependent with advice. _format_dep says one
 # id's stage and next action.
 _format_dep() {
-  local id="$1" stage path verdict oc
+  local id="$1" stage path verdict oc crew
   stage="$(sprintbias_task_stage "$id" 2>/dev/null || true)"
+  case "$stage" in next|doing)
+    path="$(sprintbias_task_path "$id" 2>/dev/null || true)"
+    if [ -n "$path" ] && crew="$(_routed_to "$path")"; then
+      printf '%s (%s/ — routed to crew: %s)' "$id" "$stage" "$crew"; return 0
+    fi ;;
+  esac
   case "$stage" in
     doing)
       path="$(sprintbias_task_path "$id" 2>/dev/null || true)"
@@ -1113,6 +1091,8 @@ _collect_prereqs_from() {
         name="${path##*/}"
         # A live run owns it; its dependents wait for that run to land it.
         sprintbias_run_live "$name" && continue
+        # So does the crew member it is routed to.
+        _routed_to "$path" >/dev/null && continue
         if _done_in_doing "$path"; then
           _route_done "$path" "  ✓ Prerequisite $name already has ## Completed → $REVIEW_DIR/"
         else
@@ -1299,80 +1279,6 @@ _unfiled_gaps() {
     | grep -viE '#[0-9]+|task [0-9]+' \
     | sed -E 's/^[[:space:]]*-[[:space:]]*Decided:[[:space:]]*//; s/,?[[:space:]]+because .*//; s/[[:space:]]*\.?[[:space:]]*$//' \
     | cut -c1-100 || true
-}
-
-# After the queue: one numbered checklist per task waiting on the human —
-# check the decisions, try the change, close it (or send it back).
-_report_human_review() {
-  local name path tests id step c
-  local present=0
-  for name in ${TO_REVIEW[@]+"${TO_REVIEW[@]}"}; do
-    [ -f "$REVIEW_DIR/$name" ] && present=$((present + 1))
-  done
-  [ "$present" -eq 0 ] && return 0
-  echo ""
-  echo "▸ Your turn — $present task(s) built and waiting for you in $REVIEW_DIR/"
-  # Calls that change the product for people come first: the landed tasks'
-  # Consequence lines and their plans'.
-  local -a cfiles=()
-  local pid pf
-  for name in "${TO_REVIEW[@]}"; do
-    path="$REVIEW_DIR/$name"
-    [ -f "$path" ] || continue
-    cfiles+=("$path")
-    pid="$(sprintbias_meta_value "$path" Plan | tr -d '`*#[:space:]')"
-    case "$pid" in ''|none) continue ;; esac
-    pf="$(sprintbias_find_plan "$pid" 2>/dev/null)" || continue
-    case " ${cfiles[*]} " in *" $pf "*) ;; *) cfiles+=("$pf") ;; esac
-  done
-  c="$(sprintbias_consequence_list "${cfiles[@]}")"
-  if [ -n "$c" ]; then
-    echo ""
-    echo "  What changes for people (each task's ### Decided says what it replaces and why):"
-    printf '%s\n' "$c" | sprintbias_consequence_show "    "
-    echo "    Change one: ./sprint.sh newtask \"<the change you want>\""
-  fi
-  for name in "${TO_REVIEW[@]}"; do
-    path="$REVIEW_DIR/$name"
-    [ -f "$path" ] || continue
-    id=$(printf '%s' "$name" | grep -oE '^[0-9]+' || true)
-    tests="$(sprintbias_task_tests "$path")"
-    [ "$(printf '%s' "$tests" | tr '[:upper:]' '[:lower:]')" = "none" ] && tests=""
-    step=1
-    echo ""
-    echo "  #${id:-?}  $(task_title "$path")"
-    c="$(_task_calls "$path")"
-    if [ -n "$c" ]; then
-      echo "    $step. Check the $(printf '%s\n' "$c" | grep -c .) call(s) the AI made for you:"
-      printf '%s\n' "$c" | sed 's/^/         /'
-      echo "       Want one changed? → ./sprint.sh newtask \"<the change you want>\""
-      step=$((step + 1))
-    fi
-    c="$(_unfiled_gaps "$path")"
-    if [ -n "$c" ]; then
-      echo "    $step. Out of scope but not filed — file each gap as a task:"
-      while IFS= read -r g; do
-        [ -n "$g" ] && echo "         Unfiled gap: $g → ./sprint.sh newtask \"$g\""
-      done <<< "$c"
-      step=$((step + 1))
-    fi
-    if ! sprintbias_has_proof "$path"; then
-      echo "    $step. Its tests have not passed yet — read ## Test log in $path"
-      echo "       → ./sprint.sh work ${id:-$name}   # try again once you know why"
-      step=$((step + 1))
-    fi
-    echo "    $step. Try the change. Something wrong?"
-    echo "       → ./sprint.sh ship --reject ${id:-$name} \"what is wrong\""
-    step=$((step + 1))
-    if [ -n "$tests" ]; then
-      echo "    $step. Happy with it? Sign it off (the breaker checks it, then its tests):"
-      echo "       → ./sprint.sh ship ${id:-$name}"
-    else
-      echo "    $step. Happy with it? Sign it off (the breaker checks it first):"
-      echo "       → ./sprint.sh ship --accept ${id:-$name}"
-    fi
-  done
-  echo ""
 }
 
 # After the queue: each task landed unproven, with the command that proves it.
@@ -1701,7 +1607,7 @@ _batch_result() {
 }
 
 # ── Landing steps ───────────────────────────────────────────────────
-# _post_land runs proof, checks, breaker (checks first, so the breaker attacks rule-clean code).
+# _post_land runs proof, files, checks, breaker (checks first, so the breaker attacks rule-clean code).
 # _step: a time limit (BREAK_TIMEOUT), a log, one result line; returns 0 pass, 1 findings,
 # 2 skipped (last line says why); no step moves the file or fails the queue.
 _step() {
@@ -1794,6 +1700,7 @@ _post_land() {
   elif [ -f "$PROOF_SCRIPT" ]; then _step Proof "$name" _step_proof
   else _step Proof "$name" "" "proof.sh not found"; fi
   _early_unproven "$name" "$outcome" && return 0
+  _files_step "$name" "$log"
   if [ -z "$_CHECKS_LIST" ]; then
     _step Checks "$name" "" "no Check: lines in the policy docs"
   else
@@ -2491,30 +2398,26 @@ WEOF
   return 1
 }
 
-# _overlaps_running IDX -> 0 when task IDX and a running or post-landing task
-# change the same file, or one changes a file the other uses; prints "<shares|
-# uses|changes> <id> <path>". Read fresh: a worker adds its lines once it starts.
+# _overlaps_running IDX -> 0 when task IDX and a running or post-landing task, or a doing/
+# task a crew member or another work run holds, overlap (sprintbias_task_overlap); prints
+# "<shares|uses|changes> <id> <run|work|crew:name> <path>". Read fresh: a worker adds its lines once it starts.
 _overlaps_running() {
-  local mt mu k cur ct id hit
+  local k cur hit mine="" mt mu
   mt="$(_declared_files "${TASK_FILES[$1]}")"; mu="$(_uses_files "${TASK_FILES[$1]}")"
-  [ -n "$mt$mu" ] || return 1
   for ((k=0; k<NTASK; k++)); do
-    case "${STATE[$k]}" in 1|3) ;; *) continue ;; esac
+    case "${STATE[$k]}" in 1|3) mine="$mine ${TASK_FILES[$k]##*/}" ;; *) continue ;; esac
     cur="$(_task_where "${TASK_FILES[$k]##*/}")"
     [ -n "$cur" ] || continue
-    ct="$(_declared_files "$cur")"; id="$(task_id "$cur")"
-    if hit="$(sprintbias_files_overlap "$mt" "$ct")"; then printf 'shares %s %s' "$id" "$hit"; return 0; fi
-    if hit="$(sprintbias_files_overlap "$mu" "$ct")"; then printf 'uses %s %s' "$id" "$hit"; return 0; fi
-    if hit="$(sprintbias_files_overlap "$mt" "$(_uses_files "$cur")")"; then printf 'changes %s %s' "$id" "$hit"; return 0; fi
+    if hit="$(sprintbias_task_overlap "${TASK_FILES[$1]}" "$cur" "$mt" "$mu")"; then printf '%s %s run %s' "${hit%% *}" "$(task_id "$cur")" "${hit#* }"; return 0; fi
   done
-  return 1
+  sprintbias_doing_hold "${TASK_FILES[$1]}" "$$" "$mine"
 }
 
 # Launch runnable tasks in launch order while a slot and the cap remain; one
 # sharing files with a running task, or changing or using a file it uses or
 # changes, waits (said once per file and reason).
 _try_launch() {
-  local idx j name hit why rid rpath
+  local idx j name hit why rid rby rpath; _HELD_OUT=0
   while [ "$RUNNING" -lt "$MAX_JOBS" ] && [ "$LAUNCHED" -lt "$COUNT" ] && [ "$HARD_FAIL" -eq 0 ]; do
     idx=-1
     for ((j=0; j<NTASK; j++)); do
@@ -2522,16 +2425,22 @@ _try_launch() {
       if _left_queue "${TASK_FILES[$j]}"; then
         STATE[$j]=2; LAUNCHED=$((LAUNCHED + 1)); continue
       fi
-      _is_runnable "${TASK_FILES[$j]}" || { _note_wait "${TASK_FILES[$j]##*/}" deps; continue; }
+      if ! _is_runnable "${TASK_FILES[$j]}"; then
+        _note_wait "${TASK_FILES[$j]##*/}" deps
+        if hit="$(_waits_on_crew "${TASK_FILES[$j]}")"; then
+          _HELD_OUT=1
+          [ "${WAIT_NOTE[$j]}" = "crew $hit" ] || { WAIT_NOTE[$j]="crew $hit"
+            echo "  ⏸ #$(task_id "${TASK_FILES[$j]}") waits on #${hit%% *} (crew: ${hit#* }); it starts once that lands in review/"; }
+        fi
+        continue
+      fi
       _waits_on_post_land "${TASK_FILES[$j]}" && { _note_wait "${TASK_FILES[$j]##*/}" deps; continue; }
       if hit="$(_overlaps_running "$j")"; then
         _note_wait "${TASK_FILES[$j]##*/}" files
-        read -r why rid rpath <<<"$hit"
+        read -r why rid rby rpath <<<"$hit"; [ "$rby" = run ] || _HELD_OUT=1
         if [ "${WAIT_NOTE[$j]}" != "$why $rpath" ]; then
-          WAIT_NOTE[$j]="$why $rpath"
-          case "$why" in shares) why="shares $rpath with running #$rid" ;; uses) why="uses $rpath, which running #$rid changes" ;;
-            *) why="changes $rpath, which running #$rid uses" ;; esac
-          echo "  ⏸ #$(task_id "${TASK_FILES[$j]}") waits: $why"
+          WAIT_NOTE[$j]="$why $rpath"; [ "$rby" = run ] && rby="running #$rid" || rby="#$rid (${rby/:/: })"
+          echo "  ⏸ #$(task_id "${TASK_FILES[$j]}") waits: $(sprintbias_hold_why "$why" "$rpath" "$rby")"
         fi
         continue
       fi
@@ -2595,14 +2504,16 @@ _pool_batch_done() {
 sprintbias_announce_provider ${_model_args[@]+"${_model_args[@]}"} 2>&1
 [ "$_LIVE" -eq 1 ] || printf '▸ Running up to %s task(s), --jobs %s (dependency-aware)...\n\n' "$COUNT" "$MAX_JOBS"
 _try_launch
-if [ "$RUNNING" -eq 0 ]; then
+if [ "$RUNNING" -eq 0 ] && [ "$_HELD_OUT" -eq 0 ]; then
   echo "  (no tasks are currently runnable — all remaining wait on unfinished dependencies)"
 fi
 echo ""
 
 # Poll for completions; route each immediately, then try to launch more so
 # dependents released from hold start without waiting for the whole batch.
-while [ "$RUNNING" -gt 0 ]; do
+# A task a crew member's doing/ task holds, or (plan run) one waiting on a task
+# routed to a member, keeps the run polling until that hold ends.
+while [ "$RUNNING" -gt 0 ] || [ "$_HELD_OUT" -eq 1 ]; do
   _progressed=0
   for ((i=0; i<NTASK; i++)); do
     if [ "${STATE[$i]}" -eq 1 ] && [ "${BATCHOF[$i]}" -ge 0 ] && ! kill -0 "${PIDS[$i]}" 2>/dev/null; then
@@ -2633,7 +2544,7 @@ while [ "$RUNNING" -gt 0 ]; do
         PIDS[$i]=$!
         STATE[$i]=3
         sprintbias_journal post_land_started task "$_name"
-        [ "$_LIVE" -eq 1 ] || printf '  ▸ Landing steps running in the background (proof, checks, breaker)\n\n'
+        [ "$_LIVE" -eq 1 ] || printf '  ▸ Landing steps running in the background (proof, files, checks, breaker)\n\n'
         continue
       fi
       STATE[$i]=2
@@ -2665,7 +2576,7 @@ while [ "$RUNNING" -gt 0 ]; do
   done
   _stall_check "$_busy"
   for _sf in ${_STALL_NEW[@]+"${_STALL_NEW[@]}"}; do _pool_add "$_sf"; _progressed=1; done
-  [ "$_progressed" -eq 1 ] && _try_launch
+  { [ "$_progressed" -eq 1 ] || [ "$_HELD_OUT" -eq 1 ]; } && _try_launch
   if [ "$RUNNING" -gt 0 ] && [ "$_PROGRESS_SECS" -gt 0 ] && [ "$SECONDS" -ge "$_next_progress" ]; then
     _pulse=""
     for ((i=0; i<NTASK; i++)); do
@@ -2700,7 +2611,7 @@ while [ "$RUNNING" -gt 0 ]; do
     fi
     _next_progress=$((SECONDS + _PROGRESS_SECS))
   fi
-  [ "$RUNNING" -gt 0 ] && _wait_wake 3
+  [ "$RUNNING" -gt 0 ] || [ "$_HELD_OUT" -eq 1 ] && _wait_wake 3
 done
 exec 9>&-; rm -f "$_WAKE" "$_PULSE_OFF"
 
@@ -2729,7 +2640,7 @@ _done_extra=""
 echo "▸ Done: $COMPLETED completed, $FAILED failed, $INCOMPLETE incomplete, $(( ${#TASK_FILES[@]} - COMPLETED - FAILED - INCOMPLETE )) skipped — total $((TOTAL_ELAPSED / 60))m $((TOTAL_ELAPSED % 60))s${_done_extra}"
 unset _done_extra
 # Inside the pipeline, it prints and journals the cost of the whole run.
-[ -n "$_IN_PIPELINE" ] || [ "$_SB_JOURNAL" = "-" ] || sprintbias_cost_report "$TOTAL_ELAPSED" "$RUN_JOURNAL"
+[ -n "$_IN_PIPELINE" ] || [ "$_SB_JOURNAL" = "-" ] || sprintbias_cost_report "$TOTAL_ELAPSED" "$PLAN_ID" "$RUN_JOURNAL"
 _next_cmd() {
   local rec name id n=0 first=""
   if [ ${#TO_FAIL[@]} -gt 0 ]; then

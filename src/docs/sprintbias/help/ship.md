@@ -21,7 +21,8 @@ sign-off. In order:
   Tests still run and must pass). A person-only task (**Owner**: human)
   closes on it from `backlog/`, `next/` or `review/`.
 - **`--reject <id> "what is wrong"`** — files a linked fix task (below).
-- **`plan:N`** — your sign-off for a whole plan polish left green (below).
+- **`plan:N`** — your sign-off for a whole plan; it polishes first when the
+  code moved since the last green polish (below).
 
 Before closing anything, ship files the `### Doc follow-ups` lines from
 review/ and done/ into the one backlog task that tracks them.
@@ -73,8 +74,9 @@ member of a plan sits in `done/`, ship names `./sprint.sh plan done <id>`.
 
 ## Plan sign-off (`plan:N`)
 
-Your one sign-off for a plan `work` built and polished. It runs no suite and
-no breaker. `--dry-run` previews it and moves nothing.
+Your one sign-off for a plan `work` built. It closes on code polish proved,
+and runs the polish pass itself when it needs to. `--dry-run` previews it,
+runs no polish and moves nothing.
 
 0. **Your results first.** Each `- fail: <what you saw>` line under the
    human test's `## Results` becomes a fix task and turns into
@@ -82,11 +84,15 @@ no breaker. `--dry-run` previews it and moves nothing.
 1. The plan must read **review** (`help plan`). Otherwise ship names each
    open, unproven or missing member, each `held: fix #N`, and each open fix
    task, then stops.
-2. Polish must have passed on this code: `docs/tmp/polish-plan-N.pass` must
-   match a fingerprint of the files outside `docs/tasks/`, `docs/plans/`,
-   `docs/bugs/` and `docs/tmp/`. Otherwise it prints
-   `Not polished on this code yet` and the polish command; exit 1.
-3. A live work run on a member holds the sign-off.
+2. A live work run on a member holds the sign-off.
+3. Polish must have passed on this code: `docs/tmp/polish-plan-N.pass`
+   matches a fingerprint of the files outside `docs/tasks/`, `docs/plans/`,
+   `docs/bugs/` and `docs/tmp/`, and then ship runs no suite and no breaker.
+   With the stamp missing or stale, ship prints `Not polished on this code
+   yet` and runs the plan's polish pass (`help polish`). A green pass goes
+   on to step 4; a pass that files work or stays red names what it filed and
+   `./sprint.sh work`, moves nothing, exit 1. `--dry-run` says ship polishes
+   first and runs nothing.
 4. It refreshes the human test (every `## Signoff (human)` item tagged
    `#ID:`, every `### Assumptions` line tagged `#ID assumed:`), lists each
    `- Consequence:` line, and asks **Is plan N ready to close?** On `y`,
@@ -113,7 +119,7 @@ becomes a fix task first, and the test closes once its fixes are in `done/`.
     ./sprint.sh ship plan:28 --test-later
 
 Exit 0 when no named test failed, 1 when one did (those tasks went back to
-`next/`) or when `plan:N` finds the plan unpolished. Each run ends with one
+`next/`) or when `plan:N`'s polish pass files work or stays red. Each run ends with one
 result line and the next command:
 
     ▸ 1 shipped, 0 sent back to work, 1 held, 0 skipped (no **Tests**)

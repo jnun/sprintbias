@@ -9,7 +9,7 @@ prints empty fields: no verdict.
 """
 import json, re, sys
 
-fences = re.findall(r"(?ms)^ {0,3}(`{3,}|~{3,})[^\n]*\n(.*?)^ {0,3}\1[`~]*[ \t]*$", sys.stdin.read())
+fences = re.findall(r"(?ms)^ {0,3}(`{3,}|~{3,})[^\n]*\n(.*?)^ {0,3}\1[`~]*[ \t]*$", sys.stdin.read().replace("\r", ""))
 words = [w for w in sys.argv[1].upper().split("|") if w] if len(sys.argv) > 1 else []
 try:
     obj = json.loads(fences[-1][1]) if fences else None

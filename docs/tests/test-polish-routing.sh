@@ -7,6 +7,7 @@
 # A stub CLI plays each lane — no real AI provider.
 
 set -euo pipefail
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh" --stub  # the shared AI stub: stub_result, STUB_LIB
 
 PASS=0
 FAIL=0
@@ -30,7 +31,7 @@ rep="$(printf '%s\n' "$prompt" | sed -n 's/^Report file: \([^ ]*\) .*/\1/p' | ta
 printf '%s\n' "$prompt" | sed -n 's|^  docs/tasks/[a-z]*/\([0-9]*\)-.*|lane \1|p' >> "$LANES"
 case "$prompt" in *"Change no file except the report"*) echo safe >> "$LANES" ;; esac
 [ -n "$rep" ] && echo "cases: 1" > "$rep"
-printf '{"type":"result","subtype":"success","num_turns":1,"duration_ms":1,"total_cost_usd":0}\n'
+. "$STUB_LIB" --stub; stub_end
 STUB
 chmod +x "$TMP/stub"
 export LANES="$TMP/lanes"
@@ -222,6 +223,16 @@ if [ -n "$fix" ]; then
   has   "the filed Tests carry only the real failure" "$(grep -m1 '^\*\*Tests\*\*' "$fix")" "**Tests**: docs/tests/real.sh"
   hasnt "the filed text leaves the flaky script out" "$(cat "$fix")" "flaky.sh"
 else bad "the suite failure is filed"; printf '%s\n' "$out" | tail -20 | sed 's/^/      /'; fi
+
+echo ""
+echo "Test 9: run-all.sh's own lines name each failed script once, and the help pages agree on the rerun rule"
+# guards: a real run-all.sh log (batch FAIL, alone FAIL, time-out) feeds the rerun list; help proof once promised PROOF_RERUNS for polish's suite after #780 changed it.
+R="$TMP/r9"; mkdir -p "$R/docs/tests"; : > "$R/docs/tests/test-a.sh"; : > "$R/docs/tests/test-b.sh"
+printf '  ▸ script FAIL (test-a.sh) exit=1 · 3s\n  ▸ script FAIL (test-b.sh) timed out after 400s · 400s\n  ▸ script FAIL alone (test-a.sh) exit=1 · 2s\n' > "$R/suite.log"
+got="$(cd "$R" && bash -c '. "$1/docs/sprintbias/lib.sh" >/dev/null 2>&1; . "$1/docs/sprintbias/scripts/polish-lib.sh" >/dev/null 2>&1; sprintbias_failing_tests "" suite.log' _ "$ROOT" 2>/dev/null || true)"
+[ "$got" = "docs/tests/test-a.sh, docs/tests/test-b.sh" ] && ok "run-all lines: each failed script once, time-out included" || bad "run-all lines: each failed script once, time-out included ($got)"
+has   "help proof: polish's suite reruns only its failed scripts" "$(tr '\n' ' ' < "$ROOT/docs/sprintbias/help/proof.md" | tr -s ' ')" "reruns only its failed scripts, once each, alone"
+hasnt "help proof: polish's suite is not on PROOF_RERUNS" "$(cat "$ROOT/docs/sprintbias/help/proof.md")" "in polish follows the same"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

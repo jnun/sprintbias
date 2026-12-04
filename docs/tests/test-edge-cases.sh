@@ -14,6 +14,7 @@
 # Sandboxed with a stub CLI; no live AI. Discovered by run-all.sh.
 
 set -euo pipefail
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh" --stub  # the shared AI stub: stub_result, STUB_LIB
 
 PASS=0
 FAIL=0
@@ -73,7 +74,7 @@ for f in docs/tasks/doing/*.md docs/tasks/review/*.md docs/tasks/done/*.md; do
         printf '\n## Test log\n\n- bash t.sh — imports twice — duplicate rows\n' >> "$f"
       else
         printf '**Breaker**: 4 cases tried · 1 fixed · 0 filed\n' >> "$f"
-        res=',"result":"```json\n{\"verdict\": \"CLEAN\", \"cases\": 4, \"fixed\": 1, \"filed\": 0}\n```"'
+res="CLEAN"
       fi ;;
     *"Test loop:"*)
       case "$f" in docs/tasks/doing/*) ;; *) continue ;; esac
@@ -82,12 +83,13 @@ for f in docs/tasks/doing/*.md docs/tasks/review/*.md docs/tasks/done/*.md; do
       if [ "${STUB_DECIDED:-0}" = "1" ]; then
         printf '\n## Notes\n\n- Decided: decimal hours (1.5h) stay out of scope, because they need a rounding rule; file a newtask if wanted.\n- Decided: duplicates on re-import are out of scope here; filed as task 2\n- Decided: trailing spaces are out of scope, because the parser trims; filed as #7\n' >> "$f"
       fi
-      res=',"result":"```json\n{\"verdict\": \"REVIEW\"}\n```"'
+res="REVIEW"
       # STUB_MOVE=1: land like a real worker — move to review/ itself.
       [ "${STUB_MOVE:-0}" = "1" ] && mv "$f" docs/tasks/review/ ;;
   esac
 done
-printf '{"type":"result","subtype":"success","num_turns":1,"duration_ms":10,"total_cost_usd":%s%s}\n' "${STUB_COST:-0}" "${res:-}"
+. "$STUB_LIB" --stub; if [ "${res:-}" = CLEAN ]; then stub_end --set "total_cost_usd=${STUB_COST:-0}" CLEAN "" cases=4 fixed=1 filed=0; fi
+stub_end --set "total_cost_usd=${STUB_COST:-0}" ${res:-}
 STUBEOF
     chmod +x "$STUB"
 }
@@ -416,7 +418,7 @@ printf '# Task 421: Human test for plan 12\n\n**Owner**: human\n**Plan**: 12\n\n
 printf '# Plan 12: Input\n\n**Status:** STARTED\n\n## Member tasks\n\n- #420 — member\n- #421 — human test\n' > "$SANDBOX/docs/plans/12-input.md"
 printf '\n## Results\n\n<!-- sb:hint\n       - fail: an example inside a comment\n     -->\n' >> "$SANDBOX/docs/tasks/review/421-human-test.md"
 out="$(prom plan:12 --dry-run || true)"
-has "unpolished: sign-off waits for polish" "$out" "./sprint.sh polish plan:12"
+has "unpolished: --dry-run says ship polishes first" "$out" "ship polishes first"
 is  "unpolished: no AI" "$(prompts)" ""
 (cd "$SANDBOX" && bash -c 'source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/polish-lib.sh
   fp=$(sprintbias_tree_fingerprint "$(sprintbias_suite_cmd)" code); mkdir -p docs/tmp

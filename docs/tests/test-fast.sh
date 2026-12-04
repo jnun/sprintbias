@@ -10,6 +10,7 @@
 # Runs on a temp board so the real config.local is never touched.
 
 set -euo pipefail
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh" --stub  # the shared AI stub: stub_result, STUB_LIB
 
 PASS=0
 FAIL=0
@@ -231,7 +232,7 @@ done
 cat > "$TMP/bin/work-stub" <<'STUB'
 #!/usr/bin/env bash
 while [ $# -gt 0 ]; do case "$1" in -p) printf '%s' "$2" > docs/tmp/prompt.txt; shift 2 ;; *) shift ;; esac; done
-printf '{"type":"result","subtype":"success","num_turns":1,"duration_ms":1,"total_cost_usd":0}\n'
+. "$STUB_LIB" --stub; stub_end
 STUB
 chmod +x "$TMP/bin/work-stub"
 work_exec() {  # work_exec on|off → the prompt work's exec path handed the CLI
@@ -256,7 +257,7 @@ TK="Takeover: #id from <holder> to dill"
 out="$(emit on crew dill 100)"
 check "member (on): message holder or lead"   '[[ "$out" == *"message the holder or the lead first"* ]]'
 check "member (on): lead confirms a stall"     '[[ "$out" == *"Take it only when the lead confirms the holder has stalled"* ]]'
-check "member (on): subagents not in crew"      '[[ "$out" == *"the lead tracks its subagents, which ./sprint.sh crew never lists"* ]]'
+check "member (on): no subagent holders (#787)"  '[[ "$out" != *"tracks its subagents"* ]]'
 check "member (on): neither running in crew"    '[[ "$out" == *"./sprint.sh crew shows neither the holder nor the lead running"* ]]'
 check "member (on): no holder-only agents test" '[[ "$out" != *"shows no live session for the holder"* ]]'
 check "member (on): set Crew to itself"        '[[ "$out" == *"set **Crew** to dill"* ]]'
@@ -272,7 +273,7 @@ check "member (off): rule 3 unchanged"         '[[ "$out" == *"3. Stay inside wh
 check "member (off): no takeover text"         '[[ "$out" != *"Takeover"* && "$out" != *"routing preference"* && "$out" != *"lead confirms"* ]]'
 out="$(emit on crew lead plan:1)"
 check "lead (on): builds too"                  '[[ "$out" == *"you build too"* ]]'
-check "lead (on): takes over returned subagents only" '[[ "$out" == *"take over a held task only once its subagent has returned or stopped"* && "$out" != *"or a member stalls"* ]]'
+check "lead (on): takes over a stopped member only" '[[ "$out" == *"take over a held task only once ./sprint.sh crew shows its member not running"* && "$out" != *"or a member stalls"* ]]'
 check "lead (on): carries the fast rules"     '[[ "$out" == *"$FR"* && "$out" == *"Ask the human only goal questions."* ]]'
 check "lead (on): decides and records"        '[[ "$out" == *"Decide and record like every agent, by the finishing rule above"* ]]'
 check "lead (on): no one-at-a-time decisions"  '[[ "$out" != *"Raise decisions for the human one at a time"* && "$out" != *"Leave product code"* ]]'
@@ -280,7 +281,7 @@ check "lead (on): promote stays the human's"   '[[ "$out" == *"That approval is 
 # Breaker: a fast lead gets the builder rules, but never the member's
 # takeover step (waiting on its own confirmation, or on agents showing it gone).
 check "lead (on): no member takeover step"     '[[ "$out" != *"message the holder or the lead first"* && "$out" != *"Take it only when the lead confirms"* ]]'
-check "lead (on): claim rule points at its takeover line" '[[ "$out" == *"You take one over only as your takeover line below says; then set **Crew** to lead"* ]]'
+check "lead (on): claim rule points at its takeover line" '[[ "$out" == *"You take one over only as your build line below says; then set **Crew** to lead"* ]]'
 check "lead (on): one takeover line on the board" '[[ "$out" == *"Takeover: #id from <holder> to lead, because <why>"* ]]'
 check "lead (on): keeps its lane preference"   '[[ "$out" == *"routing preference"* ]]'
 check "lead (on): no steady wall"              '[[ "$out" != *"Leave it alone and tell the lead"* ]]'
@@ -297,7 +298,7 @@ out="$(emit off crew lead plan:1)"
 check "lead (off): lead bullet"              '[[ "$out" == *"- Leave product code to the members. You plan, route, unblock and check work in review."* ]]'
 check "lead (off): decides and records"       '[[ "$out" == *"Decide and record like every agent, by the finishing rule above"* && "$out" == *"Ask the human only goal questions."* ]]'
 check "lead (off): no one-at-a-time decisions" '[[ "$out" != *"Raise decisions for the human one at a time"* ]]'
-check "lead (off): no takeover or build text"  '[[ "$out" != *"Takeover"* && "$out" != *"you build too"* && "$out" != *"subagent has returned or stopped"* ]]'
+check "lead (off): no takeover or build text"  '[[ "$out" != *"Takeover"* && "$out" != *"you build too"* && "$out" != *"take over a held task"* ]]'
 
 # ── Plan chat reach (task 418) ───────────────────────────────────────
 # Every mode: newtask, task edits, reciprocal cross-plan deps, backlog/ ↔ next/,

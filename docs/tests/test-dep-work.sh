@@ -21,6 +21,7 @@
 # Discovered by run-all.sh (test-*.sh). Pure shell.
 
 set -euo pipefail
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh" --stub  # the shared AI stub: stub_result, STUB_LIB
 
 PASS=0
 FAIL=0
@@ -266,6 +267,11 @@ out="$(env -u SPRINTBIAS_MODE -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID -u CURSOR_
 assert_eq "no CLI on PATH: the first line names the CLI and ./sprint.sh config" \
     "▸ Emit mode: no AI CLI found (no-such-cli-777 is not on PATH), so the prompts below are for an agent to run. To run the pipeline yourself, install no-such-cli-777 or pick another CLI: ./sprint.sh config" \
     "$(head -1 <<<"$out")"
+# guards: `./sprint.sh -g work N` in an agent session; the hint without -g would run the configured CLI, not Grok.
+out="$(SPRINTBIAS_MODE=emit SPRINTBIAS_CLI=bash _SPRINTBIAS_RUN_FLAGS="-g --fast" bash "$WORK" 9006 2>&1 || true)"
+assert_eq "emit: the exec command keeps the run's global flags (-g, --fast)" \
+    "▸ Emit mode: the prompts below are for the agent running this session. To run the pipeline yourself: SPRINTBIAS_MODE=exec ./sprint.sh -g --fast work 9006" \
+    "$(head -1 <<<"$out")"
 out="$(SPRINTBIAS_MODE=emit SPRINTBIAS_CLI=bash bash "$WORK" 9006 --dry-run 2>&1 || true)"
 assert_eq "--dry-run prints no emit line" "0" "$(grep -c 'Emit mode' <<<"$out" || true)"
 out="$(SPRINTBIAS_MODE=exec SPRINTBIAS_CLI=false bash "$WORK" 9062 2>&1 || true)"
@@ -330,8 +336,7 @@ case "$(eval "printf '%s' \"\${STUB_$id:-done}\"")" in
   crash)  exit 3 ;;
   silent) ;;
 esac
-r=""; grep -qs '^## Completed' "$f" && r=',"result":"```json\n{\"verdict\": \"REVIEW\"}\n```"'
-printf '{"type":"result","subtype":"success"%s}\n' "$r"
+. "$STUB_LIB" --stub; grep -qs '^## Completed' "$f" && stub_end REVIEW; stub_end
 STUBEOF
     chmod +x "$LOOPBOX/stub-cli"
 }
@@ -381,7 +386,7 @@ f="$(grep -oE 'docs/tasks/doing/[0-9]+-item\.md' <<<"$prompt" | head -1)"
 id="$(basename "$f")"; id="${id%%-*}"
 echo "$id" >> docs/tmp/stub-calls
 printf '\n## Completed\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n' >> "$f"
-printf '{"type":"result","subtype":"success","result":"```json\\n{\\"verdict\\": \\"REVIEW\\"}\\n```"}\n'
+. "$STUB_LIB" --stub; stub_end REVIEW
 STUBEOF
     chmod +x "$ORDERBOX/stub-cli"
 }
@@ -448,6 +453,22 @@ t1=$(python3 -c 'import time; print(time.time())')
 assert_eq "a 24-task chain orders in under 2 s" "yes" \
     "$(python3 -c "print('yes' if $t1 - $t0 < 2 else 'no ($t1 - $t0)')")"
 assert_eq "…with the chain head first, carrying all 23 behind it" "100:23" \
+    "$(basename "${TASK_FILES[0]}" | cut -d- -f1):$(_chain_of 100)"
+# fail: under bash 3.2 each sprintbias_tests_use leaked one fd per task pair, so past
+# ~11 tasks every **Depends on** read came back empty and the chain count was cut short.
+assert_eq "…and ranking leaks no file descriptors" "$(ls /dev/fd | wc -l)" \
+    "$(_rank_tasks; ls /dev/fd | wc -l)"
+# fail: with a **Tests** script on every task, each pair re-read Tests and took ~7 s.
+for n in $(seq 100 123); do
+    printf '**Tests**: t%s.sh\n' "$n" >> "docs/tasks/next/$n-item.md"; echo "covers f$n.sh" > "t$n.sh"
+done
+TASK_FILES=(docs/tasks/next/1*-item.md)
+t0=$(python3 -c 'import time; print(time.time())')
+_rank_tasks
+t1=$(python3 -c 'import time; print(time.time())')
+assert_eq "a 24-task chain with a Tests script on each orders in under 2 s" "yes" \
+    "$(python3 -c "print('yes' if $t1 - $t0 < 2 else 'no ($t1 - $t0)')")"
+assert_eq "…and still carries all 23 behind the head" "100:23" \
     "$(basename "${TASK_FILES[0]}" | cut -d- -f1):$(_chain_of 100)"
 cd "$BOARD"
 

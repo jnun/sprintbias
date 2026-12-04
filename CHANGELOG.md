@@ -9,6 +9,30 @@ renames that section to the new version and date on each bump.
 
 ## Unreleased
 
+## 0.0.164 — 2026-12-04
+
+### Added
+
+- `./sprint.sh work` checks each landed task's `### Files changed` against the files it declared (Touching, Uses, Tests) and prints a `Files` line naming any extra path. When another running task declares that file, the worker gets one round to declare its change or undo it before the task lands.
+- `./sprint.sh status <id>` shows how far a task's automated checks are (`Done when: 6/6 checked`) and what only you can check (`Signoff: 2 for you: …`, naming the plan's human test that holds them), so one command answers whether a task needs your sign-off.
+
+### Changed
+
+- The task-writing rules now sit as five short lines at the top of the task template: name the problem, what done looks like and the guides it rests on, point at code by file or function, and write plain positive sentences. Every AI prompt that writes a task points there, and the readiness check notes finished work by file or function, not line numbers.
+- `./sprint.sh plan start` now moves each `## Signoff (human)` check out of its task and into the plan's one human test, so each check has one home and agent tasks carry no person steps; before, the check was copied and kept in step in both places. A check added later moves on the next `plan start`, `work plan:N` or `plan check N`, and a line you edit in the human test stays as you wrote it. Assumptions are still copied. The start now ends with one `You need to do #ID <title> before plan N can close → ./sprint.sh ship --accept ID` line per person-only task, in place of a count, and `plan check N` lists the same lines while they are open. An agent task that depends on the human test no longer waits on it.
+- The manual's agent rules now say a task in `done/` stays done: what you learn from it goes into a new task or plan.
+- `./sprint.sh ship plan:N` now runs polish itself when the code changed since the plan's last green polish, then asks the close question in the same run; before, it stopped and asked you to run `polish plan:N` first. When polish files work or the suite stays red, ship names what it filed and `./sprint.sh work`, and moves nothing.
+- A crew lead on a plan now sets **Crew** on every task that needs a member's power, all at once, then starts `work plan:N` for the rest, in place of running every task itself as subagents in waves. Each member takes its routed tasks once their **Depends on** land, with no word from the lead. `work` leaves a next/ task routed to a member (and a member's claim in doing/) to that member and names it at run end; `work plan:N` waits while one of its tasks waits on a routed one and starts it once that lands, so the plan's last landing, from either side, names `./sprint.sh ship plan:N`.
+- Crew is now for members with different powers (production access, a provider CLI, credentials) and sessions you steer; `help crew`, the crew guide and the manual send a plan of clear tasks to `./sprint.sh work plan:N`. A crew lead past its context mark now hands off in place in every terminal, tmux included: it rewrites `### Lead notes` and names `./sprint.sh crew <lead> plan:N`, and the fresh lead resumes from the plan's `## Crew`. The `**Handoff:**` line on plan boards, the second lead opened beside the first in tmux, and the `CREW_HANDOFF_OVERLAP` setting are gone; an old board's `**Handoff:**` line reads as plain text. Crew sessions get the same context-handoff note as every other session SprintBias starts.
+
+### Fixed
+
+- An AI pass that stops at its turn limit (`plan start` and `refine` reviews, `plan think`, the `chat` folder and bug sweeps, the breaker) now continues from its saved work and finishes, up to two continuations, in place of leaving files half edited for you to finish by hand. Claude resumes the same session; Grok starts a fresh pass told its edits stand. A pass still stopped after two prints one line naming the work left, and the command's next run picks it up. A spent budget still stops at once.
+- A `work` run's Cost line counts only the AI sessions the run started: commands an AI session runs (a test suite, a nested `chat` or `crew`) no longer inflate its AI time. A `work plan N` run's Cost line, and `status`'s Last run line, now end with the plan's fix-task count (`· 2 fix tasks`).
+- `work` keeps a task apart from one changing a file its own **Tests** scripts name, even when its **Uses:** line misses it, and the readiness check now asks for the **Touching:** and **Uses:** lines like the rest of `## Grounding`.
+- An AI session whose final message ends its lines with CRLF now has its JSON result read; before, the step read no verdict, so a finished `work` task took the resume path.
+- The file hold runs both ways between `work` and crew members: `work` waits on a task a live crew member holds in doing/, and `crew <member> <id>` waits on one held by `work` or another member, each naming the task and its holder.
+
 ## 0.0.163 — 2026-12-02
 
 ### Changed

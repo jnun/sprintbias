@@ -10,6 +10,7 @@
 # Discovered by run-all.sh (test-*.sh). Stub CLI, no live AI.
 
 set -euo pipefail
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh" --stub  # the shared AI stub: stub_result, STUB_LIB
 export SPRINTBIAS_BREAK=off
 
 # shellcheck source=lib-promote.sh
@@ -72,7 +73,7 @@ if [ -n "${STUB_FOR:-}" ] && grep -qF -- "$STUB_FOR" <<<"$prompt"; then
 else
   printf 'cases: 2\n' > "$rep"
 fi
-printf '{"type":"result","subtype":"success","num_turns":1,"duration_ms":10,"total_cost_usd":0}\n'
+. "$STUB_LIB" --stub; stub_end
 STUBEOF
     chmod +x "$PSTUB"
     cp "$SPRINTBIAS_SRC/../tasks/.TEMPLATE-task.md" "$BOARD/docs/tasks/.TEMPLATE-task.md"

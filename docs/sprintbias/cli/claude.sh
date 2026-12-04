@@ -245,7 +245,8 @@ _SPRINTBIAS_TRANSIENT_RE='API Error|Connection (closed|error|reset)|overloaded|r
 _SPRINTBIAS_FATAL_RE='invalid.{0,12}(api.?key|token)|authentication_error|unauthoriz|/login|please (run|log|sign).{0,4}(in|/login)|OAuth|token (has )?expired|re-?authenticat|credit balance'
 
 # Deterministic caps and malformed-invocation failures. Unlike a transient blip,
-# the NEXT attempt would hit the identical wall — a turn limit is still a turn
+# the NEXT attempt of this loop would hit the identical wall (a turn cap continues
+# in the run layer instead, lib.sh _sprintbias_continue) — a turn limit is still a turn
 # limit, a budget cap still a budget cap, a bad flag still a bad flag — so
 # retrying only wastes time and tokens. These are the ONLY non-fatal failures
 # that skip the retry; every other observed failure (including novel crash
@@ -260,8 +261,11 @@ sprintbias_provider_exec() {
   # ── Parse provider-neutral arguments ──────────────────────────────
   local prompt="" model="" max_turns="" tools="" permissions=""
   local output_format="" budget="" name="" system_prompt=""
-  local skip_permissions=0
+  local skip_permissions=0 resume_from=""
   local -a extra_args=()
+  # What stopped the pass, for the run layer's turn-limit continuation (lib.sh
+  # _sprintbias_continue): max_turns | budget | empty; and its session id.
+  SPRINTBIAS_EXEC_STOP="" SPRINTBIAS_EXEC_SESSION=""
 
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -274,6 +278,7 @@ sprintbias_provider_exec() {
       --budget)              budget="$2";        shift 2 ;;
       --name)                name="$2";          shift 2 ;;
       --append-system-prompt) system_prompt="$2"; shift 2 ;;
+      --resume-session)      resume_from="$2";   shift 2 ;;
       --skip-permissions)    skip_permissions=1; shift ;;
       # Callers must not need Claude-only flags; profiles own them. Drop if
       # a legacy call site still passes --verbose (we re-add when stream-json).
@@ -324,7 +329,7 @@ sprintbias_provider_exec() {
 
   local resume_prompt="Our connection broke mid-response and this session has been resumed. Review the conversation above and pick up exactly where you left off — do not redo completed work. If no prior progress is visible, start the task from the beginning using the original instructions. The original output requirements still apply."
 
-  local attempt=0 rc=0 session="" live=0
+  local attempt=0 rc=0 session="$resume_from" live=0
   local out errf errtext
   out="$(mktemp)" || return 1
   errf="$(mktemp)" || { rm -f "$out"; return 1; }
@@ -345,6 +350,9 @@ sprintbias_provider_exec() {
     local -a cmd=("$SPRINTBIAS_CLI")
     if [ "$attempt" -gt 1 ] && [ -n "$session" ]; then
       cmd+=(--resume "$session" -p "$resume_prompt")
+    elif [ -n "$session" ] && [ -n "$prompt" ]; then
+      # A turn-limit continuation: the same session, told to finish.
+      cmd+=(--resume "$session" -p "$prompt")
     elif [ -n "$system_prompt" ]; then
       cmd+=(--append-system-prompt "$system_prompt")
     elif [ -n "$prompt" ]; then
@@ -453,8 +461,10 @@ $_SPRINTBIAS_RESULT_PARSE_PY" "$out" > "$errtext" 2>/dev/null; then
         transient=1; timed_out=1
       elif [ -n "$subtype" ]; then
         # The result says what stopped it. A turn or budget cap is the same
-        # wall next time; any other subtype (error_during_execution, …) is
-        # resumed, whatever words its text happens to contain.
+        # wall for this attempt loop (a turn cap continues in the run layer,
+        # lib.sh _sprintbias_continue); any other subtype
+        # (error_during_execution, …) is resumed, whatever words its text
+        # happens to contain.
         case "$subtype" in
           error_max_turns|error_max_budget*) ;;
           *) transient=1 ;;
@@ -489,6 +499,18 @@ $_SPRINTBIAS_RESULT_PARSE_PY" "$out" > "$errtext" 2>/dev/null; then
       if [ "$failed" -eq 1 ] && [ "$rc" -eq 0 ]; then
         rc=1
       fi
+      if [ "$failed" -eq 1 ]; then
+        case "$subtype" in
+          error_max_turns)   SPRINTBIAS_EXEC_STOP=max_turns ;;
+          error_max_budget*) SPRINTBIAS_EXEC_STOP=budget ;;
+          "")
+            # No result object (text output): the CLI's own turn-cap line.
+            if tail -n 3 "$out" "$errf" 2>/dev/null | grep -qiE 'max.?turns (reached|exceeded|limit)|reached.{0,8}max.?turns'; then
+              SPRINTBIAS_EXEC_STOP=max_turns
+            fi ;;
+        esac
+        SPRINTBIAS_EXEC_SESSION=$(grep -oE '"session_id" *: *"[^"]*"' "$out" 2>/dev/null | tail -1 | sed 's/.*"\([^"]*\)"$/\1/') || SPRINTBIAS_EXEC_SESSION=""
+      fi
       [ "$live" -eq 1 ] || cat "$out"
       [ -s "$errf" ] && cat "$errf" >&2
       rm -f "$out" "$errf" "$errtext"
@@ -514,6 +536,9 @@ $_SPRINTBIAS_RESULT_PARSE_PY" "$out" > "$errtext" 2>/dev/null; then
 # This provider can host a live interactive session (see sprintbias_interactive_ok
 # in lib.sh, which gates on this flag). Set at source time so the gate sees it.
 SPRINTBIAS_PROVIDER_INTERACTIVE=1
+# A pass stopped at its turn limit resumes its own session (--resume-session ID);
+# the run layer reads this flag (lib.sh _sprintbias_continue).
+SPRINTBIAS_PROVIDER_RESUME=1
 
 # sprintbias_provider_interactive — launch an INTERACTIVE Claude Code session.
 #

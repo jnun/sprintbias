@@ -17,6 +17,7 @@
 # Sandboxed in a temp dir with a stub CLI; no live AI. Discovered by run-all.sh.
 
 set -euo pipefail
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh" --stub  # the shared AI stub: stub_result, STUB_LIB
 
 PASS=0
 FAIL=0
@@ -88,7 +89,7 @@ for f in docs/tasks/doing/*.md; do
   esac
 done
 v=REVIEW; [ "${STUB_END:-}" = decision ] && v=DECISION
-printf '{"type":"result","subtype":"success","num_turns":1,"duration_ms":10,"total_cost_usd":0,"result":"```json\\n{\\"verdict\\": \\"%s\\"}\\n```"}\n' "$v"
+. "$STUB_LIB" --stub; stub_end "$v"
 STUBEOF
     chmod +x "$STUB"
 }
@@ -139,8 +140,9 @@ printf '#!/usr/bin/env bash\n[ -n "${BRK_WRITE:-}" ] && printf "**Breaker**: 2 c
 # A breaker that writes its line also ends with its JSON result (#684).
 sed -i.b '$d' "$BRK_TMP/cli" && rm -f "$BRK_TMP/cli.b"
 cat >> "$BRK_TMP/cli" <<'CLI'
-[ -n "${BRK_WRITE:-}" ] && echo '{"result":"```json\n{\"verdict\": \"CLEAN\", \"cases\": 2, \"fixed\": 0, \"filed\": 0}\n```"}'
-[ -n "${BRK_JSON:-}" ] && echo '{"result":"```json\n{\"verdict\": \"CLEAN\", \"cases\": 1, \"fixed\": 0, \"filed\": 0}\n```"}'
+. "$STUB_LIB" --stub
+[ -n "${BRK_WRITE:-}" ] && stub_end CLEAN "" cases=2 fixed=0 filed=0
+[ -n "${BRK_JSON:-}" ] && stub_end CLEAN "" cases=1 fixed=0 filed=0
 exit 0
 CLI
 chmod +x "$BRK_TMP/cli"
@@ -372,7 +374,7 @@ cat > "$SANDBOX/stub-cli" <<'STUBEOF'
 for f in docs/tasks/doing/*.md; do
   printf '\n## Completed\n\n**Summary**: did it\n\n## Test log\n\n- one failure\n\n### Files changed\na.sh\n\n## Completed\n\n### Decided\n- Decided: y\n' >> "$f"
 done
-printf '{"type":"result","subtype":"success","num_turns":1,"duration_ms":10,"total_cost_usd":0,"result":"```json\\n{\\"verdict\\": \\"REVIEW\\"}\\n```"}\n'
+. "$STUB_LIB" --stub; stub_end REVIEW
 STUBEOF
 out="$(run_exec)"
 body="$(cat "$SANDBOX/$R100")"
@@ -432,7 +434,8 @@ setup
 out="$(STUB_END=proof run_exec)"
 assert_contains "Header counts the landed task" "$out" "▸ Your turn — 1 task(s) built and waiting for you"
 # A name in TO_REVIEW whose file has gone (moved by another agent) is not counted.
-fn="$(awk '/^_close_cmd\(\) \{/{f=1} f; f&&/^_report_human_review\(\) \{/{g=1} g&&/^}$/{exit}' "$WORK")"
+fn="$(awk '/^_close_cmd\(\) \{/{f=1} /^_report_unproven\(\) \{/{exit} f' "$WORK")
+$(awk '/^_report_human_review\(\) \{/{f=1} f; f&&/^}$/{exit}' "$(dirname "$WORK")/work-lib.sh")"
 out="$(cd "$SANDBOX" && bash -c "$fn"'
     sprintbias_grounding_conflicts() { :; }; sprintbias_has_proof() { return 0; }
     REVIEW_DIR=docs/tasks/review; TO_REVIEW=(100-original.md 999-gone.md); _report_human_review' 2>&1)"
@@ -491,16 +494,16 @@ echo "$id" >> docs/tmp/stub-calls
 n="$(grep -c "^$id\$" docs/tmp/stub-calls)"
 printf '%s' "$prompt" > "docs/tmp/stub-prompt-$id-$n.txt"
 mode="$(eval "printf '%s' \"\${STUB_$id:-done}\"")"
-ok='{"type":"result","subtype":"success","is_error":false,"num_turns":1,"total_cost_usd":0,"result":"done"}'
+. "$STUB_LIB" --stub; ok="$(stub_result --set is_error=false --raw done)"
 # okv WORD -> the success line ending with WORD's JSON result.
-okv() { printf '{"type":"result","subtype":"success","is_error":false,"num_turns":1,"total_cost_usd":0,"result":"```json\\n{\\"verdict\\": \\"%s\\"}\\n```"}\n' "$1"; }
+okv() { stub_result --set is_error=false "$1"; }
 [ "$mode" = nostart ] && exit 1
 printf '%s\n' '{"type":"system","subtype":"init","session_id":"s1"}'
 case "$mode" in
   done)    printf '\n## Completed\n\n- Edited sample.txt\n' >> "$f"; okv REVIEW ;;
-  crash)   printf '%s\n' '{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":2}' ;;
-  turns)   printf '%s\n' '{"type":"result","subtype":"error_max_turns","is_error":true,"num_turns":9}'; exit 1 ;;
-  budget)  printf '%s\n' '{"type":"result","subtype":"error_max_budget_usd","is_error":true,"result":null,"errors":["Reached maximum budget ($5)"]}'; exit 1 ;;
+  crash)   stub_result --error error_during_execution --set num_turns=2 ;;
+  turns)   STUB_RC=1 stub_end --error error_max_turns --set num_turns=9 ;;
+  budget)  STUB_RC=1 stub_end --error error_max_budget_usd --drop num_turns --drop duration_ms --drop total_cost_usd --set result=null --set 'errors=["Reached maximum budget ($5)"]' ;;
   silent)  printf '%s\n' "$ok" ;;
   late)    if [ "$n" -ge 2 ]; then printf '\n## Completed\n\n- Finished on the nudge\n' >> "$f"; okv REVIEW; else printf '%s\n' "$ok"; fi ;;
   decision) printf '\n## Outcome\n**Result**: decision\n**Reason**: needs the production API key\n' >> "$f"; okv DECISION ;;

@@ -99,6 +99,7 @@ Tests run: `bash docs/tests/test-session-result.sh`, `test-work-landing.sh`, `te
 - Decided: to keep the worker prompt under `test-policy.sh`'s word cap, the prompt drops "(or an older ## Success criteria)" (plan-think converts those) and "Prior '## Outcome': fix its Reason" (the shell now drops or rewrites a stale Outcome from the result), and the doc-sync lines read shorter.
 - Decided: `_reset_completed` and `_strip_outcome` became one `_strip_section`, to keep `work.sh` at its 2750-line cap.
 - Decided: `build.md` ## Session result names the worker, because this task's Done when asks for it.
+- Decided: fixed session-result.py drops every `\r` before it finds the fences, because a final message with CRLF line ends read as no verdict and sent a finished task down the resume path; `bash docs/tests/test-session-result.sh` holds both providers.
 
 ### Edges found
 - Lifecycle: a task held incomplete for no JSON result still has `## Completed`, so the next run's doing/ sweep would have moved it to review/ with no session; fixed (`_done_in_doing`), tested in `test-work-landing.sh` 12.
@@ -133,4 +134,5 @@ Tests run: `bash docs/tests/test-session-result.sh`, `test-work-landing.sh`, `te
 
 **Breaker**: 9 cases tried · polish
 
-**Polished**: 2026-12-02 · 2 fixed · 0 filed
+
+**Polished**: 2026-12-04 · 1 fixed · 0 filed

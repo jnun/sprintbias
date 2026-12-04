@@ -312,9 +312,9 @@ unset _how
 
 echo "Help"
 HELP="$(tr '\n' ' ' < "$ROOT/docs/sprintbias/help/plan.md")"
-has   "plan think reads the Shape block"      "$HELP" "It reads the plan's Shape block"
-has   "split members become one-session tasks" "$HELP" "flagged \`split\` becomes tasks that each fit one worker session"
-has   "sweep moves into its own task"         "$HELP" "each \`sweep\` moves into its own task after the change"
+has   "plan think reads the Shape block"      "$HELP" "It reads \`plan check\`'s Shape block as facts"
+has   "split members become one-session tasks" "$HELP" "a \`split\` member becomes tasks that each fit one session"
+has   "sweep moves into its own task"         "$HELP" "a \`sweep\` moves into its own task after the change"
 
 echo "Prompt"
 PROMPT_SRC="$(cat "$SCRIPT")"

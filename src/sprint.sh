@@ -664,7 +664,12 @@ cmd_learn() {
 #   ./sprint.sh -g work          # Grok Build for this run
 #   ./sprint.sh --claude chat 12 # Claude Code for this run
 #   ./sprint.sh --fast chat 12   # fast mode for this run (--steady = off)
+# _SPRINTBIAS_RUN_FLAGS keeps them, so a printed command can repeat them.
+export _SPRINTBIAS_RUN_FLAGS=""
 while [ $# -gt 0 ]; do
+    case "$1" in
+        -c|--claude|-g|--grok|--fast|--steady) _SPRINTBIAS_RUN_FLAGS="${_SPRINTBIAS_RUN_FLAGS:+$_SPRINTBIAS_RUN_FLAGS }$1" ;;
+    esac
     case "$1" in
         -c|--claude)
             export SPRINTBIAS_CLI=claude

@@ -2,9 +2,9 @@
 
 ## Core Principle
 
-**A task is a super-helpful user story, not a build script.** Write in plain
-English what is wrong and what "done" looks like. The developer — human or AI —
-chooses how to implement. Micromanaging steps slows work and closes options.
+**The task rules live at the top of `docs/tasks/.TEMPLATE-task.md`.** Read
+them before you write or rewrite a task; every task starts from that template.
+This guide covers the sections, header fields and flow around them.
 
 **Plain text.** Write words, lists and tables. A tool's own output line is
 data; keep it in backticks. Emoji, color, badges and drawn ASCII art add no
@@ -25,7 +25,7 @@ optional fuel or post-work audit.
 |---|---|---|
 | **## Problem** | Yes | Clear, simple language. Concisely define the problem at a high level. |
 | **## Done when (automated)** | Yes | What done looks like, each outcome with the test or command that proves it. When these pass, an agent may land the task. |
-| **## Signoff (human)** | When a person must judge | What only a person can check: user stories to try, screens to look at, real hardware. Never holds the work; a plan gathers these into one human test. |
+| **## Signoff (human)** | When a person must judge | What only a person can check: user stories to try, screens to look at, real hardware. Never holds the work; a plan moves these into one human test. |
 | **## Notes** | No | Helpful hints that assist the developer in figuring out how to work the task. |
 | **## References** | No | Direct paths to docs or files known to be related. |
 | **### Files changed** (under **## Completed**) | After work only | The product files you edited to close the task — one path per line, not this task file. |
@@ -66,13 +66,10 @@ A task with no reasonable reading yet stays in `backlog/` until it is defined.
 Missing access or credentials is built to a stub and the person's step filed
 as an `**Owner**: human` task (`guides/build.md` ## Every change).
 
-## Instruct positively
+## Outcomes and moves
 
-**State the desired path as the rule.** Done when and Signoff say what is true
-when the work is done: "User can log in with email and password", "Export
-completes and the CSV downloads". Rewrite each "don't do X" as the outcome you
-want; keep a lone "never" for a costly invariant ("Never store passwords in
-plain text").
+**State the desired path as the outcome.** "User can log in with email and
+password", "Export completes and the CSV downloads".
 
 **Name the product outcome.** Commit, push and release belong to the person;
 a task that names them is not an ask.
@@ -99,10 +96,8 @@ The header carries the task's place in the larger body of work. Set what applies
 
 ### Problem Section
 
-Clear, simple language — who is affected, what they can't do today, why it
-matters. Prefer 2–5 short sentences, as you'd explain it to a colleague new to
-the area. Loose Gherkin (Given/When/Then) is welcome. The *how* belongs to the
-developer.
+Prefer 2–5 short sentences, as you'd explain it to a colleague new to the
+area. Loose Gherkin (Given/When/Then) is welcome.
 
 ### Done When (automated) Section
 
@@ -133,7 +128,7 @@ proves everything.
 
 **A person-only check never holds the work.** Agents build to the most
 reasonable assumption, prove what a test can reach (simulate the device, stub
-the service), and land the task in `review/`. `plan start` gathers every
+the service), and land the task in `review/`. `plan start` moves every
 member's Signoff (human) items into **one human test** per plan, so write each
 person-only check here, inside the task it verifies.
 
@@ -146,8 +141,9 @@ building past it risks security or safety (live secrets, production data, real
 money, real users, an irreversible step); then its dependents wait for it.
 
 Write each Signoff (human) line as one action and what you see: the exact
-command to type, screen to open or button to press. The line is copied word for
-word into the human test, so reword a check at its source task.
+command to type, screen to open or button to press. The line moves word for
+word into the human test, tagged with the task's id; once moved, reword it
+there. A check added to the task later moves on the next refresh.
 
 ```markdown
 ## Signoff (human)
@@ -196,7 +192,7 @@ src/auth/login.test.ts
 
 ## Verify Before Saving
 
-1. **Problem** is clear, simple, and high-level — someone unfamiliar can understand it
+1. The task follows the rules at the top of `docs/tasks/.TEMPLATE-task.md`
 2. **Done when (automated)** states what done looks like and names the test or command that proves it
 3. **Signoff (human)** holds only what a person must judge; both state the desired path
 4. **Notes** and **References** (if any) are hints and real paths; deep how-to lives in guides

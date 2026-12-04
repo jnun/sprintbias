@@ -315,7 +315,7 @@ Apply the answers to $PLAN_FILE: Goal, Why, member list and order. A conflict wi
   2. **Efficient to build?** The task fits one worker session and names the files it will edit on one **Touching:** line under its header fields. Its **Depends on** line is its build order: it names each member whose work this one builds on, and only those. Order is never traded for speed; work schedules everything else, and holds members that share a file apart on its own.
   3. **Provable?** Its Done when (automated) names the test that proves the behavior, and that test fails on a wrong or sloppy build; where elegance or speed is the point, a check proves it too (one shared helper, a time or size budget).
   4. **More antifragile than before?** Each way it can fail (bad input, a missing tool, a crash midway, a re-run) ends in a plain line and a safe state, a test covers that path, and the code is harder to break after the change than before it.
-  Write each approach call as a - Decided: line in the member's ## Notes, and rewrite its **Problem**, **Done when (automated)** and **Signoff (human)** where they no longer fit: a sharp Problem and a testable Done when, true to the task's intent with no invented scope. An older ## Success criteria becomes ## Done when (automated).
+  Write each approach call as a - Decided: line in the member's ## Notes, and rewrite its **Problem**, **Done when (automated)** and **Signoff (human)** where they no longer fit: a sharp Problem and a testable Done when, true to the task's intent with no invented scope. $(sprintbias_task_rules) An older ## Success criteria becomes ## Done when (automated).
 - **(doing/)**, **(review/)** or **(done/)**: finished as defined, so it stays as written. When the plan genuinely needs more from it (a real blocker, not drift), file a delta task:
         ./sprint.sh newtask \"<short description of the delta the plan now needs>\" --from-plan $PLAN_ID
   then write its **Problem**, **Done when (automated)**, **Signoff (human)** and **Why** in the new file under docs/tasks/backlog/, starting from the code as it stands, adding only the new fix and naming \"builds on #<member id>\", and add its id to $PLAN_FILE's member list.
@@ -567,7 +567,7 @@ analysis_gaps() {
 # run_pass PROMPT -> one provider session, its stream appended to $LOG_FILE and
 # shown live. The filter shows each step, so it claims the line: no dots.
 run_pass() {
-  _SPRINTBIAS_HEARTBEAT_ON=1 sprintbias_run -p "$1" \
+  _SPRINTBIAS_HEARTBEAT_ON=1 SPRINTBIAS_SESSION_TASK="${PLAN_FILE##*/}" sprintbias_run -p "$1" \
     --handoff "$(sprintbias_handoff_steps plan "$PLAN_FILE" "./sprint.sh plan think $PLAN_ID")" \
     ${_model_args[@]+"${_model_args[@]}"} \
     --tools "$TOOLS" \

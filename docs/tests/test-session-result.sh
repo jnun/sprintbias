@@ -49,6 +49,9 @@ then
 ```json
 {"verdict": "FAIL", "summary": "later"}
 ```')" "FAIL|later"
+    # fail: a final message with CRLF line ends read as no verdict, so a landed
+    # task took the resume path (polish lane 1, round trips across platforms).
+    eq "$p: a result with CRLF line ends reads" "$(read_as $p 'PASS|FAIL' "$(printf 'Notes.\r\n```json\r\n{"verdict": "PASS", "summary": "ok"}\r\n```\r\n')")" "PASS|ok"
     eq "$p: a JSON fence followed by a non-JSON one" "$(read_as $p 'PASS|FAIL' "$J
 "'```sh
 echo hi

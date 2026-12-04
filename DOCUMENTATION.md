@@ -38,7 +38,7 @@ shows where work stands); `GETSTARTED.md` covers installing and updating.
 - **held**: waiting in its folder with the reason written on it (a decision, a fix, a dependency).
 - **project map**: `docs/project.md`, pointers to where the project's knowledge lives.
 - **breaker**: a fresh agent that tries to break work in review, one per area in a plan's polish pass.
-- **human test**: one `**Owner**: human` task per plan holding every person-only check as one walkthrough; `ship plan:N` closes it with the plan, or with `--test-later` the plan closes now and `ship --accept <id>` closes the test later.
+- **human test**: one `**Owner**: human` task per plan moving each task's person-only checks into one walkthrough; `ship plan:N` closes it with the plan, or with `--test-later` the plan closes now and `ship --accept <id>` closes the test later.
 - **person-only task**: an `**Owner**: human` task with no `## Results` section (a store listing, an approval); agents leave it where it sits and the person closes it with `./sprint.sh ship --accept <id>`; it holds a dependent only with `**Safety hold**: <why>`.
 - **plan states**: each plan reads in folder words from its members: backlog, next, doing (paused when no live run holds a member), review, done. A plan whose members all sit in `backlog/` is one `work` may start. A plan that needs you keeps its word, its note names the cause (`next (held on #N: <question>)`, a failed run, a stalled claim), and `plan check` exits 3.
 - **the next/ walk**: bare `chat`, a sweep of `next/` after a dependency check.
@@ -56,10 +56,11 @@ it, follow `docs/sprintbias/ai/start.md` in this chat, running its steps.
 1. **Change status by moving the file:** `git mv SRC DEST || mv SRC DEST` (plain
    `mv` covers a new, untracked file).
 2. **Create work with `./sprint.sh`** (`newtask`, `newbug`, …); it assigns the ID
-   from `docs/sprintbias.state` and fills the folder's `.TEMPLATE-*`.
+   and fills the folder's `.TEMPLATE-*`.
 3. **Leave the framework to `setup.sh`.** It updates `docs/sprintbias/`,
    `sprint.sh` and this manual; your work lives elsewhere under `docs/`.
-4. **Old dates in `review/` or `done/` mean finished work.**
+4. **`review/` and `done/` hold finished work, whatever its date.** Done stays
+   done: carry what you learned into a new task or plan.
 5. **You define, build, land, and perfect; the person approves.** You may run
    `ship <id>` or bare `ship`: it closes to `done/` only tasks whose
    **Tests** pass. `ship --accept`, the `ship plan:N` approval, commit,
@@ -152,16 +153,17 @@ One task's path:
 ```bash
 ./sprint.sh newtask "Add a login button"   # → backlog/12-add-login.md
 ./sprint.sh chat 12                         # define it until it's clear
-./sprint.sh work 12                         # check it into next/; the AI builds, tests, lands it → review/
+./sprint.sh work 12                         # into next/; the AI builds, tests, lands it → review/
 ./sprint.sh ship                         # you sign off: Tests pass → done/ (no Tests: ship --accept 12)
 ```
 
 For grouped work, use the main path **`chat → work → ship plan:N`**: `plan
 start` commits the tasks, each lands on its passing tests (longest chain first),
-then **polish** runs the full suite, one fixing run per area and the suite again
-(`help polish`), and `ship plan:N` is your sign-off.
-For a plan held on your decision, write the answer under the decision task's
-`## Decision`, then run `./sprint.sh ship --accept <N>`.
+then **polish** runs the suite, fixes per area and runs it again (`help
+polish`); `ship plan:N`, your sign-off, re-polishes first if the code moved
+since that pass.
+Plan held on your decision? Answer under the decision task's `## Decision`,
+then `./sprint.sh ship --accept <N>`.
 
 ## Commands
 
@@ -195,7 +197,7 @@ For a plan held on your decision, write the answer under the decision task's
 
 # look — read-only
 ./sprint.sh status              # where work stands, last run's cost, Next:
-./sprint.sh status <id>         # one task: folder, plan, deps, proof, why it waits
+./sprint.sh status <id>         # one task: folder, deps, proof, checks, why it waits
 ./sprint.sh search <keyword>    # search tasks
 ./sprint.sh history [record]    # finished work, newest first (--since <date>); record: write it down
 ./sprint.sh learn               # a 20-second demo; writes nothing
@@ -213,10 +215,9 @@ listed beside `sprintbias_journal` in `docs/sprintbias/lib.sh`.
 
 ## Crew
 
-One agent at a time saves context; a crew saves time. Each member file,
-`docs/crew/<name>.md`, holds its role, reads, lane and report; `crew setup`
-builds a crew and `crew up plan:N` starts the lead on a plan (`help crew`,
-`docs/sprintbias/guides/crew.md`).
+Crew is for members with different powers (production, credentials) or
+sessions you steer; `work plan:N` runs a plan of clear tasks in parallel. Each
+`docs/crew/<name>.md` holds a member's role, reads, lane and report (`help crew`).
 Every member works by these:
 
 1. **Claim through files.** Moving a task into `doing/` with `Crew` set to your
@@ -224,9 +225,9 @@ Every member works by these:
 2. **Stay in your lane.** Each member touches only what its file allows.
 3. **Land fast and report it.** Land each task with its proof line, tell the
    lead the id and proof, and take your next.
-4. **The lead splits and routes.** It decides like every agent (rule 6), holds
-   the plan in its `## Crew` section, routes each task to the closest lane, and at
-   review runs `polish plan:N` and hands you one `./sprint.sh ship plan:N`.
+4. **The lead routes power tasks.** It holds the plan in its `## Crew`
+   section, routes each power task to its member, starts `work plan:N` for the
+   rest, and at review hands you one `./sprint.sh ship plan:N`.
 5. **Hand off by rule 9.**
 
 ## Provider and model

@@ -25,11 +25,17 @@ Plan 46's last two tasks took 90 minutes. About 8 minutes went to a finished ses
 
 ## Signoff (human)
 
-- [ ] Run the next plan with `./sprint.sh work plan:<id>`: no task waits on a finished session, and a failing suite names its cause on its first lines.
-
 <!--
 AI: Plan guidance is in DOCUMENTATION.md → The pipeline and ./sprint.sh help plan.
 A plan lists task IDs; members stay in their own lifecycle folders, and the
 plan's state reads from theirs. Keep it plain text — no emoji, color, or ASCII art.
 See docs/sprintbias/guides/doc-style.md
 -->
+
+## Polish
+
+Polished 2026-12-04, one fixing run per area.
+
+- docs: 3 fixed · 0 filed
+- docs/tests: 2 fixed · 0 filed
+- suite: green

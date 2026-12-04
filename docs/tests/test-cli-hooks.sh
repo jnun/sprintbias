@@ -67,8 +67,8 @@ for n, line in enumerate(lines, 1):
         if re.match(r'^["\']?\{', val):
             continue  # inline JSON: its hooks run alongside the project's (KK-46)
         v = re.match(r'^"?\$\{?([A-Za-z_][A-Za-z0-9_]*)', val)
-        if v and re.search(r'\b%s="\$\((handoff_hook_settings|sprintbias_handoff_settings)\b' % v.group(1), src):
-            continue  # crew's or lib's handoff JSON; each render is checked below
+        if v and re.search(r'\b%s="\$\(sprintbias_handoff_settings\b' % v.group(1), src):
+            continue  # lib's handoff JSON; its render is checked below
         print("Claude --settings given a file path or unknown value: %s" % line.strip())
 PY
 }
@@ -139,20 +139,6 @@ check "GROK_FOLDER_TRUST" "$(plant gt "$GR" '  export GROK_FOLDER_TRUST=0')" fai
 check "GROK_CLAUDE_HOOKS_ENABLED" "$(plant gc "$GR" '  GROK_CLAUDE_HOOKS_ENABLED=0 "${cmd[@]}"')" fail
 check "allow_managed_hooks_only" "$(plant gm "$GR" '  printf "allow_managed_hooks_only = true\n" >> "$cfg"')" fail
 check "crew: exported GROK_FOLDER_TRUST" "$(plant crg "$CR" 'export GROK_FOLDER_TRUST=0')" fail
-
-echo "Crew handoff --settings renders inline JSON"
-fn="$(sed -n '/^handoff_hook_settings() {/,/^}/p' "$CR")"
-if [ -z "$fn" ]; then
-    bad "handoff_hook_settings found in crew.sh"
-else
-    json="$(SCRIPTS_DIR="$SB/scripts" bash -c "$fn"'; handoff_hook_settings "$1"' _ "$SBX/flag")"
-    if python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert "PostToolUse" in d["hooks"]' "$json" 2>/dev/null; then
-        ok "handoff settings is JSON with hooks"
-    else
-        bad "handoff settings is JSON with hooks (got: ${json:0:80})"
-    fi
-    case "$json" in "{"*) ok "handoff settings is inline, not a path" ;; *) bad "handoff settings is inline, not a path" ;; esac
-fi
 
 echo "Every-session handoff --settings renders inline JSON"
 fn="$(sed -n '/^sprintbias_handoff_settings() {/,/^}/p' "$SB/lib.sh")"

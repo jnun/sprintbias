@@ -217,11 +217,13 @@ t_start=$SECONDS
 write_cause() {
   if [ "$3" -eq 1 ]; then echo "timed out after ${cap}s"; return 0; fi
   local hit
+  # awk caps the lines itself: a head in the pipe would close it early on a
+  # long dump, and pipefail with set -e would then end the suite mid-run.
   hit="$(awk '
     function ind(l) { match(l, /^[ \t]*/); return RLENGTH }
-    found { if (NF && ind($0) > base) { print substr($0, base + 1); next } exit }
-    /^[ \t]*(FAIL|✗|not ok)/ { found = 1; base = ind($0); print substr($0, base + 1) }
-  ' "$1" | head -6)"
+    found { if (NF && ind($0) > base && n < 6) { print substr($0, base + 1); n++; next } exit }
+    /^[ \t]*(FAIL|✗|not ok)/ { found = 1; n = 1; base = ind($0); print substr($0, base + 1) }
+  ' "$1")"
   if [ -n "$hit" ]; then printf '%s\n' "$hit"; return 0; fi
   if grep -q '[^[:space:]]' "$1" 2>/dev/null; then
     echo "exit $2 with no FAIL line; its last output:"
@@ -365,7 +367,7 @@ if [ "$FAIL_S" -gt 0 ]; then
     name="$(basename "${order[$i]}")"
     if grep -q '^timed out after' "$BUF/$i.cause"; then echo "    - $name (timed out)"; else echo "    - $name"; fi
     sed 's/^/        /' "$BUF/$i.cause"
-    echo "        rerun: bash ${order[$i]#$ROOT/}"
+    echo "        rerun: bash ${order[$i]#"$ROOT"/}"
   done
 fi
 if [ "${#FLAKY_NAMES[@]}" -gt 0 ]; then

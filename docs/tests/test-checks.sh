@@ -17,6 +17,7 @@
 # Sandboxed in a temp dir with a stub CLI; no live AI. Discovered by run-all.sh.
 
 set -euo pipefail
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh" --stub  # the shared AI stub: stub_result, STUB_LIB
 
 PASS=0
 FAIL=0
@@ -77,8 +78,7 @@ for f in docs/tasks/doing/*.md; do
   printf '\n## Completed\n\n**Proof**: 2026-11-12 · bash t.sh · pass\n' >> "$f"
   [ "${STUB_MOVE:-0}" = 1 ] && mv "$f" docs/tasks/review/
 done
-r=""; case "$prompt" in *"REVIEW, DECISION"*) r=',"result":"```json\n{\"verdict\": \"REVIEW\"}\n```"' ;; esac
-printf '{"type":"result","subtype":"success","num_turns":1,"duration_ms":10,"total_cost_usd":0%s}\n' "$r"
+. "$STUB_LIB" --stub; case "$prompt" in *"REVIEW, DECISION"*) stub_end REVIEW ;; esac; stub_end
 STUBEOF
     chmod +x "$STUB"
 }

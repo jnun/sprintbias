@@ -13,6 +13,7 @@
 # Dev-only (does not ship).
 
 set -euo pipefail
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh" --stub  # the shared AI stub: stub_result, STUB_LIB
 
 PASS=0
 FAIL=0
@@ -58,8 +59,8 @@ while [ $# -gt 0 ]; do case "$1" in -p) prompt="$2"; shift 2 ;; *) shift ;; esac
 f="$(grep -oE 'Task file: docs/tasks/[a-z]+/[0-9]+-item\.md' <<<"$prompt" | head -1)"
 f="${f#Task file: }"
 r=""
-[ -n "$f" ] && [ -f "$f" ] && printf '\n## Completed\n\n**Summary**: built it.\n\n**Proof**: 2026-12-02 · bash docs/tests/t-pass.sh · pass\n' >> "$f" && r=',"result":"```json\n{\"verdict\": \"REVIEW\"}\n```"'
-printf '{"type":"result","subtype":"success"%s}\n' "$r"
+[ -n "$f" ] && [ -f "$f" ] && printf '\n## Completed\n\n**Summary**: built it.\n\n**Proof**: 2026-12-02 · bash docs/tests/t-pass.sh · pass\n' >> "$f" && r=REVIEW
+. "$STUB_LIB" --stub; stub_end ${r:-}
 STUB
     chmod +x "$P/stub-cli"
 }
@@ -344,7 +345,7 @@ case "$rep" in
     *-lane-*) echo "open #14: a.sh breaks | test: false | files: src/a.sh, src/new.sh" > "$rep" ;;
     ?*) echo "open: it still fails" > "$rep" ;;
 esac
-printf '{"type":"result","subtype":"success"}\n'
+. "$STUB_LIB" --stub; stub_end
 STUB
 chmod +x "$P/polish-cli"
 out="$( (cd "$P" && SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$P/polish-cli" SPRINTBIAS_RETRIES=0 \

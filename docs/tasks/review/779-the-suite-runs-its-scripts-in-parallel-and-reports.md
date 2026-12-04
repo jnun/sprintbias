@@ -29,8 +29,6 @@ The full suite ends with a long log and a bare list of failed script names. A pe
 
 ## Signoff (human)
 
-- Break one test on purpose, run `bash docs/tests/run-all.sh`, and check the summary alone tells you what broke and how to rerun it.
-
 ## Notes
 
 - Decided: the parallel half is already built (the job pool, `-j N`, `RUN_ALL_JOBS`, proven by test-run-all.sh Test 9); the work is the cause summary and `--fail-fast`, because that is what is missing.
@@ -85,12 +83,16 @@ None — task is fully defined.
 **Summary**: `run-all.sh` now ends with each failing script first, each with its cause (first FAIL line and detail, last output lines, or the time-out) and its rerun command, and `--fail-fast` stops at the first failure. Tests run: `bash docs/tests/test-run-all.sh` (79 passed), `bash docs/tests/test-polish-routing.sh` (43 passed), `bash docs/tests/test-commands.sh`.
 
 ### Decided
+- Decided: fixed the rerun command stripped the repo root as an unquoted pattern, so a repo path with brackets printed an absolute, unpasteable rerun; the prefix is now quoted, because `${x#$ROOT/}` treats [..] as a glob
+- Decided: fixed the cause reader capped lines with `, because polish found it
 - Decided: the cause keeps the indent of the detail under the FAIL line (relative to that line) and stops at the first line not more indented or blank, capped at 6 lines, because the unit-script contract prints expected and actual indented under the FAIL line.
 - Decided: a script with no FAIL line shows `exit N with no FAIL line; its last output:` and its last 5 non-blank lines; one with no output shows `exit N with no output`, because an empty cause would leave the person digging again.
 - Decided: the summary order is totals, the `--fail-fast` stop line, Failed (with causes), Flaky, Slowest, because failures lead.
 - Decided: the alone retry prints only its result line; the 20 FAIL lines it grepped are deleted, because the summary now carries the cause.
 - Decided: under `--fail-fast`, scripts that finished before the stop still print their blocks, and the summary counts what was not run or stopped, because the totals then stay honest.
 - Consequence: maintainers gain `run-all.sh --fail-fast`, was none, because a fix loop wants the first break quickly.
+- Decided: the cause reader caps its lines inside awk, with no `head` in the pipe, because a FAIL line over a long indented dump closed the pipe early and pipefail with set -e ended the suite with exit 141 before its summary (test-run-all.sh Test 15, fixture fail-long.sh).
+- Decided: the rerun command strips the repo root as a quoted prefix, because a repo path with brackets left it absolute and broken to paste (test-run-all.sh Test 15).
 
 ### Edges found
 - Empty: a script that exits non-zero with no output (fixture silent.sh).
@@ -105,6 +107,11 @@ None — task is fully defined.
 - docs/tests/fixtures/run-all/silent.sh
 - docs/tests/fixtures/run-all/twice.sh
 - docs/tests/fixtures/run-all/fail-after-mark.sh
+- docs/tests/fixtures/run-all/fail-long.sh
 - docs/guides/running-tests.md
 
 **Proof**: 2026-12-02 · bash docs/tests/test-run-all.sh · pass
+
+**Breaker**: 9 cases tried · polish
+
+**Polished**: 2026-12-04 · 5 fixed · 0 filed

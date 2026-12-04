@@ -93,7 +93,7 @@ report_plan() {
   local UNPROVEN_IDS="" HELD_LINES="" id stage file dstate standing rec
   local OPEN N_REVIEW N_DONE UNPROVEN MISSING TOTAL FIXES _moved HELD _human
   local _counts _roll _def _ht c d WHY_LINES _wid _wtext _wcmd _countline CAUSES _cause_ids
-  local _cp _cid _ccause _cev _shape
+  local _cp _cid _ccause _cev _shape _steps
   [ -n "$PLAN_FILE" ] || PLAN_FILE="$(sprintbias_find_plan "$PLAN_ID")" || return 1
 
   PLAN_TITLE=$(grep -m1 '^# ' "$PLAN_FILE" 2>/dev/null | tr -d '\r' | sed 's/^# *//')
@@ -204,12 +204,18 @@ EOF
       printf '  #%-5s %-8s  %-10s  %s\n' "$1" "$2" "$3" "$(sprintbias_held_label "$1")"
     elif [ "$4" = "human" ] && sprintbias_is_safety_hold "$(sprintbias_task_path "$1")"; then
       printf '  #%-5s %-8s  %-10s  %s\n' "$1" "$2" "$3" "your decision — it holds its dependents"
+    elif [ "$4" = "human" ] && sprintbias_is_person_task "$(sprintbias_task_path "$1")"; then
+      printf '  #%-5s %-8s  %-10s  %s\n' "$1" "$2" "$3" "yours to do — named below"
     elif [ "$4" = "human" ]; then
       printf '  #%-5s %-8s  %-10s  %s\n' "$1" "$2" "$3" "human test — yours to run"
     else
       printf '  #%-5s %-8s  %-10s  %s\n' "$1" "$2" "$3" "${4/-/ }"
     fi
   done
+
+  # ── Each open person-only step, named; agents build past it ──────────
+  _steps="$(sprintbias_plan_person_steps "$PLAN_FILE")"
+  [ -z "$_steps" ] || { echo ""; printf '%s\n' "$_steps" | sed 's/^/  /'; }
 
   # ── Flags: what keeps the plan from review ───────────────────────────
   if [ -n "$HELD_LINES" ]; then
@@ -388,6 +394,17 @@ if [ -z "$(sprintbias_plan_files "$PLAN_ID" 2>/dev/null)" ]; then
   list_plans
   exit 1
 fi
+
+# A started plan's human test takes any check added to a member since the
+# last refresh (lib.sh sprintbias_plan_ensure_human_test), then the index reloads.
+while IFS= read -r _f; do
+  [ -n "$_f" ] || continue
+  case "$(sprintbias_plan_state "$_f")" in backlog|empty) continue ;; esac
+  sprintbias_plan_ensure_human_test "$_f" >/dev/null 2>&1 || true
+done <<EOF
+$(sprintbias_plan_files "$PLAN_ID" 2>/dev/null)
+EOF
+sprintbias_task_index_build
 
 # Every file that carries the id reports in turn (after the one duplicate
 # warning), so a duplicated id hides neither plan.

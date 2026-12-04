@@ -151,18 +151,14 @@ $(sprintbias_policy audit)${SPRINTBIAS_GATE_SPRINT_BLOCK}
 
 The task file is at: $1 — read it first.
 
-The durable brief is a user story, not a build script:
-- ## Problem — clear, simple, high-level: what is wrong and why it matters
-- ## Done when (automated) — what done looks like, each outcome with the test or
-  command that proves it, written in backticks (\`bash docs/tests/test-x.sh\`).
-  When these pass, an agent may land the task.
-- ## Signoff (human) — what only a person can judge (user stories to try,
-  screens to look at); checked at sign-off before done/
-- ## Notes — optional hints that help the developer decide how to work it
-- ## References — optional direct paths to related docs or code
-How to implement is the developer's decision (human or AI). Do not prescribe a
-step-by-step build plan. For a library or detailed technical fix, put new
-technical needs as checkable outcomes under Done when (automated).
+$(sprintbias_task_rules)
+The durable brief:
+- ## Problem
+- ## Done when (automated) — each outcome names its test or command in
+  backticks (\`bash docs/tests/test-x.sh\`). When these pass, an agent may
+  land the task.
+- ## Signoff (human) — what only a person can judge; checked before done/
+- ## Notes and ## References — optional
 An older task with ## Success criteria instead: that section reads as Done when
 (automated). Rename its heading to ## Done when (automated) and add
 ## Signoff (human) after it when you sharpen it.
@@ -265,8 +261,8 @@ comments), replacing one left by a previous review:
 line directly under ## Questions, nothing else on the line. Never DONE.)
 
 ### Already complete
-Code findings: what is already implemented and verified (paths/lines when
-useful) and any quality concern. Nothing yet: "None — no matching
+Code findings: what is already implemented and verified (by file or
+function) and any quality concern. Nothing yet: "None — no matching
 implementation found." and brief bullets of what you checked.
 
 ### Remaining work
@@ -410,6 +406,7 @@ sprintbias_gate_review() {
         # A second session on the same review: the run's cost counts it a rerun.
         SPRINTBIAS_SESSION_STEP=resume sprintbias_run -p "The gate review left ## Grounding incomplete in $task_file; missing: $_gap.
 Read the task file and the sources it touches, then add those lines.
+**Touching:** names the files the work will change; **Uses:** the files outside Touching whose change would break it (what its tests load), or none.
 $(sprintbias_policy build)
 
 $(sprintbias_grounding_rule)
@@ -667,9 +664,9 @@ EOF
 }
 
 # sprintbias_grounding_missing FILE — the ## Grounding lines FILE lacks, on
-# one line, comma-separated (**Sources:**, **Standards:**, **Terms:**,
-# **Conflicts:**), or "## Grounding" when the section is missing. Nothing when
-# all four are there. Reads CRLF files; a line under another ## heading does
+# one line, comma-separated (**Touching:**, **Uses:**, **Sources:**,
+# **Standards:**, **Terms:**, **Conflicts:**; "none" counts as present), or
+# "## Grounding" when the section is missing. Nothing when all six are there. Reads CRLF files; a line under another ## heading does
 # not count, nor does a fenced example. The gate resumes once on a gap, then warns.
 sprintbias_grounding_missing() {
     [ -f "$1" ] || return 0
@@ -679,9 +676,10 @@ sprintbias_grounding_missing() {
         fence { next }
         /^## / { in_g = ($0 ~ /^## Grounding[[:space:]]*$/); if (in_g) seen = 1; next }
         in_g && match($0, /^\*\*(Sources|Standards|Terms|Conflicts):\*\*/) { have[substr($0, 3, RLENGTH - 5)] = 1 }
+        in_g && match($0, /^[[:space:]]*([-*+][[:space:]]+)?\*\*(Touching|Uses)(:\*\*|\*\*[[:space:]]*:)/) { k0 = substr($0, RSTART, RLENGTH); sub(/^[^A-Z]*/, "", k0); sub(/[^A-Za-z].*$/, "", k0); have[k0] = 1 }
         END {
             if (!seen) { print "## Grounding"; exit }
-            n = split("Sources Standards Terms Conflicts", k, " "); out = ""
+            n = split("Touching Uses Sources Standards Terms Conflicts", k, " "); out = ""
             for (i = 1; i <= n; i++) if (!(k[i] in have)) out = out (out == "" ? "" : ", ") "**" k[i] ":**"
             if (out != "") print out
         }

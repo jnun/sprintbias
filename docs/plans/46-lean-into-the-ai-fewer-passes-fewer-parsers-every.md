@@ -81,7 +81,7 @@ See docs/sprintbias/guides/doc-style.md
 
 ## Polish
 
-Polished 2026-12-02, one fixing run per area.
+Polished 2026-12-04, one fixing run per area.
 
-- lane 1: 2 fixed · 0 filed
+- lane 1: did not finish
 - suite: green

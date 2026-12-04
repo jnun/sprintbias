@@ -2,8 +2,8 @@
 
 How to prove a change to SprintBias itself works. For maintainers and agents
 working in this repo; it never ships. A user's own project follows the product
-rule in `DOCUMENTATION.md`: a task's **Tests** while it is built, the full suite
-at plan close. Write docs here by [doc-style.md](../sprintbias/guides/doc-style.md).
+rule in `docs/sprintbias/guides/test.md` ## Proving work: a task's **Tests**
+while it is built, the full suite at plan close and before a release. Write docs here by [doc-style.md](../sprintbias/guides/doc-style.md).
 
 ## Two Kinds of Tests
 

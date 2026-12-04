@@ -337,7 +337,7 @@ $SP_FINDINGS_RENDERED
 
 Walk them one at a time, in order, before the cards. For each:
 1. VERIFY against the named task file first; if already resolved, say so in one line and move on.
-2. STATE in one or two sentences what is wrong and why it matters for running next/.
+2. STATE in one or two sentences the problem and what it costs a run of next/.
 3. RECOMMEND the finding's fix and OFFER TO ACT, inside the task pipeline only:
    - fix a metadata edge (Depends on / Dependents / Parent) through the lib helpers so both ends stay reciprocal (source docs/sprintbias/lib.sh; sprintbias_ensure_reciprocal DEP DEPENDENT for a one-way edge, sprintbias_rewrite_dep_id FROM TO for a folded or renumbered id);
    - stamp or correct a '**Status:**' marker;
@@ -345,6 +345,7 @@ Walk them one at a time, in order, before the cards. For each:
    - a task not defined yet: chain out to './sprint.sh chat <id>' in a fresh window.
 4. MOVE ON: note what is settled, then the next finding.
 An open question: let the person answer, write the answer into the task body as instruction (Done when (automated) when a test proves it, Signoff (human) when a person checks it, otherwise Notes), delete the question, and when the list is empty set it to 'None — task is fully defined.' and '**Status:**' to READY when the brief is workable.
+$(sprintbias_task_rules)
 SP_RULES
 }
 
@@ -740,7 +741,7 @@ start_prefetch() {
     _SPRINTBIAS_HEARTBEAT_ON=1
     _SPRINTBIAS_PROVIDER_ANNOUNCED=1
     rc=0
-    sprintbias_run_bounded "$timeout_sec" - sprintbias_run -p "$(verdict_prompt "$pf_file")" \
+    SPRINTBIAS_SESSION_TASK="${pf_file##*/}" sprintbias_run_bounded "$timeout_sec" - sprintbias_run -p "$(verdict_prompt "$pf_file")" \
       ${_model_args[@]+"${_model_args[@]}"} --max-turns "$MAX_TURNS" --skip-permissions \
       >"$PF_DIR/verdict" 2>/dev/null || rc=$?
     echo "$rc" >"$PF_DIR/rc"
@@ -817,7 +818,7 @@ for i in "${!all_files[@]}"; do
     echo ""
     echo -e "${DIM}[$idx/$total] $taskname — thinking, wait just a minute…${NC}"
     sweep_dir || true
-    verdict=$(sprintbias_run_bounded_dots "$timeout_sec" sprintbias_run -p "$(verdict_prompt "$file")" \
+    verdict=$(SPRINTBIAS_SESSION_TASK="${file##*/}" sprintbias_run_bounded_dots "$timeout_sec" sprintbias_run -p "$(verdict_prompt "$file")" \
       ${_model_args[@]+"${_model_args[@]}"} --max-turns "$MAX_TURNS" --skip-permissions) || true
   fi
 

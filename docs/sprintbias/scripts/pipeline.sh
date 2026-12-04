@@ -250,7 +250,7 @@ done < "$SPRINTBIAS_POLISH_FILED_LIST"
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 _el=$((SECONDS - START))
 echo "▸ Sign-off${STOP:+ (stopped: $STOP)} — $((_el / 60))m $((_el % 60))s, $ROUND work round(s)"
-sprintbias_cost_report "$_el" "${JOURNALS[@]}"
+sprintbias_cost_report "$_el" "$SCOPE_PLAN" "${JOURNALS[@]}"
 echo "  Ready for you:"
 [ ${#READY[@]} -gt 0 ] || echo "    (nothing yet)"
 for _l in ${READY[@]+"${READY[@]}"}; do echo "    $_l"; done

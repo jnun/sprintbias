@@ -8,6 +8,7 @@
 # run-all.sh.
 
 set -euo pipefail
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh" --stub  # the shared AI stub: stub_result, STUB_LIB
 
 PASS=0
 FAIL=0
@@ -276,7 +277,7 @@ cat > "$P/stub" <<'STUB'
 #!/usr/bin/env bash
 p=""; while [ $# -gt 0 ]; do case "$1" in -p) p="$2"; shift 2 ;; *) shift ;; esac; done
 n=$(ls docs/tmp/p.*.txt 2>/dev/null | wc -l | tr -d ' '); printf '%s' "$p" > "docs/tmp/p.$n.txt"
-printf '{"type":"result","subtype":"success","num_turns":1,"duration_ms":1,"total_cost_usd":0}\n'
+. "$STUB_LIB" --stub; stub_end
 STUB
 chmod +x "$P/stub"
 seed() { rm -f "$P"/docs/tasks/*/*.md; printf '# Task 100: Thing\n\n**Plan**: 1\n\nDo it.\n\n## Questions\n\n**Status: READY**\n' > "$P/docs/tasks/$1/100-thing.md"; }
@@ -391,20 +392,28 @@ eq "only other tasks: offer stays" "$(count "$(prof)" "$OFFER")" "1"
 echo "Grounding gaps"
 GM="$SBX/gm"; mkdir -p "$GM"
 gm() { printf "$1" > "$GM/t.md"; (source "$ROOT/docs/sprintbias/lib.sh"; source "$ROOT/docs/sprintbias/scripts/gate-lib.sh"; sprintbias_grounding_missing "$GM/t.md"); }
-FULL='# T\n\n## Grounding\n\n**Sources:** a\n**Standards:** b\n**Terms:** c\n**Conflicts:** d\n'
+FULL='# T\n\n## Grounding\n\n**Touching:** x.sh\n**Uses:** none\n**Sources:** a\n**Standards:** b\n**Terms:** c\n**Conflicts:** d\n'
 eq "full section: nothing" "$(gm "$FULL")" ""
 eq "no section: names it" "$(gm '# T\n\n## Notes\n\nx\n')" "## Grounding"
-eq "one line missing" "$(gm '# T\n\n## Grounding\n\n**Sources:** a\n**Standards:** b\n**Conflicts:** d\n')" "**Terms:**"
-eq "all lines missing" "$(gm '# T\n\n## Grounding\n\ntext\n')" "**Sources:**, **Standards:**, **Terms:**, **Conflicts:**"
-eq "CRLF file reads as full" "$(gm '# T\r\n\r\n## Grounding\r\n\r\n**Sources:** a\r\n**Standards:** b\r\n**Terms:** c\r\n**Conflicts:** d\r\n')" ""
-eq "lines under another heading do not count" "$(gm '# T\n\n## Grounding\n\n**Sources:** a\n\n## Notes\n\n**Standards:** b\n**Terms:** c\n**Conflicts:** d\n')" "**Standards:**, **Terms:**, **Conflicts:**"
-eq "heading with trailing spaces" "$(gm '# T\n\n## Grounding   \n\n**Sources:** a\n**Standards:** b\n**Terms:** c\n**Conflicts:** d\n')" ""
+eq "one line missing" "$(gm '# T\n\n## Grounding\n\n**Touching:** x.sh\n**Uses:** none\n**Sources:** a\n**Standards:** b\n**Conflicts:** d\n')" "**Terms:**"
+eq "all lines missing" "$(gm '# T\n\n## Grounding\n\ntext\n')" "**Touching:**, **Uses:**, **Sources:**, **Standards:**, **Terms:**, **Conflicts:**"
+eq "CRLF file reads as full" "$(gm '# T\r\n\r\n## Grounding\r\n\r\n**Touching:** x.sh\r\n**Uses:** none\r\n**Sources:** a\r\n**Standards:** b\r\n**Terms:** c\r\n**Conflicts:** d\r\n')" ""
+eq "lines under another heading do not count" "$(gm '# T\n\n## Grounding\n\n**Touching:** x.sh\n**Uses:** none\n**Sources:** a\n\n## Notes\n\n**Standards:** b\n**Terms:** c\n**Conflicts:** d\n')" "**Standards:**, **Terms:**, **Conflicts:**"
+eq "heading with trailing spaces" "$(gm '# T\n\n## Grounding   \n\n**Touching:** x.sh\n**Uses:** none\n**Sources:** a\n**Standards:** b\n**Terms:** c\n**Conflicts:** d\n')" ""
 eq "run twice: same output" "$(gm '# T\n\n## Grounding\n\ntext\n')" "$(gm '# T\n\n## Grounding\n\ntext\n')"
 # Breaker (#544): a task that quotes the contract in a fence has no grounding yet.
 eq "fenced example is not the section" "$(gm '# T\n\n## Notes\n\n```\n## Grounding\n\n**Sources:** a\n**Standards:** b\n**Terms:** c\n**Conflicts:** d\n```\n')" "## Grounding"
-eq "fenced ## heading inside the section does not end it" "$(gm '# T\n\n## Grounding\n\n**Sources:** a\n```\n## Example\n```\n**Standards:** b\n**Terms:** c\n**Conflicts:** d\n')" ""
+eq "fenced ## heading inside the section does not end it" "$(gm '# T\n\n## Grounding\n\n**Touching:** x.sh\n**Uses:** none\n**Sources:** a\n```\n## Example\n```\n**Standards:** b\n**Terms:** c\n**Conflicts:** d\n')" ""
+# #760: a READY task names its Touching and Uses lines; none counts, so does a list or bullet form.
+G6='**Sources:** a\n**Standards:** b\n**Terms:** c\n**Conflicts:** d\n'
+eq "no Touching or Uses: both named" "$(gm "# T\n\n## Grounding\n\n$G6")" "**Touching:**, **Uses:**"
+eq "Touching only: Uses named" "$(gm "# T\n\n## Grounding\n\n**Touching:** a.sh\n$G6")" "**Uses:**"
+eq "Uses only: Touching named" "$(gm "# T\n\n## Grounding\n\n**Uses:** lib.sh\n$G6")" "**Touching:**"
+eq "Touching: none and Uses: none count as present" "$(gm "# T\n\n## Grounding\n\n**Touching:** none\n**Uses:** none\n$G6")" ""
+eq "list form and **Touching**: spelling count" "$(gm "# T\n\n## Grounding\n\n**Touching**:\n- a.sh\n- **Uses:** b.sh\n$G6")" ""
+eq "Touching under ## Notes does not count" "$(gm "# T\n\n## Notes\n\n**Touching:** a.sh\n\n## Grounding\n\n**Uses:** none\n$G6")" "**Touching:**"
 eq "empty file: names the section" "$(gm '')" "## Grounding"
-eq "### subsection keeps the section open" "$(gm '# T\n\n## Grounding\n\n**Sources:** a\n### Detail\n**Standards:** b\n**Terms:** c\n**Conflicts:** d\n')" ""
+eq "### subsection keeps the section open" "$(gm '# T\n\n## Grounding\n\n**Touching:** x.sh\n**Uses:** none\n**Sources:** a\n### Detail\n**Standards:** b\n**Terms:** c\n**Conflicts:** d\n')" ""
 
 # The gate resumes once on a gap, then warns; the verdict stands. The stub
 # stamps READY; on the resume prompt (saved to docs/tmp/resume) it fills
@@ -424,10 +433,10 @@ case "$prompt" in
       blocked) perl -pi -e 's/^\*\*Status: READY\*\*/**Status: BLOCKED**/' "$f" ;;
       question) printf '\n### Questions for the developer\n- Which color should it be?\n' >> "$f" ;;
     esac
-    [ "${STUB_G:-}" = none ] || printf '\n## Grounding\n\n**Sources:** a\n**Standards:** b\n**Terms:** None.\n**Conflicts:** None found.\n' >> "$f" ;;
+    [ "${STUB_G:-}" = none ] || printf '\n## Grounding\n\n**Touching:** a.sh\n**Uses:** none\n**Sources:** a\n**Standards:** b\n**Terms:** None.\n**Conflicts:** None found.\n' >> "$f" ;;
   *) printf '\n## Questions\n\n**Status: READY**\n' >> "$f" ;;
 esac
-echo '{"type":"result","subtype":"success","result":"```json\n{\"verdict\": \"READY\"}\n```"}'
+. "$STUB_LIB" --stub; stub_end READY
 STUB
 chmod +x "$GP/cli"
 gate() {
@@ -466,11 +475,11 @@ cat > "$GP/cli2" <<'STUB'
 #!/usr/bin/env bash
 echo call >> docs/tmp/calls
 printf '\n## Questions\n\n**Status: READY**\n' >> docs/tasks/next/9-thing.md
-echo '{"type":"result","subtype":"success","result":"```json\n{\"verdict\": \"READY\"}\n```"}'
+. "$STUB_LIB" --stub; stub_end READY
 STUB
 chmod +x "$GP/cli2"
 rm -f "$GP/docs/tmp/calls"
-printf '# Task 9: Thing\n\n## Done when (automated)\n\n- [ ] `bash t.sh`\n\n## Grounding\n\n**Sources:** a\n**Standards:** b\n**Terms:** None.\n**Conflicts:** None found.\n' > "$GP/docs/tasks/next/9-thing.md"
+printf '# Task 9: Thing\n\n## Done when (automated)\n\n- [ ] `bash t.sh`\n\n## Grounding\n\n**Touching:** t.sh\n**Uses:** none\n**Sources:** a\n**Standards:** b\n**Terms:** None.\n**Conflicts:** None found.\n' > "$GP/docs/tasks/next/9-thing.md"
 out="$(cd "$GP" && SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$GP/cli2" NO_COLOR=1 bash -c '
     source "$1/docs/sprintbias/lib.sh"; source "$1/docs/sprintbias/scripts/gate-lib.sh"
     sprintbias_gate_init gate >/dev/null 2>&1

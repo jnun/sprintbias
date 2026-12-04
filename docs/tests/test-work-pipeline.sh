@@ -84,15 +84,16 @@ rule="$(cd "$B" && bash -c 'source docs/sprintbias/lib.sh; source docs/sprintbia
 hasnt "the lane leaves the Decided line to the shell (one line per fix)" "$rule" "add one line under"
 has   "the lane is told its fixed line is the Decided line" "$rule" "Your fixed line becomes the task's - Decided: line"
 
-echo "Test 4: a person's step joins the plan's human test, and holds nothing"
+echo "Test 4: a person's step moves into the plan's human test, and holds nothing"
 board
 out="$(STUB_PERSON=1 run work plan 1)"
 eq  "no person-step task is filed" "$(ls "$B"/docs/tasks/*/ | grep -c 'person-step' || true)" "0"
 eq  "no member is held" "$(grep -l '^\*\*Held\*\*' "$B"/docs/tasks/*/*.md 2>/dev/null | wc -l | tr -d ' ')" "0"
 s="sign in to the store console — only the account owner holds the login"
-has "the step is in its task's Signoff (human)" "$(cat "$B"/docs/tasks/*/101-*.md)" "- [ ] $s"
 ht="$(grep -l '^# Task [0-9]*: Human test for plan 1' "$B"/docs/tasks/review/*.md 2>/dev/null | head -1)"
-has "the plan's human test holds it" "$(cat "$ht" 2>/dev/null)" "$s"
+has "the plan's human test holds it, tagged" "$(cat "$ht" 2>/dev/null)" "- [ ] #101: $s"
+hasnt "…and it left its task's Signoff (human)" "$(cat "$B"/docs/tasks/*/101-*.md)" "- [ ] $s"
+has "…which keeps its heading" "$(cat "$B"/docs/tasks/*/101-*.md)" "## Signoff (human)"
 has "the sign-off list sends the person to the human test" "$out" "run the human test"
 eq  "work plan 1 leaves plan 2 alone" "$(ls "$B/docs/tasks/backlog" | grep -c '^301-' || true)" "1"
 

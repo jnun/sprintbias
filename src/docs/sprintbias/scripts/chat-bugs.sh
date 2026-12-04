@@ -227,9 +227,8 @@ copy_bug() {
 
 # The glean instructions, shared by exec (glean_bug) and emit mode.
 _GLEAN_RULES="Turn the bug report into an actionable task, as complete as the report and the
-code allow, in one pass. Follow docs/sprintbias/ai/task-creation.md.
-- ## Problem: who is affected, what is wrong, why it matters, in plain words.
-  Keep the filer's meaning; add what the code shows. Keep Steps to reproduce
+code allow, in one pass. $(sprintbias_task_rules)
+- ## Problem: keep the filer's meaning; add what the code shows. Keep Steps to reproduce
   under it, and write them from the code when the report has none.
 - ## Done when (automated): observable outcomes, each with the test or command
   that proves it. One names the Standard (or says the rule is written first).
@@ -248,7 +247,7 @@ $_BUG_STANDARDS"
 # actionable one. A helper step: on failure or timeout the shell copy stands.
 glean_bug() {
   local file="$1" taskfile="$2"
-  sprintbias_run_bounded "$GLEAN_TIMEOUT" - sprintbias_run -p "$(sprintbias_orient)
+  SPRINTBIAS_SESSION_TASK="${file##*/}" sprintbias_run_bounded "$GLEAN_TIMEOUT" - sprintbias_run -p "$(sprintbias_orient)
 Bug report: $file
 Task file:  $taskfile (already holds a copy of the report)
 
@@ -338,7 +337,7 @@ sprintbias_announce_provider ${_verdict_model_args[@]+"${_verdict_model_args[@]}
 # ── 1. Verdicts, in parallel — cheap TRIAGE model, single shot ────────
 verdict_one() {
   local file="${all_files[$1]}"
-  sprintbias_run_bounded "$timeout_sec" - sprintbias_run -p "You are sorting a BUG REPORT (not a task) from $BUGS_DIR/.
+  SPRINTBIAS_SESSION_TASK="${file##*/}" sprintbias_run_bounded "$timeout_sec" - sprintbias_run -p "You are sorting a BUG REPORT (not a task) from $BUGS_DIR/.
 
 $(sprintbias_orient)
 Read the bug file at: $file

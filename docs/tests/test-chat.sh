@@ -65,7 +65,9 @@ has   "features line"         "$out" "- project features in docs/features/ (1 �
 has   "feature name + title"  "$out" "  - billing.md: Feature: Billing"
 has   "ideas line"            "$out" "- project ideas in docs/ideas/ (1 —"
 has   "idea name + title"     "$out" "  - csv-everywhere.md: Idea: CSV everywhere"
-lacks "template skipped"      "$out" ".TEMPLATE-"
+# The task template is named on purpose (task 775); feature and idea templates stay out of CONTEXT.
+lacks "feature template skipped" "$out" ".TEMPLATE-feature"
+lacks "idea template skipped"    "$out" ".TEMPLATE-idea"
 
 echo "Test 2: more than 20 files → first 20 with a count"
 for i in $(seq -w 1 23); do printf '# Feature %s\n' "$i" > "$B/docs/features/f$i.md"; done

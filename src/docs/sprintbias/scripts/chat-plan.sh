@@ -155,7 +155,7 @@ WHAT THE PLAN FILE MUST HOLD
 - ## Member tasks — ordered list, one line each:
     - #ID — short title
   Order = execution order (dependencies first). Checkboxes optional.
-- ## Signoff (human) — optional: what only a person can check across the whole plan. Every member is agent work that lands on assumptions; person-only checks (real hardware, look and feel) live in a member's or the plan's Signoff (human), and plan start gathers them into one human test run at the end. When a candidate member's whole job is a person testing, fold its checks into this section and leave the task out. No member waits on a person: next/ finishes first, then the person tests and does their steps at plan close. A person-only task (**Owner**: human) holds a dependent only with a **Safety hold**: <why> line, for a security or safety risk (live secrets, production data, money, real users).
+- ## Signoff (human) — optional: what only a person can check across the whole plan. Every member is agent work that lands on assumptions; person-only checks (real hardware, look and feel) live in a member's or the plan's Signoff (human), and plan start moves them into one human test run at the end. When a candidate member's whole job is a person testing, fold its checks into this section and leave the task out. No member waits on a person: next/ finishes first, then the person tests and does their steps at plan close. A person-only task (**Owner**: human) holds a dependent only with a **Safety hold**: <why> line, for a security or safety risk (live secrets, production data, money, real users).
 - Order and parallelism live in the members themselves: each member's **Depends on** line and the files it names. plan check computes the shape from them and work runs independent members side by side, so write no order or parallelism notes; a wrong shape is fixed in the member."
 
 APPEND_PROMPT="$APPEND_PROMPT
@@ -165,6 +165,7 @@ REACH — what this session may do
 - Write $PLAN_FILE, and do the planning work it needs:
   - Create a missing task with './sprint.sh newtask \"…\"' (it assigns the id and uses the template), then add it to the member list.
   - Edit task files — members and tasks of other plans: Problem, Done when, Signoff, Notes, fields.
+  - $(sprintbias_task_rules)
   - Set **Depends on** / **Dependents** across plans, always on both sides: A depends on B means A lists B under **Depends on** and B lists A under **Dependents**.
   - Move tasks between backlog/ and next/ with 'git mv SRC DEST || mv SRC DEST'. A task enters next/ only when its ## Questions reads **Status: READY** and its Done when names a test — the bar the gate holds next/ to; anything short of that stays in backlog/.
 - A task keeps its own plan membership: wiring a dependency or editing a task of another plan leaves its **Plan** as it is. Before touching another plan's task, read that plan's Goal, serve both goals, and add to that plan: Touched by plan $PLAN_ID: #id — what and why

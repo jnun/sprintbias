@@ -361,6 +361,21 @@ tf backlog 34 $'**Depends on**: none\n**Owner**: human\n**Safety hold**: Use a |
 out="$(st1 32)"
 has   "question with a pipe: whole text" "$out" "#32    held: #34: Use a | b or c?"
 ends_with "held: accept the decision"    "$out" "Next: ./sprint.sh ship --accept 34"
+# Done when and Signoff: how far the automated checks are, and what a person checks.
+has   "no Done when: none"               "$(st1 1)" "Done when:   none"
+has   "no Signoff: none"                 "$(st1 1)" "Signoff:     none"
+has   "one open box: 0/1 checked"        "$(st1 3)" "Done when:   0/1 checked"
+tf review 40 '**Depends on**: none' $'## Done when (automated)\n\n- [x] a `t.sh`\n- [X] b `t.sh`\n- [ ] c `t.sh`\n- [ ]\n\n## Signoff (human)\n\n<!-- sb:hint  a hint\n     - [ ] not a check -->\n\n- [ ]\n\n## Notes\n\n- [ ] not a check'
+out="$(st1 40)"
+has   "x and X count, an empty box does not" "$out" "Done when:   2/3 checked"
+has   "a hint and an empty box are no signoff" "$out" "Signoff:     none"
+tf review 41 '**Depends on**: none' $'## Done when (automated)\n\n- [x] a `t.sh`\n\n## Signoff (human)\n\n- [ ] The page reads well on a phone, and the buttons are big enough to tap without zooming\n- [x] second'
+out="$(st1 41)"
+has   "signoff: count and the first check, cut" "$out" "Signoff:     2 for you: The page reads well on a phone, and the buttons are big e…"
+tf next 42 $'**Depends on**: none\n**Owner**: human' $'## Signoff (human)\n\n- [ ] #41: The page reads well\n\n## Results\n'
+plan "$B" 43 STARTED 41 42
+has   "plan member: names the human test" "$(st1 41)" "Signoff:     2 for you, in human test #42: The page reads"
+has   "the human test itself: no pointer" "$(st1 42)" "Signoff:     1 for you: #41: The page reads well"
 unset CLAUDE_CONFIG_DIR
 
 # ── status: the last run's cost (task 683) ───────────────────────────

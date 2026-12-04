@@ -134,3 +134,8 @@ Keep it plain text — no emoji, color, or ASCII art. See docs/sprintbias/guides
 - [ ] `docs/sprintbias/guides/build.md` — ## Session result names "promote's done check"; it should read "ship's done check" (governing policy doc, left as written). (from #721)
 - [ ] `docs/guides/running-tests.md` — ## The Tests Field says `./sprint.sh promote` runs a task's Tests and "**Tests** is what promote runs"; both should name `ship`. (from #721)
 - [ ] `docs/project.md` — its stamp carries a commit (`@ 591fc0e`) and now reads stale once; refresh with `./sprint.sh profile` to restamp it with a fingerprint. (from #747)
+- [ ] `DOCUMENTATION.md` — the glossary defines **emit** but not exec; add "**exec** is sprint.sh running the AI CLI itself" beside it (descriptive, but the manual is outside this task's Touching list). (from #777)
+- [ ] `docs/sprintbias/guides/test.md` — the ## Signoff line says a person check "joins" the plan's human test; "moves into" matches the new behavior. (from #756)
+- [ ] `docs/sprintbias/guides/audit.md` — Person steps says a device check "joins" the human test; "moves into" matches. (from #756)
+- [ ] `docs/sprintbias/scripts/crew.sh` — the plan-close lead line says to keep check text "because the refresh matches by text"; after the move only assumptions are matched, so the reason can shrink. (from #756)
+- [ ] `docs/guides/running-tests.md` — the Unit Script Contract's AI row could add: "a test that fakes an AI step prints its result with `stub_result` from `docs/tests/lib-work-stub.sh` (`--stub` loads it alone); `test-ai-stub.sh` guards it", because the rule now has a check. (from #778)

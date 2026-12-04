@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# test-ai-stub.sh — the one shared AI stub (lib-work-stub.sh, #778).
+# Guards that every session result line a test fakes comes from the shared
+# stub, so a change to the result contract (build.md ## Session result) is a
+# one-file edit; proves the stub loads without a board; and reads each step's
+# result through sprintbias_session_result as the verdict and fields build.md
+# documents.
+# Dev-only (does not ship).
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+T="$ROOT/docs/tests"
+PASS=0; FAIL=0
+ok()  { echo "  PASS: $1"; PASS=$((PASS + 1)); }
+bad() { echo "  FAIL: $1"; FAIL=$((FAIL + 1)); }
+eq()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (got '$2', want '$3')"; fi; }
+TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+
+echo "=== the guard: one file writes session result lines ==="
+# A result line opens with {"type":"result" (escaped quotes and spaces count).
+# The shared stub writes them; the two reader tests build them as reader input.
+pat='\{ *\\?["'"'"']type\\?["'"'"'] *: *\\?["'"'"']result\\?["'"'"']'
+others="$(grep -rlE "$pat" "$T" | sed "s|^$T/||" | sort \
+    | grep -vxE 'lib-work-stub\.sh|test-run-interpret\.sh|test-session-result\.sh|test-ai-stub\.sh' || true)"
+if [ -z "$others" ]; then ok "no other file under docs/tests/ writes a result line"
+else bad "these files write their own result line; print it with stub_result from lib-work-stub.sh:"
+    printf '%s\n' "$others" | sed 's/^/      /'; fi
+grep -qE "$pat" "$T/lib-work-stub.sh" && ok "the shared stub writes the result line" || bad "the shared stub writes the result line"
+# The guard's pattern sees each way a result line was written before (#778).
+for s in '{"type":"result","subtype":"success"}' '{\"type\":\"result\"}' '{"type": "result"}' "json.dumps({'type': 'result'})"; do
+    printf '%s\n' "$s" | grep -qE "$pat" && ok "the guard catches: $s" || bad "the guard catches: $s"
+done
+printf '%s\n' '"$mid" != *"\"type\":\"result\""*' | grep -qE "$pat" && bad "a reader's assert is not a writer" || ok "a reader's assert is not a writer"
+# Each test that fakes an AI step loads the shared stub.
+for t in test-checks test-consequences test-dep-work test-edge-cases test-fast test-files-only \
+         test-finish-rule test-live-progress test-next-action test-person-only test-plan-lifecycle \
+         test-policy test-polish-routing test-promote-break test-proof test-work-landing test-work-resume \
+         test-help-resolve test-run-journal test-session-handoff lib-work-pipeline; do
+    grep -q 'lib-work-stub\.sh' "$T/$t.sh" && ok "$t loads the shared stub" || bad "$t loads the shared stub"
+done
+
+echo "=== the stub loads without a board ==="
+out="$( (cd "$TMP" && . "$T/lib-work-stub.sh" --stub && declare -F stub_result stub_end stub_cli \
+    && printf 'lib=%s B=%s PASS=%s\n' "$STUB_LIB" "${B:-}" "${PASS:-}") )"
+case "$out" in *"lib=$T/lib-work-stub.sh B= PASS="*) ok "--stub loads stub_result, stub_end, stub_cli and STUB_LIB" ;;
+    *) bad "--stub loads the helpers alone (got: $out)" ;; esac
+eq "--stub builds nothing in the folder" "$(ls -A "$TMP")" ""
+. "$T/lib-work-stub.sh" --stub
+eq "STUB_LIB is exported to a fake CLI" "$(bash -c 'printf %s "$STUB_LIB"')" "$T/lib-work-stub.sh"
+eq "stub_result defaults to a bare success" "$(stub_result)" \
+    '{"type":"result","subtype":"success","num_turns":1,"duration_ms":1,"total_cost_usd":0}'
+eq "stub_result --error marks the subtype and is_error" \
+    "$(stub_result --error error_max_turns --set num_turns=9 --drop duration_ms)" \
+    '{"type":"result","subtype":"error_max_turns","num_turns":9,"total_cost_usd":0,"is_error":true}'
+
+echo "=== each step's result reads as build.md documents ==="
+S="$TMP/sb"
+mkdir -p "$S/docs/tasks"/{doing,review} "$S/src" && cd "$S"
+printf '# Task 5: Thing\n\n## Questions\n\n**Status: NEEDS INPUT**\n' > docs/tasks/doing/5-thing.md
+stub_cli "$TMP/cli"
+# step PROMPT TOKENS FIELD... -> "verdict|summary|fields" as the reader sees the
+# stub's output for PROMPT.
+step() {
+    local p="$1"; shift
+    "$TMP/cli" -p "$p" > "$TMP/log" 2>/dev/null || true
+    (SPRINTBIAS_CLI=claude bash -c '
+        source "$0/docs/sprintbias/lib.sh"
+        sprintbias_interpret_run "$1"; shift
+        sprintbias_session_result "$@"
+        printf "%s|%s|%s" "$SPRINTBIAS_RESULT_VERDICT" "$SPRINTBIAS_RESULT_SUMMARY" "${SPRINTBIAS_RESULT_FIELDS[*]:-}"' \
+        "$ROOT" "$TMP/log" "$@")
+}
+eq "gate: READY" "$(step 'The task file is at: docs/tasks/doing/5-thing.md — read it first.' 'READY|BLOCKED|COMPLETE')" "READY||"
+grep -q '^\*\*Status: READY\*\*$' docs/tasks/doing/5-thing.md && ok "gate: stamps the task READY" || bad "gate: stamps the task READY"
+eq "gate: COMPLETE" "$(STUB_GATE=COMPLETE step 'The task file is at: docs/tasks/doing/5-thing.md — read it first.' 'READY|BLOCKED|COMPLETE')" "COMPLETE||"
+eq "worker: REVIEW once ## Completed is written" "$(step 'Task file: docs/tasks/doing/5-thing.md' 'REVIEW|DECISION')" "REVIEW|did it|"
+grep -q '^## Completed' docs/tasks/doing/5-thing.md && ok "worker: writes ## Completed" || bad "worker: writes ## Completed"
+eq "worker: DECISION through a hook" "$(printf 'stub_end DECISION "Which vendor, A or B?"\n' > "$TMP/hook"
+    STUB_HOOK="$TMP/hook" step 'Task file: docs/tasks/doing/5-thing.md' 'REVIEW|DECISION')" "DECISION|Which vendor, A or B?|"
+eq "worker: a failed run is no verdict" "$(STUB_FAIL_6=1 step 'Task file: docs/tasks/doing/6-other.md' 'REVIEW|DECISION')" "||"
+eq "breaker: CLEAN with cases, fixed, filed" \
+    "$(step $'You are the breaker\nTask file: docs/tasks/doing/5-thing.md' 'CLEAN|FIXED|FILED' cases fixed filed)" "CLEAN||1 0 0"
+eq "done check: DONE with unmet" "$(STUB_UNMET='#3' step 'Answer with "unmet" listing open items' 'DONE|OPEN' unmet)" "DONE||#3"
+cd "$ROOT"
+
+echo ""
+echo "Results: $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]

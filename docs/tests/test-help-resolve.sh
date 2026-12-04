@@ -9,6 +9,7 @@
 # Runs on a temp board that mirrors an install.
 
 set -euo pipefail
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh" --stub  # the shared AI stub: stub_result, STUB_LIB
 
 PASS=0
 FAIL=0
@@ -117,7 +118,7 @@ for cli in claude grok; do
     cat > "$BIN/$cli" <<EOF
 #!/usr/bin/env bash
 for a in "\$@"; do printf '%s\n' "\$a"; done > "$TMP/$cli.args"
-echo '{"type":"result","subtype":"success","result":"ok","num_turns":1,"session_id":"x"}'
+. "\$STUB_LIB" --stub; stub_result --raw ok --set 'session_id="x"'
 EOF
     chmod +x "$BIN/$cli"
 done

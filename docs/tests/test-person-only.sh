@@ -21,6 +21,7 @@
 # Sandboxed: real scripts, stub CLI, no live AI. Discovered by run-all.sh.
 
 set -euo pipefail
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh" --stub  # the shared AI stub: stub_result, STUB_LIB
 
 PASS=0
 FAIL=0
@@ -71,10 +72,9 @@ case "$prompt" in
 esac
 # A gate review ends with its fenced JSON result (#684's session result).
 if [ -n "$f" ]; then
-  printf '{"type":"result","subtype":"success","num_turns":1,"duration_ms":1,"total_cost_usd":0,"result":"```json\\n{\\"verdict\\": \\"READY\\", \\"summary\\": \\"ok\\"}\\n```"}\n'; exit 0
+  . "$STUB_LIB" --stub; stub_end READY ok
 fi
-r=""; case "$prompt" in *"REVIEW, DECISION"*) r=',"result":"```json\n{\"verdict\": \"REVIEW\"}\n```"' ;; esac
-printf '{"type":"result","subtype":"success","num_turns":1,"duration_ms":1,"total_cost_usd":0%s}\n' "$r"
+. "$STUB_LIB" --stub; case "$prompt" in *"REVIEW, DECISION"*) stub_end REVIEW ;; esac; stub_end
 STUBEOF
 chmod +x "$STUB"
 
@@ -197,6 +197,14 @@ printf '**Safety hold**: live payment keys\n' >> "$B/docs/tasks/next/54-person.m
 out="$(work)"
 has   "a Safety hold names it"           "$out" "depends on 54, which only you can do and which holds for safety"
 is    "…and the dependent waits in next/" "$(in_dir next 53-agent.md)" "yes"
+board
+agent 56 next 57
+printf '# Task 57: Human test for plan 5\n\n**Owner**: human\n**Plan**: 5\n\n## Signoff (human)\n\n- [ ] look\n\n## Results\n' > "$B/docs/tasks/review/57-ht.md"
+out="$(work)"
+is    "the human test holds no dependent: it lands" "$(in_dir review 56-agent.md)" "yes"
+is    "lib: a human test counts as met"   "$(yn sprintbias_dep_landed 57)" "y"
+printf '# Task 58: Keys\n\n**Owner**: human\n**Safety hold**: live payment keys\n' > "$B/docs/tasks/next/58-person.md"
+is    "lib: only a Safety hold holds"     "$(yn sprintbias_dep_landed 58)" "n"
 is    "lib: Safety hold none holds nothing" "$(printf '# T\n\n**Owner**: human\n**Safety hold**: none\n' > "$B/docs/tasks/next/55-person.md"; yn sprintbias_is_safety_hold docs/tasks/next/55-person.md)" "n"
 
 board
@@ -258,6 +266,21 @@ has   "plan start prints the reason"      "$out" "yours → stays in backlog/: 8
 lacks "plan start: no untestable BLOCKED" "$out" "names no test or command"
 out="$(cd "$B" && bash docs/sprintbias/scripts/plan.sh start 8 </dev/null 2>&1 || true)"
 has   "plan start re-run: an Owner: human member stays and is named" "$out" "yours (**Owner**: human), stays in backlog/: #81"
+has   "plan start names each person-only step up front" "$out" "You need to do #81 App store before plan 8 can close → ./sprint.sh ship --accept 81"
+has   "…one line each"                    "$out" "You need to do #82 App store copy before plan 8 can close → ./sprint.sh ship --accept 82"
+lacks "…in place of a count"              "$out" "yours — person work kept"
+pc="$(cd "$B" && bash docs/sprintbias/scripts/plan-check.sh 8 2>&1 || true)"
+has   "plan check lists the same line while it is open" "$pc" "You need to do #81 App store before plan 8 can close → ./sprint.sh ship --accept 81"
+has   "…and its table row points to it"   "$pc" "yours to do — named below"
+lacks "…never as the human test"          "$(grep '^  #81 ' <<<"$pc")" "human test"
+printf '\n## Completed\n\nDone.\n' >> "$B/docs/tasks/next/82-store.md"
+(cd "$B" && mv docs/tasks/next/82-store.md docs/tasks/done/82-store.md)
+pc="$(cd "$B" && bash docs/sprintbias/scripts/plan-check.sh 8 2>&1 || true)"
+lacks "…and drops it once done"           "$pc" "You need to do #82"
+# fail: plan check named a Safety hold decision twice, under Needs you and as a
+# "You need to do" step (test-plan-board.sh golden, #131).
+printf '**Safety hold**: picks the port\n' >> "$B/docs/tasks/backlog/81-store.md"
+lacks "…a Safety hold decision gets no step line" "$(cd "$B" && bash docs/sprintbias/scripts/plan-check.sh 8 2>&1 || true)" "You need to do #81"
 printf '# Task 83: Store again\n\n**Depends on**: none\n' > "$B/docs/tasks/backlog/83-store.md"
 out="$( (cd "$B" && env_clean SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$STUB" bash docs/sprintbias/scripts/gate-to-next.sh docs/tasks/backlog/83-store.md </dev/null 2>&1) || true)"
 is    "gate-to-next keeps person work in backlog/" "$(in_dir backlog 83-store.md)" "yes"

@@ -26,8 +26,9 @@
 # leaves them in backlog (not re-promoted unvetted).
 #
 # Human test: after the start, every member's and the plan's ## Signoff (human)
-# items gather into one **Owner**: human task in review/, listed last in the
-# plan (sprintbias_plan_ensure_human_test). Only a plan with such items gets one.
+# items move into one **Owner**: human task in review/, listed last in the
+# plan (sprintbias_plan_ensure_human_test); each source keeps its empty heading.
+# Only a plan with such items gets one. The run ends naming each person-only task.
 #
 # Plan state reads from the members' folders; a re-run on a started plan heals
 # and gates what is left, interactive or not. Moves use move_file
@@ -430,7 +431,6 @@ declare -a HELD_LINES=()      # READY members held on a decision only the person
 COMPLETE_CT=0  # graded COMPLETE, moved to review/
 ERR_CT=0        # gate errored, member left in backlog/
 EMITTED=0       # a review prompt was emitted for the surrounding agent to run
-PERSON_CT=0     # graded person work (Owner: human), kept in backlog/
 
 if [ "$COMMIT_ONLY" -eq 1 ]; then
   # Pure filesystem move — no AI, no vetting.
@@ -480,9 +480,7 @@ elif [ ${#MOVE_PATHS[@]} -gt 0 ]; then
                  if [ -n "${SPRINTBIAS_GATE_HELD:-}" ]; then
                    HELD_LINES+=("#${name%%-*} held on #$SPRINTBIAS_GATE_HELD, a decision only you can make → answer it, then ./sprint.sh ship --accept $SPRINTBIAS_GATE_HELD")
                  fi ;;
-        PERSON)  PERSON_CT=$((PERSON_CT + 1))
-                 echo "  ⊘ yours → stays in backlog/: $name (**Owner**: human, only you can do it)"
-                 echo "    Done it? → ./sprint.sh ship --accept ${name%%-*}" ;;
+        PERSON)  echo "  ⊘ yours → stays in backlog/: $name (**Owner**: human, only you can do it)" ;;
         BACKLOG) BACKLOG_CT=$((BACKLOG_CT + 1))
                  echo "  ⊘ stays in backlog/: $name — Done when names no test or command → ./sprint.sh chat ${name%%-*}" ;;
         COMPLETE) COMPLETE_CT=$((COMPLETE_CT + 1)); echo "  ✓ COMPLETE → review/: $name" ;;
@@ -506,7 +504,6 @@ elif [ "$COMMIT_ONLY" -eq 1 ]; then
   [ "$DEMOTED" -gt 0 ] && echo "  (demoted $DEMOTED unstamped next/ → backlog/)"
 else
   echo "▸ Plan $PLAN_ID started ($MEMBER_COUNT members): $READY_MOVED ready → next/, $BACKLOG_CT to define, $COMPLETE_CT complete"
-  [ "$PERSON_CT" -gt 0 ] && echo "  ($PERSON_CT yours — person work kept in backlog/; close each with ./sprint.sh ship --accept <id>)"
   [ "$DEMOTED" -gt 0 ] && echo "  (demoted $DEMOTED unstamped next/ → backlog/ before the readiness check)"
   [ "$ERR_CT" -gt 0 ] && echo "  ($ERR_CT readiness check error(s), left in place; logs above) → retry: ./sprint.sh plan start $PLAN_ID"
 fi
@@ -520,13 +517,13 @@ done
 unset _hl
 
 # One human test per plan: every member's and the plan's Signoff (human) items
-# in a single task, parked in review/ for the person. Agents never wait on it.
+# move into a single task, parked in review/ for the person. Agents never wait on it.
 HUMAN_TEST="$(sprintbias_plan_ensure_human_test "$PLAN_FILE" || true)"
 if [ -n "$HUMAN_TEST" ]; then
   echo ""
   echo "  Human test: $HUMAN_TEST"
-  echo "    Every person-only check in this plan, in one task. Agents build on"
-  echo "    assumptions and keep moving. When the plan lands, run its checks, then:"
+  echo "    Every person-only check in this plan, moved into one task. Agents build"
+  echo "    on assumptions and keep moving. When the plan lands, run its checks, then:"
   echo "    → ./sprint.sh ship plan:$PLAN_ID"
 fi
 
@@ -541,6 +538,13 @@ fi
 export SPRINTBIAS_ACTIVE_PLAN_ID="$PLAN_ID"
 export SPRINTBIAS_ACTIVE_PLAN_FILE="$PLAN_FILE"
 export SPRINTBIAS_ACTIVE_PLAN_GOAL="${GOAL:-}"
+
+# Each person-only step, named up front; agents build past it.
+_steps="$(sprintbias_plan_person_steps "$PLAN_FILE")"
+if [ -n "$_steps" ]; then
+  echo ""
+  printf '%s\n' "$_steps" | sed 's/^/  /'
+fi
 
 echo ""
 echo "Next: ./sprint.sh work"
