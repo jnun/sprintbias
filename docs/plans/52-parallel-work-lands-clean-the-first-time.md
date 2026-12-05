@@ -47,8 +47,8 @@ See docs/sprintbias/guides/doc-style.md
 
 ## Polish
 
-Polished 2026-12-04, one fixing run per area.
+Polished 2026-12-05, one fixing run per area.
 
-- docs: 4 fixed · 0 filed
 - docs: 3 fixed · 0 filed
+- docs: 1 fixed · 0 filed
 - suite: green

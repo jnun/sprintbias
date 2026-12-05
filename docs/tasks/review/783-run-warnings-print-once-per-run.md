@@ -98,4 +98,5 @@ Tests run: `bash docs/tests/test-work-pipeline.sh` (78 passed), `bash docs/tests
 
 **Breaker**: 14 cases tried · polish
 
-**Polished**: 2026-12-04 · 5 fixed · 0 filed
+
+**Polished**: 2026-12-05 · 6 fixed · 0 filed

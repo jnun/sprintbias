@@ -129,6 +129,7 @@ test-work-pipeline 123 s, test-work-landing 109, test-chat 97, test-work-resume 
 
 - Decided: fixed `test-proof.sh` Test 6 to read `_report_human_review` from `work-lib.sh` (and `_close_cmd` through `_unfiled_gaps` from `work.sh`), because the polish pass moved the end-of-run reports into `work-lib.sh`, so the test ran an empty function and never printed the checklist header.
 - Decided: fixed `test-work-parallel.sh` 2b and 2c to hold the running task until the tasks meant to run beside it have started (new stub `STUB_UNTIL_<id>`, a comma-separated list of events lines, as the breaker's `STUB_BREAK_UNTIL_<id>`), because a fixed 2- or 4-second pause lost to a seven-task launch on a loaded machine, so the side-by-side checks failed only inside the full suite.
+- Decided: fixed `test-human-test.sh` sections 8 and 10 to stamp plans 11 and 13 as polished and to pin `SPRINTBIAS_MODE=emit`, because `ship plan:N --test-later` on an unstamped plan runs the polish pass, and from a person's terminal (no agent env, `claude` on PATH) that started a real AI session in the sandbox and ran past the suite's 400 s cap.
 
 Deleted:
 - Decided: delete `test-plan41-checks-consequence.sh`, because it guards one archived plan's Decided line, a record; the behavior it pinned (work.sh writes `**Checks:** failing — `, files `Fix check: `, two repair rounds; promote rewrites to `**Checks:** pass` and moves nothing on a failure) is covered by `test-checks.sh` sections 3 and 5.
@@ -216,4 +217,5 @@ Deleted from `docs/tests/`: test-plan41-checks-consequence.sh, test-create-task.
 **Breaker**: 9 cases tried · polish
 
 
-**Polished**: 2026-12-04 · 1 fixed · 0 filed
+
+**Polished**: 2026-12-05 · 4 fixed · 0 filed

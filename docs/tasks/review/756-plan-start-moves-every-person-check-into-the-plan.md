@@ -146,4 +146,5 @@ What the new tests guard:
 
 **Breaker**: 16 cases tried · polish
 
-**Polished**: 2026-12-04 · 8 fixed · 0 filed
+
+**Polished**: 2026-12-05 · 4 fixed · 0 filed

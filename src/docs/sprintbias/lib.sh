@@ -2017,7 +2017,7 @@ sprintbias_log_path() {
 
 # ── Run journal ──────────────────────────────────────────────────────
 # One JSONL per run (docs/tmp/run-<command>-<time>-<pid>.jsonl, or SPRINTBIAS_RUN_JOURNAL inside
-# a work run): "ts", "event", then string values. Its events (the manual points here):
+# a work run, when it is in this project's docs/tmp/): "ts", "event", then string values. Its events (the manual points here):
 : <<'EVENTS'
   `session_started`: command, step, task, provider, model, mode, pid, log; `session_ended` adds exit, seconds, result, summary; steps `resume` (rerun), `repair` (repair round), `continue` (a turn-limit continuation, part of its pass).
   `task_waiting`: task, reason (`files`, `deps`). `run_cost`: wall_s, ai_s, sessions, reruns, repairs, wait_files_s, wait_deps_s (fix_tasks on a plan run). `run`: pid, count, parallel, jobs, plan; `run_end`.
@@ -2046,9 +2046,9 @@ sprintbias_journal() {
     local event="$1" line ts cmd _sb_js
     shift
     if [ -z "$_SB_JOURNAL" ]; then
-        if [ -n "${SPRINTBIAS_RUN_JOURNAL:-}" ]; then
-            _SB_JOURNAL="$SPRINTBIAS_RUN_JOURNAL"
-        else
+        # A test the run starts in its own project (cd elsewhere) journals there, not in the run's cost.
+        case "${SPRINTBIAS_RUN_JOURNAL:-}" in "$PWD"/docs/tmp/*|docs/tmp/*) _SB_JOURNAL="$SPRINTBIAS_RUN_JOURNAL" ;; esac
+        if [ -z "$_SB_JOURNAL" ]; then
             cmd="${0##*/}"; cmd="${cmd%.sh}"
             case "$cmd" in ''|*[!A-Za-z0-9_-]*) cmd=command ;; esac
             { mkdir -p "$PWD/docs/tmp"; } 2>/dev/null || true
@@ -2080,7 +2080,7 @@ _sprintbias_session() {
         model="$(_SPRINTBIAS_MODEL_COERCE_WARNED=1 sprintbias_coerce_model "$model" 2>/dev/null)" || true
     fi
     [ -z "$model" ] && [ "${SPRINTBIAS_CLI:-}" = grok ] && model="grok-4.5"
-    pid="$(sh -c 'echo $PPID' 2>/dev/null)" || pid="$$"
+    pid="$(exec sh -c 'echo $PPID' 2>/dev/null)" || pid="$$"
     cmd="${0##*/}"; cmd="${cmd%.sh}"
     set -- "$fn" "$@"
     local -a keys=(command "$cmd" step "${SPRINTBIAS_SESSION_STEP:-}" \
@@ -2835,79 +2835,6 @@ _sprintbias_section_append() {
         }
     ' "$1" > "$tmp" && cat "$tmp" > "$1"
     rm -f "$tmp"
-}
-
-# sprintbias_flaky_bug CMD WHO TAIL -> add a dated note to the open 'Flaky test: CMD (' bug, or
-# file one; sets SB_FLAKY_BUG (path) and SB_FLAKY_NEW (1 = filed now). Runs under its own lock;
-# a failed filing warns once and never stops the caller.
-sprintbias_flaky_bug() {
-    local lock tries=0 stole=0 held=0
-    mkdir -p docs/tmp 2>/dev/null
-    lock="docs/tmp/.sprint-flaky.lock"
-    while :; do
-        mkdir "$lock" 2>/dev/null && { held=1; break; }
-        [ -d "$lock" ] || break
-        tries=$((tries + 1))
-        if [ "$tries" -ge 100 ]; then
-            [ "$stole" -eq 1 ] && break
-            rmdir "$lock" 2>/dev/null; stole=1 tries=0
-            continue
-        fi
-        sleep 0.1
-    done
-    _sprintbias_flaky_bug_locked "$@"
-    [ "$held" -eq 1 ] && rmdir "$lock" 2>/dev/null
-    return 0
-}
-
-_sprintbias_flaky_bug_locked() {
-    local cmd="$1" who="$2" tail="${3:-}" f first t out path tmp note
-    [ -n "$tail" ] || tail="      (output not kept)"
-    cmd="$(printf '%s' "$cmd" | LC_ALL=C tr '\r\n' '  ')"
-    note="- $(date +%Y-%m-%d) · $who · $SB_FAILS of $SB_RUNS runs failed"
-    SB_FLAKY_BUG="" SB_FLAKY_NEW=0
-    for f in docs/bugs/[0-9]*.md; do
-        [ -f "$f" ] || continue
-        IFS= read -r first < "$f" || true
-        t="${first#\# Bug }"; t="${t#*: }"
-        if [[ "$t" == "Flaky test: $cmd ("* ]]; then
-            _sprintbias_section_append "$f" Notes "$note" && SB_FLAKY_BUG="$f"
-            return 0
-        fi
-    done
-    out="$(bash "$_SPRINTBIAS_LIB_DIR/scripts/create-bug.sh" "Flaky test: $cmd ($who)" 2>&1 </dev/null)" || true
-    path="$(printf '%s\n' "$out" | LC_ALL=C tr -d '\033' | grep -o 'docs/bugs/[^[:space:]]*\.md' | tail -1)" || true
-    if [ -z "$path" ] || [ ! -f "$path" ]; then
-        echo "⚠ Could not file the flaky-test bug for \`$cmd\` (./sprint.sh newbug: $(printf '%s' "$out" | LC_ALL=C tr -d '\033' | sed 's/\[[0-9;]*m//g' | head -1)); file it by hand." >&2
-        return 0
-    fi
-    tmp=$(mktemp "${TMPDIR:-/tmp}/sprintbias-flaky.XXXXXX") || return 0
-    SB_PROBLEM="\`$cmd\` failed, then passed on a rerun ($who): $SB_FAILS of $SB_RUNS runs failed. A test that fails only sometimes hides real failures and costs reruns; find what makes it flaky (timing, order, shared state) and fix it.
-
-The failing run exited $SB_FAIL_RC. Its failing output:
-
-$tail" \
-    SB_STEPS="1. From the project root, run \`$cmd\` several times.
-2. Compare a failing run's output with a passing one." \
-    SB_DONE="- [ ] \`$cmd\` passes on every run." \
-    SB_NOTE="$note" LC_ALL=C awk "$SPRINTBIAS_AWK_FENCE"'
-        BEGIN {
-            body["## Problem"] = ENVIRON["SB_PROBLEM"]
-            body["## Steps to reproduce"] = ENVIRON["SB_STEPS"]
-            body["## Success criteria"] = ENVIRON["SB_DONE"]
-            body["## Notes"] = ENVIRON["SB_NOTE"]
-        }
-        sb_fence($0, fence) { fence = !fence }
-        !fence && incom { if (index($0, "-->")) incom = 0; next }
-        !fence && /^<!--/ { if (!index($0, "-->")) incom = 1; next }
-        !fence && /^## / { skip = 0 }
-        !fence && ($0 in body) { print; print ""; print body[$0]; print ""; skip = 1; next }
-        skip { next }
-        { sub(/\[CRITICAL [|] HIGH [|] MEDIUM [|] LOW\]/, "LOW"); print }
-    ' "$path" > "$tmp" && cat "$tmp" > "$path"
-    rm -f "$tmp"
-    SB_FLAKY_BUG="$path" SB_FLAKY_NEW=1
-    return 0
 }
 
 # ── The plan's full suite (ship plan:N, polish --break plan:N) ──

@@ -13,6 +13,9 @@
 # each finding instead. A green pass stamps docs/tmp/polish-<scope>.pass with
 # the code fingerprint; ship plan:N signs off only on that stamp.
 
+# Flaky-test bugs (sprintbias_flaky_bug, sprintbias_flaky_run_bug).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/flaky-lib.sh"
+
 # sprintbias_suite_cmd — the TEST_SUITE command as a shell runs it: a CR from a
 # Windows editor and one pair of quotes around the whole value dropped.
 sprintbias_suite_cmd() {
@@ -196,9 +199,19 @@ EOF
 }
 
 # _sb_polish_field LINE KEY — the "| KEY: value" part of a report line.
-_sb_polish_field() { printf '%s' "$1" | sed -nE "s/.*\\| *$2:[[:space:]]*([^|]*).*/\\1/p" | sed -E 's/[[:space:]]+$//; s/^`(.*)`$/\1/'; }
+_sb_polish_field() {
+  printf '%s' "$1" | awk -v k="$2" '{
+    if (!match($0, "\\|[[:space:]]*" k ":[[:space:]]*")) next
+    v = substr($0, RSTART + RLENGTH)
+    if (match(v, /[[:space:]]*\|[[:space:]]*(test|files):/)) v = substr(v, 1, RSTART - 1)
+    print v }' | sed -E 's/[[:space:]]+$//; s/^`(.*)`$/\1/'
+}
 # _sb_polish_text LINE — a report line's finding, its kind, id and fields cut.
-_sb_polish_text() { printf '%s' "$1" | sed -E 's/^[a-z]+ #?[^:]*:[[:space:]]*//; s/[[:space:]]*\|.*$//'; }
+# Only a "| test:" or "| files:" field ends it, so a pipe inside the text stays.
+_sb_polish_text() {
+  printf '%s' "$1" | sed -E 's/^[a-z]+ #?[^:]*:[[:space:]]*//' \
+    | awk '{ if (match($0, /[[:space:]]*\|[[:space:]]*(test|files):/)) $0 = substr($0, 1, RSTART - 1); print }'
+}
 
 # sprintbias_polish_decided FILE TEXT — add "- Decided: TEXT" under the task's
 # ### Decided in ## Completed (the heading made when missing), once.
@@ -226,40 +239,151 @@ open(p, "w").write(t)
 PY
 }
 
-# _sb_polish_suite LOG — the full suite once. On red, each script its log
-# names ('script FAIL (<name>)') reruns once, alone: a pass files a flaky-test
-# bug, a second fail is real. Every named script passing counts green; a log
-# with no names gets no rerun. Sets SB_SUITE_RC (0 green or no suite),
-# SB_SUITE_FAIL (the real failing lines) and SB_SUITE_TESTS (their paths).
+# _sb_runall_summary LOG — the last run-all.sh summary in LOG: "F <failed>",
+# then "failed <name>" and "flaky <name>" for each script it lists under
+# Failed and Flaky. Prints nothing when LOG carries no run-all summary.
+_sb_runall_summary() {
+  LC_ALL=C awk '
+    /^▸ Suite: [0-9]+ passed, [0-9]+ failed \(of [0-9]+ scripts\)/ {
+      s = $0; sub(/^▸ Suite: [0-9]+ passed, /, "", s); sub(/ failed.*/, "", s)
+      out = "F " s "\n"; sum = 1; on = ""; next }
+    sum && /^  [^ ]/ { on = ""; if (index($0, "  Failed:") == 1) on = "failed"; else if (index($0, "  Flaky (") == 1) on = "flaky"; next }
+    sum && on != "" && /^    - / { n = substr($0, 7); sub(/ \(timed out\)$/, "", n); out = out on " " n "\n" }
+    END { printf "%s", out }' "$1" 2>/dev/null
+}
+
+# _sb_runall_block LOG NAME — NAME's own block in a run-all.sh log: its
+# "── …/NAME ──" header through its first result line.
+_sb_runall_block() {
+  LC_ALL=C awk -v n="$2" '
+    !on && /^── / && index($0, "/" n " ──") { on = 1 }
+    on { print }
+    on && index($0, "▸ script ") && index($0, "(" n ")") { exit }' "$1" 2>/dev/null
+}
+
+# _sb_polish_flaky_add LOG NAME RC — queue NAME as flaky in this run, with its
+# command, its own block's failure lines and its own exit code (or "timed out
+# after Ns"); a LOG with no "── …/NAME ──" header (a custom suite) gives the
+# whole log's failure lines and the suite's RC.
+_sb_polish_flaky_add() {
+  local log="$1" n="$2" rc="$3" blk how=""
+  blk="$(mktemp "${TMPDIR:-/tmp}/sprintbias-block.XXXXXX")"
+  _sb_runall_block "$log" "$n" > "$blk"
+  if [ -s "$blk" ]; then
+    how="$({ grep -F "script FAIL ($n) " "$blk" || true; } | head -1 \
+      | sed -nE 's/.*\) exit=([0-9]+).*/\1/p; s/.*\) (timed out after [0-9]+s).*/\1/p')"
+  else
+    cp "$log" "$blk"
+  fi
+  SB_FL_CMD+=("$(sprintbias_test_cmd "docs/tests/$n")"); SB_FL_NAME+=("$n")
+  SB_FL_RC+=("${how:-$rc}"); SB_FL_TAIL+=("$(sprintbias_tail_block "$blk")")
+  rm -f "$blk"
+}
+
+# _sb_polish_flaky_file COUNT — file the run's queued flaky scripts (COUNT
+# scripts failed in the run): one script → its own 'Flaky test:' bug; two or
+# more → one 'Flaky suite run:' bug, since they failed together as one event.
+_sb_polish_flaky_file() {
+  local SB_RUN_FAILED="$1" i list="" how first
+  [ "${#SB_FL_CMD[@]}" -gt 0 ] || return 0
+  SB_RUNS=2 SB_FAILS=1
+  if [ "${#SB_FL_CMD[@]}" -eq 1 ]; then
+    SB_FAIL_RC="${SB_FL_RC[0]}"
+    sprintbias_flaky_bug "${SB_FL_CMD[0]}" "polish" "${SB_FL_TAIL[0]}" || true
+  else
+    for i in "${!SB_FL_CMD[@]}"; do
+      case "${SB_FL_RC[$i]}" in ''|*[!0-9]*) how="${SB_FL_RC[$i]:-failed}" ;; *) how="exited ${SB_FL_RC[$i]}" ;; esac
+      first="$(printf '%s\n' "${SB_FL_TAIL[$i]}" | sed 's/^[[:space:]]*//' | grep -m1 . || true)"
+      list="${list:+$list
+}\`${SB_FL_CMD[$i]}\` · $how · ${first:-(output not kept)}"
+    done
+    sprintbias_flaky_run_bug "polish" "$list" || true
+  fi
+  for i in "${!SB_FL_NAME[@]}"; do
+    echo "  ⚠ Flaky: ${SB_FL_NAME[$i]} failed in the suite, then passed alone (${SB_FLAKY_BUG:-no bug filed})"
+  done
+}
+
+# _sb_polish_runall SUITE LOG RC SUMMARY — route run-all.sh's own verdict:
+# each script under Failed goes to the fix; the scripts under Flaky file one
+# flaky-test bug (_sb_polish_flaky_file); nothing reruns.
+_sb_polish_runall() {
+  local suite="$1" log="$2" rc="$3" sum="$4" k n tests="" ran=0
+  local SB_FL_CMD=() SB_FL_NAME=() SB_FL_RC=() SB_FL_TAIL=()
+  while read -r k n; do
+    case "$k" in failed) ran=$((ran + 1)) ;; flaky) ran=$((ran + 1)); _sb_polish_flaky_add "$log" "$n" 1 ;; esac
+  done <<EOF
+$sum
+EOF
+  _sb_polish_flaky_file "$ran"
+  while read -r k n; do
+    [ "$k" = failed ] || continue
+    tests="${tests:+$tests, }docs/tests/$n"
+  done <<EOF
+$sum
+EOF
+  if [ -z "$tests" ] && [ "$(printf '%s\n' "$sum" | sed -n 's/^F //p')" = 0 ]; then
+    echo "  ✓ Suite green (run-all.sh: nothing under Failed)"; return 0
+  fi
+  SB_SUITE_RC=$rc; [ "$SB_SUITE_RC" -ne 0 ] || SB_SUITE_RC=1
+  SB_SUITE_TESTS="${tests:-$(sprintbias_failing_tests "$suite" /dev/null)}"
+  SB_SUITE_FAIL="$(LC_ALL=C awk '
+    /^▸ Suite: [0-9]+ passed, [0-9]+ failed/ { buf = ""; sum = 1; on = 0; next }
+    sum && /^  [^ ]/ { on = (index($0, "  Failed:") == 1) }
+    sum && on { buf = buf "    " $0 "\n" }
+    END { printf "%s", buf }' "$log")"
+  [ -n "$SB_SUITE_FAIL" ] || SB_SUITE_FAIL="$(sprintbias_tail_block "$log")"
+  echo "  ✗ Suite red (exit $rc). Output: $log"
+}
+
+# _sb_polish_suite LOG — the full suite once. A log with run-all.sh's
+# summary carries its own verdict (_sb_polish_runall). Another suite on red:
+# each script its log names ('script FAIL (<name>)') reruns once, alone: a
+# pass files a flaky-test bug, a second fail is real; a timed-out script is
+# real with no rerun. Every named script passing counts green; a log with no
+# names gets no rerun. Sets SB_SUITE_RC (0 green or no suite), SB_SUITE_FAIL
+# (the real failing lines) and SB_SUITE_TESTS (their paths).
 _sb_polish_suite() {
-  local suite log="$1" rc tail p cmd rl real="" fail="" flaky=0
+  local suite log="$1" rc tail p n cmd rl sum to real="" fail="" flaky=0 names
+  local SB_FL_CMD=() SB_FL_NAME=() SB_FL_RC=() SB_FL_TAIL=()
   suite="$(sprintbias_suite_cmd)"
   SB_SUITE_RC=0; SB_SUITE_FAIL=""; SB_SUITE_TESTS=none
   if [ -z "$suite" ]; then echo "  Suite: none (TEST_SUITE is empty in docs/sprintbias.conf)"; return 0; fi
   echo "  Suite: $suite"
   sprintbias_run_reruns "$suite" "$log" 0
   rc=$SB_RC
+  sum="$(_sb_runall_summary "$log" || true)"
+  if [ -n "$sum" ]; then _sb_polish_runall "$suite" "$log" "$rc" "$sum"; return 0; fi
   [ "$rc" -eq 0 ] && { echo "  ✓ Suite green"; return 0; }
   tail="$(sprintbias_tail_block "$log")"
+  names="$(sprintbias_failing_tests "" "$log" | tr ',' '\n' | sed 's/^ *//' | grep -v '^none$' || true)"
   while IFS= read -r p; do
     [ -n "$p" ] || continue
-    cmd="$(sprintbias_test_cmd "$p")"; rl="${log%.log}-rerun-$(basename "$p").log"
-    echo "  ↻ $(basename "$p") failed; rerun alone: $cmd"
+    n="$(basename "$p")"
+    to="$({ grep -m1 -F "script FAIL ($n) timed out after" "$log" || true; } | sed 's/^[[:space:]]*//')"
+    if [ -n "$to" ]; then
+      echo "  ✗ $n timed out in the suite; no rerun"
+      real="${real:+$real, }$p"
+      fail="${fail:+$fail
+}      $to (no rerun)"
+      continue
+    fi
+    cmd="$(sprintbias_test_cmd "$p")"; rl="${log%.log}-rerun-$n.log"
+    echo "  ↻ $n failed; rerun alone: $cmd"
     sprintbias_run_reruns "$cmd" "$rl" 0
     if [ "$SB_RC" -eq 0 ]; then
-      SB_RUNS=2 SB_FAILS=1 SB_FAIL_RC=$rc
-      sprintbias_flaky_bug "$cmd" "polish" "$tail" || true
-      echo "  ⚠ Flaky: $(basename "$p") failed in the suite, then passed alone (${SB_FLAKY_BUG:-no bug filed})"
+      _sb_polish_flaky_add "$log" "$n" "$rc"
       flaky=$((flaky + 1))
     else
       real="${real:+$real, }$p"
       fail="${fail:+$fail
-}      script FAIL ($(basename "$p")) again alone: $cmd
+}      script FAIL ($n) again alone: $cmd
 $(sprintbias_tail_block "$rl")"
     fi
   done <<EOF
-$(sprintbias_failing_tests "" "$log" | tr ',' '\n' | sed 's/^ *//' | grep -v '^none$')
+$names
 EOF
+  _sb_polish_flaky_file "$(printf '%s\n' "$names" | grep -c . || true)"
   if [ "$flaky" -gt 0 ] && [ -z "$real" ]; then echo "  ✓ Suite green (every failed script passed alone)"; return 0; fi
   SB_SUITE_RC=$rc
   if [ -n "$real" ]; then

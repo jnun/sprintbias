@@ -179,7 +179,7 @@ HOW TO AUTHOR
 2. GOAL first if thin: probe what the user wants this clump to achieve; ground in project profile and existing features; recommend a crisp Goal and write it.
 3. MEMBERS: propose an ordered set of backlog tasks that serve the goal. Prefer existing backlog items over inventing work. Name trade-offs (scope too wide, missing prereq, conflict). On agreement, write the member list by ID + title. Re-read task files when titles alone are not enough.
 4. ORDER + CONFLICTS: walk dependency edges between members; put prerequisites first and record each real one on the member's **Depends on** line. Members that share a file need no edge: work holds one until the other lands.
-5. STOP when the user confirms and the member list is ordered and non-conflicting — show the final plan state, recap what was decided, and end with the next command: './sprint.sh plan start $PLAN_ID' (optional first: './sprint.sh plan think $PLAN_ID'). The plan file itself stays in docs/plans/.
+5. STOP when the user confirms and the member list is ordered and non-conflicting — show the final plan state, recap what was decided, and end with the next command: './sprint.sh work plan $PLAN_ID' (optional first: './sprint.sh plan think $PLAN_ID'). The plan file itself stays in docs/plans/.
 
 RULES
 - One question at a time; wait for the answer.
@@ -193,7 +193,7 @@ if sprintbias_fast_on; then
 
 FAST MODE — build and start from here
 You build and start this plan too.
-- You may run './sprint.sh plan start $PLAN_ID' and './sprint.sh work' once the person confirms the plan.
+- You may run './sprint.sh work plan $PLAN_ID' once the person confirms the plan.
 - When a missing piece turns up, build it: file it with newtask, then do the work yourself or hand it to a subagent (Agent tool). Land it in review/ with a proof line under ## Completed — **Proof**: YYYY-MM-DD · <test commands> · pass."
 else
   APPEND_PROMPT="$APPEND_PROMPT

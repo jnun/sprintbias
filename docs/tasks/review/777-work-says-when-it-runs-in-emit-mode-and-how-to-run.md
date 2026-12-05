@@ -85,6 +85,8 @@ None — task is fully defined.
 Tests run: `bash docs/tests/test-dep-work.sh` (152 passed), `bash docs/tests/test-docs.sh`, `bash docs/tests/test-commands.sh` (both clean).
 
 ### Decided
+- Decided: fixed the emit line's exec command now repeats --safe, --hours and --model as typed (pipeline.sh hands its raw arguments to work.sh in _SPRINTBIAS_WORK_ARGS), because ./sprint.sh work runs pipeline.sh, which consumed those flags first, so `work 9006 --safe --model opus` printed `SPRINTBIAS_MODE=exec ./sprint.sh work 9006` and a pasted run lost --safe
+- Decided: fixed the emit line's exec command now repeats the arguments as typed, `--safe`, `--hours` and `--model` included (pipeline.sh hands them to work.sh in `_SPRINTBIAS_WORK_ARGS`), because `./sprint.sh work` runs pipeline.sh, which consumed those flags first, so `work --safe` in a session printed a command that let polish change code
 - Decided: fixed the emit line's exec command now keeps the run's leading global flags (`./sprint.sh -g --fast work 9006` prints `SPRINTBIAS_MODE=exec ./sprint.sh -g --fast work 9006`), because sprint.sh consumed -g/-c/--fast/--steady before work.sh saw them, so the copy-paste hint ran the configured CLI instead of the one the person picked
 - Consequence: `work` output gains one first line in emit mode, `▸ Emit mode: …`, was none, because a person reading emit output could think the run did nothing.
 - Decided: the no-CLI form prints whenever the configured CLI is missing from PATH, including inside an agent session, because `SPRINTBIAS_MODE=exec` fails there too.
@@ -107,4 +109,5 @@ Tests run: `bash docs/tests/test-dep-work.sh` (152 passed), `bash docs/tests/tes
 
 **Breaker**: 14 cases tried · polish
 
-**Polished**: 2026-12-04 · 5 fixed · 0 filed
+
+**Polished**: 2026-12-05 · 6 fixed · 0 filed

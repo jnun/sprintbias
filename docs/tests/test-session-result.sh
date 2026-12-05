@@ -64,6 +64,17 @@ eq "a longer fence holds a shorter one" "$(read_as claude 'PASS' '````json
 {"verdict": "PASS", "summary": "has ``` inside"}
 ````')" "PASS|has \`\`\` inside"
 
+# fail: a value holding \u0000 shifted every later field (summary into cases),
+# and a line break in the summary split the one-line **Breaker**:/**Summary**:
+# it is written into (polish lane 1, malformed).
+eq "a NUL in the summary stays in the summary" "$(read_as claude 'PASS' '```json
+{"verdict": "PASS", "summary": "a\u0000b"}
+```')" "PASS|a b"
+eq "a summary with line breaks and tabs reads as one line" "$(read_as claude 'PASS' '```json
+{"verdict": "PASS", "summary": "one\ntwo\r\n\tthree"}
+```')" "PASS|one two three"
+eq "a non-string field reads as JSON, a null as empty" "$(printf '```json\n{"verdict":"PASS","summary":null,"cases":true,"fixed":3}\n```' | python3 "$ROOT/docs/sprintbias/scripts/session-result.py" PASS cases fixed | tr '\0' '|')" "PASS||true|3|"
+
 # A stub CLI whose result text is $STUB_RESULT (a JSON string body).
 cat > "$TMP/cli" <<'STUB'
 #!/usr/bin/env bash
@@ -78,7 +89,7 @@ mkdir -p "$B/docs/tasks"/{backlog,next,doing,review,done,blocked} "$B/docs/tmp"
 cp -R "$ROOT/docs/sprintbias" "$B/docs/sprintbias"; cp "$ROOT/sprint.sh" "$B/"
 rm -f "$B/docs/sprintbias.local.conf"
 (cd "$B" && git init -q)
-export SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$TMP/cli" NO_COLOR=1 STUB_PROMPT="$TMP/prompt" SPRINTBIAS_RUN_JOURNAL="$TMP/journal.jsonl"
+export SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$TMP/cli" NO_COLOR=1 STUB_PROMPT="$TMP/prompt" SPRINTBIAS_RUN_JOURNAL="$B/docs/tmp/journal.jsonl"
 unset SPRINTBIAS_FAST SPRINTBIAS_CONFIG_FILE SPRINTBIAS_CONFIG_LOCAL_FILE
 res() { printf '```json\n{"verdict": "%s", "summary": "%s"%s}\n```' "$1" "$2" "${3:-}"; }
 
@@ -95,7 +106,7 @@ eq "gate: the shell wrote the stamp from the JSON" "$(grep '^\*\*Status:' "$B/do
 eq "gate: a stamp that disagrees is rewritten" "$(STUB_RESULT="$(res COMPLETE done)" gate $'\n## Questions\n\n**Status: READY**\n')/$(grep '^\*\*Status:' "$B/docs/tasks/review/9-thing.md")" "COMPLETE/**Status: COMPLETE**"
 rm -f "$B/docs/tasks/review/9-thing.md"
 eq "gate: a stamp with no JSON result is no verdict" "$(STUB_RESULT='Status: READY' gate $'\n## Questions\n\n**Status: READY**\n')" "NOSTAMP"
-has "journal: session_ended carries result and summary" "$(grep session_ended "$TMP/journal.jsonl" | sed -n 2p)" '"result":"READY","summary":"ok"'
+has "journal: session_ended carries result and summary" "$(grep session_ended "$B/docs/tmp/journal.jsonl" | sed -n 2p)" '"result":"READY","summary":"ok"'
 
 echo "=== breaker: the **Breaker**: line comes from the JSON ==="
 brk() {
@@ -108,6 +119,8 @@ has "breaker: no line written, JSON counts → the line" "$(STUB_RESULT="$(res F
 has "breaker: the prompt asks for the JSON result" "$(cat "$TMP/prompt")" '"cases": <N>, "fixed": <N>, "filed": <N>'
 has "breaker: a matching line keeps its notes" "$(STUB_RESULT="$(res CLEAN c ', "cases": 2, "fixed": 0, "filed": 0')" brk $'**Breaker**: 2 cases tried · 0 fixed · 0 filed — my note\n')" "**Breaker**: 2 cases tried · 0 fixed · 0 filed — my note"
 eq "breaker: a line that disagrees is rewritten once" "$(STUB_RESULT="$(res FILED f ', "cases": 3, "fixed": 0, "filed": 1')" brk $'**Breaker**: 3 cases tried · 0 fixed · 0 filed\n' | wc -l | tr -d ' ')/$(grep -c '1 filed' "$B/docs/tasks/review/7-t.md")" "1/1"
+eq "breaker: a multi-line summary stays on the one **Breaker**: line" "$(STUB_RESULT="$(res FIXED 'fixed one\nand another' ', "cases": 5, "fixed": 2, "filed": 0')" brk; tail -n 1 "$B/docs/tasks/review/7-t.md")" "**Breaker**: 5 cases tried · 2 fixed · 0 filed — fixed one and another
+**Breaker**: 5 cases tried · 2 fixed · 0 filed — fixed one and another"
 has "breaker: no JSON result reads not run" "$(STUB_RESULT='**Breaker**: 9 cases tried' brk $'**Breaker**: 9 cases tried · 0 fixed · 0 filed\n')" "**Breaker**: not run (no result,"
 
 echo "=== worker: the landing routes by the JSON verdict (#694) ==="

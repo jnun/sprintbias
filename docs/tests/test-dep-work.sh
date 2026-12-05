@@ -272,6 +272,17 @@ out="$(SPRINTBIAS_MODE=emit SPRINTBIAS_CLI=bash _SPRINTBIAS_RUN_FLAGS="-g --fast
 assert_eq "emit: the exec command keeps the run's global flags (-g, --fast)" \
     "▸ Emit mode: the prompts below are for the agent running this session. To run the pipeline yourself: SPRINTBIAS_MODE=exec ./sprint.sh -g --fast work 9006" \
     "$(head -1 <<<"$out")"
+# guards: `./sprint.sh work 9006 --safe --model opus` in an agent session; pipeline.sh
+# keeps --safe/--hours/--model, and a hint without --safe would let polish change code.
+PIPE="$REPO/docs/sprintbias/scripts/pipeline.sh"
+out="$(SPRINTBIAS_MODE=emit SPRINTBIAS_CLI=bash bash "$PIPE" 9006 --safe --hours 2 --model opus 2>&1 || true)"
+assert_eq "emit via ./sprint.sh work: the exec command keeps --safe, --hours and --model as typed" \
+    "▸ Emit mode: the prompts below are for the agent running this session. To run the pipeline yourself: SPRINTBIAS_MODE=exec ./sprint.sh work 9006 --safe --hours 2 --model opus" \
+    "$(head -1 <<<"$out")"
+out="$(SPRINTBIAS_MODE=emit SPRINTBIAS_CLI=bash bash "$PIPE" 2>&1 || true)"
+assert_eq "emit via a bare ./sprint.sh work: the exec command is the bare command" \
+    "▸ Emit mode: the prompts below are for the agent running this session. To run the pipeline yourself: SPRINTBIAS_MODE=exec ./sprint.sh work" \
+    "$(head -1 <<<"$out")"
 out="$(SPRINTBIAS_MODE=emit SPRINTBIAS_CLI=bash bash "$WORK" 9006 --dry-run 2>&1 || true)"
 assert_eq "--dry-run prints no emit line" "0" "$(grep -c 'Emit mode' <<<"$out" || true)"
 out="$(SPRINTBIAS_MODE=exec SPRINTBIAS_CLI=false bash "$WORK" 9062 2>&1 || true)"
@@ -446,12 +457,25 @@ cd "$BOARD"; order_setup; cd "$ORDERBOX"
 for n in $(seq 100 123); do
     if [ "$n" -eq 100 ]; then otask "$n"; else otask "$n" "$((n - 1))" "f$n.sh, g$n.sh"; fi
 done
+# Speed counts work, not seconds: every external command _rank_tasks starts goes
+# through a PATH shim that logs it. One pass reads each task a fixed number of
+# times, so the count stays linear (10 per task); a process per pair is ~552+.
+SHIM="$ORDERBOX/.shim"; mkdir -p "$SHIM"
+for c in awk sed grep tr sort cut head tail wc cat ls basename dirname find date mktemp uniq tee xargs env python3 perl git stat readlink; do
+    real="$(command -v "$c")" || continue
+    printf '#!/bin/sh\necho %s >> "%s/.calls"\nexec "%s" "$@"\n' "$c" "$ORDERBOX" "$real" > "$SHIM/$c"; chmod +x "$SHIM/$c"
+done
+rank_calls() {  # -> external commands one _rank_tasks run starts
+    : > "$ORDERBOX/.calls"
+    PATH="$SHIM:$PATH" _rank_tasks
+    wc -l < "$ORDERBOX/.calls" | tr -d ' '
+}
 TASK_FILES=(docs/tasks/next/1*-item.md)
-t0=$(python3 -c 'import time; print(time.time())')
+calls="$(rank_calls)"; echo "  (rank_tasks commands: $calls)"
+assert_eq "a 24-task chain ranks in at most 10 commands per task (240)" "yes" \
+    "$([ "$calls" -le 240 ] && echo yes || echo "no ($calls)")"
+TASK_FILES=(docs/tasks/next/1*-item.md)
 _rank_tasks
-t1=$(python3 -c 'import time; print(time.time())')
-assert_eq "a 24-task chain orders in under 2 s" "yes" \
-    "$(python3 -c "print('yes' if $t1 - $t0 < 2 else 'no ($t1 - $t0)')")"
 assert_eq "…with the chain head first, carrying all 23 behind it" "100:23" \
     "$(basename "${TASK_FILES[0]}" | cut -d- -f1):$(_chain_of 100)"
 # fail: under bash 3.2 each sprintbias_tests_use leaked one fd per task pair, so past
@@ -459,17 +483,33 @@ assert_eq "…with the chain head first, carrying all 23 behind it" "100:23" \
 assert_eq "…and ranking leaks no file descriptors" "$(ls /dev/fd | wc -l)" \
     "$(_rank_tasks; ls /dev/fd | wc -l)"
 # fail: with a **Tests** script on every task, each pair re-read Tests and took ~7 s.
+# A path with a folder reads as a check script, so each task's script is searched.
+mkdir -p tests
 for n in $(seq 100 123); do
-    printf '**Tests**: t%s.sh\n' "$n" >> "docs/tasks/next/$n-item.md"; echo "covers f$n.sh" > "t$n.sh"
+    printf '**Tests**: tests/t%s.sh\n' "$n" >> "docs/tasks/next/$n-item.md"; echo "covers f$n.sh" > "tests/t$n.sh"
 done
 TASK_FILES=(docs/tasks/next/1*-item.md)
-t0=$(python3 -c 'import time; print(time.time())')
+calls="$(rank_calls)"; echo "  (rank_tasks commands: $calls)"
+assert_eq "…and with a Tests script on each, still at most 240" "yes" \
+    "$([ "$calls" -le 240 ] && echo yes || echo "no ($calls)")"
+TASK_FILES=(docs/tasks/next/1*-item.md)
 _rank_tasks
-t1=$(python3 -c 'import time; print(time.time())')
-assert_eq "a 24-task chain with a Tests script on each orders in under 2 s" "yes" \
-    "$(python3 -c "print('yes' if $t1 - $t0 < 2 else 'no ($t1 - $t0)')")"
 assert_eq "…and still carries all 23 behind the head" "100:23" \
     "$(basename "${TASK_FILES[0]}" | cut -d- -f1):$(_chain_of 100)"
+# The one-pass "used" key keeps the pair rules: a **Uses:** path overlaps through
+# ./, // and a partial path; a Tests script names a file as a whole word only.
+order_setup; cd "$ORDERBOX"; mkdir -p tests
+utask() { printf '# Task %s: Item %s\n\n**Depends on**: none\n%s\n## Grounding\n\n**Touching:** %s\n%s\n' "$1" "$1" "$4" "$2" "$3" > "docs/tasks/next/$1-item.md"; }
+utask 60 "a/x.sh" "" ""
+utask 61 "q1.sh" "**Uses:** x.sh" ""
+utask 62 "q2.sh" "" "**Tests**: tests/t62.sh"; echo "runs x.sh" > tests/t62.sh
+utask 63 "y.sh, zz.sh" "" "**Tests**: tests/t63.sh"; echo "my_y.sh" > tests/t63.sh
+utask 64 "./b//c.sh" "" ""
+utask 65 "q5.sh" "**Uses:** b/c.sh" "**Tests**: tests/t65.sh"; echo "zz.sh-x" > tests/t65.sh
+TASK_FILES=(docs/tasks/next/6*-item.md)
+_rank_tasks
+assert_eq "used by more tasks first: Uses and Tests words count, my_y.sh is not y.sh" \
+    "60 63 64 61 62 65" "$(for f in "${TASK_FILES[@]}"; do basename "$f" | cut -d- -f1; done | tr '\n' ' ' | sed 's/ *$//')"
 cd "$BOARD"
 
 # Breaker (589): the size key reads **Touching:** the way the shared-file rule

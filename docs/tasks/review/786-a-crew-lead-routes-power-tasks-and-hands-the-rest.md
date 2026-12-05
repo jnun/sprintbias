@@ -92,6 +92,8 @@ None — task is fully defined.
 Tests run: `bash docs/tests/test-crew.sh` (504 passed), `bash docs/tests/test-work-parallel.sh` (235 passed), `bash docs/tests/test-docs.sh`, `bash docs/tests/test-commands.sh`, and neighbors `test-work-resume.sh`, `test-fast.sh`, `test-plan-board.sh` (all pass). `test-plan-lifecycle.sh` has one failure outside this change (see Test log).
 
 ### Decided
+- Decided: fixed help/work.md and the command-matrix work rows say work leaves a task whose **Crew** names a member to that member, because help work named only person-only tasks as left alone
+- Decided: fixed help/work.md and the command-matrix work rows now say `work` leaves a task whose **Crew** names a member to that member, because help work named only person-only tasks as ones it leaves, so a person reading it expected work to claim a routed task; `bash docs/tests/test-crew.sh` (Test 22), `bash docs/tests/test-policy.sh`.
 - Decided: fixed guides/crew.md ### Closing a plan now has the lead run `./sprint.sh ship plan:N </dev/null` (which polishes when the code moved), because the guide said `polish plan:N` while the lead prompt in crew.sh and ship plan:N's own polish say ship, so a lead following the guide polished twice
 - Consequence: the lead routes only tasks that need a member's power and starts `work plan:N` for the rest, was the lead running every plan task as its own subagents in waves, because plan 52 leaves one way to run a plan (`work`), so its hold, landing check and Cost line cover crew runs too.
 - Decided: `work` reads any **Crew** value other than empty or `none` as routed (`_routed_to` in `work.sh`), because a task carries a member name there only when the lead or a member set it; a stale name shows up in the run-end "Routed" lines, never silently.
@@ -125,4 +127,5 @@ New tests guard: s18 in test-work-parallel.sh — a `work` run claiming a task t
 
 **Breaker**: 16 cases tried · polish
 
-**Polished**: 2026-12-04 · 8 fixed · 0 filed
+
+**Polished**: 2026-12-05 · 4 fixed · 0 filed

@@ -505,6 +505,12 @@ assert_contains "help ship names ship polishes first" "$SHIP_HELP" "ship polishe
 assert_contains "help ship names the next command" "$SHIP_HELP" "./sprint.sh work"
 assert_contains "help polish says ship runs the pass itself" "$POLISH_HELP" "runs this pass itself"
 assert_not_contains "help polish sends no one back to polish" "$POLISH_HELP" "asks for polish again"
+# fail: the docs named only a stale stamp; a plan whose only polish ended red (no stamp) is polished by ship too (plan 36).
+assert_contains "help polish names the missing stamp" "$POLISH_HELP" "the stamp is
+missing"
+assert_contains "help ship names the missing stamp" "$SHIP_HELP" "With the stamp missing or stale"
+MANUAL=$(cat "$SPRINTBIAS_SRC/../../DOCUMENTATION.md")
+assert_contains "manual: ship polishes unless a green pass covers this code" "$MANUAL" "polishes again unless that pass left this"
 
 rm -rf "$POLISH_STUB_DIR"
 

@@ -24,8 +24,8 @@ folder, by id, on a task in `doing/` or `review/`, and leaves the file in its fo
   flake, and a `Flaky test: <cmd> (#<id>)` bug is filed with the failing run's
   exit code and the same failure lines. The same command flaking again, on any task,
   adds a dated line to that bug's `## Notes` instead. With several commands,
-  each reruns on its own. Polish's full suite reruns only its failed
-  scripts, once each, alone (`help polish`).
+  each reruns on its own. Polish's full suite reruns each failed
+  script once at most (`help polish`).
 - **`--dry-run`** — runs nothing and changes no file: prints the commands, the
   rerun count, and the line a pass would write.
 

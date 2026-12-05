@@ -322,7 +322,7 @@ for m in off on; do
     check "chat plan ($m): human-owned line"        '[[ "$out" == *"Commit, push, release, ship --accept and ship plan:N stay the human'"'"'s."* ]]'
 done
 out="$(emit on chat plan 1)"
-check "chat plan (on): plan start + work allowed" '[[ "$out" == *"FAST MODE — build and start"* && "$out" == *"./sprint.sh plan start 1"* && "$out" == *"./sprint.sh work"* ]]'
+check "chat plan (on): work plan allowed" '[[ "$out" == *"FAST MODE — build and start"* && "$out" == *"./sprint.sh work plan 1"* ]]'
 check "chat plan (on): build to review/ with proof" '[[ "$out" == *"subagent (Agent tool)"* && "$out" == *"Land it in review/ with a proof line"* ]]'
 out="$(emit off chat plan 1)"
 check "chat plan (off): building stays fast-only" '[[ "$out" != *"FAST MODE — build and start"* && "$out" == *"is fast mode'"'"'s job"* ]]'

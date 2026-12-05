@@ -13,6 +13,8 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/work-lib.sh"
 # ── Argument parsing ────────────────────────────────────────────────
 # One plan-target reader (lib.sh): plan N / plan:N is a plan; a bare number is
 # a task. A bare N with no task but a plan N stops with "Did you mean".
+# The run's arguments as typed (from pipeline.sh when it ran first), for the emit line.
+_RUN_ARGS="${_SPRINTBIAS_WORK_ARGS-$*}"; unset _SPRINTBIAS_WORK_ARGS
 sprintbias_plan_args --bare "$@"
 set -- ${SPRINTBIAS_ARGS[@]+"${SPRINTBIAS_ARGS[@]}"}
 MAX_TASKS=999 PARALLEL=0 MAX_JOBS=2 NO_BREAK=0 FORCE=0 DRY_RUN=0 _NO_LIMITS=0 _STEADY=0
@@ -81,8 +83,6 @@ done
 # The pipeline (pipeline.sh) checks the flags it forwards before its first pass: parse, then stop.
 [ -n "${_SPRINTBIAS_ARGS_ONLY:-}" ] && exit 0
 unset _next_is_jobs _next_is_count _next_is_plan
-# The run's own arguments, for the emit line's copy-paste exec command.
-_RUN_ARGS="${*:+ $*}"
 
 NEXT_DIR="docs/tasks/next"
 WORKING_DIR="docs/tasks/doing"
@@ -250,7 +250,7 @@ AI_MODE="$(sprintbias_ai_mode)"
 # run prints no prompts, so it gets no line.
 if [ "$AI_MODE" = emit ] && [ "$DRY_RUN" -eq 0 ]; then
   if command -v "$SPRINTBIAS_CLI" >/dev/null 2>&1; then
-    echo "▸ Emit mode: the prompts below are for the agent running this session. To run the pipeline yourself: SPRINTBIAS_MODE=exec ./sprint.sh${_SPRINTBIAS_RUN_FLAGS:+ $_SPRINTBIAS_RUN_FLAGS} work$_RUN_ARGS"
+    echo "▸ Emit mode: the prompts below are for the agent running this session. To run the pipeline yourself: SPRINTBIAS_MODE=exec ./sprint.sh${_SPRINTBIAS_RUN_FLAGS:+ $_SPRINTBIAS_RUN_FLAGS} work${_RUN_ARGS:+ $_RUN_ARGS}"
   else
     echo "▸ Emit mode: no AI CLI found ($SPRINTBIAS_CLI is not on PATH), so the prompts below are for an agent to run. To run the pipeline yourself, install $SPRINTBIAS_CLI or pick another CLI: ./sprint.sh config"
   fi
@@ -647,38 +647,81 @@ _uses_files() { sprintbias_declared_files "$1" uses; }
 # **Touching:** files more queued tasks use, then more **Touching:** paths, then the lowest ID. _CHAIN holds " id:chain " for --dry-run.
 # - Decided: computed once per run, after the queue is built and gated, because
 #   the edges inside the run do not change while it runs.
+# - Decided: each task's Touching, Uses and Tests scripts are read once and one awk
+#   decides every pair (sprintbias_paths_overlap and sprintbias_tests_use rules), because
+#   a process per pair made a long queue slow to launch.
 _CHAIN=" "
 _rank_tasks() {
-  local f id deps size doing i=0 k used kind dep rows="" _t=() _u=() _e=()
+  local f id deps doing i=0 kind dep p n _a rows=""
   [ ${#TASK_FILES[@]} -gt 1 ] || { _CHAIN=" "; return 0; }
-  for f in "${TASK_FILES[@]}"; do _t+=("$(_declared_files "$f")"); _u+=("$(_uses_files "$f")"); _e+=("$(sprintbias_tests_entries "$(sprintbias_task_tests "$f")")"); done
   for f in "${TASK_FILES[@]}"; do
-    id="$(task_id "$f")"; id=$((10#${id:-0}))
-    deps=""
-    while read -r kind dep; do
-      if [ "$kind" = "id" ]; then deps="$deps $((10#$dep))"; fi
-    done <<REOF
+    id="$(task_id "$f")"; id=$((10#${id:-0})); deps=""
+    while read -r kind dep; do [ "$kind" != id ] || deps="$deps $((10#$dep))"; done <<REOF
 $(sprintbias_iter_id_list "$(sprintbias_meta_value "$f" "Depends on")")
 REOF
-    size="$(printf '%s' "${_t[$i]}" | grep -c . || true)"; used=0
-    for ((k = 0; k < ${#TASK_FILES[@]}; k++)); do
-      [ "$k" -ne "$i" ] || continue
-      if sprintbias_files_overlap "${_u[$k]}" "${_t[$i]}" >/dev/null || sprintbias_tests_use "${TASK_FILES[$k]}" "${_t[$i]}" "${_e[$k]}" >/dev/null; then used=$((used + 1)); fi
-    done
     if [[ "$f" == "$WORKING_DIR"/* ]]; then doing=0; else doing=1; fi
-    rows="$rows$i	$id	${size:-0}	$doing	$deps	$f	$used
-"
+    rows="${rows}R	$i	$id	$doing	$deps	$f"$'\n'
+    # T: a Touching path and the word a Tests script names it by (a file, its name).
+    while IFS= read -r p; do
+      n="${p%/}"; if [ "$n" = "$p" ] && [ ! -d "$n" ]; then n="${n##*/}"; fi
+      [ -z "$p" ] || rows="${rows}T	$i	$p	$n"$'\n'
+    done <<REOF
+$(_declared_files "$f")
+REOF
+    while IFS= read -r p; do [ -z "$p" ] || rows="${rows}U	$i	$p"$'\n'; done <<REOF
+$(_uses_files "$f")
+REOF
+    while IFS=$'\t' read -r kind p _a; do
+      [ "$kind" != check ] || [ ! -f "$p" ] || rows="${rows}S	$i	$p"$'\n'
+    done <<REOF
+$(sprintbias_tests_entries "$(sprintbias_task_tests "$f")")
+REOF
     i=$((i + 1))
   done
   local _ranked=()
   while IFS= read -r f; do
     [ -n "$f" ] && _ranked+=("$f")
   done < <(
-    printf '%s' "$rows" | awk -F'\t' '
-      { idx[NR] = $1; id[NR] = $2; size[NR] = $3; grp[NR] = $4; path[NR] = $6; used[NR] = $7
-        inset[$2] = 1; deps[NR] = $5 }
+    printf '%s' "$rows" | LC_ALL=C awk -F'\t' '
+      function norm(a) {
+        while (index(a, "//") || index(a, "/./") || substr(a, 1, 2) == "./") {
+          gsub(/\/\/+/, "/", a); gsub(/\/\.\//, "/", a); sub(/^\.\//, "", a)
+        }
+        sub(/\/$/, "", a); return a
+      }
+      function inside(a, b) {                    # b is a, under a, or ends in a
+        return a == b || index(b, a "/") == 1 || index(b, "/" a "/") || \
+          (length(b) > length(a) && substr(b, length(b) - length(a)) == "/" a)
+      }
+      function overlap(a, b) { a = norm(a); b = norm(b); return a != "" && b != "" && (inside(a, b) || inside(b, a)) }
+      function wordin(w, s,    p, pre) {          # grep -wF
+        while ((p = index(s, w)) > 0) {
+          if ((p == 1 ? pre : substr(s, p - 1, 1)) !~ /[A-Za-z0-9_]/ && substr(s, p + length(w), 1) !~ /[A-Za-z0-9_]/) return 1
+          pre = substr(s, p, 1); s = substr(s, p + 1)
+        }
+        return 0
+      }
+      function body(p,    l, s) {
+        if (!(p in text)) { while ((getline l < p) > 0) s = s "\n" l; close(p); text[p] = s "\n" }
+        return text[p]
+      }
+      $1 == "R" { idx[++rn] = $2; id[rn] = $3; grp[rn] = $4; deps[rn] = $5; path[rn] = $6; inset[$3] = 1; next }
+      $1 == "T" { tp[$2, ++tn[$2]] = $3; tw[$2, tn[$2]] = $4; next }
+      $1 == "U" { up[$2, ++un[$2]] = $3; next }
+      $1 == "S" { sp[$2, ++sn[$2]] = $3; next }
       END {
-        for (r = 1; r <= NR; r++) {               # reverse edges, in-set only
+        for (r = 1; r <= rn; r++) {               # how many other tasks use r'"'"'s files
+          i = idx[r]; used[r] = 0
+          for (o = 1; o <= rn; o++) {
+            k = idx[o]; hit = 0
+            for (a = 1; k != i && a <= tn[i] && !hit; a++) {
+              for (b = 1; b <= un[k] && !hit; b++) if (overlap(up[k, b], tp[i, a])) hit = 1
+              for (b = 1; b <= sn[k] && !hit && tw[i, a] != ""; b++) if (wordin(tw[i, a], body(sp[k, b]))) hit = 1
+            }
+            used[r] += hit
+          }
+        }
+        for (r = 1; r <= rn; r++) {               # reverse edges, in-set only
           n = split(deps[r], d, " ")
           for (k = 1; k <= n; k++) if ((d[k] in inset) && d[k] != id[r]) {
             key = d[k] SUBSEP id[r]
@@ -686,7 +729,7 @@ REOF
             seenedge[key] = 1; rev[d[k]] = rev[d[k]] " " id[r]
           }
         }
-        for (r = 1; r <= NR; r++) {               # BFS over dependents; ends on cycles
+        for (r = 1; r <= rn; r++) {               # BFS over dependents; ends on cycles
           split("", seen); qh = 1; qt = 0
           q[++qt] = id[r]
           while (qh <= qt) {
@@ -696,12 +739,12 @@ REOF
             }
           }
         }
-        for (r = 1; r <= NR; r++) {               # a cycle partner is no chain
+        for (r = 1; r <= rn; r++) {               # a cycle partner is no chain
           c = 0
-          for (t = 1; t <= NR; t++)
+          for (t = 1; t <= rn; t++)
             if (t != r && ((id[r], id[t]) in reach) && !((id[t], id[r]) in reach)) c++
           if (grp[r] == 0) printf "0\t0\t0\t0\t%d\t%d\t%s\t%s\n", idx[r], c, id[r], path[r]
-          else printf "1\t%d\t%d\t%d\t%d\t%d\t%s\t%s\n", c, used[r], size[r], id[r], c, id[r], path[r]
+          else printf "1\t%d\t%d\t%d\t%d\t%d\t%s\t%s\n", c, used[r], tn[idx[r]] + 0, id[r], c, id[r], path[r]
         }
       }' | sort -t"$(printf '\t')" -k1,1n -k2,2nr -k3,3nr -k4,4nr -k5,5n \
          | awk -F'\t' '{ print "#" $7 ":" $6; print $8 }'

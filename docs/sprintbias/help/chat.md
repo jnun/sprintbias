@@ -68,7 +68,7 @@ thin to act on yet, and [d] defines it.
   - [s] skip · [q] quit (Ctrl-D ends the sweep the same way)
 
 The summary names each plan the sweep touched and its next command
-(`plan start N` or `plan think N`). The sweep files tasks into plans and
+(`work plan N` or `plan think N`). The sweep files tasks into plans and
 leaves starting them to you.
 
 **chat plan [id]** writes a plan file in `docs/plans/` (a plan id; bare
@@ -77,14 +77,14 @@ notes on what can run at once. Around it, the session creates missing tasks
 with `newtask`, edits members and other plans' tasks, wires **Depends on** /
 **Dependents** on both sides (noting `Touched by plan N`), and moves vetted
 tasks between `backlog/` and `next/`. In fast mode it can also run
-`plan start` and `work` and build a missing piece itself or with a subagent,
+`work plan N` and build a missing piece itself or with a subagent,
 landing it in `review/` with a proof line.
 
 When `plan think` left calls for you (`docs/tmp/plan-<id>_discuss.md`),
 `chat plan <id>` takes that checklist first, plan lines then each task's.
 A member taken out is raised by its verdict: DONE ALREADY (close, trim to
 the gap, or delete), NOT REAL (delete or keep with your context), OFF GOAL
-(delete or put off in backlog/). Then `plan start <id>` commits members.
+(delete or put off in backlog/). Then `work plan <id>` commits and works them.
 
 **chat bugs** sorts the bug inbox (`docs/bugs/`) into backlog tasks and asks
 you nothing. Each report gets a verdict from a fast model, several at once,

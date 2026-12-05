@@ -345,7 +345,7 @@ rank_plan() {
     next)    r=4; cmd="work plan $id" ;;
     backlog)
       if [ "$SPRINTBIAS_PLAN_OPEN" -gt 0 ]; then
-        r=5; cmd="plan start $id"
+        r=5; cmd="work plan $id"
       else r=6; cmd="chat plan $id"; fi ;;
     *)       r=8; cmd="plan done $id" ;;
   esac; fi

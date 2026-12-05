@@ -99,4 +99,5 @@ Tests run: `bash docs/tests/test-work-parallel.sh` (204 passed, new section 16; 
 
 **Breaker**: 14 cases tried · polish
 
-**Polished**: 2026-12-04 · 5 fixed · 0 filed
+
+**Polished**: 2026-12-05 · 6 fixed · 0 filed

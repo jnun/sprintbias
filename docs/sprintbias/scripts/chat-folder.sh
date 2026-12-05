@@ -495,12 +495,12 @@ plan_list() {
 plan_next() {
   local pid; pid="$(sprintbias_plan_file_id "$1")"
   if [ "$(plan_status "$1")" = "started" ]; then
-    # A re-run on a started plan gates the members still in backlog/, the new one too.
-    printf './sprint.sh plan start %s' "$pid"
+    # work plan N gates the members still in backlog/, the new one too, and works them.
+    printf './sprint.sh work plan %s' "$pid"
   elif sprintbias_has_lead; then
     printf './sprint.sh plan think %s, then ./sprint.sh crew up plan:%s' "$pid" "$pid"
   else
-    printf './sprint.sh plan think %s, then ./sprint.sh plan start %s' "$pid" "$pid"
+    printf './sprint.sh plan think %s, then ./sprint.sh work plan %s' "$pid" "$pid"
   fi
 }
 

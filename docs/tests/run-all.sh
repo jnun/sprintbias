@@ -14,6 +14,8 @@
 #   bash docs/tests/run-all.sh --live       # print pointer to dual-provider guide
 #
 # Each script is capped at RUN_ALL_TIMEOUT seconds (default 400; 0 = no cap).
+# At most RUN_ALL_HEAVY_JOBS (default 3) scripts on the heavy list run at once;
+# light scripts fill the other job slots.
 # The summary leads with each failing script: its cause (its first FAIL line
 # and detail, its last output lines, or the time-out) and its rerun command.
 # Exit 0 only if every selected script exits 0; 2 on a bad option.
@@ -32,6 +34,22 @@ USAGE="Usage: run-all.sh [--unit|--emit|--live] [-j N] [--slowest] [--fail-fast]
 # rather than list it; add one only for a failure seen under -j.
 RUN_ALONE='
 '
+
+# Heavy scripts drive work.sh with real sleeps and many process starts; at
+# most RUN_ALL_HEAVY_JOBS (default 3) of them run at once, and light scripts
+# fill the other slots. One per line: the file name, then the reason.
+RUN_ALL_HEAVY='
+test-work-landing.sh   drives work.sh landings with real sleeps
+test-work-pipeline.sh  drives the work.sh pipeline with real sleeps
+test-work-resume.sh    drives work.sh resume runs with real sleeps (75 s alone)
+test-work-parallel.sh  drives parallel work.sh runs with real sleeps
+test-human-test.sh     drives work.sh to the human test with real sleeps
+test-chat.sh           drives work.sh from chat with real sleeps
+test-proof.sh          drives work.sh proof runs with real sleeps
+test-dep-work.sh       drives dependent work.sh runs with real sleeps
+test-work-cost.sh      drives work.sh cost runs with real sleeps
+'
+HEAVY_DEFAULT=3
 
 MODE=unit
 LIST_ONLY=0
@@ -52,7 +70,7 @@ while [ $# -gt 0 ]; do
     -j)      [ $# -ge 2 ] || bad_jobs; jobs="$2"; shift ;;
     -j*)     jobs="${1#-j}" ;;
     -h|--help)
-      sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -69,6 +87,14 @@ if [ -z "$jobs" ]; then
   case "$jobs" in ''|*[!0-9]*|0) jobs=4 ;; esac
 fi
 case "$jobs" in ''|*[!0-9]*|0*) bad_jobs "$jobs" ;; esac
+heavy_jobs="${RUN_ALL_HEAVY_JOBS-$HEAVY_DEFAULT}"
+case "$heavy_jobs" in
+  ''|*[!0-9]*|0*) echo "run-all.sh: RUN_ALL_HEAVY_JOBS must be a whole number above 0 (got: ${heavy_jobs:-nothing})" >&2; echo "$USAGE" >&2; exit 2 ;;
+esac
+# Past 9999 a count adds no limit: hold it there, so a number too big for the
+# shell's [ -lt ] never reaches the launch loop.
+[ "${#jobs}" -le 4 ] || jobs=9999
+[ "${#heavy_jobs}" -le 4 ] || heavy_jobs=9999
 
 if [ "$MODE" = "live" ]; then
   cat <<'LIVE'
@@ -112,7 +138,7 @@ fi
 if [ "$LIST_ONLY" -eq 1 ]; then
   echo "Mode: $MODE"
   for s in "${scripts[@]}"; do
-    echo "  ${s#$ROOT/}"
+    echo "  ${s#"$ROOT"/}"
   done
   exit 0
 fi
@@ -126,9 +152,14 @@ done
 order=(${batch[@]+"${batch[@]}"} ${alone[@]+"${alone[@]}"})
 total=${#order[@]}
 nbatch=${#batch[@]}
+heavy_names=" $(printf '%s\n' "$RUN_ALL_HEAVY" | awk 'NF {print $1}' | tr '\n' ' ')"
+is_heavy=()
+for i in "${!order[@]}"; do
+  case "$heavy_names" in *" $(basename "${order[$i]}") "*) is_heavy[$i]=1 ;; *) is_heavy[$i]=0 ;; esac
+done
 
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-echo "▸ platform suite  mode=$MODE  scripts=$total  jobs=$jobs"
+echo "▸ platform suite  mode=$MODE  scripts=$total  heavy=$heavy_jobs  jobs=$jobs"
 echo "  guide: docs/guides/running-tests.md"
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 echo ""
@@ -237,7 +268,7 @@ write_cause() {
 print_block() {
   local s="${order[$1]}" name rc timed secs
   name=$(basename "$s")
-  echo "── ${s#$ROOT/} ──"
+  echo "── ${s#"$ROOT"/} ──"
   cat "$BUF/$1.out"
   if [ -f "$BUF/$1.rc" ]; then read -r rc timed secs < "$BUF/$1.rc"; else rc="?"; timed=0; secs=0; fi
   TIMES="$TIMES$secs $name
@@ -277,22 +308,28 @@ while [ "$i" -lt "$total" ]; do start+=("$i"); i=$((i + 1)); done
 
 # The pool (Bash 3.2 has no wait -n): start slots up to the job count, poll
 # each running pid with kill -0, and print each block once it and every
-# script before it have finished. The run-alone scripts start only when the
-# batch has finished, one at a time.
-launched=0; printed=0; active=0; STOPPED=""
+# script before it have finished. At most heavy_jobs heavy scripts run at
+# once: while those slots are full, a heavy script waits and the next light
+# one in start order takes the free slot. The run-alone scripts start only
+# when the batch has finished, one at a time.
+printed=0; active=0; heavy_active=0; STOPPED=""
 pid_of=(); state=()
 while [ "$printed" -lt "$total" ]; do
-  while [ "$launched" -lt "$total" ]; do
-    i="${start[$launched]}"
+  k=0
+  while [ "$k" -lt "$total" ]; do
+    i="${start[$k]}"; k=$((k + 1))
+    [ -z "${state[$i]:-}" ] || continue
     if [ "$i" -lt "$nbatch" ]; then
       [ "$active" -lt "$jobs" ] || break
+      [ "${is_heavy[$i]}" -eq 0 ] || [ "$heavy_active" -lt "$heavy_jobs" ] || continue
     else
       [ "$active" -eq 0 ] || break
     fi
     run_slot "$i" "${order[$i]}" > "$BUF/$i.out" 2>&1 &
     pid_of[$i]=$!; state[$i]=run
     live="$live $!"
-    active=$((active + 1)); launched=$((launched + 1))
+    active=$((active + 1))
+    [ "${is_heavy[$i]}" -eq 0 ] || heavy_active=$((heavy_active + 1))
   done
   changed=0
   still=""
@@ -301,6 +338,7 @@ while [ "$printed" -lt "$total" ]; do
     if kill -0 "${pid_of[$i]}" 2>/dev/null; then still="$still ${pid_of[$i]}"; else
       wait "${pid_of[$i]}" 2>/dev/null || true
       state[$i]=fin; active=$((active - 1)); changed=1
+      [ "${is_heavy[$i]}" -eq 0 ] || heavy_active=$((heavy_active - 1))
       if [ "$FAIL_FAST" -eq 1 ] && [ -z "$STOPPED" ]; then
         read -r rc timed _ 2>/dev/null < "$BUF/$i.rc" || { rc=1; timed=0; }
         [ "$rc" = 0 ] && [ "$timed" -eq 0 ] || STOPPED="$(basename "${order[$i]}")"
@@ -325,7 +363,13 @@ while [ "$printed" -lt "$total" ]; do
   done
   [ "$changed" -eq 1 ] || sleep 0.1
 done
-mkdir -p "$ROOT/docs/tmp" && printf '%s' "$TIMES" > "$TIMES_FILE" 2>/dev/null || true
+# A --fail-fast stop keeps the last run's times for the scripts it did not
+# finish, so the next run still starts the slowest first.
+if [ -n "$STOPPED" ] && [ -f "$TIMES_FILE" ]; then
+  TIMES="$TIMES$(printf '%s' "$TIMES" | awk 'NR == FNR { if (NF) seen[$2] = 1; next } NF && !seen[$2]' - "$TIMES_FILE" 2>/dev/null || true)
+"
+fi
+mkdir -p "$ROOT/docs/tmp" && printf '%s' "$TIMES" | awk NF > "$TIMES_FILE" 2>/dev/null || true
 
 # A script that failed beside the others gets one more run, alone. Timing
 # checks can lose a race on a loaded machine; a real defect fails alone too.

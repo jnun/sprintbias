@@ -211,6 +211,8 @@ None — task is fully defined.
 Tests run: `bash docs/tests/test-run-journal.sh` (63 pass, also 3 copies at once), `test-agents.sh` (72), `test-work-resume.sh`, `test-dep-work.sh` (111), `test-work-landing.sh` (197), `test-session-handoff.sh`, `test-grok-provider.sh`, `test-polish-routing.sh`, `test-promote.sh`, `test-chat.sh`, `test-plan-board.sh`, `test-live-progress.sh`, `test-live-progress.sh`, `test-lib-unused.sh`, `test-policy.sh`, `test-no-stale-refs.sh`, `test-manual-lean.sh`; `./sprint.sh validate --docs` and `--commands` clean.
 
 ### Decided
+- Decided: fixed the session_started/session_ended pid is read with $(exec sh -c 'echo $PPID'), because under bash 3.2 (macOS) a plain command substitution journaled its own short-lived subshell, not the shell running the session
+- Decided: fixed sprintbias_journal joins SPRINTBIAS_RUN_JOURNAL only when it is in this project's docs/tmp/ (or a relative docs/tmp/ path), because the pipeline and each round export an absolute journal path, so every test the run started in its own sandbox wrote its stub sessions into the live run's journal and the cost line read 1720 sessions / 66h AI for one 7h plan run
 - Decided: callers name a session with the shell locals `SPRINTBIAS_SESSION_STEP`, `SPRINTBIAS_SESSION_TASK` and `SPRINTBIAS_SESSION_LOG`, never exported or set as a one-command prefix, because a prefix assignment on a function call exports the value to children, and a nested `./sprint.sh` would then inherit the wrong step.
 - Decided: the journal's time stamp is taken once, when `lib.sh` loads, because a session started in a `$(…)` subshell then names the same file as its parent (same `$$`, same time), so one command reads as one file.
 - Decided: the session `pid` comes from `sh -c 'echo $PPID'`, because macOS bash 3.2 has no `$BASHPID`.
@@ -219,6 +221,8 @@ Tests run: `bash docs/tests/test-run-journal.sh` (63 pass, also 3 copies at once
 - Decided: `agents` reads `docs/tmp/run-*.jsonl` under the current folder and under each Claude Code session's cwd (so `--collect` on a remote host finds its projects), and skips journals untouched for 7 days. A journal row takes context tokens and model from a Claude row running under it, because one row should hold everything known about the session.
 - Decided: `test-agents.sh` runs `agents.py` from its temp folder, because a live run journal in the developer's checkout must not change the counts it checks.
 - Decided: the manual's `## Learn more` table is cut and its guides pointer joins the Commands intro, to make room for the journal section under the 3,900-word cap (`test-manual-lean.sh`), because help and `learn` are already in the command list.
+- Decided: the journal writer joins `SPRINTBIAS_RUN_JOURNAL` only when it sits in this project's `docs/tmp/`, because a test the run started in its own sandbox inherited the run's absolute path and its stub sessions inflated the cost line (1720 sessions in one 7h run); `bash docs/tests/test-run-journal.sh` holds it. (polish lane 1)
+- Decided: the session `pid` is read with `$(exec sh -c 'echo $PPID')`, because on bash 3.2 a plain command substitution journaled its own short-lived subshell instead of the shell running the session; `bash docs/tests/test-run-journal.sh` holds it. (polish lane 1)
 - Consequence: the run journal becomes a documented read surface in `DOCUMENTATION.md` (`docs/tmp/run-<command>-<time>-<pid>.jsonl`, its events and keys) that agents on either provider read, was an undocumented `work`-only file, because the files are the source of truth for handoff.
 - Consequence: `./sprint.sh agents` lists `work`, `gate`, `polish`, `promote` and `chat` AI sessions on Grok and Claude with their task and step, was Claude Code registry sessions only, because a Grok worker was invisible.
 
@@ -253,4 +257,5 @@ Tests run: `bash docs/tests/test-run-journal.sh` (63 pass, also 3 copies at once
 **Breaker**: 9 cases tried · polish
 
 
-**Polished**: 2026-12-04 · 1 fixed · 0 filed
+
+**Polished**: 2026-12-05 · 4 fixed · 0 filed

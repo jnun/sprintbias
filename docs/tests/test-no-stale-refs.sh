@@ -333,7 +333,7 @@ fi
 # rewrap of the prose never fails it.
 _manual_flat=$(tr '\n' ' ' < DOCUMENTATION.md | tr -s '[:space:]' ' ')
 _manual_ok=1
-for want in "A plan whose members all sit in \`backlog/\` is one \`work\` may start" \
+for want in "A plan in \`backlog/\` waits for \`work plan N\`" \
             "A plan that needs you keeps its word" "\`next (held on #N: <question>)\`" \
             "\`plan check\` exits 3" \
             "or paused at its budget cap"; do
@@ -345,6 +345,20 @@ if [ "$_manual_ok" -eq 1 ]; then
 else
     FAIL=$((FAIL + 1))
 fi
+
+# guards (plan 54 polish): help work said bare `work` "runs only doing/ and
+# next/" while its Dependencies paragraph and work.sh pull READY backlog/
+# prerequisites into the run; the two lines must agree.
+_work_flat=$(tr '\n' ' ' < docs/sprintbias/help/work.md | tr -s '[:space:]' ' ')
+case "$_work_flat" in
+    *"runs only doing/ and next/"*) echo "  FAIL: help work says bare work runs only doing/ and next/ (it also pulls backlog/ prerequisites)"; FAIL=$((FAIL + 1)) ;;
+    *"plus the backlog/ prerequisites they wait on"*"starts no plan from backlog/"*)
+        echo "  PASS: help work names the backlog/ prerequisites a bare run pulls in, and starts no plan"; PASS=$((PASS + 1)) ;;
+    *) echo "  FAIL: help work no longer says what bare work takes from backlog/"; FAIL=$((FAIL + 1)) ;;
+esac
+grep -q 'sprintbias_pull_backlog_prereqs' docs/sprintbias/scripts/work.sh \
+    && { echo "  PASS: work.sh still pulls backlog/ prerequisites (the help line's promise)"; PASS=$((PASS + 1)); } \
+    || { echo "  FAIL: work.sh no longer pulls backlog/ prerequisites; update help work"; FAIL=$((FAIL + 1)); }
 
 # Five task states (task 715): blocked/ is retired. A shipped file names it
 # only on a migration line (validate --fix / setup moving old files to

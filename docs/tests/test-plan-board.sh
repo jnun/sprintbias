@@ -250,7 +250,7 @@ assert_eq "then review (a running plan waits)" "Next: ./sprint.sh ship plan:8" "
 rm -f "$TMPDIR"/docs/plans/8-board.md
 assert_eq "then next" "Next: ./sprint.sh work plan 3" "$(rank_next)"
 rm -f "$TMPDIR"/docs/plans/3-board.md
-assert_eq "then backlog (all members in backlog/: plan start, lowest id)" "Next: ./sprint.sh plan start 1" "$(rank_next)"
+assert_eq "then backlog (all members in backlog/: work plan, lowest id)" "Next: ./sprint.sh work plan 1" "$(rank_next)"
 rm -f "$TMPDIR"/docs/plans/[12]-board.md
 printf '# Plan 1: Empty\n\n## Member tasks\n\n' > "$TMPDIR/docs/plans/1-board.md"
 assert_eq "an empty plan is chatted through" "Next: ./sprint.sh chat plan 1" "$(rank_next)"

@@ -178,7 +178,7 @@ lacks "docs/tmp is outside the snapshot"      "$REPORT" "docs/tmp/"
 has   "counts every change"                   "$REPORT" "Changes (5):"
 has   "ends with Unchanged members"           "$(tail -1 "$P/docs/tmp/plan-think-1-changes.md")" "Unchanged members: #100, #103"
 lacks "report file is plain text (no color)"  "$REPORT" $'\033'
-has   "ends with one Next line"               "$(printf '%s\n' "$OUT" | grep . | tail -1)" "Next: ./sprint.sh plan start 1"
+has   "ends with one Next line"               "$(printf '%s\n' "$OUT" | grep . | tail -1)" "Next: ./sprint.sh work plan 1"
 lacks "no git diff homework"                  "$OUT" "git diff"
 lacks "no git status homework"                "$OUT" "git status"
 

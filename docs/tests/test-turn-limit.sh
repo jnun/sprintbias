@@ -78,11 +78,11 @@ printf 'set -euo pipefail\n. %q/lib.sh\nsprintbias_run "$@"\n' "$SB" > "$T/plan-
 run() {
     local cli="$1" seq="$2"
     shift 2
-    rm -f "$T/cnt" "$T/calls" "$T/calls.prompts" "$T/journal"
+    rm -f "$T/cnt" "$T/calls" "$T/calls.prompts" "$T/proj/docs/tmp/journal"
     RC=0
     (cd "$T/proj" && PATH="$T/bin:$PATH" CNT="$T/cnt" CALLS="$T/calls" STUB_SEQ="$seq" \
         SPRINTBIAS_CLI="$cli" SPRINTBIAS_MODE="${MODE:-exec}" SPRINTBIAS_RETRY_WAIT=0 \
-        SPRINTBIAS_ATTEMPT_TIMEOUT=0 SPRINTBIAS_STREAM=0 SPRINTBIAS_RUN_JOURNAL="$T/journal" \
+        SPRINTBIAS_ATTEMPT_TIMEOUT=0 SPRINTBIAS_STREAM=0 SPRINTBIAS_RUN_JOURNAL="$T/proj/docs/tmp/journal" \
         SPRINTBIAS_SESSION_TASK=42-the-task.md bash "$T/plan-start.sh" "$@" > "$T/out" 2> "$T/err") || RC=$?
     OUT="$(cat "$T/out")"; ERR="$(cat "$T/err")"
     CALLN="$(cat "$T/cnt" 2>/dev/null || echo 0)"
@@ -92,7 +92,7 @@ run() {
 outcome() {
     (cd "$T/proj" && SPRINTBIAS_CLI="$1" bash -c '. "$0/lib.sh"; sprintbias_interpret_run "$1"; echo "$SPRINTBIAS_RUN_OUTCOME"' "$SB" "$T/out")
 }
-steps() { sed -n 's/.*"event":"session_started".*"step":"\([^"]*\)".*/[\1]/p' "$T/journal" 2>/dev/null | tr -d '\n'; }
+steps() { sed -n 's/.*"event":"session_started".*"step":"\([^"]*\)".*/[\1]/p' "$T/proj/docs/tmp/journal" 2>/dev/null | tr -d '\n'; }
 
 A=(-p "Gate the task." --max-turns 5 --output-format json)
 
@@ -156,7 +156,7 @@ assert_has "the one line" "after 2 continuations: 42-the-task.md" "$ERR"
 
 echo "Test 10: the Cost line counts a continuation as part of its pass"
 STUB_SLEEP=1 run claude "turns ok" "${A[@]}"
-read -r ai n re rp wf wd <<< "$(cd "$T/proj" && bash -c '. "$0/lib.sh"; sprintbias_run_cost "$(date +%s)" "$1"' "$SB" "$T/journal")"
+read -r ai n re rp wf wd <<< "$(cd "$T/proj" && bash -c '. "$0/lib.sh"; sprintbias_run_cost "$(date +%s)" "$1"' "$SB" "$T/proj/docs/tmp/journal")"
 assert_eq "one session" 1 "$n"
 assert_eq "no rerun" 0 "$re"
 [ "$ai" -ge 2 ] && ok "both passes' seconds in AI time ($ai s)" || bad "AI time counts the continuation (got $ai)"

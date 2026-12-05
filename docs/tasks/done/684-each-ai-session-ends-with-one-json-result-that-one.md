@@ -137,6 +137,7 @@ Done when items 1 and 2 stay open for the worker landing step only: gate, breake
 Reader counts (`grep -rcE 'VERDICT|sprintbias_parse_verdict' docs/sprintbias`, summed): 100 before, 69 after. The rest are the gate's and polish's own `VERDICT` variables, which stay. Lines of the replaced readers, from `git show HEAD:` and `awk '/^fn\(\)/,/^}/' | wc -l`: before 44 (`sprintbias_parse_verdict` 8, the claude.sh and grok.sh `summarize` scrapes 14 + 14, promote's VERDICT greps 7, default.sh's summary 1); after 22 (`sprintbias_session_result` 10, `scripts/session-result.py` 12 code lines without its docstring).
 
 ### Decided
+- Decided: fixed session-result.py prints each value on one line (NUL and line breaks become spaces, non-strings as JSON), because a \u0000 in the summary shifted every later field and a multi-line summary split the one-line **Breaker**: and **Summary**: lines it is written into
 - Decided: the reader reads `SPRINTBIAS_RUN_VERDICT_TEXT`, which each profile already fills from its own result object, so one reader covers Claude, Grok and the default profile. The default profile now unwraps the last JSON line that carries `result` or `text`, because a stub or unknown CLI that prints a result object otherwise hands back escaped text with no fence.
 - Decided: the Python pick lives in `docs/sprintbias/scripts/session-result.py`, because lib.sh was at 6499 of its 6500 cap (now 6456), and another task (#686) needs headroom.
 - Decided: step fields come back in `SPRINTBIAS_RESULT_FIELDS` in the order asked (`sprintbias_session_result 'CLEAN|FIXED|FILED' cases fixed filed`), because one python call per read beats a field accessor per field.
@@ -205,8 +206,10 @@ should do, update the test to match that later decision.
 - [x] **Tests pass: test-policy.sh** — `bash docs/tests/test-policy.sh` exits 0 (FAIL (exit 1)).
       Hint:   FAIL: /Users/jnun/Projects/sprint/docs/sprintbias/scripts/work.sh is 2912 lines, over its cap of 2900: delete or move code out instead of raising the cap;   PASS: line cap: one over fails, says delete or move;   PASS: line cap: one over without a final newline fails
 - Decided: fixed outside this task — #691's breaker had grown work.sh past its 2900-line cap; `_pulse_read` and `_pulse_cut` are written tighter, so work.sh is back at the cap with no behavior change.
+- Decided: session-result.py prints each value on one line (NUL and line breaks become spaces, a non-string as JSON), because a `\u0000` shifted every later field and a multi-line summary split the one-line **Breaker**: and **Summary**: it is written into; `bash docs/tests/test-session-result.sh` holds it. (polish lane 1)
 
 **Breaker**: 9 cases tried · polish
 
 
-**Polished**: 2026-12-04 · 1 fixed · 0 filed
+
+**Polished**: 2026-12-05 · 4 fixed · 0 filed

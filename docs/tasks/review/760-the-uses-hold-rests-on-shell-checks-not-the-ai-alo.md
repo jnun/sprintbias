@@ -107,4 +107,5 @@ Tests run: `bash docs/tests/test-policy.sh` (257 pass; 1 fail outside this task,
 
 **Breaker**: 16 cases tried · polish
 
-**Polished**: 2026-12-04 · 8 fixed · 0 filed
+
+**Polished**: 2026-12-05 · 4 fixed · 0 filed

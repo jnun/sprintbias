@@ -65,6 +65,14 @@ the same at any job count. The slowest scripts start first, by the last run's
 times in `docs/tmp/run-all-times`. `--slowest` adds the ten slowest after the
 totals; start there when the suite grows slow.
 
+Scripts that drive `work.sh` with real sleeps and many process starts slow
+each other down several times over when they run together, so they sit on the
+`RUN_ALL_HEAVY` list at the top of `run-all.sh`, one per line with its reason.
+At most `RUN_ALL_HEAVY_JOBS` of them (3; a whole number above 0) run at once,
+slowest first within that limit; while those slots are full, the next light
+script takes the free slot. The limit sits inside `-j`: `-j 1` still runs one
+script at a time. Lower it on a small machine; raise it on a big one.
+
 A script that cannot share the machine (a fixed port, a machine-wide `pgrep`,
 writes outside its sandbox) goes on the `RUN_ALONE` list at the top of
 `run-all.sh`, with a one-line reason, and runs alone after the parallel batch.
@@ -94,6 +102,7 @@ Counters	PASS and FAIL, final line Results: N passed, M failed, exit 1 on any fa
 Sandbox		A mktemp -d project with a trap cleanup; never the live board
 AI			A stub CLI on PATH or emit mode; no network in tiers 0-2
 Coverage	The header comment says what the script covers
+Timing		Assert event order (sequence numbers, a log's line order, or a marker the slow side writes only when it finishes), not elapsed seconds; speed is a count of work done; a duration the code promises (a timeout, a wake before a poll) is checked against a margin a loaded machine still meets
 
 Discovery picks up every new `docs/tests/test-*.sh`. Copy an existing create or
 validate test as the starting shape. Long protocols go in `docs/guides/`.

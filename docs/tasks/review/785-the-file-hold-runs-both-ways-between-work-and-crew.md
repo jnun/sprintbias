@@ -77,6 +77,8 @@ None — task is fully defined.
 **Summary**: `work` and `crew <member> <id>` now hold a task apart from any doing/ task a live crew member or another work run holds when their files overlap, each naming the task and its holder. Tests run: `bash docs/tests/test-work-parallel.sh` (224 passed), `bash docs/tests/test-crew.sh` (504 passed), `bash docs/tests/test-commands.sh`, `bash docs/tests/test-docs.sh` (both pass), `bash docs/tests/test-policy.sh` (one failure that this task did not cause, see below).
 
 ### Decided
+- Decided: fixed guides/crew.md ## Claiming and collisions and the command-matrix crew row name the crew <name> <id> start hold, because the guide only told a member to build around a lower id, so nobody learned the start now waits on an overlapping held doing/ task
+- Decided: fixed guides/crew.md ## Claiming and collisions and the command-matrix crew row now name the `crew <name> <id>` start hold, because the guide still told a member only to build around a lower id on shared files, so neither a person nor an agent learned that the start waits; `bash docs/tests/test-crew.sh` (Test 22).
 - Decided: the overlap rule moved into `sprintbias_task_overlap` (`lib.sh`); `_overlaps_running` and the new `sprintbias_doing_hold` both call it, so one rule reads the same from both sides. FILE's Touching and Uses lists are read once per check, so the pool's launch checks cost no more than before.
 - Decided: `work` skips the doing/ tasks its own run is running (`SKIP`) and its own pid (`OWN_PID`), so the doing/ scan only sees tasks held by other runs or by crew members.
 - Decided: when a crew member's hold is the only thing stopping a queued task, the `work` run keeps polling every 3 s until the hold ends instead of ending with "no tasks are currently runnable", because "holds" means the task starts by itself once the file is free.
@@ -111,4 +113,5 @@ None — task is fully defined.
 
 **Breaker**: 16 cases tried · polish
 
-**Polished**: 2026-12-04 · 8 fixed · 0 filed
+
+**Polished**: 2026-12-05 · 4 fixed · 0 filed

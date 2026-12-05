@@ -277,7 +277,7 @@ assert_eq "skips a task already in a plan" "0" "$(grep -c '#12' "$_pf" || true)"
 assert_eq "member lines sit under ## Member tasks, before ## Signoff" "- #3 — thing" \
   "$(awk '/^## Member tasks/ { m = 1 } /^## Signoff/ { m = 0 } m && /^- #/ { print; exit }' "$_pf")"
 assert_eq "plan with bound members carries no status line" "0" "$(grep -c '^\*\*Status:\*\*' "$_pf" || true)"
-assert_eq "plan with all members in backlog/ reads backlog (work may start it)" "backlog" \
+assert_eq "plan with all members in backlog/ reads backlog (plan start or work plan N starts it)" "backlog" \
   "$(cd "$TMPDIR" && . docs/sprintbias/lib.sh && sprintbias_plan_state "$_pf")"
 rc=0
 out=$(cd "$TMPDIR" && bash docs/sprintbias/scripts/create-plan.sh "Again" backlog </dev/null 2>&1) || rc=$?

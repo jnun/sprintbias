@@ -181,4 +181,5 @@ Cost line on the stub plan of four small tasks on `src/same.sh` (`test-work-pipe
 **Breaker**: 9 cases tried · polish
 
 
-**Polished**: 2026-12-04 · 1 fixed · 0 filed
+
+**Polished**: 2026-12-05 · 4 fixed · 0 filed

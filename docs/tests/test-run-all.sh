@@ -13,7 +13,10 @@
 # slot; a run-alone script starts after the batch and every list entry is
 # real; the summary leads with each failure's cause (FAIL line, last output,
 # time-out) and rerun command; --fail-fast stops at the first failure with
-# nothing left; --help names the default cap. Fixtures: docs/tests/fixtures/run-all/. Each case runs a
+# nothing left; --help names the default cap; at most RUN_ALL_HEAVY_JOBS heavy
+# scripts run at once, light ones fill the free slots even behind a waiting
+# heavy one, -j still bounds them all, bad values exit 2, and every heavy entry
+# is real. Fixtures: docs/tests/fixtures/run-all/. Each case runs a
 # copy of run-all.sh in a mktemp sandbox suite; a sleep linked under a unique
 # name is the marker pgrep looks for.
 
@@ -317,6 +320,73 @@ done <<< "$entries"
 if [ -z "$bad" ]; then pass "every run-alone entry names a script that exists and carries a reason"
 else fail "every run-alone entry names a script that exists and carries a reason" "$bad"; fi
 
+# ── 17. The heavy limit ───────────────────────────────────────────────────
+echo "Test 17: at most RUN_ALL_HEAVY_JOBS heavy scripts at once; light ones run beside"
+# mark_heavy RUNALL NAME… — list the sandbox copies as heavy, as Test 12 does
+# for RUN_ALONE, so the real list holds no test-only entries.
+mark_heavy() {
+    local ra="$1" n; shift
+    for n in "$@"; do
+        awk -v n="$n" '{ print } /^RUN_ALL_HEAVY=/ { print n "  fixture: counts heavy overlap" }' "$ra" > "$ra.t" && mv "$ra.t" "$ra"
+    done
+}
+# heavy_max DIR — the most heavy stubs any one saw running at once.
+heavy_max() { cat "$1"/max/* 2>/dev/null | sort -n | tail -1; }
+ra="$(suite t17 heavy heavy heavy heavy heavy light light)"
+mark_heavy "$ra" test-01-heavy.sh test-02-heavy.sh test-03-heavy.sh test-04-heavy.sh test-05-heavy.sh
+rm -rf "$WORK/t17h"; mkdir -p "$WORK/t17h"
+run_suite "$ra" RUN_ALL_HEAVY_JOBS=2 RA_HEAVY="$WORK/t17h" -- -j 7
+max="$(heavy_max "$WORK/t17h")"
+if [ "$RC" -eq 0 ] && [ "$max" = 2 ] && printf '%s\n' "$OUT" | grep -qF "heavy=2"; then
+    pass "RUN_ALL_HEAVY_JOBS=2 at -j 7: five heavy stubs, never more than 2 at once, 2 side by side"
+else fail "RUN_ALL_HEAVY_JOBS=2 at -j 7: heavy overlap $max, want 2 (rc=$RC)" "$OUT"; fi
+lights="$(printf '%s\n' "$OUT" | grep -c '^LIGHT_START running=[0-2] done=0$' || true)"
+if [ "$lights" -eq 2 ]; then
+    pass "the light stubs queued after waiting heavy ones start beside the first heavy pair"
+else fail "the light stubs queued after waiting heavy ones start beside the first heavy pair" "$(printf '%s\n' "$OUT" | grep LIGHT_START)"; fi
+if [ "$(printf '%s\n' "$OUT" | grep '^── ' | sed 's/.*test-0\([0-9]\).*/\1/' | tr -d '\n')" = 1234567 ]; then
+    pass "output keeps discovery order"
+else fail "output keeps discovery order" "$OUT"; fi
+rm -rf "$WORK/t17h"; mkdir -p "$WORK/t17h"
+run_suite "$ra" RUN_ALL_HEAVY_JOBS=5 RA_HEAVY="$WORK/t17h" -- -j 1
+max="$(heavy_max "$WORK/t17h")"
+if [ "$RC" -eq 0 ] && [ "$max" = 1 ]; then pass "the heavy limit never raises the job count: -j 1 runs one at a time"
+else fail "-j 1 with RUN_ALL_HEAVY_JOBS=5: heavy overlap $max, want 1 (rc=$RC)" "$OUT"; fi
+ra="$(suite t17b pass)"
+for bad in 0 x "" -1 03; do
+    run_suite "$ra" RUN_ALL_HEAVY_JOBS="$bad" --
+    if [ "$RC" -eq 2 ] && printf '%s\n' "$OUT" | grep -qF "Usage: run-all.sh"; then
+        pass "RUN_ALL_HEAVY_JOBS='$bad' is refused with exit 2 and a usage line"
+    else fail "RUN_ALL_HEAVY_JOBS='$bad' is refused with exit 2 and a usage line (rc=$RC)" "$OUT"; fi
+done
+# fail: a count past the shell's integer range broke [ -lt ] and the launch loop spun forever
+ra="$(suite t17c pass pass)"
+sed -i.bak 's/^test-work-cost.sh /test-01-pass.sh /' "$ra" && rm -f "$ra.bak"
+huge=99999999999999999999
+for form in "RUN_ALL_HEAVY_JOBS=$huge --" "-- -j $huge"; do
+    # shellcheck disable=SC2086
+    run_suite "$ra" $form
+    if [ "$RC" -eq 0 ] && printf '%s\n' "$OUT" | grep -qF "Suite: 2 passed, 0 failed"; then
+        pass "a huge count ($form) runs the suite instead of hanging"
+    else fail "a huge count ($form) runs the suite instead of hanging (rc=$RC)" "$OUT"; fi
+done
+entries="$(awk '/^RUN_ALL_HEAVY=/{g=1; next} g && /^'\''/{exit} g' "$ROOT/docs/tests/run-all.sh")"
+bad=""; count=0
+while read -r name reason; do
+    [ -n "$name" ] || continue
+    count=$((count + 1))
+    [ -f "$ROOT/docs/tests/$name" ] || bad="$bad $name(no such script)"
+    [ -n "$reason" ] || bad="$bad $name(no reason)"
+done <<< "$entries"
+if [ -z "$bad" ] && [ "$count" -gt 0 ]; then pass "every heavy entry ($count) names a script that exists and carries a reason"
+else fail "every heavy entry names a script that exists and carries a reason ($count entries)" "$bad"; fi
+help="$(bash "$ROOT/docs/tests/run-all.sh" --help)"
+if printf '%s\n' "$help" | grep -qF "RUN_ALL_HEAVY_JOBS (default 3)" \
+   && grep -qF "\`RUN_ALL_HEAVY_JOBS\`" "$ROOT/docs/guides/running-tests.md" \
+   && grep -qF "RUN_ALL_HEAVY" "$ROOT/docs/guides/running-tests.md"; then
+    pass "--help and running-tests.md describe the heavy limit and its setting"
+else fail "--help and running-tests.md describe the heavy limit and its setting" "$help"; fi
+
 # ── 14. A failed script gets one run alone ───────────────────────────────
 echo "Test 14: a script that fails beside the others and passes alone is flaky, not failed"
 ra="$(suite t14 flaky pass)"
@@ -386,6 +456,11 @@ run_suite "$(suite "t15d [a] b" fail)"
 if printf '%s\n' "$OUT" | grep -qxF "        rerun: bash docs/tests/test-01-fail.sh"; then
     pass "a repo path with brackets and a space still gives a relative rerun command"
 else fail "a repo path with brackets and a space still gives a relative rerun command" "$OUT"; fi
+# fail: under a repo path with brackets the block header and --list printed absolute paths
+if printf '%s\n' "$OUT" | grep -qxF "── docs/tests/test-01-fail.sh ──" \
+   && bash "$WORK/t15d [a] b/docs/tests/run-all.sh" --list | grep -qxF "  docs/tests/test-01-fail.sh"; then
+    pass "a repo path with brackets: block header and --list are relative too"
+else fail "a repo path with brackets: block header and --list are relative too" "$OUT"; fi
 ra="$(suite t15b twice flaky pass)"
 run_suite "$ra" RUN_ALL_TIMEOUT=30 -- -j 3
 sum="$(printf '%s\n' "$OUT" | sed -n '/^▸ Suite:/,$p')"
@@ -414,6 +489,18 @@ if printf '%s\n' "$sum" | grep -qF "Stopped at the first failure (test-02-fail-a
    && printf '%s\n' "$OUT" | grep -qF "script FAIL (test-02-fail-after-mark.sh)"; then
     pass "the summary names the stop and carries that failure's cause"
 else fail "the summary names the stop and carries that failure's cause" "$sum"; fi
+# fail: a --fail-fast stop rewrote run-all-times with only the scripts it finished,
+# so the next full run lost its slowest-first start order
+ra="$(suite t16c pass fail-case pass)"
+mkdir -p "$WORK/t16c/docs/tmp"
+printf '5 test-01-pass.sh\n7 test-02-fail-case.sh\n9 test-03-pass.sh\n' > "$WORK/t16c/docs/tmp/run-all-times"
+run_suite "$ra" -- -j 1 --fail-fast
+tf="$(cat "$WORK/t16c/docs/tmp/run-all-times")"
+if [ "$RC" -eq 1 ] && ! printf '%s\n' "$OUT" | grep -qF "── docs/tests/test-01-pass.sh" \
+   && printf '%s\n' "$tf" | grep -qxF "5 test-01-pass.sh" && [ "$(printf '%s\n' "$tf" | grep -c .)" -eq 3 ]; then
+    pass "--fail-fast keeps the last run's time for each script it did not finish"
+else fail "--fail-fast keeps the last run's time for each script it did not finish (rc=$RC)" "$tf
+$OUT"; fi
 run_suite "$(suite t16b pass pass)" -- -j 2 --fail-fast
 if [ "$RC" -eq 0 ] && printf '%s\n' "$OUT" | grep -qF "Suite: 2 passed, 0 failed" && ! printf '%s\n' "$OUT" | grep -qF "Stopped"; then
     pass "--fail-fast on a green suite runs it all, exit 0"

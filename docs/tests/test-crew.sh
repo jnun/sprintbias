@@ -1037,6 +1037,16 @@ assert_contains "Closing a plan runs ship plan:N" "$close_steps" "The lead runs 
 assert_not_contains "Closing a plan runs no separate polish" "$close_steps" "runs ./sprint.sh polish plan:N"
 assert_contains "The lead prompt closes with the same command" "$(grep -F 'Plan close:' "$SPRINTBIAS_SRC/scripts/crew.sh")" 'ship plan:${close_plan} </dev/null'
 
+echo ""
+echo "Test 22: the docs name the crew start hold and work leaving routed tasks (#785, #786; polish lane 1)"
+# guards: the guide told a member on shared code to build around the lower id,
+# while crew <name> <id> now waits on an overlapping held doing/ task, and
+# help work never said work leaves a task whose **Crew** names a member.
+claim_rows="$(sed -n '/^## Claiming and collisions/,/^In fast mode/p' "$SPRINTBIAS_SRC/guides/crew.md")"
+assert_contains "Claiming names the crew <name> <id> hold" "$claim_rows" "crew <name> <id> waits while a doing/ task held by a live member or work run"
+assert_contains "help work names the routed-task skip" "$(cat "$SPRINTBIAS_SRC/help/work.md")" "A task whose **Crew**"
+assert_contains "command matrix crew row names the start hold" "$(grep '^crew \[' "$SPRINTBIAS_SRC/../guides/command-matrix.md")" "sprintbias_doing_hold"
+
 pty_tally
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

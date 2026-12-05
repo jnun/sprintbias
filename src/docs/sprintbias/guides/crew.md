@@ -168,6 +168,7 @@ Moving a task into doing/ with Crew set to your name is the claim					A file mov
 A task in doing/ held by someone else is theirs										Ask the lead instead of taking it
 New tasks come from ./sprint.sh newtask only										It locks the ID counter, so each parallel member draws a unique ID
 Each kind of work has one owner														Set in May touch; the main defense against two sessions editing one file
+crew <name> <id> waits while a doing/ task held by a live member or work run changes or uses one of its files	It names that task (⏸ #12 waits: shares lib.sh with #9 (crew: dill)) and starts once the file is free; work holds a task the same way
 A member announces its task and **Touching:** files when it starts					Others check those lines before editing; on shared code the lower task id owns it, and the higher-id task builds around it and notes the overlap under ## Completed
 A shared runtime resource serves one test run at a time								Before running against the iOS Simulator, a dev database or a server port, check no other run uses it (for the Simulator, pgrep xcodebuild) and wait
 A task filed while working a plan carries it										./sprint.sh newtask "<the task>" --from-plan N, so plan done lists it as a follow-up

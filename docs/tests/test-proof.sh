@@ -627,6 +627,8 @@ ok()  { echo "  PASS: $1"; PASS=$((PASS + 1)); }
 bad() { echo "  FAIL: $1"; FAIL=$((FAIL + 1)); }
 has()  { if grep -qF -- "$3" <<<"$2"; then ok "$1"; else bad "$1 (expected '$3' in: $2)"; fi; }
 lacks(){ if grep -qF -- "$3" <<<"$2"; then bad "$1 (did not expect '$3')"; else ok "$1"; fi; }
+# note NAME BUG ID — BUG's ## Notes holds proof's line for #ID: date and time, no run count (#790).
+note() { if sed -n '/^## Notes/,$p' "$2" | grep -qE "^- $TODAY [0-9]{2}:[0-9]{2} · #$3 · 1 of 2 runs failed\$"; then ok "$1"; else bad "$1 (no timed #$3 note in: $(sed -n '/^## Notes/,$p' "$2"))"; fi; }
 eq()   { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (got '$2', want '$3')"; fi; }
 
 TMP="$(mktemp -d)"
@@ -842,7 +844,7 @@ eq "Problem: older lines trimmed" "$(grep -cx '      flake5' <<<"$bp")" 0
 has "Problem: block lead-in" "$bp" "Its failing output:"
 lacks "Problem: no last-20 wording" "$bp" "Its last 20 lines"
 lacks "template comments gone" "$(cat "$BUG")" "<!--"
-has "Notes carries the dated line" "$(sed -n '/^## Notes/,$p' "$BUG")" "- $TODAY · #60 · 1 of 2 runs failed"
+note "Notes carries the dated, timed line" "$BUG" 60
 eq "one Test log line" "$(grep -c 'flaky:' <(sed -n '/^## Test log/,/^## Completed/p' "$(f doing 60)"))" 1
 has "Test log names the flake and the bug" "$(cat "$(f doing 60)")" "flaky: bash docs/tests/flaky.sh a 1 · 1 of 2 runs failed (last exit 4), then passed · filed $BREL"
 has "output says flaky" "$out" "Flaky:"
@@ -857,7 +859,7 @@ out="$(proof 61 "bash docs/tests/flaky.sh a 1")"; rc=$?
 eq "exit 0" "$rc" 0
 eq "same command: still two bugs" "$(bugs)" 2
 eq "two Notes lines on the first bug" "$(grep -c ' runs failed$' "$BUG")" 2
-has "second note names task 61" "$(cat "$BUG")" "- $TODAY · #61 · 1 of 2 runs failed"
+note "second note names task 61" "$BUG" 61
 has "Test log says noted" "$(cat "$(f doing 61)")" "noted on $BREL"
 eq "one Proof line" "$(nproof "$(f doing 61)")" 1
 
@@ -937,7 +939,7 @@ KBUG="$(grep -lF 'flaky.sh k 1' "$B"/docs/bugs/[0-9]*.md | head -1)"
 has "title keeps the command as typed" "$(head -1 "$KBUG")" ": Flaky test: $SPECIAL (#70)"
 rm -f "$B/docs/tmp/k"; proof 71 "$SPECIAL" >/dev/null
 eq "same command again: no new bug" "$(bugs)" $((nb + 1))
-has "noted on the first" "$(cat "$KBUG")" "- $TODAY · #71 · 1 of 2 runs failed"
+note "noted on the first" "$KBUG" 71
 task doing 72 none; rm -f "$B/docs/tmp/k"
 proof 72 "bash docs/tests/flaky.sh k 1 && echo '*'" >/dev/null
 eq "a glob in another command matches no bug by pattern" "$(bugs)" $((nb + 2))
@@ -947,7 +949,7 @@ sed -i.bak '/^## Notes/,$d' "$KBUG"; rm -f "$KBUG.bak"
 rm -f "$B/docs/tmp/k"; proof 71 "$SPECIAL" >/dev/null
 eq "no new bug" "$(bugs)" $((nb + 2))
 eq "one ## Notes section" "$(grep -c '^## Notes$' "$KBUG")" 1
-has "the note landed" "$(sed -n '/^## Notes/,$p' "$KBUG")" "- $TODAY · #71 · 1 of 2 runs failed"
+note "the note landed" "$KBUG" 71
 
 echo "▸ breaker #585: two tasks flake on the same command at once → one bug"
 task doing 73 none; task doing 74 none
@@ -967,6 +969,26 @@ out="$(proof 75 "bash docs/tests/flaky.sh m 1")"; rc=$?
 eq "exit 0" "$rc" 0
 has "bug filed" "$(cat "$B"/docs/bugs/[0-9]*.md)" "Flaky test: bash docs/tests/flaky.sh m 1 (#75)"
 [ -d "$B/docs/tmp/.sprint-flaky.lock" ] && bad "stale lock cleared" || ok "stale lock cleared"
+
+# Loaded suite run (task 793): a holder slowed past ~10s had its lock taken,
+# and its late write wiped the waiter's note. A live holder is waited on
+# (released at 20s, past the old ~10-15s steal).
+echo "▸ a flaky lock whose owner is still alive is waited on, a dead owner's is taken"
+LK="$B/docs/tmp/.sprint-flaky.lock"; REL="$B/docs/tmp/lock-released"
+mkdir "$LK"; HOLDER="$( (sleep 60 >/dev/null 2>&1 & echo $!) )"; echo "$HOLDER" > "$LK/pid"
+( sleep 20; touch "$REL"; rm -rf "$LK"; kill "$HOLDER" ) >/dev/null 2>&1 &
+task doing 76 none; rm -f "$B/docs/tmp/n" "$REL"
+proof 76 "bash docs/tests/flaky.sh n 1" >/dev/null
+[ -f "$REL" ] && ok "live owner: proof waited for the release" || bad "live owner: lock taken before its release"
+wait 2>/dev/null
+mkdir "$LK"; ( exit 0 ) & DEAD=$!; wait "$DEAD"; echo "$DEAD" > "$LK/pid"; rm -f "$REL"
+( trap 'kill $s; exit' TERM; sleep 25 & s=$!; wait $s; touch "$REL"; rm -rf "$LK" ) >/dev/null 2>&1 & RELEASER=$!
+task doing 77 none; rm -f "$B/docs/tmp/o"
+proof 77 "bash docs/tests/flaky.sh o 1" >/dev/null
+[ -f "$REL" ] && bad "dead owner: proof waited for a release" || ok "dead owner: lock taken without waiting"
+kill "$RELEASER" 2>/dev/null; wait 2>/dev/null
+has "dead owner: bug filed" "$(cat "$B"/docs/bugs/[0-9]*.md)" "Flaky test: bash docs/tests/flaky.sh o 1 (#77)"
+[ -d "$LK" ] && bad "dead owner: lock released after" || ok "dead owner: lock released after"
 
 echo "▸ help"
 out="$(cd "$B" && bash sprint.sh help proof 2>&1)"

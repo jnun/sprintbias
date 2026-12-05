@@ -40,7 +40,7 @@ shows where work stands); `GETSTARTED.md` covers installing and updating.
 - **breaker**: a fresh agent that tries to break work in review, one per area in a plan's polish pass.
 - **human test**: one `**Owner**: human` task per plan moving each task's person-only checks into one walkthrough; `ship plan:N` closes it with the plan, or with `--test-later` the plan closes now and `ship --accept <id>` closes the test later.
 - **person-only task**: an `**Owner**: human` task with no `## Results` section (a store listing, an approval); agents leave it where it sits and the person closes it with `./sprint.sh ship --accept <id>`; it holds a dependent only with `**Safety hold**: <why>`.
-- **plan states**: each plan reads in folder words from its members: backlog, next, doing (paused when no live run holds a member), review, done. A plan whose members all sit in `backlog/` is one `work` may start. A plan that needs you keeps its word, its note names the cause (`next (held on #N: <question>)`, a failed run, a stalled claim), and `plan check` exits 3.
+- **plan states**: each plan reads in folder words from its members: backlog, next, doing (paused when no live run holds a member), review, done. A plan in `backlog/` waits for `work plan N`. A plan that needs you keeps its word, its note names the cause (`next (held on #N: <question>)`, a failed run, a stalled claim), and `plan check` exits 3.
 - **the next/ walk**: bare `chat`, a sweep of `next/` after a dependency check.
 - **card verdicts**: on a `chat <folder>` card, RELEVANT is still a real need; OUTDATED is done already, not real, or replaced by other work; STALE is still right but low priority.
 - **crew**: named AI sessions, one file each in `docs/crew/`; a member's *May touch* is its **lane**, the **lead** (`**Lead**: yes`) holds a plan and routes its tasks, and **emit** is sprint.sh handing its prompt to the agent already running it.
@@ -160,8 +160,8 @@ One task's path:
 For grouped work, use the main path **`chat → work → ship plan:N`**: `plan
 start` commits the tasks, each lands on its passing tests (longest chain first),
 then **polish** runs the suite, fixes per area and runs it again (`help
-polish`); `ship plan:N`, your sign-off, re-polishes first if the code moved
-since that pass.
+polish`); `ship plan:N`, your sign-off, polishes again unless that pass left this
+code green.
 Plan held on your decision? Answer under the decision task's `## Decision`,
 then `./sprint.sh ship --accept <N>`.
 
@@ -188,8 +188,8 @@ then `./sprint.sh ship --accept <N>`.
 ./sprint.sh plan done 5         # retire the plan into docs/history/
 
 # work — execute and finish
-./sprint.sh work [N]            # everything to your sign-off: start plans, build, polish (N = one task)
-./sprint.sh work plan N         # the same on plan N only; the rest waits
+./sprint.sh work [N]            # next/ to your sign-off: build, polish (N = one task)
+./sprint.sh work plan N         # start plan N, then the same on its members only
 ./sprint.sh crew [name] [ID]    # list the crew · start one member (add <name> "<role>"; up plan:N)
 ./sprint.sh polish [plan N|id]  # suite, fix per area, suite (work runs it); --break
 ./sprint.sh ship [id]           # close review/ → done/ (Tests; --accept <id>, --reject <id> "why", plan:N)

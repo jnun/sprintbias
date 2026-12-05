@@ -2,8 +2,8 @@
 # Test: ./sprint.sh work runs everything to sign-off, and polish fixes what it
 # finds (task 668). Stub CLI, no live AI; a throwaway board per section.
 #
-#   1. Bare work: starts the READY plan, works next/ (two plans and a task in
-#      no plan), polishes each plan whose members landed and the task in no
+#   1. Bare work: works next/ only (plan 1 and a task in no plan) and leaves
+#      plan 2, all in backlog/, for plan start; polishes plan 1 and the task in no
 #      plan, and ends with the sign-off list; the seeded bug is fixed in place
 #      with a Decided line, no task is filed, and the plan is stamped green.
 #   2. --safe: the same bug is reported and filed as one task; code unchanged.
@@ -28,10 +28,10 @@ echo "=== test-work-pipeline.sh ==="
 echo "Test 1: bare work runs to sign-off; polish fixes the seeded bug, files nothing"
 board
 out="$(run work)"
-has "plan 2 (all members in backlog/) is started" "$out" "Starting plan 2 (all members in backlog/)"
-eq  "every task landed in review/" "$(ls "$B/docs/tasks/review" | tr '\n' ' ')" "101-thing-101.md 102-thing-102.md 201-thing-201.md 301-thing-301.md "
+hasnt "plan 2 (all members in backlog/) waits for plan start" "$out" "Starting plan"
+eq  "next/ landed in review/; backlog/ stays" "$(ls "$B/docs/tasks/review" | tr '\n' ' ')|$(ls "$B/docs/tasks/backlog" | tr '\n' ' ')" "101-thing-101.md 102-thing-102.md 201-thing-201.md |301-thing-301.md "
 has "plan 1 is polished" "$out" "Polish plan 1:"
-has "plan 2 is polished" "$out" "Polish plan 2:"
+hasnt "plan 2 is not polished" "$out" "Polish plan 2:"
 has "the task in no plan is polished" "$out" "Polish the tasks in no plan:"
 eq  "the seeded bug is fixed in the code" "$(cat "$B/src/bug.sh")" "echo ok"
 eq  "no task filed" "$(tasks_now)" "4"
@@ -166,9 +166,13 @@ once() {  # once LABEL OUT -> each map warning once, every one naming ./sprint.s
 board; stale_map
 out="$(run work --no-break)"
 once "bare work" "$out"
-has "…and the run still starts plan 2" "$out" "Starting plan 2 (all members in backlog/)"
+board; stale_map
+out="$(run work plan 2 --no-break)"
+once "work plan 2" "$out"
+has "work plan 2 starts its backlog/ members through plan start" "$out" "Plan 2 has members in backlog/ — starting it first."
+has "…which lands them in review/" "$(ls "$B/docs/tasks/review")" "301-thing-301.md"
 _w="$(grep -n 'may be out of date' <<<"$out" | head -1 | cut -d: -f1)"
-_s="$(grep -n 'Starting plan 2' <<<"$out" | head -1 | cut -d: -f1)"
+_s="$(grep -n 'starting it first' <<<"$out" | head -1 | cut -d: -f1)"
 [ -n "$_w" ] && [ -n "$_s" ] && [ "$_w" -lt "$_s" ] && ok "…before the first stage" || bad "…before the first stage (warning line ${_w:-none}, stage line ${_s:-none})"
 board; stale_map
 once "work count 1 on its own" "$(run work count 1)"

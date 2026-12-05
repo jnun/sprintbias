@@ -9,6 +9,23 @@ renames that section to the new version and date on each bump.
 
 ## Unreleased
 
+## 0.0.165 — 2026-12-05
+
+### Changed
+
+- Plain `./sprint.sh work` works only what is committed: doing/ and next/. It no longer starts plans waiting in backlog/. Commit a plan with `./sprint.sh work plan N`, which starts its backlog/ members through the readiness check first, or with `./sprint.sh plan start N`.
+- `status`, `plan check`, `plan think`, `chat plan` and the `chat backlog` summary now name `./sprint.sh work plan N` as the next step for a plan waiting in backlog/: one command starts it and works it.
+- `work` orders a long queue faster: it reads each task's Touching, Uses and Tests once and ranks every pair in one pass, so the processes a launch starts grow with the number of tasks instead of the number of task pairs.
+- Each flaky-test bug from polish quotes only its own script's output and exit code. When several scripts fail together and pass alone in one suite run, polish files one "Flaky suite run: N scripts failed together and passed alone" bug listing each script and its first failing line, and later loaded runs add a note to it. Every flaky-bug note now carries the time of day, and from polish how many scripts failed in that run.
+
+### Fixed
+
+- `work` in an agent session now repeats `--safe`, `--hours` and `--model` in its emit line's `SPRINTBIAS_MODE=exec ./sprint.sh work …` command, as you typed them; before, the command dropped them, so a pasted `--safe` run could let polish change code.
+- A `work` run's cost line counts only the run's own AI sessions: a test the run starts in its own project no longer adds its stub sessions, and a session's journaled pid is the shell running it on macOS bash too. A session's JSON summary with a line break or an odd value now stays on its one Markdown line.
+- Polish follows the full suite's own verdict: with `docs/tests/run-all.sh` it sends the scripts run-all lists under Failed to the fix and files flaky-test bugs only for those under Flaky, with no reruns of its own. A script that timed out stays a failure and is never filed as flaky.
+- Two runs filing the same flaky-test bug at once on a busy machine both keep their note: a run now waits while the one filing is still alive instead of taking its lock after about 10 seconds.
+- A polish finding whose text or test command holds a pipe (`awk … | head`) now keeps its whole text, because clause and command: only a `| test:` or `| files:` field ends a part. Before, the Decided line it wrote was cut at the first pipe.
+
 ## 0.0.164 — 2026-12-04
 
 ### Added
@@ -21,7 +38,7 @@ renames that section to the new version and date on each bump.
 - The task-writing rules now sit as five short lines at the top of the task template: name the problem, what done looks like and the guides it rests on, point at code by file or function, and write plain positive sentences. Every AI prompt that writes a task points there, and the readiness check notes finished work by file or function, not line numbers.
 - `./sprint.sh plan start` now moves each `## Signoff (human)` check out of its task and into the plan's one human test, so each check has one home and agent tasks carry no person steps; before, the check was copied and kept in step in both places. A check added later moves on the next `plan start`, `work plan:N` or `plan check N`, and a line you edit in the human test stays as you wrote it. Assumptions are still copied. The start now ends with one `You need to do #ID <title> before plan N can close → ./sprint.sh ship --accept ID` line per person-only task, in place of a count, and `plan check N` lists the same lines while they are open. An agent task that depends on the human test no longer waits on it.
 - The manual's agent rules now say a task in `done/` stays done: what you learn from it goes into a new task or plan.
-- `./sprint.sh ship plan:N` now runs polish itself when the code changed since the plan's last green polish, then asks the close question in the same run; before, it stopped and asked you to run `polish plan:N` first. When polish files work or the suite stays red, ship names what it filed and `./sprint.sh work`, and moves nothing.
+- `./sprint.sh ship plan:N` now runs polish itself when the plan has no green polish on the current code (none yet, or the code changed since), then asks the close question in the same run; before, it stopped and asked you to run `polish plan:N` first. When polish files work or the suite stays red, ship names what it filed and `./sprint.sh work`, and moves nothing.
 - A crew lead on a plan now sets **Crew** on every task that needs a member's power, all at once, then starts `work plan:N` for the rest, in place of running every task itself as subagents in waves. Each member takes its routed tasks once their **Depends on** land, with no word from the lead. `work` leaves a next/ task routed to a member (and a member's claim in doing/) to that member and names it at run end; `work plan:N` waits while one of its tasks waits on a routed one and starts it once that lands, so the plan's last landing, from either side, names `./sprint.sh ship plan:N`.
 - Crew is now for members with different powers (production access, a provider CLI, credentials) and sessions you steer; `help crew`, the crew guide and the manual send a plan of clear tasks to `./sprint.sh work plan:N`. A crew lead past its context mark now hands off in place in every terminal, tmux included: it rewrites `### Lead notes` and names `./sprint.sh crew <lead> plan:N`, and the fresh lead resumes from the plan's `## Crew`. The `**Handoff:**` line on plan boards, the second lead opened beside the first in tmux, and the `CREW_HANDOFF_OVERLAP` setting are gone; an old board's `**Handoff:**` line reads as plain text. Crew sessions get the same context-handoff note as every other session SprintBias starts.
 

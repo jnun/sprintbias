@@ -125,4 +125,5 @@ Tests run: `bash docs/tests/test-ai-stub.sh` (42 passed; also under /bin/bash 3.
 
 **Breaker**: 14 cases tried · polish
 
-**Polished**: 2026-12-04 · 5 fixed · 0 filed
+
+**Polished**: 2026-12-05 · 6 fixed · 0 filed

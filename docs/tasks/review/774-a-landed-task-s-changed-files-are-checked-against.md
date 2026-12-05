@@ -87,6 +87,8 @@ None — task is fully defined.
 Tests run: `bash docs/tests/test-work-landing.sh` (237 passed), `bash docs/tests/test-work-parallel.sh` (241 passed), `bash docs/tests/test-docs.sh`, `bash docs/tests/test-commands.sh`.
 
 ### Decided
+- Decided: fixed the command-matrix landing path reads proof, files, checks, breaker, because it still omitted the new Files step
+- Decided: fixed the command-matrix `work --no-break` row lists the Files step in the landing path (proof, files, checks, breaker), because it still read proof, checks, breaker; `bash docs/tests/test-commands.sh`.
 - Decided: the step lives in `_files_step` (`work.sh`) with three helpers (`_files_extra`, `_files_held`, `_files_line`), because each piece runs twice (before and after the repair round).
 - Decided: a batch member's peers in the same session never count as another running task, because one worker changes all their files.
 - Decided: a crew-held doing/ task (its **Crew** names a live member, `sprintbias_crew_live`) counts as a running task, as Notes asked once #785 landed.
@@ -113,4 +115,5 @@ Tests run: `bash docs/tests/test-work-landing.sh` (237 passed), `bash docs/tests
 
 **Breaker**: 16 cases tried · polish
 
-**Polished**: 2026-12-04 · 8 fixed · 0 filed
+
+**Polished**: 2026-12-05 · 4 fixed · 0 filed

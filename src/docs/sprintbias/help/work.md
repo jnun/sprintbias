@@ -3,21 +3,22 @@ Run everything forward until only your sign-off is left.
 One `work` runs every stage, in order:
 
   1. resume the tasks an earlier run left in doing/
-  2. start every plan whose members are all in backlog/ (`plan start`)
-  3. work all of next/: each task lands in review/ with a proof line
-  4. look again: work what became workable during the run, at most 3 rounds
-  5. polish what is in review (`help polish`)
-  6. print the sign-off list: what is ready for you, what needs you, and the
-     exact commands
+  2. work all of next/: each task lands in review/ with a proof line
+  3. look again: work what became workable during the run, at most 3 rounds
+  4. polish what is in review (`help polish`)
+  5. print the sign-off list: what is ready, what needs you, and the commands
 
-`count N` and `--dry-run` run only the queue (stage 3).
+`work` runs doing/ and next/, plus the backlog/ prerequisites they wait on;
+it starts no plan from backlog/. `work plan N` starts plan N first.
+
+`count N` and `--dry-run` run only the queue (stage 2).
 
 **The queue.** Each task in next/ runs in a fresh AI session, the one most
 others wait on first. A task without `Status: READY` gets the readiness
 check first. A question with a `(Suggestion: …)` is
 taken as the answer and recorded as `- Decided:`. A question with no
-suggestion becomes a decision task for you (**Owner**: human); the task waits on
-it in next/. `--force` skips the readiness check.
+suggestion becomes a decision task for you (**Owner**: human); the task waits
+in next/. `--force` skips the readiness check.
 
 **`work N` finds task N wherever it lives:**
 
@@ -25,20 +26,21 @@ it in next/. `--force` skips the readiness check.
   backlog/     — readiness check first: READY → next/ and worked; a Done
                  when that names no test → stays in backlog/; COMPLETE → review/
   review/ done/ — pulled back to doing/ and reworked
-  doing/       — resumed in place once the run that left it is over
+  doing/       — resumed once the run that left it ends
 
-Task N brings its unfinished **Depends on** chain in first and works it in
-dependency order, N last. N waits ("held: waiting on <id>") only while a
+Task N brings in its unfinished **Depends on** chain and works it in order,
+N last. N waits ("held: waiting on <id>") only while a
 prerequisite needs you: in review/ without a proof line, a person-only task
 with a **Safety hold** line, or a dependency cycle.
 
 **Dependencies** are met in review (review/ with a proof line, or done/). A
-prerequisite in next/ or doing/ runs first. One in backlog/ gets the readiness check once per run; READY joins the
-run first. It holds the dependent when person-only, untested, or kept in
+prerequisite in backlog/ gets the readiness check once per run; READY joins
+the run first. It holds the dependent when person-only, untested, or kept in
 backlog/ by an earlier check and unchanged since.
 
-**Person-only tasks** (**Owner**: human) stay in next/ and are listed at the
-end under **Yours** with `./sprint.sh ship --accept <id>`.
+**Person-only tasks** (**Owner**: human) stay in next/, listed at the end
+under **Yours** with `./sprint.sh ship --accept <id>`. A task whose **Crew**
+names a member is left to that member.
 
 **Each worker** builds by `guides/build.md`: READY and deps met → build, test, adjust, resolve, fix, submit, in that order → `## Completed` → review/.
 It will decide each open call, record it as `- Decided: X, because Y` under `### Decided` in `## Completed`, and finish.
@@ -113,7 +115,7 @@ Usage:
   ./sprint.sh work --max            # clear the budget cap for this run
   ./sprint.sh work --model opus     # pin the model for this run
 
-Inside an AI session work prints its prompts for that session's agent, which
+Inside an AI session, work prints prompts for its agent, which
 hands each task to a fresh subagent; `SPRINTBIAS_MODE=exec ./sprint.sh work …`
 runs the CLI in config instead. `-g`/`-c` and the model order are in `help
 config`.

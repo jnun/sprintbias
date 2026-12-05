@@ -254,7 +254,7 @@ has   "chat: open question keeps its suggestion" "$PCHAT" "that work takes as th
 has   "chat: demote only when it cannot start" "$(cat "$SB/scripts/chat.sh")" "RETURN TO BACKLOG only when the task has no reasonable reading yet"
 has   "chat plan: focused Q&A"              "$PPLAN" "Through focused Q&A"
 has   "chat plan: one question, wait"       "$PPLAN" "One question at a time; wait for the answer."
-has   "chat plan: ends with plan start"     "$PPLAN" "end with the next command: './sprint.sh plan start 1'"
+has   "chat plan: ends with work plan"      "$PPLAN" "end with the next command: './sprint.sh work plan 1'"
 has   "chat sprint: the person answers"     "$PSPRINT" "An open question: let the person answer"
 has   "chat sprint: ends with next commands" "$PSPRINT" "its next command in full"
 lacks "chat sprint: no keep-BLOCKED-while-open" "$PSPRINT" "remains open, keep the task BLOCKED"

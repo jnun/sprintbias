@@ -85,7 +85,7 @@ docs/tasks/done/      signed off
 
 Tasks enter `next/` through the readiness check: `work 12`, `plan start`, or `chat backlog`.
 For other moves, use `git mv SRC DEST || mv SRC DEST`. Plain `work` builds
-everything forward: it starts plans still in backlog/, builds, polishes what is in review and
+next/ forward: it builds, polishes what is in review and
 ends with what is yours to sign off. `./sprint.sh status` shows the board.
 
 ## Going further

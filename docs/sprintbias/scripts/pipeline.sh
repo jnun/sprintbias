@@ -2,9 +2,8 @@
 # pipeline.sh — ./sprint.sh work: run everything forward until only the
 # person's sign-off is left. See: ./sprint.sh help work
 #
-#   1. resume doing/  2. start every plan whose members are all in backlog/ (plan start: gate → next/)
-#   3. work all of next/ (work.sh)  4. look again: work what became workable
-#   (at most 3 more rounds)  5. polish what landed (polish.sh)  6. the
+#   1. resume doing/  2. work all of next/ (work.sh)  3. look again: work what
+#   became workable (at most 3 more rounds)  4. polish what landed (polish.sh)  5. the
 #   sign-off list: what is ready, what needs the person and why, the commands,
 #   and one cost line for the whole run (lib.sh sprintbias_cost_report).
 # `work N` and `work plan N` run the same stages on that scope. Bounds: 3
@@ -23,6 +22,7 @@ source "$SCRIPT_DIR/gate-lib.sh"
 source "$SCRIPT_DIR/polish-lib.sh"
 
 # ── Arguments ───────────────────────────────────────────────────────
+_RAW_ARGS="$*"  # as typed, for work.sh's emit line (--model, --safe, --hours stop here)
 sprintbias_plan_args --bare --cmd work "$@"
 set -- ${SPRINTBIAS_ARGS[@]+"${SPRINTBIAS_ARGS[@]}"}
 HOURS=0; SAFE=0; DIRECT=0; NOBREAK=0; SCOPE_PLAN=""; SCOPE_TASK=""
@@ -46,7 +46,7 @@ done
 # work.sh checks the flags once, with its own messages, before any stage runs.
 _SPRINTBIAS_ARGS_ONLY=1 bash "$SCRIPT_DIR/work.sh" ${PASS[@]+"${PASS[@]}"} < /dev/null > /dev/null || exit 1
 if [ "$DIRECT" -eq 1 ] || [ "$(sprintbias_ai_mode)" = emit ]; then
-  exec bash "$SCRIPT_DIR/work.sh" ${PASS[@]+"${PASS[@]}"}
+  _SPRINTBIAS_WORK_ARGS="$_RAW_ARGS" exec bash "$SCRIPT_DIR/work.sh" ${PASS[@]+"${PASS[@]}"}
 fi
 
 NEXT_DIR="docs/tasks/next"; DOING_DIR="docs/tasks/doing"
@@ -81,24 +81,9 @@ _in_scope() {
 
 time_up() { [ "$HOURS" -gt 0 ] && [ $((SECONDS - START)) -ge $((HOURS * 3600)) ]; }
 
-# _ready_plans -> each plan file with members, all in backlog/ (not started
-# yet), lowest id first; a plan this run already started is skipped, so a
-# plan whose members the gate keeps in backlog/ is tried once per run.
-_TRIED_PLANS=""
-_ready_plans() {
-  local f
-  while IFS= read -r f; do
-    [ -n "$f" ] || continue
-    case " $_TRIED_PLANS " in *" $f "*) continue ;; esac
-    [ "$(sprintbias_plan_state "$f")" = backlog ] && printf '%s\n' "$f"
-  done <<EOF
-$(sprintbias_plan_files 2>/dev/null)
-EOF
-}
-
 # _workable -> how many tasks a work run would take now: in scope, agent work,
 # in next/ with every prerequisite landed, or in doing/ with no live run and
-# not held by this run; plus each plan work may start (bare scope).
+# not held by this run. backlog/ is never work's: plan start commits to next/.
 _HOLD=""
 _workable() {
   local f n=0
@@ -112,7 +97,6 @@ _workable() {
     esac
     n=$((n + 1))
   done
-  [ -z "$_SCOPE_IDS" ] && n=$((n + $(_ready_plans | grep -c . || true)))
   printf '%s' "$n"
 }
 
@@ -129,7 +113,7 @@ _map_lines="$(sprintbias_profile_check || true)"
 [ -z "$_map_lines" ] || printf '%s\n\n' "$_map_lines" >&2
 unset _map_lines
 
-# ── Stages 1–4: start, work, look again ─────────────────────────────
+# ── Stages 1–3: resume, work, look again ──────────────────────────
 # Ctrl-C/TERM ends the run: the stage running finishes its own stop (work.sh
 # leaves its tasks in doing/ and exits 130), then no later round or stage starts.
 INTERRUPTED="interrupted (Ctrl-C)"
@@ -138,18 +122,6 @@ ROUND=0; CRASHES=0; STOP=""; _STRIKES=""; HELD_LINES=()
 while :; do
   ROUND=$((ROUND + 1))
   if time_up; then STOP="time limit reached (${HOURS}h)"; break; fi
-  if [ -z "$_SCOPE_IDS" ]; then
-    while IFS= read -r _rp; do
-      [ -n "$_rp" ] || continue
-      _TRIED_PLANS="$_TRIED_PLANS $_rp"
-      echo "▸ Starting plan $(sprintbias_plan_file_id "$_rp") (all members in backlog/): ${_rp##*/}"
-      _SPRINTBIAS_MAP_CHECKED=1 bash "$SCRIPT_DIR/plan-start.sh" "$(sprintbias_plan_file_id "$_rp")" < /dev/null \
-        || echo "  ⚠ plan start $(sprintbias_plan_file_id "$_rp") did not finish; its members stay where they are"
-      echo ""
-    done <<EOF
-$(_ready_plans)
-EOF
-  fi
   if [ "$_INT" -eq 1 ]; then STOP="$INTERRUPTED"; break; fi
   [ "$ROUND" -eq 1 ] || echo "▸ Look again (round $ROUND of 4): $(_workable) task(s) became workable"
   _journal="docs/tmp/run-work-$(date +%Y%m%d-%H%M%S)-pipeline$$-$ROUND.jsonl"
@@ -186,7 +158,7 @@ EOF
   fi
 done
 
-# ── Stage 5: polish what landed ─────────────────────────────────────
+# ── Stage 4: polish what landed ─────────────────────────────────────
 if [ -z "$STOP" ] && time_up; then STOP="time limit reached (${HOURS}h)"; fi
 _target=""
 if [ -n "$SCOPE_PLAN" ]; then _target="plan:$SCOPE_PLAN"
@@ -201,7 +173,7 @@ if [ -z "$STOP" ] && [ "$_target" != "-" ] && [ "$NOBREAK" -eq 0 ]; then
   echo ""
 fi
 
-# ── Stage 6: the sign-off list ──────────────────────────────────────
+# ── Stage 5: the sign-off list ──────────────────────────────────────
 READY=(); NEEDS=()
 while IFS= read -r _pf; do
   [ -n "$_pf" ] || continue

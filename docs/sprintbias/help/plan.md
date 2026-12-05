@@ -59,7 +59,7 @@ and changes no file but the human test.
 Bare, it prints one line per plan, the line `status` prints, in the folder
 words:
 
-  backlog   every member in `backlog/`; `work` may start it
+  backlog   every member in `backlog/`; `work plan N` starts it
   next      started, nothing worked yet
   doing     work begun: `(K of T open, running)` or `(… paused)`
   review    every member in review; sign-off next
@@ -117,5 +117,5 @@ Usage:
 Model roles: plan think → PLAN_THINK, plan start → GATE (e.g. `--model
 opus`); the order and `-g`/`-c` are in `help config`.
 
-The path: `newplan` → `chat plan` → `plan think` (optional) → `plan start`
-→ `work` (builds and polishes) → `plan check` → `ship plan:N` (yours).
+The path: `newplan` → `chat plan` → `plan think` (optional) → `work plan N`
+(starts, builds and polishes) → `plan check` → `ship plan:N` (yours).

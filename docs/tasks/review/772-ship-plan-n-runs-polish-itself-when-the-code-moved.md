@@ -85,6 +85,7 @@ Tests run: `bash docs/tests/test-promote.sh` (241 pass), `bash docs/tests/test-d
 New tests guard: Test 14 (missing and stale stamp polish then reach the close question; the y closes), Test 14b (red polish moves nothing, exits 1, names the filed fix task and `./sprint.sh work`, writes no stamp), Test 14c (fresh stamp runs no polish and no suite; `--dry-run` on a stale or missing stamp runs nothing and says ship polishes first). Polish lanes run on the shared stub (`lib-work-stub.sh --stub`).
 
 ### Decided
+- Decided: fixed DOCUMENTATION.md, help/polish.md, the help/ship.md intro and the CHANGELOG bullet said ship plan:N polishes only when the code moved since the last green polish; each now also covers a plan with no green pass yet (missing stamp), because ship.sh polishes on a missing stamp too, the plan-36 case (only polish ended red) the task exists for
 - Decided: fixed the DOCUMENTATION.md main path said ship "polishes first when the code moved since" with no reference point; it now says since that pass, because the person needs to know which change triggers the polish
 - Decided: fixed the crew lead's plan-close prompt said ship plan:N "files a fix task per failure"; it now says ship runs polish, which fixes what it can and files the rest, because ship now polishes in place rather than filing per failure
 - Decided: fixed help/polish.md said any later code change "asks for polish again"; it now says ship plan:N runs the pass itself on a stale stamp, because the old line sent the person back to a manual polish run, the exact step task 772 removes
@@ -99,6 +100,7 @@ New tests guard: Test 14 (missing and stale stamp polish then reach the close qu
 - Decided: fixed the crew lead's plan-close prompt in `crew.sh`, which said `ship plan:N` "files a fix task per failure", to say it runs polish, which fixes what it can and files the rest, because ship now polishes rather than filing per failure.
 - Decided: fixed the `DOCUMENTATION.md` main-path line to say ship polishes again when the code moved since that pass, because "moved since" named no point in time.
 - Decided: fixed DOCUMENTATION.md at 2503 words (cap 2500) by tightening the main-path sentence to "`ship plan:N`, your sign-off, re-polishes first if the code moved since that pass", because test-manual-lean.sh caps the manual at 2,500 words and the reference point "since that pass" had to stay
+- Decided: fixed the manual, `help polish`, the `help ship` intro and the CHANGELOG bullet, which said ship polishes only when the code moved since the last green polish; they now also cover a plan with no green pass yet (missing stamp), because a plan whose only polish ended red (plan 36) is exactly the case ship now polishes; Test 14d in test-promote.sh guards each.
 
 ### Assumptions
 - A plan's polish pass with no landed non-human members returns green without a stamp, and ship goes on to the close question; the plan-state gate makes this rare.
@@ -122,4 +124,5 @@ New tests guard: Test 14 (missing and stale stamp polish then reach the close qu
 
 **Breaker**: 10 cases tried · polish
 
-**Polished**: 2026-12-04 · 8 fixed · 0 filed
+
+**Polished**: 2026-12-05 · 4 fixed · 0 filed

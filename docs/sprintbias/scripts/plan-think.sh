@@ -377,7 +377,7 @@ if [ "$AI_MODE" = "emit" ]; then
   echo "▸ Prompt emitted — the plan-think pass runs in this agent session."
   echo "  It edits the plan and its unstarted members in place, writes its analysis"
   echo "  to $REVIEW_FILE, and ends by listing what changed."
-  echo "  Next: ./sprint.sh plan start $PLAN_ID"
+  echo "  Next: ./sprint.sh work plan $PLAN_ID"
   exit 0
 fi
 
@@ -636,7 +636,7 @@ Fill only these. Check each against the code; where an answer is no, change the 
   echo "  Analysis: $REVIEW_FILE"
   echo ""
   if [ "$_open" -gt 0 ]; then echo "Next: ./sprint.sh chat plan $PLAN_ID   # raises them one at a time"
-  else echo "Next: ./sprint.sh plan start $PLAN_ID"; fi
+  else echo "Next: ./sprint.sh work plan $PLAN_ID"; fi
 else
   echo ""
   echo "✗ plan think failed"

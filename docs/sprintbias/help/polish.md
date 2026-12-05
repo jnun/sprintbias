@@ -22,11 +22,18 @@ but a plan N, polish stops: `No task N. Did you mean: ./sprint.sh polish plan:N?
 Polish runs once every worker on the scope has finished (a live run holds
 it). For each scope:
 
-  1. The full suite once (config TEST_SUITE). On red, each script its log
-     names as `script FAIL (<name>)` runs once more, alone: a pass files a
-     flaky-test bug, a second fail goes to the fix. When every named script
-     passes alone the suite counts green; a log that names no script goes
-     straight to the fix.
+  1. The full suite once (config TEST_SUITE). Polish follows the suite's own
+     verdict: when the log carries a `▸ Suite: N passed, M failed (of T
+     scripts)` summary (the last one counts), each script listed after it
+     under `Failed:` goes to the fix, each under `Flaky (` files a
+     flaky-test bug, and nothing under Failed counts green. Another suite on
+     red: each script its log names as `script FAIL (<name>)` runs once
+     more, alone (a pass files a flaky-test bug, a second fail goes to the
+     fix); a log that names no script goes straight to the fix. A timed-out script always goes to the fix. Each
+     flaky-test bug quotes its own script's output and exit code; several
+     scripts flaky in one run file one bug ("Flaky suite run: N scripts
+     failed together and passed alone"), and a later loaded run adds a note
+     to it.
   2. One fixing run per area: tasks that changed a common code file share an
      area and run in turn; areas run side by side (2 at a time, 4 in fast
      mode, --jobs N, --steady one). Each run audits the change against the
@@ -47,8 +54,8 @@ it). For each scope:
 Each task gets `**Polished**: <date> · N fixed · N filed`; a plan gets a
 `## Polish` section, one line per area. A green pass with nothing filed stamps
 docs/tmp/polish-plan-N.pass with the code's fingerprint: `ship plan:N`
-signs off on that stamp, and runs this pass itself first when a later code
-change left the stamp stale.
+signs off on that stamp, and runs this pass itself first when the stamp is
+missing (no green pass yet) or stale (the code changed since).
 
 --safe: analyze and report; every finding is filed as one task and the code
 stays as it is.

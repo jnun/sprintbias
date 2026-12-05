@@ -69,9 +69,11 @@
 #      run end; Crew: none stays work's. work plan N keeps polling while a plan
 #      task waits on a routed one and starts it once the member lands it in
 #      review/; plan check then names ship plan N.
-#  16. (#776) A worker that prints its success result and stays up is stopped
-#      within seconds; its task lands, and a task sharing its Touching file
-#      starts in the freed slot while the other slot is still busy.
+#  16. (#776) A worker that prints its success result and stays up is stopped;
+#      its task lands, and a task sharing its Touching file starts in the freed
+#      slot while the other slot is still busy.
+# Timing checks compare event order (at: the event's line in $STUB_EVENTS);
+# only 7b and 8 measure a duration (sec), each against a wide fixed margin.
 #
 # Discovered by run-all.sh (test-*.sh). Stub CLI, no live AI.
 
@@ -473,7 +475,7 @@ s7b() {
     check "it stays in doing/, failed" \
         'grep -qF "**Reason**: timed out (WORK_TIMEOUT 6s)" "$B/docs/tasks/doing/711-thing-711.md"'
     check "713 was still running when 711 stopped, and ran to its end" \
-        '[ -n "$(at work-end 713)" ] && [ "$(at work-end 713)" -ge $(( $(at work-start 711) + 6 )) ]'
+        '[ -n "$(at work-end 713)" ] && [ "$(sec work-end 713)" -ge $(( $(sec work-start 711) + 6 )) ]'
     check "the other slots land" '[ -f "$B/docs/tasks/review/712-thing-712.md" ] && [ -f "$B/docs/tasks/review/713-thing-713.md" ]'
     check "no stub worker is left running" '[ -z "$(pgrep -f "$STUB" || true)" ]'
 }
@@ -488,10 +490,11 @@ s16() {
     out="$(SPRINTBIAS_KILL_GRACE=1 STUB_AFTER_761=60 STUB_PAUSE_763=15 work --jobs 2 --no-break)"
     check "761 lands in review/" '[ -f "$B/docs/tasks/review/761-thing-761.md" ]'
     check "761's session was stopped before its sleep ended" '[ -z "$(at after-end 761)" ]'
-    check "762 starts within seconds of 761's result" \
-        '[ -n "$(at work-start 762)" ] && [ "$(at work-start 762)" -le $(( $(at work-end 761) + 8 )) ]'
-    check "762 takes 761's freed slot while 763 still runs" \
-        '[ "$(at work-start 762)" -lt "$(at work-end 763)" ] && [ "$(slot_at work-start 762)" = "$(slot_at work-start 761)" ]'
+    # Order, not seconds: 763 holds the other slot for 15 s, so 762 starting
+    # before 763 ends, in 761's slot, proves the freed slot was reused.
+    check "762 starts after 761's result, before 763 ends, in 761's slot" \
+        '[ -n "$(at work-start 762)" ] && [ "$(at work-start 762)" -gt "$(at work-end 761)" ] \
+         && [ "$(at work-start 762)" -lt "$(at work-end 763)" ] && [ "$(slot_at work-start 762)" = "$(slot_at work-start 761)" ]'
     check "all three land" '[[ "$out" == *"▸ Done: 3 completed, 0 failed, 0 incomplete"* ]]'
     check "no stub worker is left running" '[ -z "$(pgrep -f "$STUB" || true)" ]'
 }
@@ -539,10 +542,10 @@ s8() {
     # proves a dependent waits on its breaker).
     gaps=0; up=0
     for p in 811:812 812:813 813:814; do
-        e="$(at work-end "${p%:*}")"; s="$(at work-start "${p#*:}")"
+        e="$(sec work-end "${p%:*}")"; s="$(sec work-start "${p#*:}")"
         if [ -n "$e" ] && [ -n "$s" ]; then gaps=$((gaps + s - e)); else gaps=999; fi
     done
-    [ -n "$(at work-start 811)" ] && up=$(( $(at work-start 811) - t0 ))
+    [ -n "$(sec work-start 811)" ] && up=$(( $(sec work-start 811) - t0 ))
     check "each handoff in the chain wakes the pool (3 handoffs ${gaps}s, start-up ${up}s)" \
         '[ "$gaps" -lt 45 ]'
     rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"

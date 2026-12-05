@@ -75,6 +75,12 @@ printf 'x\nx\nx\nx' > "$LC"   # one over, last line unterminated
 msg="$(line_cap "$LC" 3)" && bad "line cap: one over without a final newline fails" || has "line cap: one over without a final newline fails" "$msg" "4 lines, over its cap of 3"
 msg="$(line_cap "$SBX/nope.sh" 3)" && bad "line cap: a missing file fails" || has "line cap: a missing file fails, path named" "$msg" "$SBX/nope.sh missing"
 
+# fail: a test author reads the Unit Script Contract, finds no timing rule, and
+# writes another "under 2 s" check that fails on a busy machine (task 792).
+contract="$(awk '/^## Unit Script Contract/{f=1;next} /^## /{f=0} f' "$ROOT/docs/guides/running-tests.md")"
+has "running-tests.md: the Unit Script Contract carries the Timing row" "$contract" "Timing		Assert event order"
+has "running-tests.md: the Timing row names speed as a count of work" "$contract" "speed is a count of work done"
+
 # lib.sh comments are 1-3 line contracts: a run of more than 3 full-line
 # comments past the file header fails, named file:line (heredoc bodies skipped).
 echo "Comment contracts"

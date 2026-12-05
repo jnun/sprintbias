@@ -34,8 +34,13 @@ See docs/sprintbias/guides/doc-style.md
 
 ## Polish
 
-Polished 2026-12-04, one fixing run per area.
+Polished 2026-12-05, one fixing run per area.
 
-- docs: 3 fixed · 0 filed
-- docs/tests: 2 fixed · 0 filed
+- docs: 2 fixed · 0 filed
+- docs/tests: 4 fixed · 0 filed
 - suite: green
+
+## Completed
+
+### Decided
+- Decided: fixed polish-lib.sh _sb_polish_text cuts a report line at its first pipe even inside a quoted command, so a fixed line loses its because clause and its Decided line is truncated (as happened to task 779); left for the lane that owns polish-lib.sh, because the report fields are always written as "| test:" and "| files:", while a bare pipe is ordinary command text

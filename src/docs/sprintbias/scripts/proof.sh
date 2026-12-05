@@ -28,6 +28,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [ -d docs/tasks ]; then PROJECT_ROOT="$(pwd)"; else PROJECT_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"; fi
 cd "$PROJECT_ROOT"
 source "$SCRIPT_DIR/../lib.sh"
+source "$SCRIPT_DIR/flaky-lib.sh"
 
 usage() { echo "Usage: ./sprint.sh proof <id> [\"<cmd>\" …] [--dry-run]" >&2; exit 2; }
 

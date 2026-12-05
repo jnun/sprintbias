@@ -79,9 +79,7 @@ eq  "sessions: every session the run started" "$(rcval sessions)" "$(jsessions)"
 has "the cost line names the sessions" "$out" "AI in $(jsessions) sessions"
 eq  "a resumed worker is journaled with step resume" \
   "$(cat "$B"/docs/tmp/run-*.jsonl | grep '"event":"session_started"' | grep -c '"step":"resume","task":"201-' || true)" "1"
-eq  "the gate's grounding resume is journaled with step resume too" \
-  "$(cat "$B"/docs/tmp/run-*.jsonl | grep '"event":"session_started"' | grep -c '"command":"plan-start","step":"resume"' || true)" "1"
-eq  "reruns: both resumes" "$(rcval reruns)" "2"
+eq  "reruns: the resume" "$(rcval reruns)" "1"
 eq  "run_cost holds the reader's AI seconds" "$(rcval ai_s)" "$(cost 0 "$B"/docs/tmp/run-*.jsonl | cut -d' ' -f1)"
 for _k in wall_s ai_s sessions reruns repairs wait_files_s wait_deps_s; do
   has "run_cost holds $_k" "$(runcost)" "\"$_k\":\""
@@ -95,6 +93,13 @@ second="$(grep '▸ Cost:' <<<"$out")"
 has "again: nothing left, no session" "$second" "0m AI in 0 sessions"
 st="$(cd "$B" && bash sprint.sh status 2>&1 || true)"
 has "again: status shows the second run's" "$st" "Last run: $(date -u +%Y-%m-%d) · ${second#▸ Cost: }"
+
+# work plan N starts its backlog/ members inside the run (plan start's gate).
+board
+out="$(run work plan 2)"
+eq  "the gate's grounding resume is journaled with step resume too" \
+  "$(cat "$B"/docs/tmp/run-*.jsonl | grep '"event":"session_started"' | grep -c '"command":"plan-start","step":"resume"' || true)" "1"
+eq  "reruns: the gate's resume" "$(rcval reruns)" "1"
 cp "$J/old.jsonl" "$B/docs/tmp/run-work-20261101-100000-9.jsonl"
 has "after: status still runs beside an older journal" "$(cd "$B" && bash sprint.sh status 2>&1 || true)" "Next: ./sprint.sh"
 

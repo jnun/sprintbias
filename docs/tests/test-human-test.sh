@@ -28,6 +28,9 @@ FAIL=0
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 SRC="$REPO/docs/sprintbias"
 export NO_COLOR=1 SPRINTBIAS_TODAY=2026-10-25
+# No AI in the sandbox, whoever runs it: from a person's terminal the mode
+# would read exec and a missing polish stamp would start a real AI session.
+export SPRINTBIAS_MODE=emit
 
 ok()  { echo "  PASS: $1"; PASS=$((PASS + 1)); }
 bad() { echo "  FAIL: $1"; FAIL=$((FAIL + 1)); }
@@ -342,6 +345,7 @@ board
 landed 75 "- [ ] e works"
 plan 11 75
 ht="$(ensure 11)"; hid="${ht##*/}"; hid="${hid%%-*}"
+stamp 11
 ship plan:11 --test-later <<< "y" >/dev/null
 has "--accept with no failures moves it straight to done/" "$(ship --accept "$hid")" "deferred human test → done/"
 has "--test-later needs plan:N" "$(ship --test-later)" "--test-later applies to plan:N only"
@@ -350,6 +354,7 @@ echo "10. breaker: a deferred human test across previews, re-runs and hand edits
 board
 landed 91 "- [ ] g works"
 plan 13 91
+stamp 13
 out="$(ship --test-later plan:13 --dry-run)"
 has "--dry-run with no test yet previews the one it would set aside" "$out" "would be made from the plan's checks and set aside"
 is "…and makes nothing" "$(humans)" "0"

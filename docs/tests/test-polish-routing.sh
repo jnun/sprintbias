@@ -162,7 +162,8 @@ echo "Test 7: a failing suite reruns only its failed scripts, once each"
 S="$TMP/s"; mkdir -p "$S/docs/tests" "$S/docs/bugs" "$S/docs/tmp" "$S/t"
 cp -R "$ROOT/docs/sprintbias" "$S/docs/"; rm -f "$S/docs/sprintbias.local.conf"; cp "$ROOT/docs/bugs/.TEMPLATE-bug.md" "$S/docs/bugs/"
 printf 'TEST_SUITE=bash t/suite.sh\nPROOF_RERUNS=2\n' > "$S/docs/sprintbias.conf"
-printf 'echo suite >> runs\nfor n in $SUITE_NAMES; do echo "  ▸ script FAIL ($n) exit=1"; done\necho "FAIL: boom in the suite"\nexit 1\n' > "$S/t/suite.sh"
+printf 'echo suite >> runs\nfor n in $SUITE_NAMES; do case $n in slow.sh) echo "  ▸ script FAIL ($n) timed out after 400s · 400s" ;; *) echo "  ▸ script FAIL ($n) exit=1" ;; esac; done\necho "FAIL: boom in the suite"\nexit 1\n' > "$S/t/suite.sh"
+printf 'echo slow.sh >> runs\nexit 0\n' > "$S/docs/tests/slow.sh"
 printf 'echo real.sh >> runs\necho "FAIL: real breaks"\nexit 1\n' > "$S/docs/tests/real.sh"
 printf 'echo flaky.sh >> runs\nexit 0\n' > "$S/docs/tests/flaky.sh"
 (cd "$S" && git init -q)
@@ -231,8 +232,122 @@ R="$TMP/r9"; mkdir -p "$R/docs/tests"; : > "$R/docs/tests/test-a.sh"; : > "$R/do
 printf '  ▸ script FAIL (test-a.sh) exit=1 · 3s\n  ▸ script FAIL (test-b.sh) timed out after 400s · 400s\n  ▸ script FAIL alone (test-a.sh) exit=1 · 2s\n' > "$R/suite.log"
 got="$(cd "$R" && bash -c '. "$1/docs/sprintbias/lib.sh" >/dev/null 2>&1; . "$1/docs/sprintbias/scripts/polish-lib.sh" >/dev/null 2>&1; sprintbias_failing_tests "" suite.log' _ "$ROOT" 2>/dev/null || true)"
 [ "$got" = "docs/tests/test-a.sh, docs/tests/test-b.sh" ] && ok "run-all lines: each failed script once, time-out included" || bad "run-all lines: each failed script once, time-out included ($got)"
-has   "help proof: polish's suite reruns only its failed scripts" "$(tr '\n' ' ' < "$ROOT/docs/sprintbias/help/proof.md" | tr -s ' ')" "reruns only its failed scripts, once each, alone"
+# guards: help proof said polish's suite has "no reruns of its own", while Test 7 shows another suite's failed script rerunning once alone.
+has   "help proof: polish's suite reruns each failed script once at most" "$(tr '\n' ' ' < "$ROOT/docs/sprintbias/help/proof.md" | tr -s ' ')" "reruns each failed script once at most"
+hasnt "help proof: no promise that polish never reruns" "$(tr '\n' ' ' < "$ROOT/docs/sprintbias/help/proof.md" | tr -s ' ')" "no reruns of its own"
+has   "default.conf: PROOF_RERUNS comment says polish reruns once at most" "$(cat "$ROOT/docs/sprintbias/default.conf")" "Polish's full suite reruns each failed script once at most."
+hasnt "help proof: the #780 rerun rule is gone" "$(tr '\n' ' ' < "$ROOT/docs/sprintbias/help/proof.md" | tr -s ' ')" "reruns only its failed scripts"
 hasnt "help proof: polish's suite is not on PROOF_RERUNS" "$(cat "$ROOT/docs/sprintbias/help/proof.md")" "in polish follows the same"
+
+echo ""
+echo "Test 10: polish follows run-all.sh's own verdict and a time-out stays red"
+# guards (task 789): polish reran every failed script after run-all had already
+# retried it, and filed time-outs as flaky; bugs 15-20 came from one loaded run.
+# A real copy of run-all.sh runs a sandbox suite; each script logs its runs.
+W="$TMP/w"; mkdir -p "$W/docs/tests" "$W/docs/bugs" "$W/docs/tmp"
+cp -R "$ROOT/docs/sprintbias" "$W/docs/"; rm -f "$W/docs/sprintbias.local.conf"
+cp "$ROOT/docs/tests/run-all.sh" "$W/docs/tests/"; cp "$ROOT/docs/bugs/.TEMPLATE-bug.md" "$W/docs/bugs/"
+printf 'TEST_SUITE=bash docs/tests/run-all.sh\n' > "$W/docs/sprintbias.conf"
+(cd "$W" && git init -q)
+# rs NAME BODY — a suite script that logs each run, then runs BODY.
+rs() { printf '#!/usr/bin/env bash\necho %s >> "$(dirname "$0")/../../runs"\n%s\n' "$1" "$2" > "$W/docs/tests/test-$1.sh"; }
+# ra NAME… — only these scripts in the suite; a fresh run log, flaky marker and bug list.
+ra() {
+  rm -f "$W"/docs/tests/test-*.sh "$W"/docs/bugs/[0-9]*.md "$W/.seen"; : > "$W/runs"
+  for n in "$@"; do case "$n" in
+    ok)    rs ok 'exit 0' ;;
+    real)  rs real 'echo "FAIL: real breaks"; exit 1' ;;
+    flaky) rs flaky 'm="$(dirname "$0")/../../.seen"; [ -f "$m" ] && exit 0; : > "$m"; echo "FAIL: lost a race"; exit 3' ;;
+    slow)  rs slow 'sleep 6; exit 0' ;;
+  esac; done
+}
+rasuite() { (cd "$W" && source docs/sprintbias/lib.sh && source docs/sprintbias/scripts/polish-lib.sh \
+  && _sb_polish_suite docs/tmp/polish-suite.log && printf 'RUNS=%s\nRC=%s\nTESTS=%s\nFAIL<<\n%s\n' \
+  "$(sort < runs | tr '\n' ' ')" "$SB_SUITE_RC" "$SB_SUITE_TESTS" "$SB_SUITE_FAIL") 2>&1; }
+rabugs() { grep -l "^# Bug .*Flaky test: bash docs/tests/test-$1.sh (polish)" "$W"/docs/bugs/*.md 2>/dev/null | wc -l | tr -d ' '; }
+ra real flaky ok; out="$(rasuite)"
+has   "Failed and Flaky: polish adds no run to run-all's own (each failed script ran twice)" "$out" "RUNS=flaky flaky ok real real "
+hasnt "Failed and Flaky: polish starts no rerun" "$out" "rerun alone"
+has   "Failed and Flaky: the suite reads red" "$out" "✗ Suite red"
+has   "Failed and Flaky: the fix Tests name only the Failed script" "$out" "TESTS=docs/tests/test-real.sh
+"
+has   "Failed and Flaky: the fix gets run-all's Failed list" "$out" "rerun: bash docs/tests/test-real.sh"
+hasnt "Failed and Flaky: the fix leaves the flaky script out" "${out#*FAIL<<}" "test-flaky.sh"
+[ "$(rabugs flaky)" = 1 ] && ok "Failed and Flaky: one flaky bug for the Flaky script" || bad "Failed and Flaky: one flaky bug ($(rabugs flaky))"
+bug="$(grep -l 'Flaky test: bash docs/tests/test-flaky.sh' "$W"/docs/bugs/*.md 2>/dev/null | head -1 || true)"
+has   "the flaky bug quotes the script's own block" "$(cat "${bug:-/dev/null}")" "FAIL: lost a race"
+has   "the flaky bug carries the script's own exit code" "$(cat "${bug:-/dev/null}")" "exited 3"
+hasnt "the flaky bug leaves the other script's output out" "$(cat "${bug:-/dev/null}")" "real breaks"
+ra flaky ok; out="$(rasuite)"
+has   "Flaky only: the suite counts green" "$out" "RC=0"
+has   "Flaky only: it says nothing is under Failed" "$out" "nothing under Failed"
+has   "Flaky only: no polish rerun" "$out" "RUNS=flaky flaky ok "
+[ "$(rabugs flaky)" = 1 ] && ok "Flaky only: the flaky bug is filed" || bad "Flaky only: the flaky bug is filed ($(rabugs flaky))"
+ra ok; out="$(rasuite)"
+has   "all green: the suite counts green" "$out" "RC=0"
+[ -z "$(ls "$W"/docs/bugs/[0-9]*.md 2>/dev/null)" ] && ok "all green: no bug" || bad "all green: no bug"
+ra slow ok; out="$(RUN_ALL_TIMEOUT=2 rasuite)"
+has   "time-out: the suite reads red" "$out" "✗ Suite red"
+has   "time-out: the fix Tests name the timed-out script" "$out" "TESTS=docs/tests/test-slow.sh"
+has   "time-out: it ran once, with no rerun" "$out" "RUNS=ok slow "
+has   "time-out: the fix sees it timed out" "${out#*FAIL<<}" "test-slow.sh (timed out)"
+[ "$(rabugs slow)" = 0 ] && ok "time-out: no flaky bug" || bad "time-out: no flaky bug"
+ra flaky real; out="$(RUN_ALL_RETRY_MAX=1 rasuite)"
+has   "past RUN_ALL_RETRY_MAX: each script ran once" "$out" "RUNS=flaky real "
+has   "past RUN_ALL_RETRY_MAX: every failure goes to the fix" "$out" "TESTS=docs/tests/test-flaky.sh, docs/tests/test-real.sh"
+[ "$(rabugs flaky)" = 0 ] && ok "past RUN_ALL_RETRY_MAX: no flaky bug" || bad "past RUN_ALL_RETRY_MAX: no flaky bug"
+# A custom suite keeps the rerun-once rule, and its time-out goes straight to the fix.
+out="$(suite "slow.sh flaky.sh")"
+has   "custom suite: the flaky script still reruns once" "$out" "RUNS=suite flaky.sh "
+has   "custom suite: the timed-out script goes to the fix" "$out" "TESTS=docs/tests/slow.sh"
+has   "custom suite: the time-out says no rerun" "$out" "timed out after 400s · 400s (no rerun)"
+[ -z "$(grep -l 'Flaky test: bash docs/tests/slow.sh' "$S"/docs/bugs/*.md 2>/dev/null)" ] && ok "custom suite: no flaky bug for the time-out" || bad "custom suite: no flaky bug for the time-out"
+ra flaky ok; sed -i.bak 's/\.seen"/.seen2"/; s/lost a race/lost a second race/; s/exit 3/exit 6/' "$W/docs/tests/test-flaky.sh"
+mv "$W/docs/tests/test-flaky.sh" "$W/docs/tests/test-flaky2.sh"; rm -f "$W/docs/tests/test-flaky.sh.bak"; rs flaky 'm="$(dirname "$0")/../../.seen"; [ -f "$m" ] && exit 0; : > "$m"; echo "FAIL: lost a race"; exit 3'
+out="$(rasuite)"
+has   "run-all, two Flaky: the suite counts green" "$out" "RC=0"
+[ "$(rabugs flaky)$(rabugs flaky2)" = 00 ] && ok "run-all, two Flaky: no per-script bug" || bad "run-all, two Flaky: no per-script bug ($(rabugs flaky)$(rabugs flaky2))"
+has   "run-all, two Flaky: one grouped bug" "$(head -1 "$W"/docs/bugs/[0-9]*.md 2>/dev/null)" "Flaky suite run: 2 scripts failed together and passed alone (polish)"
+
+echo ""
+echo "Test 11: a flaky bug quotes only its own script, and one loaded run files one bug"
+# guards (task 790): bugs 15-20 each pasted the whole suite's tail and the
+# suite's exit code, and a run where several scripts flaked filed one bug each.
+B11="$S/docs/bugs"
+printf 'TEST_SUITE=bash t/blocks.sh\n' > "$S/docs/sprintbias.conf"
+printf 'echo suite >> runs\nfor n in $SUITE_NAMES; do echo "── docs/tests/$n ──"; echo "FAIL: $n lost a race"; case $n in flaky.sh) echo "  ▸ script FAIL ($n) exit=5 · 1s" ;; *) echo "  ▸ script FAIL ($n) exit=7 · 1s" ;; esac; echo; done\nexit 1\n' > "$S/t/blocks.sh"
+printf 'echo flaky2.sh >> runs\nexit 0\n' > "$S/docs/tests/flaky2.sh"
+rm -f "$B11"/[0-9]*.md
+out="$(suite "flaky.sh real.sh")"
+bug="$(grep -l 'Flaky test: bash docs/tests/flaky.sh (polish)' "$B11"/[0-9]*.md 2>/dev/null | head -1 || true)"
+has   "one flaky script: its own bug" "$(head -1 "${bug:-/dev/null}")" "Flaky test: bash docs/tests/flaky.sh (polish)"
+has   "one flaky script: the bug quotes its own block" "$(cat "${bug:-/dev/null}")" "FAIL: flaky.sh lost a race"
+hasnt "one flaky script: the other script's block stays out" "$(cat "${bug:-/dev/null}")" "real.sh"
+has   "one flaky script: its own exit code, not the suite's" "$(cat "${bug:-/dev/null}")" "The failing run exited 5."
+grep -qE '^- [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} · polish · 1 of 2 runs failed · 2 scripts failed in the run$' "${bug:-/dev/null}" \
+  && ok "one flaky script: the note carries the time and the run's failed count" || bad "one flaky script: timed note with count ($(grep '^- ' "${bug:-/dev/null}"))"
+rm -f "$B11"/[0-9]*.md
+out="$(suite "flaky.sh flaky2.sh real.sh")"
+has   "loaded run: still red for the real script" "$out" "TESTS=docs/tests/real.sh"
+[ -z "$(grep -l 'Flaky test:' "$B11"/[0-9]*.md 2>/dev/null)" ] && ok "loaded run: no per-script bugs" || bad "loaded run: no per-script bugs"
+grp="$(grep -l '^# Bug .*Flaky suite run:' "$B11"/[0-9]*.md 2>/dev/null || true)"
+[ "$(printf '%s' "$grp" | grep -c .)" = 1 ] && ok "loaded run: one grouped bug" || bad "loaded run: one grouped bug ($grp)"
+has   "loaded run: the title counts the flaky scripts" "$(head -1 "${grp:-/dev/null}")" "Flaky suite run: 2 scripts failed together and passed alone (polish)"
+has   "loaded run: lists each script, its exit and first failing line" "$(cat "${grp:-/dev/null}")" '- `bash docs/tests/flaky.sh` · exited 5 · FAIL: flaky.sh lost a race'
+has   "loaded run: lists the second script" "$(cat "${grp:-/dev/null}")" '- `bash docs/tests/flaky2.sh` · exited 7 · FAIL: flaky2.sh lost a race'
+hasnt "loaded run: the real script stays out" "$(cat "${grp:-/dev/null}")" "real.sh"
+out="$(suite "flaky.sh flaky2.sh")"
+[ "$(ls "$B11"/[0-9]*.md | wc -l | tr -d ' ')" = 1 ] && ok "a later loaded run: no second bug" || bad "a later loaded run: no second bug ($(ls "$B11"/[0-9]*.md))"
+[ "$(grep -cE '^- [0-9-]{10} [0-9]{2}:[0-9]{2} · polish · 1 of 2 runs failed · [23] scripts failed in the run · bash docs/tests/flaky.sh, bash docs/tests/flaky2.sh$' "${grp:-/dev/null}")" = 2 ] \
+  && ok "a later loaded run: a second timed note with its count and scripts" || bad "a later loaded run: two timed notes ($(grep '^- ' "${grp:-/dev/null}"))"
+has   "a later loaded run: the note counts this run's failures" "$(cat "${grp:-/dev/null}")" "· 2 scripts failed in the run · bash"
+# A custom suite with no block headers keeps the whole log's failure lines.
+rm -f "$B11"/[0-9]*.md
+printf 'TEST_SUITE=bash t/suite.sh\n' > "$S/docs/sprintbias.conf"
+out="$(suite flaky.sh)"
+has   "no headers: the bug quotes the whole log's failure lines" "$(cat "$B11"/[0-9]*.md 2>/dev/null)" "FAIL: boom in the suite"
+has   "no headers: the suite's exit code" "$(cat "$B11"/[0-9]*.md 2>/dev/null)" "The failing run exited 1."
+has   "help polish: a loaded run files one bug" "$(tr '\n' ' ' < "$ROOT/docs/sprintbias/help/polish.md" | tr -s ' ')" "several scripts flaky in one run file one bug"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

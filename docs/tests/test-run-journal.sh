@@ -119,6 +119,16 @@ sprintbias_run -p hi --model opus >/dev/null' || true
         '[ "$(jl "$j" "e[\"pid\"]" | sort -u | grep -cE "^[0-9]+$")" = 1 ]'
 done
 
+# Guards: on bash 3.2 (macOS) a pid read through a command substitution is
+# the substitution's own short-lived subshell, so the journal named a dead pid.
+echo "-- pid is the shell running the session, in the main shell and a subshell"
+clean
+out="$(lib claude exec 'sprintbias_run -p hi >/dev/null; echo "main=$$"; ( sprintbias_run -p hi >/dev/null; echo "sub=$(exec sh -c "echo \$PPID")" )' || true)"
+j="$(journals cmd)"
+pids="$(jl "$j" "e[\"pid\"] if e[\"event\"]==\"session_started\" else \"\"" | grep . | tr "\n" " ")"
+check "pid of each session is its own shell ($pids vs ${out//$'\n'/ })" \
+    '[ "$pids" = "$(printf "%s %s " "$(sed -n "s/^main=//p" <<<"$out")" "$(sed -n "s/^sub=//p" <<<"$out")")" ]'
+
 echo "-- a session's exit code is kept and journaled"
 clean
 out="$(lib claude exec 'STUB_RC=3 sprintbias_run -p hi; echo "rc=$?"' || true)"
@@ -147,6 +157,19 @@ echo "-- inside a work run: SPRINTBIAS_RUN_JOURNAL is the file"
 clean
 lib claude exec 'export SPRINTBIAS_RUN_JOURNAL="$PWD/docs/tmp/run-work-x.jsonl"; sprintbias_run -p hi >/dev/null' || true
 check "the session goes to the run's journal" '[ -z "$(journals cmd)" ] && [ "$(grep -c session_ "$B/docs/tmp/run-work-x.jsonl")" = 2 ]'
+
+# fail: a test the run started in its own sandbox project (bash docs/tests/...,
+# cd "$TMP/board") inherited the run's absolute journal, so its stub sessions
+# counted in the run's cost (1720 sessions in one 7h plan run).
+echo "-- a run journal from another project: the command journals in its own"
+clean
+OTHER="$TMP/other-project/docs/tmp"; mkdir -p "$OTHER"
+lib claude exec "export SPRINTBIAS_RUN_JOURNAL='$OTHER/run-work-x.jsonl'; sprintbias_run -p hi >/dev/null" || true
+check "nothing written to the other project's run journal" '[ ! -s "$OTHER/run-work-x.jsonl" ]'
+check "the command opens its own journal here" '[ "$(grep -c session_ "$(journals cmd)")" = 2 ]'
+clean
+lib claude exec 'export SPRINTBIAS_RUN_JOURNAL="docs/tmp/run-work-rel.jsonl"; sprintbias_run -p hi >/dev/null' || true
+check "a relative docs/tmp/ run journal is still the run's file" '[ -z "$(journals cmd)" ] && [ "$(grep -c session_ "$B/docs/tmp/run-work-rel.jsonl")" = 2 ]'
 
 echo "-- a session in a subshell names the parent's file"
 clean

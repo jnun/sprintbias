@@ -83,6 +83,8 @@ None — task is fully defined.
 Tests run: `bash docs/tests/test-polish-routing.sh` (65 pass), `test-commands.sh`, `test-docs.sh`, `test-run-all.sh` (79), `test-proof.sh` (407), `test-profile.sh` (215), `test-promote.sh` (220), `test-work-pipeline.sh` (78) — all green.
 
 ### Decided
+- Decided: fixed help/proof.md and the PROOF_RERUNS comment in default.conf now say polish's full suite reruns each failed script once at most, because both said it had no reruns of its own, while _sb_polish_suite still reruns each named script of a suite other than run-all.sh once, alone
+- Decided: fixed help/proof.md and the `PROOF_RERUNS` comment in default.conf now say polish's full suite reruns each failed script once at most, because both said it had no reruns of its own, while `_sb_polish_suite` still reruns each named script of a suite other than run-all.sh once, alone
 - Decided: fixed help/proof.md now says polish's full suite reruns only its failed scripts, once each, alone, because it still promised "the full suite in polish follows the same rule" (PROOF_RERUNS), which #780 replaced
 - Decided: `_sb_polish_suite` reads the failed scripts through `sprintbias_failing_tests "" LOG`, because that keeps one parser for the `script FAIL (<name>)` line and the empty suite argument stops it from falling back to the suite command.
 - Decided: `_sb_polish_suite` sets `SB_SUITE_TESTS` and the after-lanes filing uses it, because the filed **Tests** must name only the scripts that failed again, which the raw suite log cannot tell apart.
@@ -107,4 +109,5 @@ Tests run: `bash docs/tests/test-polish-routing.sh` (65 pass), `test-commands.sh
 
 **Breaker**: 14 cases tried · polish
 
-**Polished**: 2026-12-04 · 5 fixed · 0 filed
+
+**Polished**: 2026-12-05 · 6 fixed · 0 filed

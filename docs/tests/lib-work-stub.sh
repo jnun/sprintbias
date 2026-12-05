@@ -57,7 +57,8 @@
 #            moves the task to review/ itself, then sleeps STUB_LINGER_<id>.
 #            Ends REVIEW once a task has ## Completed; STUB_AFTER_<id> keeps
 #            the session up that long after its result.
-# Each step appends to $STUB_EVENTS when set, and sources $STUB_ENV first.
+# Each step appends to $STUB_EVENTS when set ("EVENT ID EPOCH [SLOT]", one line
+# each, so a line's place is its order), and sources $STUB_ENV first.
 #
 # STUB_HOOK=<file> is sourced after the step is known, with prompt, step
 # (gate|lane|repair|breaker|done|worker), fs (the Task files), f and id (the
@@ -175,7 +176,6 @@ _stub_breaker() {
     u="$(_stub_var "STUB_BREAK_UNTIL_$id")"
     if [ -n "$u" ]; then
         for _ in $(seq 1 600); do grep -q "^$u " "$STUB_EVENTS" && break; sleep 0.1; done
-        sleep 1   # ends a clock second after it, so a seconds compare sees the order
     fi
     printf '\n**Breaker**: 1 cases tried · 0 fixed · 0 filed\n' >> "$f"
     _stub_log "break-end $id $(date +%s)"
@@ -195,7 +195,6 @@ _stub_one() {
         for _ in $(seq 1 600); do
             (IFS=,; for e in $u; do grep -q "^$e " "$STUB_EVENTS" || exit 1; done) && break; sleep 0.1
         done
-        sleep 1   # ends a clock second after it, so a seconds compare sees the order
     fi
     if [ -n "$(_stub_var "STUB_FAIL_$i")" ] || [ -n "$(_stub_var "STUB_SKIP_$i")" ]; then
         :   # a failing or skipping worker writes no ## Completed
@@ -297,7 +296,10 @@ work() {
         SPRINTBIAS_RETRIES=0 SPRINTBIAS_PROGRESS_SECS=0 \
         bash docs/sprintbias/scripts/work.sh "$@" </dev/null 2>&1 || true)
 }
-at() { awk -v e="$1" -v i="$2" '$1 == e && $2 == i { print $3; exit }' "$STUB_EVENTS"; }
+# at EVENT ID -> the event's line in $STUB_EVENTS: its order, exact under any load.
+# Compare order with at; sec gives the epoch second for a check that measures a duration.
+at() { awk -v e="$1" -v i="$2" '$1 == e && $2 == i { print NR; exit }' "$STUB_EVENTS"; }
+sec() { awk -v e="$1" -v i="$2" '$1 == e && $2 == i { print $3; exit }' "$STUB_EVENTS"; }
 # slot_at EVENT ID -> the SPRINTBIAS_SLOT that run saw (empty when unset)
 slot_at() { awk -v e="$1" -v i="$2" '$1 == e && $2 == i { print $4; exit }' "$STUB_EVENTS"; }
 line_of() { printf '%s\n' "$out" | grep -nF -- "$1" | head -1 | cut -d: -f1; }

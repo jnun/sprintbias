@@ -21,8 +21,8 @@ sign-off. In order:
   Tests still run and must pass). A person-only task (**Owner**: human)
   closes on it from `backlog/`, `next/` or `review/`.
 - **`--reject <id> "what is wrong"`** — files a linked fix task (below).
-- **`plan:N`** — your sign-off for a whole plan; it polishes first when the
-  code moved since the last green polish (below).
+- **`plan:N`** — your sign-off for a whole plan; it polishes first unless a green
+  polish covers this code (below).
 
 Before closing anything, ship files the `### Doc follow-ups` lines from
 review/ and done/ into the one backlog task that tracks them.
