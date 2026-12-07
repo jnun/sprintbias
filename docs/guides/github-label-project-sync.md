@@ -1,36 +1,37 @@
 # Label-to-Project Status Sync
 
-Automatically update your GitHub Project board when labels are applied to issues.
+Automatically update your GitHub Project board when someone applies a status label to an issue by hand. Moving a task file updates the board through the task sync itself; this workflow covers labels people apply on GitHub.
 
 ## What This Does
 
 Your task folders are the single source of truth:
 
 ```
-docs/tasks/backlog/   →  "backlog" label  →  "backlog" project status
-docs/tasks/next/      →  "next" label     →  "next" project status
-docs/tasks/doing/   →  "doing" label  →  "doing" project status
-docs/tasks/blocked/   →  "blocked" label  →  "blocked" project status
-docs/tasks/review/    →  "review" label   →  "review" project status
-docs/tasks/done/      →  "done" label     →  "done" project status
+docs/tasks/backlog/  →  "backlog" label  →  "backlog" project status
+docs/tasks/next/     →  "next" label     →  "next" project status
+docs/tasks/doing/    →  "doing" label    →  "doing" project status
+docs/tasks/review/   →  "review" label   →  "review" project status
+docs/tasks/done/     →  "done" label     →  "done" project status
 ```
 
 No hardcoded mapping. Add `docs/tasks/qa/` and `qa` becomes a valid label and project status automatically.
 
 ## How It Works
 
-1. You (or the task sync workflow) apply a label to a GitHub issue
-2. GitHub Actions fires `sync-status-to-label.yml` automatically
-3. The workflow reads your `docs/tasks/` folder names to discover valid statuses
-4. If the label matches a folder name, it updates the issue's project board status
-5. If the status option doesn't exist on the board yet, it creates one
-6. Conflicting status labels are removed (only one status at a time)
+1. Someone applies a label to a GitHub issue
+2. GitHub Actions fires `sync-status-to-label.yml`, which calls the reusable `sync-status-to-label-reusable.yml` in the SprintBias repo
+3. The workflow reads the folder names under `docs/tasks/` on the default branch to discover valid statuses
+4. If the label matches a folder name, it adds the issue to the project board and sets its Status
+5. If the status option doesn't exist on the board yet, it creates one (names match case-insensitively, so `Done` serves `done`)
+6. Conflicting status labels are removed, along with `unknown` and `completed` (only one status at a time)
+
+A label that matches no folder is skipped.
 
 **No webhook setup required.** GitHub Actions responds to label events natively — there is nothing to configure on the GitHub website beyond the items below.
 
 ## Prerequisites
 
-You need a GitHub Project board. If you already set one up for task sync, you're most of the way there. If not, see [GITHUB-PROJECTS-SETUP.md](../GITHUB-PROJECTS-SETUP.md) for the full walkthrough.
+You need a GitHub Project board owned by the repository owner, a user or an organization. Both workflows share one variable (`PROJECT_NUMBER`) and one secret (`GH_PROJECT_TOKEN`), so if you already set up the board for task sync, this workflow is ready. If not, see [GitHub Projects Kanban Board Setup](github-projects-setup.md) for the full walkthrough.
 
 ## Setup
 
@@ -40,7 +41,7 @@ You need a GitHub Project board. If you already set one up for task sync, you're
 gh project create --owner @me --title "MyProject Task Board"
 ```
 
-Note the project number from the output URL (e.g., `https://github.com/users/you/projects/3` → number is `3`).
+For an organization repo, use `--owner your-org`. Note the project number from the output URL (e.g., `https://github.com/users/you/projects/3` → number is `3`).
 
 ### 2. Create a Personal Access Token (PAT)
 
@@ -73,10 +74,10 @@ Apply a `backlog` label to any issue in your repository. Go to **Actions** and c
 
 ## Adding Custom Statuses
 
-Just create a folder:
+Create the folder with a placeholder so git tracks it:
 
 ```bash
-mkdir docs/tasks/qa
+mkdir docs/tasks/qa && touch docs/tasks/qa/.gitkeep
 ```
 
 Push to main. The next time a `qa` label is applied to an issue, the workflow will:
@@ -84,34 +85,42 @@ Push to main. The next time a `qa` label is applied to an issue, the workflow wi
 2. Create a `qa` status option on the project board (if it doesn't exist)
 3. Set the issue's status to `qa`
 
+The task sync handles only the built-in folders (`backlog`, `next`, `doing`, `review`, `done`), so a custom status is one you apply by label.
+
 ## How This Relates to Task Sync
 
 Two workflows, two responsibilities:
 
 | Workflow | Trigger | What it does |
 |----------|---------|-------------|
-| `sync-tasks-to-issues.yml` | File push to `docs/tasks/` | Creates/updates issues, applies labels |
+| `sync-tasks-to-issues.yml` | Push to `main` changing `docs/tasks/**/*.md`, or Run workflow | Creates/updates issues, applies labels, sets board Status when `PROJECT_NUMBER` and `GH_PROJECT_TOKEN` are set |
 | `sync-status-to-label.yml` | Label applied to issue | Updates project board status |
 
-They complement each other. The task sync creates issues and labels them. This workflow picks up those labels (or any manually applied labels) and keeps the project board in sync.
+The task sync applies its labels with `GITHUB_TOKEN`, and GitHub starts no workflow from `GITHUB_TOKEN` events. So the task sync sets board Status itself in the same run, and this workflow handles labels people apply by hand.
 
 ## Troubleshooting
 
 ### Workflow doesn't run
 - Confirm `sync-status-to-label.yml` exists in `.github/workflows/`
 - The workflow only triggers on label events — it won't run on push
+- Labels applied by the task sync don't trigger it; the task sync sets the board itself (see above)
+
+### "PROJECT_NUMBER is not set"
+- Add the `PROJECT_NUMBER` repository variable (Setup step 3); it must be a number
 
 ### "Project not found"
 - Verify `PROJECT_NUMBER` is set correctly in repository variables
-- Verify the PAT owner has access to the project
+- Verify the `GH_PROJECT_TOKEN` secret holds a current PAT whose owner has access to the project
+- The workflow looks under the repository owner; the project must belong to that user or organization
 
-### "Status field not found"
+### "Status field not found on project"
 - Your project needs a field called **Status** (type: single select)
 - New GitHub Projects create this by default, but check Settings → Custom fields
 
-### "Could not create status option"
-- The PAT may lack `project` scope — regenerate with Account → Projects: Read and write
+### "Could not auto-create status option"
+- The PAT may lack Projects access — regenerate with Account → Projects: Read and write
 - Organization projects may require admin-level access for field modifications
+- Add the option by hand: Project Settings → Custom fields → Status
 
 ### Labels not being cleaned up
 - The workflow removes conflicting status labels using `GITHUB_TOKEN`

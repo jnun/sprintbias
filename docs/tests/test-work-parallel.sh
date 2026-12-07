@@ -69,6 +69,13 @@
 #      run end; Crew: none stays work's. work plan N keeps polling while a plan
 #      task waits on a routed one and starts it once the member lands it in
 #      review/; plan check then names ship plan N.
+#  20. (#801) work takes several ids: the named tasks (and their prerequisite
+#      chains) run as one queue through the same scheduler, disjoint files in
+#      parallel and a shared file in sequence; a held id gets its own result
+#      line while the others run, and the run exits non-zero; a repeat runs
+#      once; a non-number or plan N after an id prints its usage line; the
+#      dry run previews each id, then the launch order; pipeline.sh names
+#      every id in its header, re-runs only ids short of review/, and tallies.
 #  16. (#776) A worker that prints its success result and stays up is stopped;
 #      its task lands, and a task sharing its Touching file starts in the freed
 #      slot while the other slot is still busy.
@@ -302,7 +309,9 @@ s18() {
     # dill lands 411 by hand: review/ with a proof line.
     printf '\n## Completed\n\n**Proof**: 2026-12-04 · bash t.sh · PASS\n' >> "$B/docs/tasks/next/411-thing-411.md"
     mv "$B/docs/tasks/next/411-thing-411.md" "$B/docs/tasks/review/"
-    n=0; while kill -0 "$wpid" 2>/dev/null && [ "$n" -lt 40 ]; do sleep 1; n=$((n + 1)); done
+    # The cap only bounds a hung run: the loop ends when the run does, and a
+    # loaded machine (several suites at once) has needed more than 40 s.
+    n=0; while kill -0 "$wpid" 2>/dev/null && [ "$n" -lt 120 ]; do sleep 1; n=$((n + 1)); done
     out="$(cat "$out18")"
     check "plan run: 412 starts once 411 lands, and the run ends" \
         '[ -n "$(at work-end 412)" ] && ! kill -0 "$wpid" 2>/dev/null && [ -f "$B/docs/tasks/review/412-thing-412.md" ]'
@@ -857,6 +866,77 @@ s15b() {
     work --no-break >/dev/null
     check "a small task on another file is not batched" '[ "$(sessions)" = "691 692|693" ]'
 }
+# ── 20. Several named ids run as one queue (#801) ─────────────────────
+s20() {
+    echo "work takes several task ids"
+    rm -f "$B"/docs/tasks/*/*.md; : > "$STUB_EVENTS"
+    # fail: `work 12 13` stopped with "work takes one task id".
+    task 801 none src/a.sh; task 802 none src/b.sh; task 803 none src/a.sh; task 804
+    out="$(STUB_PAUSE_801=2 work 801 802 803 801 --jobs 3 --no-break)"
+    check "two named ids with disjoint Touching run together" 'overlap 801 802'
+    check "two named ids sharing a file run in sequence" '[ "$(at work-start 803)" -ge "$(at work-end 801)" ]'
+    check "a repeated id runs once" '[ "$(grep -c "^work-start 801 " "$STUB_EVENTS")" -eq 1 ]'
+    check "an unnamed next/ task is left alone" '[ -f "$B/docs/tasks/next/804-thing-804.md" ] && [ -z "$(at work-start 804)" ]'
+    check "a result line per named id" \
+        '[[ "$out" == *"#801 → review/"* && "$out" == *"#802 → review/"* && "$out" == *"#803 → review/"* ]]'
+    check "one tally line" '[[ "$out" == *"▸ In review: 801 802 803 · Not in review: none"* ]]'
+
+    # fail: a named dependent ran before its unnamed prerequisite.
+    rm -f "$B"/docs/tasks/*/*.md; : > "$STUB_EVENTS"
+    task 811; task 812 811; task 813
+    out="$(work 812 813 --jobs 3 --no-break)"
+    check "an unnamed prerequisite comes in and runs first" '[ "$(at work-start 812)" -ge "$(at work-end 811)" ]'
+    check "all three land" '[ "$(ls "$B/docs/tasks/review" | grep -c "^81[1-3]-")" -eq 3 ]'
+
+    # fail: one held id stopped the whole list, or passed silently.
+    rm -f "$B"/docs/tasks/*/*.md; : > "$STUB_EVENTS"
+    task 821; task 822 821; task 823
+    mv "$B/docs/tasks/next/821-thing-821.md" "$B/docs/tasks/review/"
+    rc=0; out="$(cd "$B" && SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$STUB" SPRINTBIAS_ATTEMPT_TIMEOUT=0 \
+        SPRINTBIAS_RETRIES=0 SPRINTBIAS_PROGRESS_SECS=0 bash docs/sprintbias/scripts/work.sh 822 823 --no-break </dev/null 2>&1)" || rc=$?
+    check "the held id's line says why" '[[ "$out" == *"#822 → next/ — held: waiting on 821"* ]]'
+    check "the other id still runs" '[ -f "$B/docs/tasks/review/823-thing-823.md" ] && [[ "$out" == *"#823 → review/"* ]]'
+    check "the held id stays in next/" '[ -f "$B/docs/tasks/next/822-thing-822.md" ]'
+    check "the run exits non-zero naming it" '[ "$rc" -eq 1 ] && [[ "$out" == *"✗ Not in review/: 822"* ]]'
+
+    # fail: an id list swallowed a stray word or a plan.
+    out="$(work 823 foo)"
+    check "a non-number after an id prints the ids-only usage line" \
+        '[[ "$out" == *"Usage: ./sprint.sh work <id> [<id> …]   (ids only — '"'"'foo'"'"' is not a task id)"* ]]'
+    out="$(work 822 823 plan 3)"
+    check "ids with plan N print the not-both line" '[[ "$out" == *"work takes task ids or plan N, not both"* ]]'
+    out="$(work 822 823 count 2)"
+    check "count after an id prints the ids-only usage line" '[[ "$out" == *"(ids only — '"'"'count'"'"' is not a task id)"* ]]'
+    # fail: `work count 2 822 823` dropped the count without a word (polish, plan 55).
+    out="$(work count 2 822 823)"
+    check "count before the ids prints the ids-only usage line" '[[ "$out" == *"(ids only — '"'"'count'"'"' is not a task id)"* ]]'
+
+    # fail: --dry-run with several ids moved files or skipped an id.
+    rm -f "$B"/docs/tasks/*/*.md; : > "$STUB_EVENTS"
+    task 831; task 832 831; task 833
+    mv "$B/docs/tasks/next/831-thing-831.md" "$B/docs/tasks/backlog/"
+    out="$(work 832 833 --dry-run)"
+    check "dry run previews each id's chain" \
+        '[[ "$out" == *"would work prerequisites 831, then #832"* && "$out" == *"would work #833 from next/"* ]]'
+    check "dry run prints the launch order, prerequisite first" \
+        '[ "$(line_of "#831  Thing 831")" -lt "$(line_of "#832  Thing 832")" ]'
+    check "dry run moves nothing" '[ -f "$B/docs/tasks/backlog/831-thing-831.md" ] && [ -z "$(cat "$STUB_EVENTS")" ]'
+
+    # fail: pipeline.sh kept only the last bare number.
+    rm -f "$B"/docs/tasks/*/*.md; : > "$STUB_EVENTS"
+    task 841; task 842; task 843 841; task 844
+    mv "$B/docs/tasks/next/841-thing-841.md" "$B/docs/tasks/review/"
+    rc=0; out="$(cd "$B" && SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$STUB" SPRINTBIAS_ATTEMPT_TIMEOUT=0 \
+        SPRINTBIAS_RETRIES=0 SPRINTBIAS_PROGRESS_SECS=0 \
+        bash docs/sprintbias/scripts/pipeline.sh 842 843 --no-break </dev/null 2>&1)" || rc=$?
+    check "pipeline header names every id" '[[ "$out" == *"▸ Work: tasks #842, #843 → sign-off"* ]]'
+    check "pipeline works the named id, not the rest of next/" \
+        '[ -f "$B/docs/tasks/review/842-thing-842.md" ] && [ -f "$B/docs/tasks/next/844-thing-844.md" ]'
+    check "pipeline tallies and exits non-zero on the held id" \
+        '[ "$rc" -eq 1 ] && [[ "$out" == *"▸ In review: 842 · Not in review: 843"* ]]'
+    check "pipeline sign-off lists only named ids" \
+        '[[ "$out" == *"#842 Thing 842"* && "$out" != *"#841 Thing 841 →"* ]]'
+}
 # ── Runner: each group on its own board, all at once ──────────────────
 # Groups are balanced so none runs much past the others. Sections 9-14 set
 # STUB_PAUSE=0: workers there end at once unless a case sets its own pause,
@@ -880,6 +960,7 @@ GROUPS_RUN=(
     "plan s13 s14"
     "plan s15"
     "plan s15b"
+    "plan s20"
 )
 n=0
 for g in "${GROUPS_RUN[@]}"; do

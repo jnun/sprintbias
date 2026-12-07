@@ -252,6 +252,20 @@ FIXID=$(basename "${FIX:-none}" | grep -oE '^[0-9]+' || true)
 assert_eq "fix task filed through newtask (next id)" "734" "$FIXID"
 FIXBODY=$(cat "$FIX" 2>/dev/null || true)
 assert_contains "fix task carries **Fixes**" "$FIXBODY" "**Fixes**: #730"
+# fail: a person's reject must count as escaped in the field trial, never as agent-caught.
+assert_contains "a --reject fix carries **Found by**: person" "$FIXBODY" "**Found by**: person"
+# fail: the field-trial guide's caught/escaped greps must count agent fixes as caught only,
+# person and pre-field (no Found by) fixes as escaped, and skip plan-level Fixes: none.
+_ft=$(mktemp -d "${TMPDIR:-/tmp}/sb-ft.XXXXXX"); mkdir -p "$_ft/docs/tasks/backlog" "$_ft/docs/tasks/done"
+printf '**Fixes**: #1\n**Found by**: agent\n' > "$_ft/docs/tasks/backlog/2-agent.md"
+printf '**Fixes**: none\n**Found by**: agent\n' > "$_ft/docs/tasks/backlog/3-plan-agent.md"
+printf '**Fixes**: #1\n**Found by**: person\n' > "$_ft/docs/tasks/done/4-person.md"
+printf '**Fixes**: #1\n' > "$_ft/docs/tasks/done/5-legacy.md"
+printf '**Fixes**: none\n' > "$_ft/docs/tasks/done/6-plain.md"
+_ftcount() { (cd "$_ft" && bash -c "$(grep -E "# $1([: ]|$)" "$SPRINTBIAS_SRC/../guides/field-trial.md" | sed -E 's/[[:space:]]*# (caught|escaped).*$//')" | tr -d ' '); }
+assert_eq "field-trial caught count: agent-filed fixes" "2" "$(_ftcount caught)"
+assert_eq "field-trial escaped count: person and unfielded fixes" "2" "$(_ftcount escaped)"
+rm -rf "$_ft"
 assert_contains "fix task copies **Crew**" "$FIXBODY" "**Crew**: alice"
 assert_contains "fix task copies **Plan**" "$FIXBODY" "**Plan**: 81"
 assert_contains "each reported bug becomes a test to add" "$FIXBODY" "Add a test that fails on this, then make it pass: export drops the last row"
@@ -774,6 +788,80 @@ for _s in "docs/sprintbias/scripts/ship.sh" "docs/sprintbias/scripts/promote.sh"
     esac
 done
 rm -rf "$_lk"
+
+# --- Several ids: one ship.sh child per id, Depends on order, one tally ---
+# Guards ship's several-ids rule (command matrix, task 804): no id is dropped.
+echo "Test S1: ship <id> <id> signs off each id, a result line per id"
+setup
+write_pass_test green.sh
+make_review 760 multi-a "**Tests**: docs/tests/green.sh"
+make_review 761 multi-b "**Tests**: docs/tests/green.sh"
+run_promote 760 761 760
+assert_eq "exit 0 when every id closes" "0" "$RC"
+assert_eq "first id in done/" "true" "$(in_done 760-multi-a.md)"
+assert_eq "second id in done/ (not dropped)" "true" "$(in_done 761-multi-b.md)"
+assert_contains "a result line for the first id" "$OUT" "▸ #760 signed off → done/"
+assert_contains "a result line for the second id" "$OUT" "▸ #761 signed off → done/"
+assert_contains "a repeated id runs once" "$OUT" "[2/2] ship 761"
+assert_contains "one tally line" "$OUT" "▸ Signed off: 760 761 · Held: none · Failed: none"
+
+echo "Test S2: a dependent named before its prerequisite ships after it"
+setup
+write_pass_test green.sh
+# 763 has no **Proof** line, so 762 would be held if it ran first.
+make_review 762 multi-dep "**Tests**: docs/tests/green.sh" 763
+make_review 763 multi-pre "**Tests**: docs/tests/green.sh"
+run_promote 762 763
+assert_eq "exit 0" "0" "$RC"
+assert_contains "the prerequisite runs first" "$OUT" "[1/2] ship 763"
+assert_eq "dependent in done/" "true" "$(in_done 762-multi-dep.md)"
+assert_eq "prerequisite in done/" "true" "$(in_done 763-multi-pre.md)"
+
+echo "Test S3: one failing id leaves the others standing; the run exits non-zero naming it"
+setup
+write_pass_test green.sh
+write_fail_test red.sh
+make_review 764 multi-red "**Tests**: docs/tests/red.sh"
+make_review 765 multi-ok "**Tests**: docs/tests/green.sh"
+make_review 766 multi-held "**Tests**: docs/tests/green.sh" 767
+make_task 767 multi-open next
+run_promote 764 765 766
+assert_eq "exit 1 when an id fails" "1" "$RC"
+assert_eq "the green id still closes" "true" "$(in_done 765-multi-ok.md)"
+assert_eq "the failing id went back to next/" "true" "$(in_next 764-multi-red.md)"
+assert_eq "the held id stays in review/" "true" "$(in_review 766-multi-held.md)"
+assert_contains "tally names each outcome" "$OUT" "▸ Signed off: 765 · Held: 766 · Failed: 764"
+assert_contains "the run names what is not in done/" "$OUT" "✗ Not in done/: 764 766"
+
+echo "Test S4: a non-number in an id list prints the ids-only usage line"
+setup
+make_review 768 multi-x "**Tests**: none"
+run_promote 768 abc
+assert_eq "exit 2 on a non-number" "2" "$RC"
+assert_contains "ids-only usage line" "$OUT" "Usage: ./sprint.sh ship <id> [<id> …]   (ids only — 'abc' is not a task id)"
+
+echo "Test S5: --accept and --reject take exactly one id"
+setup
+make_review 769 multi-acc-a "**Tests**: none"
+make_review 770 multi-acc-b "**Tests**: none"
+run_promote --accept 769 770
+assert_eq "--accept with two ids exits 2" "2" "$RC"
+assert_contains "--accept usage line" "$OUT" "Usage: ./sprint.sh ship --accept <id>"
+assert_eq "nothing closed on --accept" "true" "$(in_review 769-multi-acc-a.md)"
+run_promote --reject 769 770 "broken"
+assert_eq "--reject with two ids exits 2" "2" "$RC"
+assert_contains "--reject usage line" "$OUT" "Usage: ./sprint.sh ship --reject <id>"
+assert_eq "no fix task filed" "2" "$(find "$BOARD/docs/tasks" -name '[0-9]*.md' | wc -l | tr -d ' ')"
+
+echo "Test S6: --dry-run with several ids previews each and moves nothing"
+setup
+write_pass_test green.sh
+make_review 771 multi-dry-a "**Tests**: docs/tests/green.sh"
+make_review 772 multi-dry-b "**Tests**: docs/tests/green.sh"
+run_promote 771 772 --dry-run
+assert_eq "exit 0" "0" "$RC"
+assert_eq "nothing moved" "true" "$(in_review 772-multi-dry-b.md)"
+assert_contains "dry-run tally" "$OUT" "▸ (dry-run) Previewed: 771 772 · Failed: none"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

@@ -1824,7 +1824,7 @@ sprintbias_discuss_open_count() {
 sprintbias_next_dep_resolution() {
     local path_a
     if [ "$(sprintbias_ai_mode)" = "emit" ] && sprintbias_orchestration_capable; then
-        path_a="Hand it to a fresh context; resolve nothing inline. $(sprintbias_subagent_spawn_phrase "the most-upstream dependency still in backlog/ (the one whose own **Depends on** has no backlog deps left; lowest id breaks ties)" chain). Its whole instruction: 'Run ./sprint.sh chat <dep-id> and carry that task as far toward READY as you can: read any *Context from chat* note in its file, refine it, decide each open question by the finishing rule, write the pick into the body as - Decided: X, because Y, and report those calls back.' Tell the user in one line which task the fresh agent picked up."
+        path_a="Hand it to a fresh context; resolve nothing inline. $(sprintbias_subagent_spawn_phrase "the most-upstream dependency still in backlog/ (the one whose own **Depends on** has no backlog deps left; lowest id breaks ties)" chain). Its whole instruction: '$(sprintbias_subagent_no_nest) Run ./sprint.sh chat <dep-id> and carry that task as far toward READY as you can: read any *Context from chat* note in its file, refine it, decide each open question by the finishing rule, write the pick into the body as - Decided: X, because Y, and report those calls back and the next id it names.' Tell the user in one line which task the fresh agent picked up. Launch each reported id the same way."
     else
         path_a="Hand it off; resolve nothing inline. Give the user the command to run in a fresh window:  ./sprint.sh chat <dep-id>  (the most-upstream dependency still in backlog/). Each session stays small that way."
     fi
@@ -2839,9 +2839,9 @@ _sprintbias_section_append() {
 
 # ── The plan's full suite (ship plan:N, polish --break plan:N) ──
 
-# sprintbias_file_fix_task ORIGINAL_ID REPORT [TITLE] -> file a fix task for a rejected review/
-# task and hold it (**Held**: fix #NEW); sets SPRINTBIAS_FIX_ID/_TASK; 1 on failure. With ''
-# ORIGINAL_ID: REPORT TITLE PLAN_FILE [TESTS] [PROBLEM] files the plan's full-suite fix.
+# sprintbias_file_fix_task ORIGINAL_ID REPORT [TITLE] -> file a fix task for a rejected review/ task, hold it
+# (**Held**: fix #NEW), set SPRINTBIAS_FIX_ID/_TASK and **Found by** ($SPRINTBIAS_FIX_FOUND_BY, default person);
+# 1 on failure. With '' ORIGINAL_ID: REPORT TITLE PLAN_FILE [TESTS] [PROBLEM] files the plan's full-suite fix.
 sprintbias_file_fix_task() {
     local orig_id="$1" report="$2" orig title fix fid today
     local crew plan tests held items item first testable="" human="" proofcmd=""
@@ -2890,6 +2890,8 @@ sprintbias_file_fix_task() {
         tests=$(sprintbias_task_tests "$orig")
         _sprintbias_write_field "$fix" "Fixes" "#$orig_id" || true
     fi
+    # Who found it: person by default; polish and work's checks set agent.
+    _sprintbias_write_field "$fix" "Found by" "${SPRINTBIAS_FIX_FOUND_BY:-person}" || true
     [ -n "$crew" ] && _sprintbias_write_field "$fix" "Crew" "$crew"
     [ -n "$tests" ] && _sprintbias_write_field "$fix" "Tests" "$tests"
     local _k _a
@@ -5636,9 +5638,9 @@ sprintbias_run() {
     _sprintbias_continue "$rc" "$@"
 }
 
-# _sprintbias_continue RC ARGS... -> a pass stopped at its --max-turns (SPRINTBIAS_EXEC_STOP) gets up
-# to two `continue` passes: its session resumed (SPRINTBIAS_PROVIDER_RESUME), else a fresh pass told
-# its edits stand; then one ⚠ line naming the work left. Returns the last pass's status.
+# _sprintbias_continue RC ARGS... -> a pass stopped at its --max-turns (SPRINTBIAS_EXEC_STOP) gets up to two
+# `continue` passes (its session resumed via SPRINTBIAS_PROVIDER_RESUME, else a fresh pass told its edits stand),
+# then a ⚠ line naming the work left. Returns the last pass's status; 1 if it exited 0 still at the limit.
 _sprintbias_continue() {
     local rc="$1" n=0 turns=0 prompt="" have_p=0 a cmd next="" skip
     shift
@@ -5673,6 +5675,8 @@ $prompt"
     done
     if [ "${SPRINTBIAS_EXEC_STOP:-}" = max_turns ]; then
         echo "⚠ $cmd stopped at its turn limit after 2 continuations: ${SPRINTBIAS_SESSION_TASK:-its remaining work}; the next run picks it up" >&2
+        # Unfinished work is a failed pass on every provider (Grok exits 0 at the limit).
+        [ "$rc" -ne 0 ] || rc=1
     fi
     return "$rc"
 }

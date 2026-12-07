@@ -19,9 +19,14 @@ sprintbias_plan_args --bare "$@"
 set -- ${SPRINTBIAS_ARGS[@]+"${SPRINTBIAS_ARGS[@]}"}
 MAX_TASKS=999 PARALLEL=0 MAX_JOBS=2 NO_BREAK=0 FORCE=0 DRY_RUN=0 _NO_LIMITS=0 _STEADY=0
 _next_is_jobs=0 _next_is_count=0 _next_is_plan=0
-# A bare number is a task id (work N, _SINGLE); `count N` caps the run; `plan N`
-# narrows the queue to plan N's members while the rest of next/ waits.
-TASK_ID="" _SINGLE=0 PLAN_ID="" _JOBS=""
+# Bare numbers are task ids (work N, work N M …: _SINGLE); `count N` caps the
+# run; `plan N` narrows the queue to plan N's members while the rest of next/ waits.
+TASK_IDS=() _SINGLE=0 PLAN_ID="" _JOBS=""
+# _ids_only TOKEN — the matrix's Several ids rule: an id list takes ids and flags only.
+_ids_only() {
+  echo "Usage: ./sprint.sh work <id> [<id> …]   (ids only — '$1' is not a task id)" >&2
+  exit 1
+}
 for arg in "$@"; do
   if [ "$_next_is_jobs" -eq 1 ]; then
     case "$arg" in
@@ -61,25 +66,24 @@ for arg in "$@"; do
     --jobs)     _next_is_jobs=1 ;;
     plan)       _next_is_plan=1 ;;
     plan:[0-9]*) PLAN_ID="${arg#plan:}" ;;
-    count)      _next_is_count=1 ;;
-    # A bare number is a TASK ID — work just that task. Two ids is a usage
-    # error, not "work both"; the count cap now lives behind `count N`.
+    count)      [ ${#TASK_IDS[@]} -eq 0 ] || _ids_only "$arg"; _next_is_count=1 _counted=1 ;;
+    # Bare numbers are TASK IDS — work just those tasks; a repeat runs once.
     [0-9]*)
-      if [ -n "$TASK_ID" ]; then
-        echo "✗ work takes one task id — got '$TASK_ID' and '$arg'" >&2
-        echo "  For a count cap use: ./sprint.sh work count N" >&2
-        exit 1
-      fi
-      TASK_ID="$arg"
+      [[ "$arg" =~ ^[0-9]+$ ]] || _ids_only "$arg"
+      case " ${TASK_IDS[*]-} " in *" $((10#$arg)) "*) ;; *) TASK_IDS+=("$((10#$arg))") ;; esac
       ;;
     # No silent ignore: an unknown flag or stray token is a mistake, not a no-op.
-    *) echo "✗ Unknown argument: $arg" >&2; echo "  See: ./sprint.sh help work" >&2; exit 1 ;;
+    -*|"") echo "✗ Unknown argument: $arg" >&2; echo "  See: ./sprint.sh help work" >&2; exit 1 ;;
+    *) [ ${#TASK_IDS[@]} -eq 0 ] || _ids_only "$arg"
+       echo "✗ Unknown argument: $arg" >&2; echo "  See: ./sprint.sh help work" >&2; exit 1 ;;
   esac
 done
 [ "$_next_is_jobs" -eq 1 ] && { echo "✗ --jobs needs a number" >&2; exit 1; }
 [ "$_next_is_count" -eq 1 ] && { echo "✗ count needs a number: ./sprint.sh work count N" >&2; exit 1; }
 [ "$_next_is_plan" -eq 1 ] && { echo "✗ plan needs a number: ./sprint.sh work plan N" >&2; exit 1; }
-[ -n "$PLAN_ID" ] && [ -n "$TASK_ID" ] && { echo "✗ work takes a task id or plan N, not both" >&2; exit 1; }
+[ -n "$PLAN_ID" ] && [ ${#TASK_IDS[@]} -gt 0 ] && { echo "✗ work takes task ids or plan N, not both" >&2; exit 1; }
+# An id list takes ids and flags only, before or after `count N`.
+[ -n "${_counted:-}" ] && [ ${#TASK_IDS[@]} -gt 0 ] && _ids_only count
 # The pipeline (pipeline.sh) checks the flags it forwards before its first pass: parse, then stop.
 [ -n "${_SPRINTBIAS_ARGS_ONLY:-}" ] && exit 0
 unset _next_is_jobs _next_is_count _next_is_plan
@@ -341,238 +345,42 @@ _outcome_brief() {
   fi
 }
 
-# ── Single named task (work N) ───────────────────────────────────────
+# ── Named tasks (work N, work N M …) ─────────────────────────────────
 # `work N` resolves task N wherever it lives, gates and promotes it (and its
 # prerequisite chain) as a person would by hand, then narrows the run to that
-# queue before the emit/exec branch, so both modes behave alike.
-if [ -n "$TASK_ID" ]; then
-  _stage="$(sprintbias_task_stage "$TASK_ID" 2>/dev/null || true)"
-  _path="$(sprintbias_task_path "$TASK_ID" 2>/dev/null || true)"
-  if [ -z "$_stage" ] || [ -z "$_path" ]; then
-    echo "✗ No task $TASK_ID found in any lifecycle folder."
-    echo "  Checked backlog/, next/, doing/, review/, done/."
-    exit 1
-  fi
-  _name="${_path##*/}"
+# queue before the emit/exec branch, so both modes behave alike. Several ids
+# resolve one at a time and their files join one queue, so the scheduler
+# below orders them (Depends on, then Touching / Uses / Tests overlap).
+# The named-task helpers (_named_resolve, _named_recap …) live in work-lib.sh.
+_NAMED_FILES=() _NAMED_LEFT=0
+_NAMED_NOTES=()   # "id<US>why" for an id this run leaves where it is
 
-  # Person work is refused with the command that closes it.
-  if sprintbias_is_person_task "$_path"; then
-    echo "⊘ #$TASK_ID is yours: **Owner**: human marks work only a person can do, so agents leave it."
-    echo "  Done it? Close it:  ./sprint.sh ship --accept $TASK_ID"
-    echo "Next: ./sprint.sh ship --accept $TASK_ID"
-    exit 0
-  fi
-  if sprintbias_is_human_task "$_path"; then
-    _hp=$(sprintbias_meta_value "$_path" "Plan" | tr -dc '0-9')
-    echo "⊘ #$TASK_ID is the human test for plan ${_hp:-?}: its checks are yours, agents leave it."
-    echo "Next: ./sprint.sh ship plan:${_hp:-N}"
-    exit 0
-  fi
-  # The prerequisite chain, walked through each one's own prerequisites:
-  # backlog/ and next/ come in ahead of N (_CHAIN), doing/ resumes; one only
-  # the person can move holds N (_CHAIN_HOLD).
-  _CHAIN=""
-  _CHAIN_HOLD=()
-  _CHAIN_UNPROVEN=""
-  _CHAIN_RESUME=""
-  _todo="$(sprintbias_unmet_deps "$_path")"
-  _seen=" $TASK_ID "
-  while set -- $_todo && [ "$#" -gt 0 ]; do
-    _id="$1"; shift; _todo="$*"
-    case "$_seen" in *" $_id "*) continue ;; esac
-    _seen="$_seen$_id "
-    _ppath="$(sprintbias_task_path "$_id" 2>/dev/null || true)"
-    if [ -n "$_ppath" ] && sprintbias_is_person_task "$_ppath"; then
-      _CHAIN_HOLD+=("$_id (yours, held for safety by its **Safety hold**; done it? ./sprint.sh ship --accept $_id)")
-      continue
+if [ ${#TASK_IDS[@]} -gt 0 ]; then
+  for _nid in "${TASK_IDS[@]}"; do
+    [ ${#TASK_IDS[@]} -eq 1 ] || echo "▸ #$_nid"
+    _named_resolve "$_nid"
+    # One id keeps the one-task run's endings; in a list each id stands alone.
+    if [ ${#TASK_IDS[@]} -eq 1 ]; then
+      case "$_ONE_RC" in 1) exit 1 ;; 2) exit 0 ;; esac
+    else
+      [ "$_ONE_RC" -eq 0 ] || _named_note "$_nid" "$_ONE_WHY"
+      echo ""
     fi
-    case "$(sprintbias_task_stage "$_id" 2>/dev/null || true)" in
-      review)  _CHAIN_HOLD+=("$_id ($SPRINTBIAS_UNPROVEN_LABEL)"); _CHAIN_UNPROVEN="$_CHAIN_UNPROVEN $_id"; continue ;;
-      backlog|next) _CHAIN="$_CHAIN $_id" ;;
-      doing) _CHAIN_RESUME="$_CHAIN_RESUME $_id" ;;
-    esac
-    _todo="$_todo $(sprintbias_unmet_deps "$_ppath")"
   done
-  _CHAIN="$(printf '%s\n' $_CHAIN | sort -n | tr '\n' ' ' | sed 's/ *$//')"
-  # A cycle (A needs B, B needs A) never drains: peel off every task whose
-  # chain prerequisites are already peeled; whatever is left is the cycle.
-  _left="$_CHAIN $TASK_ID"
-  while :; do
-    _keep=""
-    for _id in $_left; do
-      for _d in $(sprintbias_unmet_deps "$(sprintbias_task_path "$_id")"); do
-        case " $_left " in *" $_d "*) _keep="$_keep $_id"; continue 2 ;; esac
-      done
-    done
-    [ "$(echo $_keep)" = "$(echo $_left)" ] && break
-    _left="$_keep"
-  done
-  # Then drop tasks that merely wait on the cycle (nothing left needs them).
-  while :; do
-    _keep=""
-    for _id in $_left; do
-      for _d in $_left; do
-        case " $(sprintbias_unmet_deps "$(sprintbias_task_path "$_d")") " in
-          *" $_id "*) _keep="$_keep $_id"; continue 2 ;;
-        esac
-      done
-    done
-    [ "$(echo $_keep)" = "$(echo $_left)" ] && break
-    _left="$_keep"
-  done
-  [ -n "$(echo $_left)" ] && _CHAIN_HOLD+=("a cycle: $(echo $_left | sed 's/ / ↔ /g'); fix **Depends on** in one of them")
-  unset _todo _seen _id _ppath _left _keep _d
-
+  unset _nid
   if [ "$DRY_RUN" -eq 1 ]; then
-    if [ ${#_CHAIN_HOLD[@]} -gt 0 ]; then
-      echo "▸ Dry run: #$TASK_ID would be held, waiting on: ${_CHAIN_HOLD[*]} (nothing moved)."
-    elif [ -n "$_CHAIN$_CHAIN_RESUME" ]; then
-      _pre="$(echo $_CHAIN_RESUME $_CHAIN | tr ' ' '\n' | sort -n | tr '\n' ' ' | sed 's/ *$//; s/ /, /g')"
-      echo "▸ Dry run: would work prerequisites $_pre, then #$TASK_ID (nothing moved)."
-    else
-      echo "▸ Dry run: would work #$TASK_ID from $_stage/ (nothing moved)."
-    fi
-    echo "Next: ./sprint.sh work $TASK_ID"
-    exit 0
+    if [ ${#TASK_IDS[@]} -eq 1 ]; then echo "Next: ./sprint.sh work ${TASK_IDS[0]}"; exit 0; fi
+    _NAMED_DRY=1
   fi
-
-  # doing/: resume a task whose run is over; a live one needs --force.
-  if [ "$_stage" = "doing" ]; then
-    if ! sprintbias_run_live "$_name"; then
-      echo "▸ $TASK_ID is in doing/ and its last run is over — resuming it in place."
-      echo ""
-      TASK_FILES=("$_path")
-    elif [ "$FORCE" -eq 1 ]; then
-      echo "▸ $TASK_ID is in doing/ with a live run — resuming it in place anyway (--force)."
-      echo ""
-      TASK_FILES=("$_path")
-    else
-      echo "✗ $TASK_ID is in flight: another work run has it in doing/ right now."
-      echo "  Let that run finish. To take it over anyway:"
-      echo "    ./sprint.sh work $TASK_ID --force"
-      exit 1
-    fi
-  fi
-
-  # Check dependencies BEFORE any move into next/. A prerequisite only the person can
-  # move holds the task and changes nothing: no move up, no move back, no work.
-  if [ ${#_CHAIN_HOLD[@]} -gt 0 ]; then
-    _held_bits="$(printf '%s, ' "${_CHAIN_HOLD[@]}")"
-    echo "⏳ held: waiting on ${_held_bits%, }"
-    echo "   $TASK_ID depends on work only you can move forward. Left in $_stage/ untouched."
-    _unproven_note $_CHAIN_UNPROVEN
-    exit 0
-  fi
-
-  # The chain comes in through the gate and runs in dependency order, N last;
-  # a prerequisite that does not grade READY stops the run.
-  _CHAIN_FILES=()
-  _emitted=0
-  if [ -n "$_CHAIN" ]; then
-    echo "▸ #$TASK_ID depends on ${_CHAIN// /, } — bringing that work in first."
-    echo ""
-  fi
-  for _id in $_CHAIN; do
-    _ppath="$(sprintbias_task_path "$_id")"
-    _pname="${_ppath##*/}"
-    case "$(sprintbias_task_stage "$_id")" in
-      next)
-        if [ "$FORCE" -eq 1 ] || [ "$(sprintbias_review_verdict "$_ppath")" = "READY" ]; then
-          _CHAIN_FILES+=("$_ppath")
-          continue
-        fi
-        sprintbias_gate_init gate "$NEXT_DIR"
-        sprintbias_gate_review "$_ppath"
-        ;;
-      *)
-        sprintbias_promote_to_sprint "$_ppath" work
-        ;;
-    esac
-    case "${SPRINTBIAS_GATE_VERDICT:-}" in
-      READY)    sprintbias_promote_summary "$_pname"; _CHAIN_FILES+=("$NEXT_DIR/$_pname") ;;
-      COMPLETE) sprintbias_promote_summary "$_pname" ;;
-      EMIT)     _emitted=1 ;;
-      *)
-        sprintbias_promote_summary "$_pname"
-        echo ""
-        echo "  #$TASK_ID not worked: its prerequisite #$_id did not grade READY."
-        echo "  Resolve #$_id, then re-run: ./sprint.sh work $TASK_ID"
-        exit 0
-        ;;
-    esac
-  done
-  if [ "$_emitted" -eq 1 ]; then
-    echo ""
-    echo "▸ Readiness check emitted for the prerequisites — run the prompt(s) above."
-    echo "  When they land READY in next/, run: ./sprint.sh work $TASK_ID"
-    exit 0
-  fi
-  [ -n "$_CHAIN" ] && echo ""
-  unset _id _ppath _pname _emitted
-
-  # _gate_route — after the shared gate reviews task N: READY goes on to be
-  # worked; any other verdict ends the run with its next step.
-  _gate_route() {
-    sprintbias_promote_summary "$_name"
-    case "${SPRINTBIAS_GATE_VERDICT:-}" in
-      READY)  echo ""; return 0 ;;
-      PERSON) echo "Next: ./sprint.sh ship --accept $TASK_ID" ;;
-      EMIT)   echo "  When it lands READY in next/, run: ./sprint.sh work $TASK_ID" ;;
-      *)      echo ""; echo "  Not worked — resolve the above, then re-run: ./sprint.sh work $TASK_ID" ;;
-    esac
-    exit 0
-  }
-  case "$_stage" in
-    next)
-      # In the sprint: worked as the queue would, unless open (no --force). An
-      # unvetted task goes through the shared gate first, as a prerequisite
-      # and plan start do; READY stays in next/.
-      if [ "$FORCE" -ne 1 ]; then
-        if [ "$(sprintbias_review_verdict "$_path")" != "READY" ]; then
-          echo "▸ $TASK_ID is in next/ with no READY stamp — screening it through the readiness check first…"
-          echo ""
-          sprintbias_gate_init gate "$NEXT_DIR"
-          sprintbias_gate_review "$_path"
-          _gate_route
-        fi
-        # Suggested answers are taken; a question with none is the person's
-        # decision: filed as their task, which this one waits on in next/.
-        if sprintbias_has_open_questions "$_path" \
-             && sprintbias_hold_open_questions "$_path"; then
-          echo ""
-          echo "  Not worked — it waits on your decision; answer it, then:"
-          echo "    ./sprint.sh ship --accept $(sprintbias_decision_holds "$_path" | head -1 | cut -d'|' -f1)"
-          echo "    ./sprint.sh work $TASK_ID"
-          exit 0
-        fi
-      fi
-      TASK_FILES=("$_path")
-      ;;
-    backlog)
-      # Through the shared gate: READY → worked, COMPLETE → review/, a Done
-      # when with no test stays in backlog/.
-      echo "▸ $TASK_ID is in $_stage/ — screening it through the readiness check before working…"
-      echo ""
-      sprintbias_promote_to_sprint "$_path" work
-      _gate_route
-      TASK_FILES=("$NEXT_DIR/$_name")
-      ;;
-    review|done)
-      # Re-run: pull it back to doing/, reset the old ## Completed audit block
-      # so the router doesn't short-circuit, rework it, and re-route to review/.
-      echo "▸ $TASK_ID is in $_stage/ — re-running it (reset audit block + rework)."
-      echo ""
-      move_file "$_path" "$WORKING_DIR/$_name"
-      _strip_section "$WORKING_DIR/$_name" Completed
-      TASK_FILES=("$WORKING_DIR/$_name")
-      ;;
-  esac
-
-  # The chain runs ahead of N; the prereq pass below adds any doing/ resumes.
+  TASK_FILES=(${_NAMED_FILES[@]+"${_NAMED_FILES[@]}"})
   # The launch count is the queue built here, so no cap is needed.
-  TASK_FILES=(${_CHAIN_FILES[@]+"${_CHAIN_FILES[@]}"} "${TASK_FILES[@]}")
   MAX_TASKS=999
   _SINGLE=1
+  if [ ${#TASK_FILES[@]} -eq 0 ]; then
+    _named_recap
+    [ "$DRY_RUN" -eq 1 ] && exit 0
+    exit 1
+  fi
 fi
 
 # One queue run owns the checkout. A preview moves nothing, and a single
@@ -768,6 +576,18 @@ _chain_of() {
     *) printf '0' ;;
   esac
 }
+
+# Several ids, --dry-run: each id's preview printed above; now the launch order.
+if [ -n "${_NAMED_DRY:-}" ]; then
+  _rank_tasks
+  echo "▸ Dry run: ${#TASK_FILES[@]} task(s) would work, in launch order (nothing moved):"
+  for f in "${TASK_FILES[@]}"; do
+    echo "    #$(task_id "$f")  $(sed -n '1s/^# Task [0-9]*: *//p' "$f")  ($(basename "${f%/*}")/, chain $(_chain_of "$(task_id "$f")"))"
+  done
+  _named_recap
+  echo "Next: ./sprint.sh work ${TASK_IDS[*]}"
+  exit 0
+fi
 
 # The person-only tasks this run leaves in next/ (a queue run only): read at
 # the start, and again after the gate, which may mark one **Owner**: human.
@@ -1793,7 +1613,7 @@ _land_check_fail() {
     else
       body="$(awk -v k="$k" '/^- / { i++ } i == k' "$st.report")"
       held="$(sprintbias_meta_value "$file" Held)"
-      if sprintbias_file_fix_task "$(task_id "$name")" "$body" "$title" > /dev/null 2>&1 \
+      if SPRINTBIAS_FIX_FOUND_BY=agent sprintbias_file_fix_task "$(task_id "$name")" "$body" "$title" > /dev/null 2>&1 \
          && [ -n "$SPRINTBIAS_FIX_ID" ]; then
         n="$SPRINTBIAS_FIX_ID"
         # The fix task carries the failure; dependents are not held by it.
@@ -2674,6 +2494,7 @@ _report_unproven
 _report_failures
 _report_person
 sprintbias_file_doc_followups
+_named_recap
 # One plain result line, then the one next command. "skipped" = tasks left in
 # next/ this pass (held on deps, or beyond the launch cap) = defined tasks minus
 # those that executed. Uses the full defined set, not COUNT, so held dependents
@@ -2714,5 +2535,6 @@ _next_cmd() {
   fi
 }
 [ -n "$_IN_PIPELINE" ] || echo "Next: $(_next_cmd)"
+[ "$_NAMED_LEFT" -eq 0 ] || exit 1
 exit
 }

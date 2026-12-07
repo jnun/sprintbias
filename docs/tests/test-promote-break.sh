@@ -118,6 +118,8 @@ assert_eq "two repair rounds" "2" "$(grep -c repair "$BOARD/docs/tmp/repairs" 2>
 FIX=$(ls "$BOARD"/docs/tasks/backlog/*fix-741*.md 2>/dev/null | head -1)
 assert_eq "a fix task for #741" "true" "$([ -n "$FIX" ] && echo true || echo false)"
 assert_contains "…that **Fixes** #741" "$(cat "${FIX:-/dev/null}")" "**Fixes**: #741"
+# fail: a polish finding is agent-caught; it must not count as an escaped defect.
+assert_contains "…found by an agent" "$(cat "${FIX:-/dev/null}")" "**Found by**: agent"
 assert_contains "…in the plan" "$(cat "${FIX:-/dev/null}")" "**Plan**: 90"
 assert_contains "…carrying the case" "$(cat "${FIX:-/dev/null}")" "an empty key crashes"
 assert_eq "one task in all" "1" "$(fixes)"
@@ -129,6 +131,7 @@ STUB_FOR=742-store STUB_REPORT='cases: 3\nopen none: two writers race | test: ba
 UFIX=$(grep -l '^\*\*Fixes\*\*: none' "$BOARD"/docs/tasks/backlog/*.md 2>/dev/null | head -1)
 assert_eq "--safe, defect none: one task on the plan, no repair" "true" "$([ -n "$UFIX" ] && [ ! -f "$BOARD/docs/tmp/repairs" ] && echo true || echo false)"
 assert_contains "…and it joins the plan" "$(cat "$BOARD/docs/plans/90-batch.md")" "#$(basename "${UFIX:-0-x}" | cut -d- -f1)"
+assert_contains "…found by an agent" "$(cat "${UFIX:-/dev/null}")" "**Found by**: agent"
 
 plan_board; pass_stub; set_suite 0 "all green"
 STUB_FOR=742-store STUB_REPORT='cases: 3\nfixed #742: an off-by-one in save because the loop stopped short | test: bash docs/tests/plan-green.sh\n' pass_polish

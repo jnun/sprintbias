@@ -7,8 +7,10 @@
 # option doesn't exist on the board yet, it creates one automatically.
 #
 # This complements sync-tasks-reusable.yml:
-#   - sync-tasks-reusable: file push → issue creation → label + project status
-#   - this workflow:        label applied → project status update
+#   - sync-tasks-reusable: file push → issue, label and project status
+#   - this workflow:        label a person applies → project status
+# The task sync's own labels start no workflow (GITHUB_TOKEN events never do),
+# so it sets project status itself in the same run.
 #
 # Folder names are the single source of truth. No hardcoded mapping.
 # Add docs/tasks/qa/ and "qa" becomes a valid label and project status.
@@ -46,8 +48,8 @@ on:
         type: string
         required: true
     secrets:
-      project_token:
-        description: 'GitHub token with project scope (PAT required for Projects v2)'
+      GH_PROJECT_TOKEN:
+        description: 'Token with Projects read/write (PAT required for Projects v2)'
         required: true
 
 concurrency:
@@ -98,7 +100,7 @@ jobs:
       - name: Sync label to project status
         if: steps.folders.outputs.match == 'true'
         env:
-          GH_TOKEN: ${{ secrets.project_token }}
+          GH_TOKEN: ${{ secrets.GH_PROJECT_TOKEN }}
           PROJECT_NUM: ${{ inputs.project_number }}
           PROJECT_OWNER: ${{ inputs.project_owner || github.repository_owner }}
           LABEL_NAME: ${{ inputs.label_name }}

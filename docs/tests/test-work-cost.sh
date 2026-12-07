@@ -157,7 +157,7 @@ nested() { cat "$B"/docs/tmp/run-nested-*.jsonl 2>/dev/null | grep -c '"event":"
 fixes() { mk "$1" "$2" "$3"; sed -i.b "s/^\*\*Depends on\*\*: none/&\n**Fixes**: #$4/" "$B/docs/tasks/$2/$1-thing-$1.md"; rm -f "$B/docs/tasks/$2/$1-thing-$1.md.b"; }
 board
 echo "STUB_HOOK=$TMP/nest-hook" >> "$TMP_ENV"
-out="$(run work count 1 201 --no-break)"
+out="$(run work 201 --no-break)"
 [ "$(nested)" -ge 1 ] && ok "queue: the nested command journaled on its own" || bad "queue: the nested command journaled on its own (got $(nested))"
 eq  "queue: run_cost sessions are the run's own" "$(rcval sessions)" "$(own)"
 [ "$(rcval ai_s)" -lt 36000 ] && ok "queue: the nested 10 hours stay out of ai_s" || bad "queue: nested hours counted (ai_s $(rcval ai_s))"
@@ -260,10 +260,11 @@ run() { set +e; out="$(bash "$WORK" "$@" 2>&1 </dev/null)"; rc=$?; set -e; }
 
 echo "=== work plan N ==="
 
-# The queue helper, pulled verbatim from work.sh: only plan 71's member queues.
+# The queue helper, pulled verbatim from work.sh (and _routed_to from work-lib.sh): only plan 71's member queues.
 # shellcheck source=/dev/null
 source "$REPO/docs/sprintbias/lib.sh"
 eval "$(awk '/^_queue_files\(\) \{/{g=1} g{print} g&&/^\}/{exit}' "$WORK")"
+eval "$(awk '/^_routed_to\(\) \{/{g=1} g{print} g&&/^\}/{exit}' "$(dirname "$WORK")/work-lib.sh")"
 NEXT_DIR=docs/tasks/next PLAN_ID=71 _PLAN_MEMBERS=" 7102 "
 assert_eq "plan 71 queues only its member" "docs/tasks/next/7102-probe.md" "$(_queue_files)"
 PLAN_ID=""

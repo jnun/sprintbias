@@ -33,6 +33,9 @@ N last. N waits ("held: waiting on <id>") only while a
 prerequisite needs you: in review/ without a proof line, a person-only task
 with a **Safety hold** line, or a dependency cycle.
 
+**`work 12 13 …`** works the named tasks as one queue, with a result line
+per id; it exits non-zero while one is short of review/.
+
 **Dependencies** are met in review (review/ with a proof line, or done/). A
 prerequisite in backlog/ gets the readiness check once per run; READY joins
 the run first. It holds the dependent when person-only, untested, or kept in
@@ -59,12 +62,10 @@ context, a worker files the rest as a follow-on (`↳ #12 continued as #15`).
                                  ## Completed and its Tests pass, else doing/
 
 **Landing steps**, each one line: **Proof** (its **Tests**), **Files** (each
-path under `### Files changed` that Touching, Uses and Tests leave out; one
-repair round when a running task declares it), **Checks** (the policy docs'
+changed path that Touching, Uses and Tests leave out; one repair round), **Checks** (the policy docs'
 `Check:` commands, 2 repair rounds), then the **Breaker**. A step that crashes
 or runs past BREAK_TIMEOUT (2400 s) reads skipped.
 
-    ✓ Checks: pass — 3 passed
     ⚠ Breaker: findings — 4 cases tried · 1 fixed · 1 filed
 
 **The breaker** is a fresh agent that tries to break work in review. A known bug is fixed now, in any code the change reaches, as deep as a solid result needs; only what it cannot fix is filed. Each case is listed under `### Edges found` and joins the project map's `## Known edges` at ship.
@@ -75,13 +76,12 @@ BREAK_MAX_TURNS (50) and MODEL_BREAK tune it.
 **Parallel and fast.** Fast mode (`config set FAST on`, or `--fast` for one
 run) skips permission prompts and runs 4 jobs. Tasks take turns
 when one changes a file the other changes or uses (**Touching:**, **Uses:**,
-or a file its **Tests** scripts name): `⏸ #13 waits: uses lib.sh, which
-running #12 changes`. Each job
-gets `SPRINTBIAS_SLOT` (1 to --jobs); map it in test setup
+or a file its **Tests** scripts name). Each job
+gets `SPRINTBIAS_SLOT`; map it in test setup
 (`TEST_ENV_NUMBER=$SPRINTBIAS_SLOT`) to keep job data apart.
 `PARALLEL_SHARED_FILES` in config lists files all tasks share, and up to
-4 `**Size**: small` tasks sharing a file run in one session. One queue run owns
-the checkout; `work N` runs beside it in another terminal.
+4 `**Size**: small` tasks sharing a file run in one session. `work N` can run
+beside a queue run in another terminal.
 
 Full logs: docs/tmp/log-work-<task>-*.json.
 
@@ -92,7 +92,6 @@ Full logs: docs/tmp/log-work-<task>-*.json.
     ▸ Cost: 12m wall · 18m AI in 5 sessions · 1 rerun · 0 repair rounds · 3m waiting · 1 fix task
       Ready for you:
         plan 32: polished, suite green → ./sprint.sh ship plan:32
-        #311 Add CSV export → ./sprint.sh ship 311
       Needs you:
         #320 is held on #321, a decision only you can make → answer it, then ./sprint.sh ship --accept 321
     Next: ./sprint.sh ship plan:32
@@ -104,6 +103,7 @@ and release are yours.
 Usage:
   ./sprint.sh work                  # run everything forward to your sign-off
   ./sprint.sh work 311              # the same stages on task 311
+  ./sprint.sh work 311 312          # the same stages on several tasks
   ./sprint.sh work plan 32          # the same stages on plan 32 only
   ./sprint.sh work count 3          # run at most 3 ready tasks
   ./sprint.sh work --dry-run        # list what a run would work; move nothing

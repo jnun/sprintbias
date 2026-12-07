@@ -2,10 +2,11 @@
 # Powered by SprintBias: https://github.com/jnun/sprintbias
 #
 # HOW IT WORKS:
-# When you (or the task sync workflow) apply a label to an issue that matches
-# a folder name in docs/tasks/ (e.g., "backlog", "next", "doing"), this
-# workflow automatically updates the issue's status column on your GitHub
-# Project board. If the status option doesn't exist on the board yet, it
+# When a person applies a label to an issue that matches a folder name in
+# docs/tasks/ (e.g., "backlog", "next", "doing"), this workflow updates the
+# issue's status column on your GitHub Project board. The task sync sets
+# status itself when it moves a task: its labels come from GITHUB_TOKEN, and
+# GitHub starts no workflow from GITHUB_TOKEN events. If the status option doesn't exist on the board yet, it
 # creates one for you.
 #
 # Folder names are the single source of truth — no hardcoded mapping to
@@ -50,4 +51,4 @@ jobs:
       # Optional: customize if your tasks live elsewhere
       # tasks_path: 'docs/tasks'
     secrets:
-      project_token: ${{ secrets.GH_PROJECT_TOKEN }}
+      GH_PROJECT_TOKEN: ${{ secrets.GH_PROJECT_TOKEN }}

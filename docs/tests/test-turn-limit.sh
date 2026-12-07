@@ -33,21 +33,22 @@ mkdir -p "$T/bin" "$T/proj/docs/tmp"
 . "$ROOT/docs/tests/lib-work-stub.sh" --stub
 
 # The fake CLI plays $STUB_SEQ, one word per call: turns | budget | ok | crash.
-# It logs "<call> resume=<id|-> <first prompt line>" to $CALLS.
+# It logs "<call> resume=<id|-> <first prompt line> | sys=<system prompt|->" to $CALLS.
 cat > "$T/bin/fake" <<'EOF'
 #!/usr/bin/env bash
 . "$STUB_LIB" --stub
-me="${0##*/}" prompt="" resume=- fmt=""
+me="${0##*/}" prompt="" resume=- fmt="" sys=-
 while [ $# -gt 0 ]; do
     case "$1" in
         -p) prompt="$2"; shift 2 ;;
         --resume) resume="$2"; shift 2 ;;
         --output-format) fmt="$2"; shift 2 ;;
+        --append-system-prompt) sys="$2"; shift 2 ;;
         *) shift ;;
     esac
 done
 n=$(( $(cat "$CNT" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$CNT"
-echo "$n resume=$resume $(printf '%s\n' "$prompt" | head -1)" >> "$CALLS"
+echo "$n resume=$resume $(printf '%s\n' "$prompt" | head -1) | sys=$sys" >> "$CALLS"
 printf '%s\n' "$prompt" >> "$CALLS.prompts"
 step="$(printf '%s\n' $STUB_SEQ | sed -n "${n}p")"; step="${step:-ok}"
 [ -z "${STUB_SLEEP:-}" ] || sleep "$STUB_SLEEP"
@@ -144,6 +145,8 @@ assert_eq "one call" 1 "$CALLN"
 echo "Test 8: Grok (no proven resume) starts a fresh pass told its edits stand"
 run grok "turns ok" "${A[@]}"
 assert_eq "two calls" 2 "$CALLN"
+# fail: the #798 non-zero exit must not leak onto a Grok continuation that finished.
+assert_eq "exit 0 after the continuation" 0 "$RC"
 assert_has "fresh pass, no resume" "resume=- An earlier pass at this job stopped at its turn limit" "$CALL2"
 assert_eq "the fresh pass carries the original prompt" 2 "$(grep -c 'Gate the task' "$T/calls.prompts")"
 assert_eq "the log reads finished" finished "$(outcome grok)"
@@ -153,6 +156,8 @@ echo "Test 9: Grok still at the limit after two continuations"
 run grok "turns turns turns" "${A[@]}"
 assert_eq "three calls" 3 "$CALLN"
 assert_has "the one line" "after 2 continuations: 42-the-task.md" "$ERR"
+# fail: Grok exits 0 at its turn limit, so callers read unfinished work as a finished pass (#798).
+[ "$RC" -ne 0 ] && ok "unfinished work exits non-zero (got $RC)" || bad "unfinished work exits non-zero (got $RC)"
 
 echo "Test 10: the Cost line counts a continuation as part of its pass"
 STUB_SLEEP=1 run claude "turns ok" "${A[@]}"
@@ -167,6 +172,16 @@ for f in scripts/gate-lib.sh scripts/plan-think.sh scripts/chat-folder.sh script
 done
 direct="$(grep -l 'sprintbias_provider_exec ' "$SB"/scripts/*.sh 2>/dev/null || true)"
 assert_eq "no script calls the provider directly" "" "$direct"
+
+echo "Test 12: a fresh Claude pass with a system prompt keeps its opening message (#799)"
+# Guards the no-TTY fallback of sprintbias_run_interactive: --append-system-prompt
+# and -p <message> land on one call, and a continuation still resumes.
+run claude "ok" -p "Open the chat." --append-system-prompt "Be the guide." --output-format json
+assert_eq "one call" 1 "$CALLN"
+assert_has "the call carries -p and --append-system-prompt" \
+    "1 resume=- Open the chat. | sys=Be the guide." "$(cat "$T/calls")"
+run claude "turns ok" -p "Open the chat." --append-system-prompt "Be the guide." --max-turns 5 --output-format json
+assert_has "the continuation still resumes session S1" "resume=S1 You reached your turn limit" "$CALL2"
 
 echo ""
 echo "=== Results: $PASS passed, $FAIL failed ==="

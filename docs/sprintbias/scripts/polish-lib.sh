@@ -401,9 +401,9 @@ _sb_polish_file() {
   local id="$1" rep="$2" title="$3"
   case " $SB_POLISH_IDS " in *" $id "*) ;; *) id="" ;; esac
   if [ -z "$id" ] && [ -n "$SB_POLISH_PLAN" ]; then
-    sprintbias_file_fix_task "" "$rep" "$title" "$SB_POLISH_PLAN" "${4:-none}" >/dev/null || return 1
+    SPRINTBIAS_FIX_FOUND_BY=agent sprintbias_file_fix_task "" "$rep" "$title" "$SB_POLISH_PLAN" "${4:-none}" >/dev/null || return 1
   else
-    sprintbias_file_fix_task "${id:-${SB_POLISH_IDS%% *}}" "$rep" "$title" >/dev/null || return 1
+    SPRINTBIAS_FIX_FOUND_BY=agent sprintbias_file_fix_task "${id:-${SB_POLISH_IDS%% *}}" "$rep" "$title" >/dev/null || return 1
   fi
   echo "    filed #$SPRINTBIAS_FIX_ID → $SPRINTBIAS_FIX_TASK"
   [ -z "${SPRINTBIAS_POLISH_FILED_LIST:-}" ] || echo "$SPRINTBIAS_FIX_TASK" >> "$SPRINTBIAS_POLISH_FILED_LIST"

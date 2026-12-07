@@ -79,9 +79,12 @@ keep	Housekeeping			Integrity, config, sync
 
 Only target names. No archaeology in this table.
 
-**Several ids:** a command that acts on one task id takes several, space-separated,
-and handles them one at a time in the order given (a repeated id runs once). An
-id-first argument list is ids only; a word-first form keeps its own arguments.
+**Several ids:** a command that acts on one task id takes several, space-separated
+(`chat`, `ship`, `work`), and a repeated id runs once. An id-first argument list
+is ids only, and a non-number in it prints the ids-only usage line; a word-first
+form keeps its own arguments. Each command orders the ids by its own job:
+`chat` talks them through in the order given, `ship` signs them off one at a
+time in **Depends on** order, and `work` runs them through the queue scheduler.
 
 ### Create — `new*`
 
@@ -129,6 +132,7 @@ those stay with the developer (even when a task file names them).
 Command							Does
 work							Run everything forward to the person's sign-off (`pipeline.sh`): resume doing/, work next/ (backlog/ waits for `plan start` or `work plan N`) (`work.sh`), look again at most 3 more rounds, polish what is in review (`polish.sh`), then the sign-off list (ready / needs you / commands). Bounds: a second CLI crash stops the run; `--hours N` caps it; `--safe` makes polish report and file. `count N`, `--dry-run` and emit mode run only the queue
 work \<id\>						Work ONE task by number (a bare number is always a task; with no task N but a plan N it exits 1 with `Did you mean: ./sprint.sh work plan N?`); auto-gate into next/ if out of frame, else re-run; unfinished prerequisites (backlog/, next/, doing/) are gated in and worked first, held only on review/-unproven, a Safety-hold person task (a safety risk or a decision only the person can make) or a cycle
+work \<id\> \<id\> …				Work the named tasks and their prerequisite chains as one queue run restricted to them: the same scheduler orders them (tasks sharing Touching / Uses / Tests files run in sequence, the rest in parallel, so two never edit one file at once), each prerequisite runs first or its dependent waits, and each id gets a result line that says why it waits; `work <id> plan N` prints the usage line
 work count N					Execute at most N tasks from next/ (replaces the old bare-number cap)
 work --dry-run					List what this run would work, the `backlog/` prerequisites it would gate, and the person-only (`**Owner**: human`) tasks it leaves for you; moves nothing. Every work run skips person-only tasks and lists each with `ship --accept <id>`, and leaves a task whose **Crew** names a member to that member, naming it at run end (`work plan N` waits while a plan task depends on one)
 work plan N						The same stages on plan N only (runs plan start first for backlog/ members); the rest of next/ waits
@@ -138,10 +142,10 @@ crew [name [id / plan:N]]		Named interactive sessions with roles (docs/crew/); b
 polish [plan N / id] [--safe]	The polish pass (`polish-lib.sh`): full suite, one fixing run per area (audit, breaker, suite failures), suite again; each fix re-runs its test and is a `- Decided: fixed …` line in its task; a finding still failing after 2 repair rounds is reverted and filed once; a person's step is filed as an `**Owner**: human` task; green stamps docs/tmp/polish-plan-N.pass. Bare: every unpolished plan that reads review + tasks in review in no plan. --safe: report and file, change no code
 polish --break \<id/plan:N\>	The breaker alone on work in review (review/ or done/; plan:N = each member in review but the human test); prints each **Breaker** line and the next command
 								(the pass takes --fast/--steady/--jobs N for areas at once)
-proof \<id\> ["\<cmd\>" …]		Run the commands (none given: the task's **Tests** checks) from the project root on a task in doing/ or review/; all pass → one `**Proof**: YYYY-MM-DD · <cmds> · pass` last in ## Completed (replacing any earlier); a failure removes every Proof line, logs command, exit code and the failure lines (first 30 FAIL/✗/not ok/Error lines plus the last line; else the last 20 lines) to ## Test log, exits with its code; 2 = could not run; --dry-run prints commands and line, runs nothing; never moves the file (`proof.sh`)
-ship [id]					Test-gated close: the breaker once per task in no plan (every task under BREAK=on) without a **Breaker** line (parallel; --steady/--jobs N; --no-break skips; a crash never blocks), then each review/ task's **Tests**, all green → done/
-ship plan N					Same as plan:N. A bare N is always task N; with no task N but a plan N it exits 1 with `Did you mean: ./sprint.sh ship plan:N?` (one plan-target reader: work, ship, polish --break, crew)
-ship --accept \<id\>			Your sign-off for one task with no **Tests** → done/ (named Tests still run; holds apply)
+proof \<id\> ["\<cmd\>" …]		Run the commands (none given: the task's **Tests** checks) from the project root on a task in doing/ or review/; a failing command reruns up to PROOF_RERUNS more times (default 2), and a pass on a rerun ends the line `pass (flaky: F of M runs failed)` and files a flaky-test bug; all pass → one `**Proof**: YYYY-MM-DD · <cmds> · pass` last in ## Completed (replacing any earlier); a failure removes every Proof line, logs command, exit code and the failure lines (first 30 FAIL/✗/not ok/Error lines plus the last line; else the last 20 lines) to ## Test log, exits with its code; 2 = could not run; --dry-run prints commands and line, runs nothing; never moves the file (`proof.sh`)
+ship [id …]					Test-gated close: the breaker once per task in no plan (every task under BREAK=on) without a **Breaker** line (parallel; --steady/--jobs N; --no-break skips; a crash never blocks), then each review/ task's **Tests**, all green → done/. Several ids sign off one at a time in **Depends on** order (one `ship.sh` run per id), with a result line per id; one that fails leaves the others' results standing and the run exits non-zero naming it
+ship plan N					Same as plan:N. A bare N is always task N; with no task N but a plan N it exits 1 with `Did you mean: ./sprint.sh ship plan:N?` (one plan-target reader, lib.sh sprintbias_plan_args: work, ship, polish, crew)
+ship --accept \<id\>			Your sign-off for one task with no **Tests** → done/ (named Tests still run; holds apply); `--accept` and `--reject` take exactly one id and print their usage line when given two
 								--reject <id> "what is wrong": file a linked fix task (**Fixes**), hold the original (**Held**), trace its dependents; on a done/ task (found broken later) the fix is linked and nothing is held
 								plan:N: sign off a plan that reads review — files a fix task per `- fail:` line in the human test's ## Results first; a fresh polish stamp (docs/tmp/polish-plan-N.pass) runs no suite and no breaker; a missing or stale one runs the plan's polish pass first (a pass that files work or stays red names what it filed and `./sprint.sh work`, moves nothing, exit 1; --dry-run says ship polishes first and runs nothing); shows the human test, one y → every member and the human test done/
 								plan:N --test-later: set the human test aside (off the member list, **Plan**: none, **From plan**: N, review/), then sign off without it; ship --accept <id> closes it later, filing its `- fail:` lines first
@@ -156,9 +160,9 @@ human steers, while `work` stays the headless path. Its claim is the task's
 
 `polish` is the one post-work quality surface (the fixing pass and the breaker).
 Argument shape selects the mode; do not re-split it into sibling commands. A
-bare number is read id-first (a number that names an existing task targets that
-task, uniform with `work`/`chat`); only a number matching no task is a sweep
-limit. Under `--break`, a plan is `plan:N`.
+bare number is always a task, uniform with `work`/`ship`; one that names no
+task but a plan exits 1 with `Did you mean: ./sprint.sh polish plan:N?`. A
+plan is `plan N` or `plan:N`.
 
 **Completion path — dependency edge, one lifecycle.** The same **Depends on**
 edge gates entry, run, and close:
@@ -236,9 +240,9 @@ Command				Does
 profile				Create or update the project map — stack, code, commands, sources of truth, environments (interactive)
 profile show		Print the project map, no AI
 profile check		Map drift check, no AI — work + plan start run it; exit 1 when stale
-sync				Push task changes to GitHub
-validate			Integrity: IDs, edges, Tests paths
-cleanup				Clear stale scratch files
+sync [--all]		Push task changes to GitHub (`--all` resyncs every task; needs `gh`)
+validate [--fix]	Integrity: IDs, edges, Tests paths; `--fix` repairs the safe ones (`--dry-run` shows them)
+cleanup [--force]	Clear stale scratch files (lists them, asks y/N; `--force` skips the question)
 config				Interactive walk: AI provider + default model into config (terminal)
 config show			Each setting (CLI, PROVIDER, FAST, MODEL_DEFAULT, MODEL_<ROLE>) with its value and source (no AI)
 config set KEY VALUE	Write one key to `docs/sprintbias.local.conf` (yours); `""` clears (no AI)
@@ -334,7 +338,7 @@ command earns its teaching in its help page, not in a second demo.
 
 Dispatch labels below are **deleted outright** — no runtime redirect. Typing a
 retired name falls through to generic help, except `align`, `newtest`, `deps`,
-`split`, `shell`, `model`, `fast`, `agents`, `gate`, `polish --code`, `ship --audit`, `status --edges`, `chat newtask` and `chat newplan`: typed, each prints one line naming its successor and exits 1. A renamed command keeps one release of grace: `promote` prints `promote is now ship: ./sprint.sh ship …` and runs `ship` with the same arguments. Listed so none return, and so each
+`split`, `shell`, `model`, `fast`, `agents`, `gate`, `polish --code`, `ship --audit`, `status --edges`, `chat newtask`, `chat newplan` and `chat blocked`: typed, each prints one line naming its successor and exits 1. A renamed command keeps one release of grace: `promote` prints `promote is now ship: ./sprint.sh ship …` and runs `ship` with the same arguments. Listed so none return, and so each
 behavior's home stays findable.
 
 Old name		Successor					Why it's gone
@@ -372,6 +376,7 @@ agents			crew						bare crew shows who holds what and who is running; a machine-
 status --edges	status						it scored the framework's own catches, not your project; the **Breaker**: line on each task stays
 chat newtask	newtask						one way to create work; chat then does one thing
 chat newplan	newplan						one way to create work; chat then does one thing
+chat blocked	chat backlog				undefined work lives in backlog/; the blocked/ folder is retired
 gate			work \<id\>					work and plan start gate every task on the main path; a third entry was off-path
 polish --code	polish \<id\>					polish's audit lanes and the breaker judge the change; the fixer/verifier loop repeated them
 promote			ship						the owner's action list ends ideas → features → tasks → plans → work → review → ship; promote named a career step, not a release

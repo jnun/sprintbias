@@ -226,7 +226,7 @@ fi
 # file: emit mode on orchestration-capable tiers spawns a subagent; otherwise
 # the person runs the command in a new window.
 if [ "$(sprintbias_ai_mode)" = "emit" ] && sprintbias_orchestration_capable; then
-  _CONTINUE_INSTR="$(sprintbias_subagent_spawn_phrase "<next-id>" chain) with this instruction: 'Run ./sprint.sh chat <next-id>, carry it as far toward READY as you can, and report the questions left open, each with a Suggestion.' Tell the person what it picks up."
+  _CONTINUE_INSTR="$(sprintbias_subagent_spawn_phrase "<next-id>" chain) with this instruction: '$(sprintbias_subagent_no_nest) Run ./sprint.sh chat <next-id>, carry it toward READY, then report its open questions with Suggestions and the next id it names.' Launch each reported id the same way, and tell the person."
 else
   _CONTINUE_INSTR="Name the next task and the command for a fresh window: ./sprint.sh chat <next-id>"
 fi
@@ -357,7 +357,7 @@ $_METHOD
 ${_FAST:+
 $_FAST
 }
-OPEN WITH A SHORT, OPINIONATED READ: is it well-defined (problem clear, done verifiable by someone else) and aligned with the code today (or drifted: name each drift and fix the brief first; or already done)? When it reads clean and aligned, say \"this is ready\" and stop: the fastest good outcome. Otherwise name the mode below; switch modes when the facts call for it, and say so.
+OPEN WITH A SHORT, OPINIONATED READ: is it well-defined (problem clear, done verifiable by someone else) and aligned with the code today (or drifted: name each drift and fix the brief first; or already done)? When it reads clean and aligned, say \"this is ready\" and stop. Otherwise name the mode below; switch modes when the facts call for it, and say so.
 
 ═══ MODE: FILL-IN — undefined stub ═══
 Empty or placeholder Problem or Done when (drop a \"This task is not defined yet\" marker once content is real). DRAFT FIRST: read the title, any body text, the linked Feature / Plan / Parent, the project map, the features and ideas in CONTEXT, and - Decided: lines in review/ and done/ tasks on the same area. Open with a proposed Problem and Done when (automated), never an open question.
@@ -374,7 +374,7 @@ Loop: ask about the most important gap; read it back as \"So the crux is …\"; 
 4. ${_STAGE_MOVE}Confirm, then retire the original: ${_RETIRE_INSTR}
 
 ═══ MODE: STRESS-TEST — already looks defined ═══
-Open with a verdict, then the material findings (typically 3–7), most impactful first, one at a time, each grounded in a criterion, file or section: goal fit with CONTEXT, scope and sibling overlap, verifiable criteria and edges, stale assumptions, risk, dependencies, a simpler way. Sharpen the brief with agreement; residual analysis goes under '## Think Notes'.
+Open with a verdict, then the material findings, most impactful first, one at a time, each grounded in a criterion, file or section: goal fit with CONTEXT, scope and sibling overlap, verifiable criteria and edges, stale assumptions, risk, dependencies, a simpler way. Sharpen the brief with agreement; residual analysis goes under '## Think Notes'.
 
 A FINISHED TASK (every mode, every SPLIT child): $(sprintbias_task_rules) Sections: ## Problem; ## Done when (automated) (checkboxes a machine verifies, each naming its test or command in backticks); ## Signoff (human) (what only a person can judge); optional ## Notes and ## References; '### Questions for the developer' holds open questions only, each with a (Suggestion: …) that work takes as the answer. Replace each '<!-- sb:hint … -->' comment with real content.
 
@@ -384,7 +384,7 @@ WRITES: $TASK_FILE, sub-tasks from ./sprint.sh newtask, and the handoff note bel
 FINISH, in order:
 1. Show the final state and the calls you settled (the - Decided lines), and end with the next command, usually ./sprint.sh work $PARENT_NUM.
 2. NEXT DEPENDENCY: of the ids on **Depends on**, take the most upstream (lowest id on a tie) whose file in docs/tasks/backlog/ lacks '**Status: READY**' as <next-id>; with none, say the chain is complete and stop.
-3. Under <next-id>'s ## Notes, write in a few sentences what its author needs from this conversation, starting exactly '> **Context from chat (task $PARENT_NUM):**' (replace an earlier one).
+3. Under <next-id>'s ## Notes, write what its author needs from this conversation, starting exactly '> **Context from chat (task $PARENT_NUM):**' (replace an earlier one).
 4. ${_CONTINUE_INSTR}${_DEMOTE_INSTR}${_EXIT_INSTR}"
 
 # chat is a dialogue, not a one-shot job — sprintbias_run_interactive keeps the

@@ -4,15 +4,30 @@ This guide shows you how to set up the automated GitHub Projects kanban board fo
 
 ## What This Does
 
-Automatically syncs your task files to a visual kanban board that non-technical partners can view:
+Syncs your task files to GitHub Issues and a visual kanban board that non-technical partners can view:
 
-- **Move a file between folders** → Issue updates → Kanban board updates
+- **Move a file between folders and push to `main`** → Issue updates → Kanban board updates
 - **No manual updating** required
 - **Share with partners** via GitHub Projects URL
 
+## What Gets Installed
+
+GitHub sync is opt-in. During `./setup.sh`, answer yes to **More options?** and then to **Enable GitHub Issues sync**. Setup copies these files into your project and records `PLATFORM="github-issues"` in `docs/.platform-config`:
+
+| File | Purpose |
+|------|---------|
+| `.github/workflows/sync-tasks-to-issues.yml` | Task files → GitHub Issues and labels |
+| `.github/workflows/sync-status-to-label.yml` | Issue labels → Project board Status column |
+| `.github/ISSUE_TEMPLATE/` (`task.md`, `bug_report.md`, `feature_request.md`) | Issue forms |
+| `.github/pull_request_template.md` | Pull request form |
+
+Both workflows are thin callers. The sync logic lives in reusable workflows in the SprintBias repo (`jnun/sprintbias/.github/workflows/*-reusable.yml@main`), so engine updates reach your project without re-copying files. A later `./setup.sh` run keeps the platform recorded in `docs/.platform-config`. To turn sync off, set `PLATFORM="none"` there and run `./setup.sh` again; it removes the two workflow files.
+
+Turning the board on takes one repository variable (`PROJECT_NUMBER`) and one secret (`GH_PROJECT_TOKEN`), set up in Steps 4–7 below. Without them, the task sync still keeps issues and labels in step with your task files.
+
 ## Prerequisites & Setup
 
-This feature requires the GitHub CLI tool and proper authentication. Follow these steps in order:
+The workflows run on GitHub. You need the GitHub CLI only to create the project board from your terminal and to run `./sprint.sh sync --all`. Follow these steps in order:
 
 ### Step 1: Install GitHub CLI
 
@@ -52,7 +67,7 @@ Follow the prompts:
 
 ### Step 3: Add Project Permissions
 
-**IMPORTANT:** The default authentication doesn't include permissions for GitHub Projects. You must add them:
+**IMPORTANT:** The default authentication doesn't include permissions for GitHub Projects. Add them before running `gh project` commands:
 
 ```bash
 gh auth refresh -s project,read:project
@@ -67,16 +82,19 @@ This will:
 
 ## Status Columns
 
-The board columns come straight from your task folders under `docs/tasks/` — **the folder name is the column name, verbatim.** Out of the box that's 6 statuses:
+The board columns come from your task folders under `docs/tasks/`. **The folder name is the label name and the column name, verbatim.** Out of the box that's 5 statuses:
 
 1. **`backlog`** — Tasks defined but not yet scheduled
 2. **`next`** — Tasks queued for the current sprint
 3. **`doing`** — Tasks actively being worked on
-4. **`blocked`** — Tasks that need a decision or clarification (not merely waiting on a dependency)
-5. **`review`** — Tasks in testing and review
-6. **`done`** — Completed tasks (their issues are closed)
+4. **`review`** — Tasks in testing and review
+5. **`done`** — Completed tasks (their issues are closed)
 
-Because the folders drive everything, adding a new folder (e.g. `docs/tasks/qa/`) automatically becomes a new `qa` status — you don't edit the workflows or this list. The column labels match the lowercase folder names exactly; that's what lets a brand-new folder create its own column with no code change.
+Each issue body carries the task's `## Problem` text and its `## Done when (automated)` checklist, so partners see what done means. A task written before that heading shows its `## Success criteria`, and a task with neither reads "No criteria".
+
+A task file that moves out of `done/` reopens its issue. A task file deleted from every folder closes its issue as "not planned". An issue whose task ID matches no file gets the `unknown` label.
+
+The task sync handles these five folders by name. Files in any other folder are skipped with an `Unexpected pattern` warning. The label sync accepts any folder name, so a custom folder such as `docs/tasks/qa/` becomes a board column when you apply a `qa` label by hand — see [Label-to-Project Status Sync](github-label-project-sync.md).
 
 ## Create and Configure the Project Board
 
@@ -102,6 +120,8 @@ https://github.com/users/YourUsername/projects/1
 
 The number at the end (`1` in this example) is your **PROJECT_NUMBER**.
 
+The workflows look the project up under the repository owner, so create it under the same user or organization that owns the repo. For an organization repo, use `--owner your-org` in place of `--owner @me`; user and organization projects both work.
+
 ### Step 5: Find Your Project Number (if needed)
 
 If you need to find it again:
@@ -114,14 +134,14 @@ Look for your project name (e.g., "myapp Task Board") and note the number.
 
 ### Step 6: Create a Personal Access Token (PAT)
 
-GitHub Actions workflows need a Personal Access Token to interact with GitHub Projects v2.
+The built-in `GITHUB_TOKEN` cannot reach Projects v2, so the workflows need a Personal Access Token for the board.
 
 1. Go to: https://github.com/settings/tokens?type=beta
 2. Click **"Generate new token"** → **"Generate new token (fine-grained)"**
 3. Configure the token:
    - **Token name**: `SprintBias-project-automation`
    - **Expiration**: Choose your preference (90 days, 1 year, or custom)
-   - **Repository access**: Select "Only select repositories" → Choose your repo (e.g., `SprintBias`)
+   - **Repository access**: Select "Only select repositories" → Choose your repo
    - **Permissions**:
      - **Repository permissions**:
        - Issues: Read and write
@@ -131,7 +151,7 @@ GitHub Actions workflows need a Personal Access Token to interact with GitHub Pr
 4. Click **"Generate token"**
 5. **COPY THE TOKEN** - you won't see it again!
 
-### Step 7: Add Tokens to GitHub Repository
+### Step 7: Add the Token and Project Number to GitHub
 
 1. Go to your repository on GitHub
 2. Click **Settings** (top menu)
@@ -153,37 +173,39 @@ GitHub Actions workflows need a Personal Access Token to interact with GitHub Pr
    - **Value**: Your project number (e.g., `3`)
 4. Click **"Add variable"**
 
-### Step 8: Confirm the Status Field Exists
+Both workflows read this one variable and one secret, with no edits to the workflow files. The task sync sets each moved task's board Status in the same run that updates its issue.
 
-The workflows create the status options for you — each option is auto-created from a task folder name the first time a task lands in that folder, so you normally don't add them by hand. You just need the **Status** field itself to exist (new projects have it by default).
+### Step 8: Add the Status Options
 
-To confirm:
+The board needs a single-select field named **Status** (new projects have it by default) with one option per task folder.
 
 1. Go to your project: `https://github.com/users/YourUsername/projects/<PROJECT_NUMBER>`
 2. Click the **⋯** (three dots) in the top right
 3. Click **Settings**
 4. In the left sidebar, click **Custom fields**
-5. Verify a single-select field named **Status** exists (if it doesn't, create one — the workflow reports an error if it's missing)
+5. Open **Status** and add the options `backlog`, `next`, `doing`, `review`, `done`
 
-If auto-creation of an option fails (the workflow logs a warning), add it manually here using the exact folder name — `backlog`, `next`, `doing`, `blocked`, `review`, `done`.
+The label sync creates a missing option on first use, matching names case-insensitively. The task sync's Projects step sets a column only when an option with the exact lowercase folder name already exists, so add them here.
 
 ### Step 9: Test the Setup
 
 1. Move a task file between folders (e.g., from `backlog` to `next`)
-2. Commit and push:
+2. Commit and push to `main`. `./sprint.sh sync` does both for every lifecycle folder and `docs/sprintbias.state`; by hand:
    ```bash
    git add docs/tasks/
    git commit -m "Test: Move task to next folder"
-   git push
+   git push origin main
    ```
-3. Go to **Actions** tab in GitHub and watch the workflow run
+3. Go to **Actions** tab in GitHub and watch the "Sync Tasks to Issues" workflow run
 4. Check your project board - the task should appear in the correct column
+
+To resync every task, run `./sprint.sh sync --all`. It pushes any task changes, then starts the workflow with `force_sync_all=true` through `gh workflow run`. You can also start it from the Actions tab with **Run workflow** → **Force sync all tasks**.
 
 ## Verification
 
-✅ **Success looks like:**
+**Success looks like:**
 - Workflow runs without errors
-- Issues appear in your project
+- Issues titled `Task <ID>: <title>` appear in your project
 - Issues are in the correct status column
 - Moving files between folders updates the board
 
@@ -200,27 +222,33 @@ If auto-creation of an option fails (the workflow logs a warning), add it manual
 - This will open your browser to authorize the additional permissions
 - See Step 3 above for details
 
-### "Could not find project item"
-- The item was just added and needs time to sync (usually ~1 second)
-- This is a harmless warning on first run
+### "docs/sprintbias.state not found"
+- The task sync's structure check needs the project state file; run `./setup.sh` to restore it, then commit and push it
 
-### "Status field may need to be created"
-- Complete Step 8 above to confirm a single-select **Status** field exists
-- Options are auto-created from folder names; if you add one manually, match a folder exactly: `backlog`, `next`, `doing`, `blocked`, `review`, `done`
+### "Unexpected pattern: docs/tasks/..."
+- The task sync handles `backlog`, `next`, `doing`, `review` and `done`; other folders are skipped
+- Task files must be named `<ID>-<name>.md`
 
-### "WARNING: GH_PROJECT_TOKEN secret not set"
-- You haven't created or added the Personal Access Token yet
-- Complete Step 6 & 7 above to create and add the PAT
-- The workflow cannot add issues to projects without this token
+### The run log names `GH_PROJECT_TOKEN`
+- `PROJECT_NUMBER` is set and the `GH_PROJECT_TOKEN` secret is missing, so the run updated issues and labels and left the board alone
+- Add the secret (Step 7), then run `./sprint.sh sync --all` to place every card
 
-### Workflow doesn't run
-- Check that `PROJECT_NUMBER` is set in repository variables
-- Verify the workflow has permissions (Settings → Actions → General → Workflow permissions)
-- Ensure changes are pushed to the `main` branch
+### "Status field not found on project"
+- Complete Step 8 above so a single-select **Status** field exists
+- Option names match folder names: `backlog`, `next`, `doing`, `review`, `done`
+
+### "Could not auto-create status option"
+- Add the option by hand (Step 8); the PAT needs Projects: Read and write to create it
 
 ### Project not found
-- Verify the PROJECT_NUMBER is correct
-- Ensure the project is owned by you (`@me`) or your organization
+- Verify the `PROJECT_NUMBER` variable is correct
+- Verify the `GH_PROJECT_TOKEN` secret holds a current PAT with Projects: Read and write
+- Ensure the project is owned by the repository owner
+
+### Workflow doesn't run
+- The task sync runs on pushes to `main` that change `docs/tasks/**/*.md`, and on **Run workflow**
+- Verify Actions are enabled (Settings → Actions → General)
+- Run `./sprint.sh sync` from the `main` branch with an `origin` remote; it stops with the fixing command otherwise
 
 ## Sharing the Board
 
@@ -235,18 +263,18 @@ Once set up, share your board with partners:
 
 ## Label-to-Status Sync
 
-A second workflow (`sync-status-to-label.yml`) keeps your project board in sync when labels are applied to issues — whether by the task sync or manually. It uses your folder names as the source of truth, so adding a new folder automatically creates a new status option.
+File moves reach the board through the task sync itself. A second workflow (`sync-status-to-label.yml`) keeps the board in sync when someone applies a status label to an issue by hand. It uses your folder names as the source of truth, so adding a new folder creates a new status option.
 
 See [Label-to-Project Status Sync Guide](github-label-project-sync.md) for details.
 
 ## Automation Summary
 
 The workflows automatically:
-1. Creates/updates GitHub Issues from task files
-2. Adds issues to your project board
-3. Sets the status column based on folder location
-4. Updates labels to match status
-5. Closes issues when tasks move to "done"
-6. Syncs project board status when labels are applied
+1. Create the status labels (one per lifecycle folder, plus `unknown`) on first run
+2. Create/update GitHub Issues from task files, with each task's Problem and Done when checklist
+3. Update labels to match the task's folder
+4. Close issues when tasks move to `done`, and reopen them when they move back
+5. Add issues to your project board and set the Status column
+6. Sync the board Status when a status label is applied by hand
 
-**You just move files. Everything else is automatic.**
+**You just move files and push. Everything else is automatic.**

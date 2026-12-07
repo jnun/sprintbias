@@ -11,7 +11,6 @@ on:
   push:
     paths:
       - 'docs/tasks/**/*.md'
-      - 'docs/docs/tasks/**/*.md'
     branches:
       - main
   workflow_dispatch:
@@ -31,8 +30,12 @@ jobs:
       force_sync_all: ${{ github.event.inputs.force_sync_all == 'true' }}
       # Optional: customize paths (defaults shown)
       # tasks_path: 'docs/tasks'
-      # state_file: 'docs/sprintbias/DOC_STATE.md'
-      # Optional: GitHub Projects integration
-      # project_number: '1'
-      # project_owner: 'your-username-or-org'
+      # state_file: 'docs/sprintbias.state'
+      # GitHub Projects board: set the PROJECT_NUMBER variable and the
+      # GH_PROJECT_TOKEN secret, as the setup guide shows:
+      # https://github.com/jnun/sprintbias/blob/main/docs/guides/github-projects-setup.md
+      # Moving a task file then moves its card in the same run.
+      project_number: ${{ vars.PROJECT_NUMBER }}
+      # project_owner: 'your-username-or-org'   # defaults to the repo owner
+    # Passes GH_PROJECT_TOKEN to the sync under its own name.
     secrets: inherit

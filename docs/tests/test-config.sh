@@ -53,8 +53,8 @@ for k in CLI PROVIDER FAST MODEL_DEFAULT MODEL_WORK MODEL_CHAT MODEL_GATE MODEL_
 done
 check "show: CLI from default"               '[[ "$(line CLI)" =~ CLI\ +claude\ +default$ ]]'
 check "show: FAST off from default"          '[[ "$(line FAST)" =~ FAST\ +off\ +default$ ]]'
-check "show: MODEL_DEFAULT opus from default" '[[ "$(line MODEL_DEFAULT)" =~ MODEL_DEFAULT\ +opus\ +default$ ]]'
-check "show: role falls to MODEL_DEFAULT"    '[[ "$(line MODEL_WORK)" =~ MODEL_WORK\ +opus\ +default\ MODEL_DEFAULT$ ]]'
+check "show: MODEL_DEFAULT empty from default" '[[ "$(line MODEL_DEFAULT)" =~ MODEL_DEFAULT\ +\(empty\)\ +default$ ]]'
+check "show: role falls to the tier default"  '[[ "$(line MODEL_WORK)" =~ MODEL_WORK\ +opus\ +tier\ default$ ]]'
 check "show writes nothing"                  '[ ! -f "$LOCAL" ]'
 
 echo "team layer: sprintbias.conf over default.conf"

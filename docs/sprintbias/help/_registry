@@ -20,10 +20,10 @@ chat          | chat     | [target] [id…] [--model] | Define tasks with an AI:
 
 plan          | plan     | think/start/check/done [id] [--model] | Improve, start, check or retire a plan
 
-work          | work     | [N] [plan N] [--safe] [--hours N] [count N] [--fast] [--dry-run] [--model] | Run everything forward to your sign-off
+work          | work     | [id …] [plan N] [--safe] [--hours N] [count N] [--fast] [--dry-run] [--model] | Run everything forward to your sign-off
 crew          | work     | [name] [ID / plan:N] | Run a crew of named AI sessions, one per role
 polish        | work     | [plan N / id] [--safe] [--break] [--model] | Suite, audit and breaker over review/, with each fix made in place
-ship          | work     | [id] [--dry-run] [--accept <id>] [--reject <id> "what is wrong"] [plan N [--test-later]] [--no-break] | Your sign-off: close review/ to done/, or reject with a fix task
+ship          | work     | [id …] [--dry-run] [--accept <id>] [--reject <id> "what is wrong"] [plan N [--test-later]] [--no-break] | Your sign-off: close review/ to done/, or reject with a fix task
 proof         | work     | <id> ["<cmd>" …] [--dry-run] | Run a task's targeted tests and write its Proof line
 
 status        | look     |                     | Show project status

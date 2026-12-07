@@ -14,9 +14,8 @@
 
 ## Testing
 <!-- How were these changes tested? -->
-- [ ] Manual testing completed
-- [ ] Scripts run successfully
-- [ ] Documentation updated
+- [ ] Tests pass
+- [ ] Manual checks done (the task's Signoff list)
 
 ## Task Movement
 <!-- Which tasks are moving through the pipeline? -->
@@ -24,16 +23,14 @@
 # Tasks moving to review:
 git mv docs/tasks/doing/ID-*.md docs/tasks/review/
 
-# Tasks moving to done:
-git mv docs/tasks/review/ID-*.md docs/tasks/done/
+# Signed off (./sprint.sh promote moves them to done/)
 ```
 
 ## Checklist
 - [ ] Task ID referenced in commit message
-- [ ] docs/sprintbias/DOC_STATE.md updated if new tasks created
-- [ ] Task moved to appropriate folder
-- [ ] Testing criteria from task completed
-- [ ] Documentation updated if needed
+- [ ] Task moved to its folder
+- [ ] The task's Done when is met
+- [ ] Docs updated where the change touches them
 
 ---
-*Following the SprintBias workflow: backlog → next → doing → blocked → review → done*
+*Following the SprintBias workflow: backlog → next → doing → review → done*

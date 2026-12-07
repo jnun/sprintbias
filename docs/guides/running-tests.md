@@ -11,13 +11,15 @@ Path					What it is											Who runs it
 docs/tests/test-*.sh	Platform suite: bash scripts that test SprintBias	Maintainers and agents here
 docs/tests/smoke-*.sh	Heavier smokes, run by the emit tier or by hand		Maintainers
 
-The harness runs only the `.sh` scripts. They stay here: `docs/tests/` ships to
-a user's project as an empty folder.
+The harness runs only the `.sh` scripts. `lib-*.sh` files are shared setup the
+scripts source, and `user-testing.md` is the manual check on a real project.
+They stay here: `docs/tests/` ships to a user's project as an empty folder.
 
 ## The Tests Field
 
-A task names the suite scripts that prove it, and `./sprint.sh promote` runs
-them to close it.
+A task names the suite scripts that prove it. `./sprint.sh proof <id>` runs
+them to write its **Proof** line, and `./sprint.sh ship <id>…` runs them to
+close each task it names.
 
 Rule		Meaning
 Write		Tests: docs/tests/test-plan-lifecycle.sh in the task header (legacy Proven by still reads)
@@ -26,7 +28,7 @@ Close		Every listed script green moves the task from review/ to done/
 Set it		When a real script proves the Done when, including one written in the same change
 Leave none	When no script proves it yet
 
-**Docs** is what you read while building; **Tests** is what promote runs.
+**References** lists what you read while building; **Tests** is what proof and ship run.
 
 ## The Ladder
 
@@ -34,17 +36,19 @@ Run from the repo root, cheapest first. Stop and fix at the first red tier.
 
 Tier		Cost		What it proves								Command
 0 Integrity	seconds		Task graph and command surfaces agree		./sprint.sh validate && bash docs/tests/test-commands.sh
-1 Unit		about 2½ min	Every test-*.sh, offline, in parallel					bash docs/tests/run-all.sh
-2 Emit		+1 min		Unit plus the emit and Grok spine smokes	bash docs/tests/run-all.sh --emit
+1 Unit		several min	Every test-*.sh, offline, in parallel					bash docs/tests/run-all.sh
+2 Emit		+1 min		Unit plus the Grok spine smoke			bash docs/tests/run-all.sh --emit
 3 Live		a few min	Real work under Claude and Grok			LIVE_SMOKE=1 bash docs/tests/smoke-live-dual-provider.sh
 
 After a code change an agent runs tier 0 and the task's **Tests**; tier 1 runs
-at plan close and before a release. Before a plan closes, run 0 through 2, and tier 3 when the change touches providers, setup or the spine.
+at plan close (`ship plan:N` runs polish, whose suite is `TEST_SUITE` in
+`docs/sprintbias.local.conf`) and before a release. Before a plan closes, run 0 through 2, and tier 3 when the change touches providers, setup or the spine.
 
 ```bash
 ./sprint.sh validate              # task IDs, Depends on / Dependents tokens, duplicates
 bash docs/tests/test-commands.sh  # registry, dispatch, help pages and manual agree
 bash docs/tests/test-docs.sh      # help pages match script flags
+bash docs/tests/test-github-sync.sh  # GitHub workflow YAML, no GitHub call
 bash docs/tests/run-all.sh        # tier 1
 bash docs/tests/run-all.sh --emit # tier 2
 bash docs/tests/test-sprint.sh    # one script

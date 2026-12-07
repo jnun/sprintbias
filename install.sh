@@ -17,11 +17,12 @@ if [ -z "${BASH_VERSION:-}" ]; then
     exit 1
 fi
 
-# If stdin is a pipe, rebind to the tty so setup prompts still work.
-if [ -p /dev/stdin ]; then
-    { exec < /dev/tty; } 2>/dev/null || true
-fi
-
+# Under `curl | bash`, bash reads this script from stdin as it runs. Every
+# command lives in main(), called on the last line, so bash has read the whole
+# file before anything runs (and a cut-off download runs nothing). Only
+# setup.sh gets the terminal for its questions; rebinding this shell's own
+# stdin to /dev/tty would make bash read its next commands from the keyboard.
+main() {
 set -euo pipefail
 
 TARGET="${1:-.}"
@@ -78,4 +79,11 @@ fi
 
 echo "→ Running setup into $(cd "$TARGET" && pwd)…"
 echo ""
-bash "$SRC/setup.sh" "$TARGET"
+if [ -p /dev/stdin ] && { : < /dev/tty; } 2>/dev/null; then
+    bash "$SRC/setup.sh" "$TARGET" < /dev/tty
+else
+    bash "$SRC/setup.sh" "$TARGET"
+fi
+}
+
+main "$@"

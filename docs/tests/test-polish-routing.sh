@@ -350,5 +350,40 @@ has   "no headers: the suite's exit code" "$(cat "$B11"/[0-9]*.md 2>/dev/null)" 
 has   "help polish: a loaded run files one bug" "$(tr '\n' ' ' < "$ROOT/docs/sprintbias/help/polish.md" | tr -s ' ')" "several scripts flaky in one run file one bug"
 
 echo ""
+echo "Test 12: every fan-out worker carries the no-nesting rule"
+# guards (task 800): polish --break in emit mode launched one subagent per task
+# with no no-nesting line (Grok nesting depth is one), and the chat chain and
+# the dependency handoff spawned through sprintbias_subagent_spawn_phrase without it.
+K="$TMP/k"
+mkdir -p "$K/docs/tasks"/{backlog,next,doing,review,done,blocked} "$K/docs/plans" "$K/docs/tmp"
+cp -R "$ROOT/docs/sprintbias" "$K/docs/"; cp "$ROOT/sprint.sh" "$K/"; rm -f "$K/docs/sprintbias.local.conf"
+printf '# Task 41: Thing 41\n\n**Plan**: none\n\n## Done when (automated)\n\n- [ ] `true`\n\n**Proof**: 2026-12-07 · true · pass\n' > "$K/docs/tasks/review/41-thing-41.md"
+(cd "$K" && git init -q)
+brk() { (cd "$K" && SPRINTBIAS_MODE=emit SPRINTBIAS_PROVIDER="$1" bash docs/sprintbias/scripts/polish.sh --break 41 </dev/null 2>&1) || true; }
+nn() { (cd "$K" && SPRINTBIAS_PROVIDER="$1" bash -c '. docs/sprintbias/lib.sh >/dev/null 2>&1; sprintbias_subagent_no_nest'); }
+for t in claude-code grok-build; do
+  out="$(brk "$t")"
+  has "$t: the breaker fans out" "$out" "OWN fresh subagent"
+  has "$t: the breaker worker carries the no-nesting rule" "$out" "$(nn "$t")"
+done
+out="$(brk generic)"
+has   "one at a time: the breaker works the tasks itself" "$out" "one at a time"
+hasnt "one at a time: no no-nesting line (nothing is spawned)" "$out" "You are a worker, not an orchestrator"
+# The guard: a file that builds a fan-out prompt also calls the no-nesting rule.
+for f in "$ROOT"/docs/sprintbias/scripts/*.sh "$ROOT/docs/sprintbias/lib.sh"; do
+  body="$(grep -vE '^[[:space:]]*#|^sprintbias_subagent_(spawn_phrase|own_fresh|no_nest)\(\)' "$f")"
+  if grep -qE 'sprintbias_subagent_own_fresh|sprintbias_subagent_spawn_phrase|FRESH subagent' <<<"$body"; then
+    grep -q 'sprintbias_subagent_no_nest' <<<"$body" && ok "fan-out in ${f#$ROOT/} carries the no-nesting rule" \
+      || bad "fan-out in ${f#$ROOT/} has no sprintbias_subagent_no_nest"
+  fi
+done
+for f in docs/sprintbias/scripts/chat.sh docs/sprintbias/lib.sh; do
+  line="$(grep -E 'sprintbias_subagent_spawn_phrase "' "$ROOT/$f" | grep -v '^#' || true)"
+  has "chain handoff in $f: the subagent carries the no-nesting rule" "$line" '$(sprintbias_subagent_no_nest)'
+  has "chain handoff in $f: the subagent reports the next id" "$line" "the next id it names"
+  has "chain handoff in $f: the parent launches each next link" "$line" "Launch each reported id the same way"
+done
+
+echo ""
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

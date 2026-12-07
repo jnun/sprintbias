@@ -19,9 +19,9 @@ on:
         type: string
         default: 'docs/tasks'
       state_file:
-        description: 'Path to DOC_STATE.md file (default: docs/sprintbias/DOC_STATE.md)'
+        description: 'Path to the SprintBias state file (default: docs/sprintbias.state)'
         type: string
-        default: 'docs/sprintbias/DOC_STATE.md'
+        default: 'docs/sprintbias.state'
       project_number:
         description: 'GitHub Project number (optional)'
         type: string
@@ -38,8 +38,8 @@ on:
       token:
         description: 'GitHub token with issues:write permission (or use secrets: inherit)'
         required: false
-      project_token:
-        description: 'GitHub token with project scope (optional, for Projects integration)'
+      GH_PROJECT_TOKEN:
+        description: 'Token with Projects read/write (optional, sets board Status; secrets: inherit passes it by name)'
         required: false
 
 concurrency:
@@ -53,6 +53,10 @@ jobs:
     permissions:
       issues: write
       contents: read
+    env:
+      # The task folders, in lifecycle order. Labels, path checks and Project
+      # columns all read this one list; "unknown" marks an issue with no file.
+      STATUS_FOLDERS: backlog next doing review done
 
     steps:
       - name: Checkout
@@ -85,6 +89,70 @@ jobs:
 
           echo "::notice::SprintBias structure validated"
 
+      - name: Write helpers
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/sprintbias-sync.sh" <<'LIB'
+          # task_section FILE HEADING: the text under "## HEADING" up to the next
+          # "## " heading, with HTML comments and blank lines left out (20 lines max).
+          # CRLF files and trailing spaces on the heading read the same; a "## "
+          # line inside a code fence is text, and a fence cut short is closed.
+          task_section() {
+            awk -v h="## $2" '
+              { sub(/\r$/, "") }
+              !on { t = $0; sub(/[ \t]+$/, "", t); if (t == h) on = 1; next }
+              !fence && !incomment && /^## / { exit }
+              !incomment && /^[ ]*(```|~~~)/ {
+                if (!fence) { fence = 1; mark = ($0 ~ /^[ ]*~~~/) ? "~~~" : "```" }
+                else if (index($0, mark)) fence = 0
+                out = $0
+              }
+              !incomment && fence && out == "" { out = $0 }
+              out == "" {
+                line = $0
+                while (line != "") {
+                  if (incomment) {
+                    i = index(line, "-->"); if (!i) { line = ""; break }
+                    line = substr(line, i + 3); incomment = 0
+                  } else {
+                    i = index(line, "<!--"); if (!i) { out = out line; break }
+                    out = out substr(line, 1, i - 1); line = substr(line, i + 4); incomment = 1
+                  }
+                }
+              }
+              {
+                if (out ~ /[^[:space:]]/) { if (n >= 20) exit; print out; n++ }
+                out = ""
+              }
+              END { if (fence) print mark }
+            ' "$1"
+          }
+
+          # issue_body FILE TASK_ID FOLDER: the issue body, with the metadata tag
+          # the sync uses to find the issue again.
+          issue_body() {
+            local feature problem criteria
+            feature=$(grep -E '^\*\*Feature\*\*:' "$1" | sed 's/\*\*Feature\*\*: //' | tr -d '\r' | head -1 || true)
+            problem=$(task_section "$1" "Problem")
+            criteria=$(task_section "$1" "Done when (automated)")
+            # Tasks written before Done when carry ## Success criteria.
+            [ -n "$criteria" ] || criteria=$(task_section "$1" "Success criteria")
+            printf '%s\n' \
+              "<!-- SprintBias-task-id: $2 -->" \
+              "| Field | Value |" \
+              "|-------|-------|" \
+              "| Status | $3 |" \
+              "| Feature | ${feature:-none} |" \
+              "| Source | \`$1\` |" \
+              "" \
+              "## Problem" \
+              "${problem:-No description}" \
+              "" \
+              "## Done when" \
+              "${criteria:-No criteria}"
+          }
+          LIB
+
       - name: Setup labels
         env:
           GH_TOKEN: ${{ secrets.token || secrets.GITHUB_TOKEN }}
@@ -92,19 +160,17 @@ jobs:
           set -euo pipefail
           EXISTING=$(gh label list --json name --jq '.[].name' | sort)
 
-          declare -A LABELS=(
-            ["backlog"]="E4E669:Task in backlog"
-            ["next"]="FFA500:Task queued"
-            ["doing"]="0E8A16:Task in progress"
-            ["blocked"]="D93F0B:Task can't be worked given current state"
-            ["review"]="C2E0C6:Task in review"
-            ["done"]="98FB98:Task done"
-            ["unknown"]="CCCCCC:Task issue not found in filesystem"
+          # Colors for the known labels; a folder added to STATUS_FOLDERS gets grey.
+          declare -A COLORS=(
+            ["backlog"]="E4E669" ["next"]="FFA500" ["doing"]="0E8A16"
+            ["review"]="C2E0C6" ["done"]="98FB98" ["unknown"]="CCCCCC"
           )
 
-          for label in "${!LABELS[@]}"; do
-            if ! echo "$EXISTING" | grep -qx "$label"; then
-              IFS=':' read -r color desc <<< "${LABELS[$label]}"
+          for label in $STATUS_FOLDERS unknown; do
+            if ! grep -qx "$label" <<<"$EXISTING"; then
+              color="${COLORS[$label]:-CCCCCC}"
+              if [ "$label" = unknown ]; then desc="Task issue not found in filesystem"
+              else desc="Task in $label/"; fi
               gh label create "$label" --color "$color" --description "$desc"
               echo "Created label: $label"
             fi
@@ -189,17 +255,21 @@ jobs:
           echo "0" > /tmp/errors
 
           inc() { echo "$(($(cat /tmp/$1) + 1))" > /tmp/$1; }
+          . "$RUNNER_TEMP/sprintbias-sync.sh"
+          FOLDER_RE="(${STATUS_FOLDERS// /|})"
 
           while IFS= read -r file; do
             [ -z "$file" ] && continue
             echo "::group::$file"
 
             # Validate pattern
-            if [[ ! "$file" =~ ^$TASKS_PATH/(backlog|next|doing|blocked|review|done)/[0-9]+-.*\.md$ ]]; then
+            if [[ ! "$file" =~ ^$TASKS_PATH/$FOLDER_RE/[0-9]+-.*\.md$ ]]; then
               echo "::warning::Unexpected pattern: $file"
               echo "::endgroup::"
               continue
             fi
+            # The status label is the task's folder name.
+            STATUS_LABEL="${BASH_REMATCH[1]}"
 
             TASK_ID=$(basename "$file" | grep -oE '^[0-9]+')
 
@@ -255,33 +325,7 @@ jobs:
               continue
             fi
 
-            FEATURE=$(grep -E '^\*\*Feature\*\*:' "$file" | sed 's/\*\*Feature\*\*: //' | head -1 || echo "")
-            PROBLEM=$(awk '/^## Problem$/,/^## / {if (!/^##/) print}' "$file" | sed '/^[[:space:]]*$/d' | head -20 || echo "")
-            CRITERIA=$(awk '/^## Success criteria$/,/^## |^---/ {if (!/^##/ && !/^---/) print}' "$file" | sed '/^[[:space:]]*$/d' | head -20 || echo "")
-
-            case "$file" in
-              */backlog/*) STATUS_LABEL="backlog"; STATUS="Backlog" ;;
-              */next/*)    STATUS_LABEL="next"; STATUS="Next" ;;
-              */doing/*) STATUS_LABEL="doing"; STATUS="Doing" ;;
-              */blocked/*) STATUS_LABEL="blocked"; STATUS="Blocked" ;;
-              */review/*)  STATUS_LABEL="review"; STATUS="In Review" ;;
-              */done/*)    STATUS_LABEL="done"; STATUS="Done" ;;
-            esac
-
-            # Build body with HTML comment metadata for idempotent lookup
-            BODY=$(printf '%s\n' \
-              "<!-- SprintBias-task-id: $TASK_ID -->" \
-              "| Field | Value |" \
-              "|-------|-------|" \
-              "| Status | $STATUS |" \
-              "| Feature | ${FEATURE:-none} |" \
-              "| Source | \`$file\` |" \
-              "" \
-              "## Problem" \
-              "${PROBLEM:-No description}" \
-              "" \
-              "## Success Criteria" \
-              "${CRITERIA:-No criteria}")
+            BODY=$(issue_body "$file" "$TASK_ID" "$STATUS_LABEL")
 
             if [ -z "$ISSUE_NUM" ]; then
               # Create issue (task ID in title is the identifier)
@@ -320,7 +364,7 @@ jobs:
 
               # Update labels — use word-boundary matching to avoid false positives
               LABEL_ARGS=()
-              for l in backlog next doing blocked review done unknown; do
+              for l in $STATUS_FOLDERS unknown; do
                 if echo " $CUR_LABELS " | grep -qw "$l"; then
                   [ "$l" != "$STATUS_LABEL" ] && LABEL_ARGS+=(--remove-label "$l")
                 fi
@@ -365,12 +409,13 @@ jobs:
           echo "0" > /tmp/reconcile_unknown
 
           rinc() { echo "$(($(cat /tmp/reconcile_$1) + 1))" > /tmp/reconcile_$1; }
+          . "$RUNNER_TEMP/sprintbias-sync.sh"
 
-          STATUS_LABELS="backlog next doing blocked review done unknown"
+          STATUS_LABELS="$STATUS_FOLDERS unknown"
 
           # --- Build filesystem map: task_id -> folder ---
           declare -A FS_MAP
-          for folder in backlog next doing blocked review done; do
+          for folder in $STATUS_FOLDERS; do
             dir="$TASKS_PATH/$folder"
             [ -d "$dir" ] || continue
             for f in "$dir"/[0-9]*.md; do
@@ -451,32 +496,8 @@ jobs:
               TITLE=$(grep -E '^# Task [0-9]+:' "$file" | sed -E 's/^# Task [0-9]+: //' | head -1)
               [ -z "$TITLE" ] && { echo "::warning::Task $tid missing title, skipping"; continue; }
 
-              FEATURE=$(grep -E '^\*\*Feature\*\*:' "$file" | sed 's/\*\*Feature\*\*: //' | head -1 || echo "")
-              PROBLEM=$(awk '/^## Problem$/,/^## / {if (!/^##/) print}' "$file" | sed '/^[[:space:]]*$/d' | head -20 || echo "")
-              CRITERIA=$(awk '/^## Success criteria$/,/^## |^---/ {if (!/^##/ && !/^---/) print}' "$file" | sed '/^[[:space:]]*$/d' | head -20 || echo "")
-
-              case "$folder" in
-                backlog) STATUS_LABEL="backlog"; STATUS="Backlog" ;;
-                next)    STATUS_LABEL="next"; STATUS="Next" ;;
-                doing) STATUS_LABEL="doing"; STATUS="Doing" ;;
-                blocked) STATUS_LABEL="blocked"; STATUS="Blocked" ;;
-                review)  STATUS_LABEL="review"; STATUS="In Review" ;;
-                done)    STATUS_LABEL="done"; STATUS="Done" ;;
-              esac
-
-              BODY=$(printf '%s\n' \
-                "<!-- SprintBias-task-id: $tid -->" \
-                "| Field | Value |" \
-                "|-------|-------|" \
-                "| Status | $STATUS |" \
-                "| Feature | ${FEATURE:-none} |" \
-                "| Source | \`$file\` |" \
-                "" \
-                "## Problem" \
-                "${PROBLEM:-No description}" \
-                "" \
-                "## Success Criteria" \
-                "${CRITERIA:-No criteria}")
+              STATUS_LABEL="$folder"
+              BODY=$(issue_body "$file" "$tid" "$STATUS_LABEL")
 
               ISSUE_URL=$(gh issue create \
                 --title "Task $tid: $TITLE" \
@@ -498,15 +519,7 @@ jobs:
             num="${GH_MAP[$tid]:-}"
             [ -z "$num" ] && continue
 
-            folder="${FS_MAP[$tid]}"
-            case "$folder" in
-              backlog) EXPECTED="backlog" ;;
-              next)    EXPECTED="next" ;;
-              doing) EXPECTED="doing" ;;
-              blocked) EXPECTED="blocked" ;;
-              review)  EXPECTED="review" ;;
-              done)    EXPECTED="done" ;;
-            esac
+            EXPECTED="${FS_MAP[$tid]}"
 
             cur_labels="${GH_LABELS[$tid]}"
             cur_state="${GH_STATE[$tid]}"
@@ -553,89 +566,108 @@ jobs:
           echo "Reconciliation: created=$RC updated=$RU closed=$RX unknown=$RK"
 
       - name: GitHub Projects integration
+        # Runs whenever a project number is set. GITHUB_TOKEN events start no
+        # workflow, so the label workflow never sees this run's labels; this
+        # step sets each moved task's board Status itself.
         if: steps.files.outputs.count != '0' && inputs.project_number != ''
         env:
-          GH_TOKEN: ${{ secrets.project_token || secrets.token || secrets.GITHUB_TOKEN }}
+          GH_PROJECT_TOKEN: ${{ secrets.GH_PROJECT_TOKEN }}
+          REPO_TOKEN: ${{ secrets.token || secrets.GITHUB_TOKEN }}
           PROJECT_NUM: ${{ inputs.project_number }}
           PROJECT_OWNER: ${{ inputs.project_owner || github.repository_owner }}
-          TASKS_PATH: ${{ inputs.tasks_path }}
         run: |
-          set -euo pipefail
+          set -uo pipefail
+          if [ -z "${GH_PROJECT_TOKEN:-}" ]; then
+            echo "::warning::PROJECT_NUMBER is set and the GH_PROJECT_TOKEN secret is missing: issues and labels are synced, the Project board is unchanged."
+            exit 0
+          fi
           echo "::group::Projects Integration"
+          ERR="$(mktemp)"
 
-          # Get project via GraphQL
-          DATA=$(gh api graphql -f query='
-            query($owner: String!, $num: Int!) {
-              user(login: $owner) {
-                projectV2(number: $num) {
-                  id
-                  field(name: "Status") {
-                    ... on ProjectV2SingleSelectField { id options { id name } }
+          # project_json KIND — the Status field of the project, for an owner
+          # of one kind (user or organization). Each kind is asked alone: a
+          # combined query always errors on the kind the owner is not.
+          project_json() {
+            GH_TOKEN="$GH_PROJECT_TOKEN" gh api graphql -f query="
+              query(\$owner: String!, \$num: Int!) {
+                $1(login: \$owner) {
+                  projectV2(number: \$num) {
+                    id
+                    field(name: \"Status\") {
+                      ... on ProjectV2SingleSelectField { id options { id name } }
+                    }
                   }
                 }
-              }
-              organization(login: $owner) {
-                projectV2(number: $num) {
-                  id
-                  field(name: "Status") {
-                    ... on ProjectV2SingleSelectField { id options { id name } }
-                  }
-                }
-              }
-            }
-          ' -f owner="$PROJECT_OWNER" -F num="$PROJECT_NUM" 2>/dev/null || echo "{}")
-
-          PROJECT_ID=$(echo "$DATA" | jq -r '.data.user.projectV2.id // .data.organization.projectV2.id // empty')
+              }" -f owner="$PROJECT_OWNER" -F num="$PROJECT_NUM" 2>>"$ERR" \
+              | jq -c --arg k "$1" '.data[$k].projectV2 // empty' 2>/dev/null
+          }
+          PROJECT="$(project_json user)"
+          [ -n "$PROJECT" ] || PROJECT="$(project_json organization)"
+          PROJECT_ID="$(jq -r '.id // empty' <<<"$PROJECT" 2>/dev/null)"
           if [ -z "$PROJECT_ID" ]; then
-            echo "::warning::Project not found"
+            echo "::warning::Project $PROJECT_NUM of $PROJECT_OWNER not found: check PROJECT_NUMBER and that GH_PROJECT_TOKEN can read the project. $(head -1 "$ERR")"
+            echo "::endgroup::"
+            exit 0
+          fi
+          FIELD_ID="$(jq -r '.field.id // empty' <<<"$PROJECT")"
+          if [ -z "$FIELD_ID" ]; then
+            echo "::warning::Project $PROJECT_NUM has no single-select Status field: the board is unchanged."
             echo "::endgroup::"
             exit 0
           fi
 
-          FIELD_ID=$(echo "$DATA" | jq -r '(.data.user.projectV2.field.id // .data.organization.projectV2.field.id) // empty')
-          echo "$DATA" | jq -r '(.data.user.projectV2.field.options // .data.organization.projectV2.field.options // [])[] | "\(.name)=\(.id)"' > /tmp/opts.txt
+          # One listing maps task ids to issue node ids. A listing reads issues
+          # created moments ago; the search index can lag behind them.
+          ISSUES="$(GH_TOKEN="$REPO_TOKEN" gh issue list --state all --limit 1000 --json id,title \
+            --jq '.[] | select(.title | test("^Task [0-9]+:")) | "\(.title | capture("^Task (?<n>[0-9]+):").n)\t\(.id)"' 2>"$ERR")" || {
+            echo "::warning::Could not list issues for the Project board: $(head -1 "$ERR")"
+            echo "::endgroup::"
+            exit 0
+          }
 
+          SET=0
           while IFS= read -r file; do
-            [ -z "$file" ] || [ ! -f "$file" ] && continue
+            { [ -z "$file" ] || [ ! -f "$file" ]; } && continue
+            TASK_ID="$(basename "$file" | grep -oE '^[0-9]+' || true)"
+            [ -n "$TASK_ID" ] || continue
+            NODE_ID="$(awk -F'\t' -v id="$TASK_ID" '$1 == id { print $2; exit }' <<<"$ISSUES")"
+            if [ -z "$NODE_ID" ]; then
+              echo "::warning::Task $TASK_ID has no issue, so its board card was not set."
+              continue
+            fi
 
-            TASK_ID=$(basename "$file" | grep -oE '^[0-9]+')
+            # Status option name = folder name, verbatim, the same name the
+            # label workflow targets.
+            SNAME="$(basename "$(dirname "$file")")"
+            case " $STATUS_FOLDERS " in *" $SNAME "*) ;; *) continue ;; esac
+            OPT_ID="$(jq -r --arg n "$SNAME" '.field.options[]? | select(.name == $n) | .id' <<<"$PROJECT" | head -1)"
+            if [ -z "$OPT_ID" ]; then
+              echo "::warning::Task $TASK_ID: the Project has no Status option named \"$SNAME\"."
+              continue
+            fi
 
-            # Find issue by title pattern
-            NODE_ID=$(gh issue list --search "Task $TASK_ID: in:title" --state all --json id --jq '.[0].id' 2>/dev/null || echo "")
-            [ -z "$NODE_ID" ] && continue
-
-            ITEM_ID=$(gh api graphql -f query='
+            ITEM_ID="$(GH_TOKEN="$GH_PROJECT_TOKEN" gh api graphql -f query='
               mutation($pid: ID!, $cid: ID!) {
                 addProjectV2ItemById(input: {projectId: $pid, contentId: $cid}) { item { id } }
               }
-            ' -f pid="$PROJECT_ID" -f cid="$NODE_ID" --jq '.data.addProjectV2ItemById.item.id' 2>/dev/null || echo "")
-
-            if [ -n "$ITEM_ID" ] && [ -n "$FIELD_ID" ]; then
-              # Status option name = folder name, verbatim. This matches the
-              # label sync-status-to-label applies, so both workflows target the
-              # same project column instead of creating divergent ones.
-              case "$file" in
-                */backlog/*) SNAME="backlog" ;;
-                */next/*)    SNAME="next" ;;
-                */doing/*) SNAME="doing" ;;
-                */blocked/*) SNAME="blocked" ;;
-                */review/*)  SNAME="review" ;;
-                */done/*)    SNAME="done" ;;
-                *)           SNAME="" ;;
-              esac
-
-              OPT_ID=$(grep "^$SNAME=" /tmp/opts.txt | cut -d= -f2 || true)
-              if [ -n "$OPT_ID" ]; then
-                gh api graphql -f query='
-                  mutation($pid: ID!, $iid: ID!, $fid: ID!, $oid: String!) {
-                    updateProjectV2ItemFieldValue(input: {projectId: $pid, itemId: $iid, fieldId: $fid, value: {singleSelectOptionId: $oid}}) { projectV2Item { id } }
-                  }
-                ' -f pid="$PROJECT_ID" -f iid="$ITEM_ID" -f fid="$FIELD_ID" -f oid="$OPT_ID" 2>/dev/null || true
-              fi
-              echo "Added Task $TASK_ID to project"
+            ' -f pid="$PROJECT_ID" -f cid="$NODE_ID" --jq '.data.addProjectV2ItemById.item.id' 2>"$ERR")"
+            if [ -z "$ITEM_ID" ]; then
+              echo "::warning::Task $TASK_ID could not be added to the Project: $(head -1 "$ERR")"
+              continue
+            fi
+            if GH_TOKEN="$GH_PROJECT_TOKEN" gh api graphql -f query='
+                mutation($pid: ID!, $iid: ID!, $fid: ID!, $oid: String!) {
+                  updateProjectV2ItemFieldValue(input: {projectId: $pid, itemId: $iid, fieldId: $fid, value: {singleSelectOptionId: $oid}}) { projectV2Item { id } }
+                }
+              ' -f pid="$PROJECT_ID" -f iid="$ITEM_ID" -f fid="$FIELD_ID" -f oid="$OPT_ID" >/dev/null 2>"$ERR"; then
+              echo "Task $TASK_ID set to $SNAME"
+              SET=$((SET + 1))
+            else
+              echo "::warning::Task $TASK_ID: setting Status to \"$SNAME\" failed: $(head -1 "$ERR")"
             fi
           done < /tmp/task_files.txt
 
+          echo "Board Status set for $SET task(s)"
           echo "::endgroup::"
 
       - name: Summary

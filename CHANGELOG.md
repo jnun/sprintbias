@@ -9,6 +9,24 @@ renames that section to the new version and date on each bump.
 
 ## Unreleased
 
+### Changed
+
+- `./sprint.sh ship 12 13` signs off every id named, one at a time with a prerequisite before its dependent, prints a result line per id and one tally, and exits non-zero naming any id left out of done/. It used to close only the first id. `--accept` and `--reject` take one id and print their usage line when given two.
+- `./sprint.sh work 12 13` works every id named, with each one's prerequisites, as one queue: tasks that share a file take turns and the rest run in parallel. Each id gets a result line that says why when it waits, the run ends on one tally line, and it exits non-zero naming any id short of review/. It used to stop with "work takes one task id". A word after an id prints the usage line.
+- Every fix task now carries a `**Found by**: agent | person` line: `agent` when polish or `work`'s checks filed it, `person` for `ship --reject` and failed human-test lines. The field-trial counts read it, so defects the agents caught no longer count as escaped. Fix tasks filed before this carry no line and count as escaped.
+
+### Fixed
+
+- `curl -fsSL …/install.sh | bash` now installs when run from a terminal. Before, it printed nothing, installed nothing and exited 0: it moved its own input to the keyboard so setup could ask questions, and bash then read its next commands from the terminal instead of the download. Now only setup reads the terminal, and the whole script is read before any of it runs.
+- Subagents launched by `polish --break`, the `chat` dependency chain and the backlog-dependency handoff now carry the rule to do their work themselves, so under Grok (nesting depth one) they no longer fail by spawning their own subagents. A chain subagent reports the next task id back, and the session that launched it starts the next one.
+- `./sprint.sh newtask` now names the task's Done when checks in its closing hint, matching the task template.
+- A Grok pass still at its turn limit after two continuations now exits non-zero, as Claude's does, so plan start, gate, polish and plan think treat it as unfinished instead of finished.
+- A one-run `-g` switch to Grok on a default install no longer warns that `opus` is not a Grok model: the shipped config leaves `MODEL_DEFAULT` empty and each provider fills its own default (`opus` on Claude, `grok-4.5` on Grok). A model you pinned yourself still converts with its warning.
+- `chat`, `chat plan`, `crew`, `help` questions, `newidea`, `newfeature`, `profile` and `start` run from CI or a pipe on Claude now send their opening message. Before, the one-shot fallback dropped it whenever the command carried a system prompt, so the run failed or hung.
+- GitHub task sync passes its structure check on a current install: the reusable workflow reads `docs/sprintbias.state` by default, and the `sync-tasks-to-issues.yml` caller triggers on `docs/tasks/**/*.md` only and names `docs/sprintbias.state` in its comments.
+- GitHub task sync follows the current task layout. Each issue body now shows the task's Problem text and its Done when checklist (it used to read "No criteria" and an empty Problem). Tasks written before Done when show their Success criteria, task files with Windows line endings read the same, and a code block in the Problem stays whole. The sync no longer uses a `blocked` status. The body's Status row shows the folder name (`review`, not "In Review"), matching the label and the Project column.
+- Moving a task file now moves its card on the GitHub Project board in the same sync run. Set the `PROJECT_NUMBER` variable and the `GH_PROJECT_TOKEN` secret: the `sync-tasks-to-issues.yml` caller passes the project number, and both sync workflows read the one secret name (it was `project_token`). Projects owned by an organization resolve as well as user ones. With no token, the run log says so in one line naming `GH_PROJECT_TOKEN`, and a card that fails to move logs a warning naming its task. Projects with the sync installed take the two updated caller files, `sync-tasks-to-issues.yml` and `sync-status-to-label.yml`, from this release.
+
 ## 0.0.165 — 2026-12-05
 
 ### Changed

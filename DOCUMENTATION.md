@@ -188,11 +188,11 @@ then `./sprint.sh ship --accept <N>`.
 ./sprint.sh plan done 5         # retire the plan into docs/history/
 
 # work — execute and finish
-./sprint.sh work [N]            # next/ to your sign-off: build, polish (N = one task)
+./sprint.sh work [id …]         # next/ to your sign-off: build, polish (ids = just those tasks)
 ./sprint.sh work plan N         # start plan N, then the same on its members only
 ./sprint.sh crew [name] [ID]    # list the crew · start one member (add <name> "<role>"; up plan:N)
 ./sprint.sh polish [plan N|id]  # suite, fix per area, suite (work runs it); --break
-./sprint.sh ship [id]           # close review/ → done/ (Tests; --accept <id>, --reject <id> "why", plan:N)
+./sprint.sh ship [id …]         # close review/ → done/ (Tests; --accept <id>, --reject <id> "why", plan:N)
 ./sprint.sh proof <id> ["cmd"]   # run tests, write its Proof
 
 # look — read-only

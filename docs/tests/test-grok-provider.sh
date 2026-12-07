@@ -346,6 +346,41 @@ assert_eq "config show exits 0 with retired keys set" "0" "$_rc16"
 assert_false "config show prints no error for retired keys" grep -qiE 'error|unknown' <<<"$_out16"
 rm -rf "$_t16"
 
+echo "Test 17: shipped default.conf — -g switch is quiet, Claude still gets opus (#803)"
+# Guards: the shipped MODEL_DEFAULT must name no provider, so a one-run -g
+# switch prints no conversion warning, while each profile fills its own default.
+_t17="$(mktemp -d)"
+: > "$_t17/sprintbias.conf"
+_t17_env=(PATH="$_fake_bin:$PATH" GROK_AGENT= CLAUDECODE= SPRINTBIAS_MODE=exec
+  SPRINTBIAS_CONFIG_FILE="$_t17/sprintbias.conf"
+  SPRINTBIAS_CONFIG_DEFAULT_FILE="$SPRINTBIAS/default.conf"
+  SPRINTBIAS_CONFIG_LOCAL_FILE="$_t17/none.conf")
+_g17="$(env "${_t17_env[@]}" SPRINTBIAS_CLI=grok SPRINTBIAS_PROVIDER=grok-build bash -c '
+  source "'"$SPRINTBIAS"'/lib.sh"
+  m="$(sprintbias_tier_model WORK)"
+  echo "model=$m"
+  sprintbias_run -p "hi" --model "$m"
+' 2>&1)"
+assert_contains "-g on default install resolves grok-4.5" "$_g17" "model=grok-4.5"
+assert_contains "-g on default install passes --model grok-4.5" "$_g17" "--model grok-4.5"
+assert_not_contains "-g on default install prints no conversion warning" "$_g17" "is not a grok-build model"
+_c17="$(env "${_t17_env[@]}" SPRINTBIAS_CLI=claude SPRINTBIAS_PROVIDER=claude-code bash -c '
+  source "'"$SPRINTBIAS"'/lib.sh"
+  sprintbias_provider_exec -p "hi" --model "$(sprintbias_resolve_model WORK)"
+  echo "---"
+  sprintbias_provider_interactive "hi" --model "$(sprintbias_resolve_model CHAT)"
+' 2>/dev/null)"
+assert_contains "claude exec on default install passes --model opus" "${_c17%%---*}" "--model opus"
+assert_contains "claude interactive on default install passes --model opus" "${_c17##*---}" "--model opus"
+printf 'MODEL_DEFAULT=opus\n' > "$_t17/sprintbias.conf"
+_p17="$(env "${_t17_env[@]}" SPRINTBIAS_CLI=grok SPRINTBIAS_PROVIDER=grok-build bash -c '
+  source "'"$SPRINTBIAS"'/lib.sh"
+  echo "model=$(sprintbias_tier_model WORK)"
+' 2>&1)"
+assert_contains "pinned opus on grok converts to grok-4.5" "$_p17" "model=grok-4.5"
+assert_contains "pinned opus on grok still warns" "$_p17" "is not a grok-build model"
+rm -rf "$_t17"
+
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
