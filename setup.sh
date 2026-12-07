@@ -1145,7 +1145,13 @@ if [ -p /dev/stdin ]; then
     # gives the exec a temporary fd 2 pointing at /dev/null for the
     # duration of the group, so the failure (if any) is silenced. The exec
     # only modifies fd 0; the brace group's temporary fd 2 reverts after.
-    { exec < /dev/tty; } 2>/dev/null || true
+    # The terminal's own device (/dev/ttys003, /dev/pts/0) rather than the
+    # /dev/tty alias: on macOS an fd from /dev/tty fails kqueue, and the
+    # first-run handoff passes this stdin to a Bun-built AI CLI (claude),
+    # which then crashes with "EINVAL: invalid argument, kqueue".
+    _sb_tty="/dev/$(ps -o tty= -p $$ 2>/dev/null | tr -d ' ')"
+    case "$_sb_tty" in /dev/|/dev/\?*) _sb_tty=/dev/tty ;; esac
+    { exec < "$_sb_tty"; } 2>/dev/null || true
 fi
 
 if $_sb_version_missing; then

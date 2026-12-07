@@ -79,8 +79,13 @@ fi
 
 echo "→ Running setup into $(cd "$TARGET" && pwd)…"
 echo ""
-if [ -p /dev/stdin ] && { : < /dev/tty; } 2>/dev/null; then
-    bash "$SRC/setup.sh" "$TARGET" < /dev/tty
+# Hand setup.sh the terminal's own device (/dev/ttys003, /dev/pts/0). On macOS
+# an fd opened from the /dev/tty alias fails kqueue, and Bun-built AI CLIs
+# (claude) crash on it with "EINVAL: invalid argument, kqueue".
+TTY_DEV="/dev/$(ps -o tty= -p $$ 2>/dev/null | tr -d ' ')"
+case "$TTY_DEV" in /dev/|/dev/\?*) TTY_DEV=/dev/tty ;; esac
+if [ -p /dev/stdin ] && { : < "$TTY_DEV"; } 2>/dev/null; then
+    bash "$SRC/setup.sh" "$TARGET" < "$TTY_DEV"
 else
     bash "$SRC/setup.sh" "$TARGET"
 fi

@@ -17,6 +17,7 @@ renames that section to the new version and date on each bump.
 
 ### Fixed
 
+- Answering yes to "Map this project now?" after `curl -fsSL …/install.sh | bash` on macOS now opens the profile session. Before, Claude crashed with `EINVAL: invalid argument, kqueue`: the installer handed it the terminal through `/dev/tty`, which macOS cannot watch for input. The installer now uses the terminal's own device. A first `./sprint.sh profile` also no longer prints `docs/project.md: No such file or directory` twice.
 - `curl -fsSL …/install.sh | bash` now installs when run from a terminal. Before, it printed nothing, installed nothing and exited 0: it moved its own input to the keyboard so setup could ask questions, and bash then read its next commands from the terminal instead of the download. Now only setup reads the terminal, and the whole script is read before any of it runs.
 - Subagents launched by `polish --break`, the `chat` dependency chain and the backlog-dependency handoff now carry the rule to do their work themselves, so under Grok (nesting depth one) they no longer fail by spawning their own subagents. A chain subagent reports the next task id back, and the session that launched it starts the next one.
 - `./sprint.sh newtask` now names the task's Done when checks in its closing hint, matching the task template.
