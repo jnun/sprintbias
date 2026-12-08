@@ -1872,28 +1872,32 @@ SPRINTBIAS_STAGES=(backlog next doing review "done")
 unset SPRINTBIAS_TASK_INDEXED SPRINTBIAS_IDX_PATH SPRINTBIAS_IDX_OWNER \
     SPRINTBIAS_IDX_HELD SPRINTBIAS_IDX_FIXES SPRINTBIAS_IDX_REWORKED \
     SPRINTBIAS_IDX_CREW SPRINTBIAS_IDX_PROOF SPRINTBIAS_IDX_RESULT \
-    SPRINTBIAS_IDX_FIX_PAIRS
+    SPRINTBIAS_IDX_FIX_PAIRS SPRINTBIAS_IDX_SPLIT
 
-# sprintbias_task_index_build -> fill the index from docs/tasks/ (first SPRINTBIAS_STAGES
-# folder holding an id wins; fields as sprintbias_meta_value, proof as sprintbias_has_proof);
+# sprintbias_task_index_build -> fill the index from docs/tasks/, keyed by sprintbias_id (012-x.md is 12;
+# first SPRINTBIAS_STAGES folder wins; an id spelled two ways lands in SPRINTBIAS_IDX_SPLIT and rescans);
 # also sets SPRINTBIAS_IDX_FIX_PAIRS, one "FIX_ID TARGET_ID" per open **Fixes** task.
 sprintbias_task_index_build() {
-    local stage f b id files=() us o h x r c p res target
+    local stage f b id raw files=() us o h x r c p res target
     unset SPRINTBIAS_IDX_PATH SPRINTBIAS_IDX_OWNER SPRINTBIAS_IDX_HELD \
         SPRINTBIAS_IDX_FIXES SPRINTBIAS_IDX_REWORKED SPRINTBIAS_IDX_CREW \
-        SPRINTBIAS_IDX_PROOF SPRINTBIAS_IDX_RESULT
-    SPRINTBIAS_IDX_PATH=(); SPRINTBIAS_IDX_FIX_PAIRS=""
+        SPRINTBIAS_IDX_PROOF SPRINTBIAS_IDX_RESULT SPRINTBIAS_IDX_SPLIT
+    SPRINTBIAS_IDX_PATH=(); SPRINTBIAS_IDX_SPLIT=(); SPRINTBIAS_IDX_FIX_PAIRS=""
     # Every file the open-fix scan reads ([0-9]*.md in the open folders) goes
-    # to awk in scan order; only a canonical id's first file is indexed. A
-    # padded id or a twin still yields its fix pair, as the scan does.
+    # to awk in scan order; only an id's first file is indexed. A twin still
+    # yields its fix pair, as the scan does.
     for stage in "${SPRINTBIAS_STAGES[@]}"; do
         for f in "docs/tasks/$stage"/[0-9]*.md; do
             [ -f "$f" ] || continue
-            b="${f##*/}"; id="${b%%-*}"
-            if [[ "$b" == *-*.md && "$id" =~ ^([1-9][0-9]{0,17}|0)$ ]] \
-                && [ -z "${SPRINTBIAS_IDX_PATH[$id]:-}" ]; then
+            b="${f##*/}"; raw="${b%%-*}"; id=""
+            [[ "$b" == *-*.md ]] && sprintbias_id "$raw" && [[ "$_sb_tid" =~ ^([1-9][0-9]{0,17}|0)$ ]] && id="$_sb_tid"
+            if [ -n "$id" ] && [ -z "${SPRINTBIAS_IDX_PATH[$id]:-}" ]; then
                 SPRINTBIAS_IDX_PATH[$id]="$f"
             else
+                if [ -n "$id" ]; then
+                    p="${SPRINTBIAS_IDX_PATH[$id]##*/}"
+                    [ "${p%%-*}" = "$raw" ] || SPRINTBIAS_IDX_SPLIT[$id]=1
+                fi
                 case "$stage" in backlog|next|doing) ;; *) continue ;; esac
             fi
             files+=("$f")
@@ -1910,6 +1914,7 @@ sprintbias_task_index_build() {
                     SPRINTBIAS_IDX_FIX_PAIRS="$SPRINTBIAS_IDX_FIX_PAIRS$id $target"$'\n'
                 fi ;;
             esac
+            sprintbias_id "$id" && id="$_sb_tid"
             [[ "$id" =~ ^([1-9][0-9]{0,17}|0)$ ]] && [ "${SPRINTBIAS_IDX_PATH[$id]:-}" = "$f" ] || continue
             # Fields are cached only for a file awk emitted (PROOF marks it):
             # one awk could not open (moved mid-build, unreadable) reads live.
@@ -1959,40 +1964,55 @@ sprintbias_task_index_build() {
 _sprintbias_idx_has() {
     [ -n "${SPRINTBIAS_TASK_INDEXED:-}" ] || return 1
     local b="${1##*/}"
-    _sb_id="${b%%-*}"
+    sprintbias_id "${b%%-*}" || return 1
+    _sb_id="$_sb_tid"
     [[ "$_sb_id" =~ ^([1-9][0-9]{0,17}|0)$ ]] || return 1
     [ "${SPRINTBIAS_IDX_PATH[$_sb_id]:-}" = "$1" ] && [ -n "${SPRINTBIAS_IDX_PROOF[$_sb_id]:-}" ] && [ -f "$1" ]
 }
 
-# _sprintbias_locate ID -> 0 and sets _sb_loc to the task's path (index first, else one find
-# in SPRINTBIAS_STAGES order), or 1 when no lifecycle folder holds it. No subshell.
+# _sprintbias_locate ID -> 0 and sets _sb_loc to the task's path (index first, else one scan in
+# SPRINTBIAS_STAGES order; 012 and 12 are one id), or 1 when no folder holds it. An id spelled two
+# ways (012-x.md, 12-y.md) returns 1 with one stderr line naming both files and the repair. No subshell.
 _sprintbias_locate() {
-    local id="$1" p="" pass
+    local id p="" pass rc
     _sb_loc=""
-    if [ -n "${SPRINTBIAS_TASK_INDEXED:-}" ] && [[ "$id" =~ ^([1-9][0-9]{0,17}|0)$ ]]; then
+    sprintbias_id "$1" || return 1
+    id="$_sb_tid"
+    if [ -n "${SPRINTBIAS_TASK_INDEXED:-}" ] && [[ "$id" =~ ^([1-9][0-9]{0,17}|0)$ ]] \
+        && [ -z "${SPRINTBIAS_IDX_SPLIT[$id]:-}" ]; then
         p="${SPRINTBIAS_IDX_PATH[$id]:-}"
         if [ -n "$p" ] && [ -f "$p" ]; then _sb_loc="$p"; return 0; fi
     fi
     # An indexed file that vanished is mid-move: a second pass catches it
     # landing in a folder the first had already passed.
     for pass in 1 2; do
-        _sprintbias_locate_scan "$id" && return 0
+        rc=0; _sprintbias_locate_scan "$id" || rc=$?
+        [ "$rc" = 0 ] && return 0
+        if [ "$rc" = 2 ]; then
+            printf 'Task id %s is on more than one file (%s): run ./sprint.sh validate --fix\n' "$id" "$_sb_loc" >&2
+            _sb_loc=""; return 1
+        fi
         [ -n "$p" ] || break
     done
     return 1
 }
 
-# _sprintbias_locate_scan ID -> 0 and sets _sb_loc to the first
-# docs/tasks/<stage>/ID-*.md, stages in SPRINTBIAS_STAGES order. A shell glob,
-# no subprocess: this runs once per id looked up.
+# _sprintbias_locate_scan ID -> 0 and sets _sb_loc to the first docs/tasks/<stage>/*ID-*.md whose prefix
+# is ID, zeros or not (SPRINTBIAS_STAGES order; a same-spelled later copy reads as the first); 2 when
+# the id is also spelled another way, with _sb_loc "first, other". One glob per stage, no subprocess.
 _sprintbias_locate_scan() {
-    local s f
+    local s f b raw="" first=""
     for s in "${SPRINTBIAS_STAGES[@]}"; do
-        for f in "docs/tasks/$s/$1"-*.md; do
-            if [ -f "$f" ]; then _sb_loc="$f"; return 0; fi
+        for f in "docs/tasks/$s/"*"$1"-*.md; do
+            [ -f "$f" ] || continue
+            b="${f##*/}"; b="${b%%-*}"
+            [[ "$b" =~ ^0*$1$ ]] || continue
+            if [ -z "$first" ]; then first="$f"; raw="$b"
+            elif [ "$b" != "$raw" ]; then _sb_loc="$first, $f"; return 2; fi
         done
     done
-    return 1
+    [ -n "$first" ] || return 1
+    _sb_loc="$first"
 }
 
 # sprintbias_task_stage ID -> stage folder name (backlog|next|doing|review|done)
@@ -2305,6 +2325,28 @@ task_id() {
     printf '%s' "${b%%-*}"
 }
 
+# sprintbias_id WORD -> 0 and sets _sb_tid to the task id WORD names, or 1 (empty
+# _sb_tid) for a non-number. Leading zeros strip as text, so 012 and 12 match and a
+# long id stays itself; $((10#...)) would wrap it onto another task. All zeros is 0.
+sprintbias_id() {
+    _sb_tid="${1:-}"
+    [[ "$_sb_tid" =~ ^[0-9]+$ ]] || { _sb_tid=""; return 1; }
+    _sb_tid="${_sb_tid#"${_sb_tid%%[!0]*}"}"; _sb_tid="${_sb_tid:-0}"
+}
+
+# sprintbias_ids WORD... -> sets _sb_ids (an array) to the words in order, a repeat
+# id (12 after 012) dropped; each keeps its spelling, so 012-x.md resolves. 1 at the
+# first non-number, which _sb_tid_bad names.
+sprintbias_ids() {
+    local w seen=" "
+    _sb_ids=(); _sb_tid_bad=""
+    for w in "$@"; do
+        sprintbias_id "$w" || { _sb_tid_bad="$w"; return 1; }
+        case "$seen" in *" $_sb_tid "*) continue ;; esac
+        seen="$seen$_sb_tid "; _sb_ids+=("$w")
+    done
+}
+
 # task_title FILE -> first "# " heading, without "# " or a "Task N: " prefix.
 # Guards grep so a heading-less file yields empty (not a pipefail non-zero
 # that would trip set -e in `x=$(task_title f)`).
@@ -2518,34 +2560,45 @@ sprintbias_plan_followups() {
     done | sort -n
 }
 
-# sprintbias_iter_id_list VALUE -> one line per token of an id list (commas/spaces, N-M ranges):
-# "id <N>" or "bad <tok>"; empty, none, n/a or - emits nothing.
-sprintbias_iter_id_list() {
-    local raw="$1" tok lo hi n
-    [ -z "$raw" ] && return 0
-    case "$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]')" in
-        none*|n/a*|-*|'') return 0 ;;
-    esac
-    # Word-split on purpose: commas become spaces, empty tokens skip, a leading '#' is stripped.
-    # shellcheck disable=SC2086
-    for tok in $(printf '%s' "$raw" | tr ',\r' '  '); do
-        [ -z "$tok" ] && continue
+# sprintbias_id_list VALUE -> sets _sb_list_ids to an id list's ids as " 5 6 12 " (commas, spaces, #, CR;
+# N-M expanded; zeros stripped by sprintbias_id) and the array _sb_list_bad to tokens that are no id, a
+# reversed range among them; empty, none, n/a or - names none. No subprocess: validate reads many.
+sprintbias_id_list() {
+    local raw="$1" tok lo hi n toks=() ids=() IFS=$' \t\n'
+    _sb_list_ids=" "; _sb_list_bad=()
+    raw="${raw//,/ }"; raw="${raw//$'\r'/ }"; raw="${raw//$'\n'/ }"
+    raw="${raw#"${raw%%[![:space:]]*}"}"
+    [[ "$raw" == [Nn][Oo][Nn][Ee]* ]] && return 0
+    [[ "$raw" == [Nn]/[Aa]* ]] && return 0
+    [[ "$raw" == -* ]] && return 0
+    read -ra toks <<< "$raw"
+    for tok in "${toks[@]+"${toks[@]}"}"; do
         tok="${tok#\#}"
+        [ -n "$tok" ] || continue
         if [[ "$tok" =~ ^([0-9]+)-([0-9]+)$ ]]; then
-            lo=$((10#${BASH_REMATCH[1]})); hi=$((10#${BASH_REMATCH[2]}))
-            if [ "$lo" -gt "$hi" ]; then
-                printf 'bad %s\n' "$tok"
-                continue
-            fi
-            for ((n=lo; n<=hi; n++)); do
-                printf 'id %s\n' "$n"
-            done
-        elif [[ "$tok" =~ ^[0-9]+$ ]]; then
-            printf 'id %s\n' "$tok"
+            hi="${BASH_REMATCH[2]}"
+            sprintbias_id "${BASH_REMATCH[1]}"; lo="$_sb_tid"
+            sprintbias_id "$hi"; hi="$_sb_tid"
+            # An end past 18 digits would wrap the count; it names no task.
+            if [ ${#hi} -gt 18 ] || [ "$lo" -gt "$hi" ]; then _sb_list_bad+=("$tok"); continue; fi
+            for ((n = lo; n <= hi; n++)); do ids+=("$n"); done
+        elif sprintbias_id "$tok"; then
+            ids+=("$_sb_tid")
         else
-            printf 'bad %s\n' "$tok"
+            _sb_list_bad+=("$tok")
         fi
     done
+    [ ${#ids[@]} -eq 0 ] || _sb_list_ids=" ${ids[*]} "
+    return 0
+}
+
+# sprintbias_iter_id_list VALUE -> sprintbias_id_list as lines: "id <N>" per id in order,
+# then "bad <tok>" per token that is no id; empty, none, n/a or - prints nothing.
+sprintbias_iter_id_list() {
+    local id tok
+    sprintbias_id_list "$1"
+    for id in $_sb_list_ids; do printf 'id %s\n' "$id"; done
+    for tok in "${_sb_list_bad[@]+"${_sb_list_bad[@]}"}"; do printf 'bad %s\n' "$tok"; done
     return 0
 }
 
@@ -3105,6 +3158,15 @@ EOF
 # shellcheck disable=SC2034
 SPRINTBIAS_OPEN_STAGES=(backlog next doing)
 
+# sprintbias_reverse_edge_field FILE -> the reverse-edge field FILE uses: Dependents, or its only Blocks.
+sprintbias_reverse_edge_field() {
+    if [ -z "$(sprintbias_meta_value "$1" Dependents)" ] && [ -n "$(sprintbias_meta_value "$1" Blocks)" ]; then
+        echo Blocks
+    else
+        echo Dependents
+    fi
+}
+
 # sprintbias_reverse_edge_value FILE -> the **Dependents** value, else legacy **Blocks**, else
 # empty. The one reader of the reverse edge.
 sprintbias_reverse_edge_value() {
@@ -3152,7 +3214,8 @@ sprintbias_classify_dep() {
 sprintbias_dependents_of() {
     local forward=0
     [ "${1:-}" = "--forward" ] && { forward=1; shift; }
-    local id="$1" stage f raw kind tok out="" self files=()
+    local id="$1" stage f raw kind tok out="" self files=() key=""
+    sprintbias_id "$id" && key="$_sb_tid"
     for stage in "${SPRINTBIAS_STAGES[@]}"; do
         for f in docs/tasks/"$stage"/*.md; do
             [ -e "$f" ] && sprintbias_is_task_name "${f##*/}" && files+=("$f")
@@ -3165,7 +3228,7 @@ sprintbias_dependents_of() {
             [ -z "$raw" ] && continue
             while read -r kind tok; do
                 [ "$kind" = "id" ] || continue
-                [ "$((10#$tok))" = "$((10#$id))" ] && out="$out $(task_id "$f")"
+                sprintbias_id "$tok" && [ "$_sb_tid" = "$key" ] && out="$out $(task_id "$f")"
             done <<EOF
 $(sprintbias_iter_id_list "$raw")
 EOF
@@ -3209,7 +3272,9 @@ EOF
     [ "$changed" = 1 ] || return 1
     new="${ids#, }"
     [ -z "$new" ] && new="none"
-    sed_inplace "s|^\([[:space:]]*\)\*\*${field}\*\*[[:space:]]*:.*|\1**${field}**: ${new}|" "$file"
+    # [^CR]* keeps a CRLF line's ending.
+    local cr=$'\r'
+    sed_inplace "s|^\([[:space:]]*\)\*\*${field}\*\*[[:space:]]*:[^${cr}]*|\1**${field}**: ${new}|" "$file"
     return 0
 }
 
@@ -3243,21 +3308,23 @@ sprintbias_rewrite_dep_id() {
 }
 
 # _sprintbias_write_field FILE FIELD VALUE -> set **FIELD** in place, else insert it after
-# **Depends on**; returns 1 when neither line exists.
+# **Depends on**, else under the "# " title line; returns 1 when the file has none of them.
+# Each line keeps the file's CRLF or LF ending.
 _sprintbias_write_field() {
-    local file="$1" field="$2" value="$3" tmp
+    local file="$1" field="$2" value="$3" tmp cr=$'\r' dep=1
     if grep -qiE "^[[:space:]]*\*\*${field}\*\*[[:space:]]*:" "$file" 2>/dev/null; then
-        sed_inplace "s|^\([[:space:]]*\)\*\*${field}\*\*[[:space:]]*:.*|\1**${field}**: ${value}|" "$file"
+        sed_inplace "s|^\([[:space:]]*\)\*\*${field}\*\*[[:space:]]*:[^${cr}]*|\1**${field}**: ${value}|" "$file"
         return 0
     fi
-    grep -qiE '^[[:space:]]*\*\*Depends on\*\*[[:space:]]*:' "$file" 2>/dev/null || return 1
+    grep -qiE '^[[:space:]]*\*\*Depends on\*\*[[:space:]]*:' "$file" 2>/dev/null || dep=0
+    [ "$dep" = 1 ] || head -n1 "$file" 2>/dev/null | grep -q '^# ' || return 1
     tmp=$(mktemp "${TMPDIR:-/tmp}/sprintbias-field.XXXXXX") || return 1
-    awk -v f="$field" -v v="$value" '
+    awk -v f="$field" -v v="$value" -v dep="$dep" '
+        NR == 1 { eol = ($0 ~ /\r$/) ? "\r" : "" }
         { print }
-        !ins && $0 ~ /^[[:space:]]*\*\*Depends on\*\*[[:space:]]*:/ {
-            match($0, /^[[:space:]]*/); ind=substr($0, 1, RLENGTH)
-            print ind "**" f "**: " v
-            ins=1
+        !dep && NR == 1 { print eol; print "**" f "**: " v eol }
+        dep == 1 && /^[[:space:]]*\*\*Depends on\*\*[[:space:]]*:/ {
+            match($0, /^[[:space:]]*/); print substr($0, 1, RLENGTH) "**" f "**: " v eol; dep = 2
         }
     ' "$file" > "$tmp" && cat "$tmp" > "$file"
     rm -f "$tmp"
@@ -3270,11 +3337,7 @@ sprintbias_ensure_reciprocal() {
     local dep="$1" dependent="$2" depfile field raw kind tok new seen=" "
     depfile=$(sprintbias_task_path "$dep") || depfile=""
     [ -n "$depfile" ] || return 0
-    field="Dependents"
-    if [ -z "$(sprintbias_meta_value "$depfile" "Dependents")" ] \
-       && [ -n "$(sprintbias_meta_value "$depfile" "Blocks")" ]; then
-        field="Blocks"
-    fi
+    field=$(sprintbias_reverse_edge_field "$depfile")
     raw=$(sprintbias_reverse_edge_value "$depfile")
     while read -r kind tok; do
         [ "$kind" = "id" ] || continue
@@ -3779,7 +3842,7 @@ _sprintbias_plan_read() {
             sec=0
         fi
         if [[ "$line" =~ $re ]]; then
-            n="${BASH_REMATCH[2]}"; n="${n#"${n%%[!0]*}"}"; n="${n:-0}"
+            sprintbias_id "${BASH_REMATCH[2]}"; n="$_sb_tid"
             case " $all " in *" $n "*) ;; *) all="${all:+$all }$n" ;; esac
             [ "$sec" = 1 ] || continue
             case " $_sb_members " in *" $n "*) ;; *) _sb_members="${_sb_members:+$_sb_members }$n" ;; esac
@@ -3800,7 +3863,7 @@ _sprintbias_plan_read() {
 sprintbias_plan_file_id() {
     local b="${1##*/}"
     b="${b%%-*}"
-    if [[ "$b" =~ ^[0-9]+$ ]]; then b="${b#"${b%%[!0]*}"}"; b="${b:-0}"; fi
+    sprintbias_id "$b" && b="$_sb_tid"
     printf '%s' "$b"
 }
 
@@ -4745,7 +4808,7 @@ sprintbias_plan_human_test() {
 # A Safety hold is a decision, named once under Needs you, so it gets no line here.
 sprintbias_plan_person_steps() {
     local pid mid path
-    pid=$(sprintbias_plan_file_id "$1"); pid="${pid#"${pid%%[!0]*}"}"
+    pid=$(sprintbias_plan_file_id "$1")
     for mid in $(sprintbias_plan_member_ids "$1"); do
         path=$(sprintbias_task_path "$mid" 2>/dev/null) || continue
         case "$path" in docs/tasks/done/*) continue ;; esac
@@ -5112,8 +5175,7 @@ sprintbias_plan_deferred_human_test() {
                  docs/tasks/doing/*.md docs/tasks/review/*.md 2>/dev/null || true); do
         sprintbias_is_task_name "${f##*/}" || continue
         from=$(sprintbias_meta_value "$f" "From plan"); from="${from//[[:space:]#\`*]/}"
-        from="${from#"${from%%[!0]*}"}"
-        [ "$from" = "$pid" ] || continue
+        sprintbias_id "$from" && [ "$_sb_tid" = "$pid" ] || continue
         sprintbias_is_deferred_human_test "$f" && { printf '%s' "$f"; return 0; }
     done
     return 0
@@ -5185,15 +5247,13 @@ EOT
 sprintbias_plan_files() {
     local want="${1:-}" f id list="" dups="" names tab
     tab=$(printf '\t')
-    # Ids compare as strings with leading zeros stripped: $((10#...)) wraps an
-    # oversized id onto some other plan's number.
-    want="${want#"${want%%[!0]*}"}"; [ -z "${1:-}" ] || want="${want:-0}"
+    # Ids compare as sprintbias_id keys, so an oversized id never wraps onto another plan.
+    if [ -n "$want" ]; then sprintbias_id "$want" || return 0; want="$_sb_tid"; fi
     for f in "$SPRINTBIAS_PLANS_DIR"/*.md; do
         [ -f "$f" ] || continue
         case "${f##*/}" in .TEMPLATE-*|TEMPLATE-*) continue ;; esac
         id=$(sprintbias_plan_file_id "$f")
         [[ "$id" =~ ^[0-9]+$ ]] || continue
-        id="${id#"${id%%[!0]*}"}"; id="${id:-0}"
         [ -z "$want" ] || [ "$id" = "$want" ] || continue
         list="$list$id$tab$f
 "

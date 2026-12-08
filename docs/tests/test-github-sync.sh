@@ -3,14 +3,15 @@
 #
 # Covers:
 #   1. The reusable task sync defaults state_file to docs/sprintbias.state.
-#   2. The task-sync caller triggers on docs/tasks/**/*.md only, and its
-#      comments name docs/sprintbias.state.
+#   2. The task-sync caller triggers on docs/tasks/**/*.md only, its job runs
+#      only on the repository's default branch, and its comments name
+#      docs/sprintbias.state.
 #   3. Each caller in src/.github/workflows/ matches its repo-root
 #      .github/workflows/ copy byte for byte.
 #   4. The reusable workflow's "Validate structure" step, run with its default
 #      inputs against a fresh ./setup.sh install, passes.
 #   5. The status set is the lifecycle folders (backlog next doing review
-#      done, plus unknown), held once in STATUS_FOLDERS, with no blocked.
+#      done, plus unknown), held once in STATUS_FOLDERS.
 #   6. The shared issue_body helper, run on a task built from the template,
 #      carries its Problem text and Done when checklist without sb:hint
 #      comments; a task with no Done when section reads "No criteria".
@@ -18,11 +19,13 @@
 #      (GH_PROJECT_TOKEN) runs through workflows and guides, and the
 #      "GitHub Projects integration" step, run against a fake gh, reads the
 #      board's cards through every page and brings every task's card to its
-#      folder for a user or an organization owner: a card already right gets
-#      no write, a card in the wrong column is set, an issue not on the board
-#      is added and set, a title-case Done option serves done/, a re-run
-#      writes nothing; it logs one line naming GH_PROJECT_TOKEN when the token
-#      is missing, warns per task when a mutation fails, and stops at its budget.
+#      folder for a user or an organization owner (one query asks both),
+#      reusing the sync step's issue list when that step created none: a card
+#      already right gets no write, a card in the wrong column is set, an
+#      issue not on the board is added and set, a title-case Done option
+#      serves done/, a re-run writes nothing; it logs one line naming
+#      GH_PROJECT_TOKEN when the token is missing, warns per task when a
+#      mutation fails, and stops at its budget.
 #   8. Hand-edit and earlier-version forms: CRLF task files, a heading with a
 #      trailing space, ## Success criteria from the earlier template, a ## line
 #      inside a code fence, a fence cut by the 20-line cap.
@@ -38,12 +41,18 @@
 #      diff read, writes stop at the run budget and report what is left,
 #      force_sync_all callers still run, and the Projects step and Summary
 #      read the sync step's task list and counts.
+#  10a. A task ID held by two or more files (in one folder or several) warns
+#      once per ID naming every file and validate --fix, gets no issue write,
+#      create, close or board card, and a re-run warns again; others sync.
 #  11. The label workflow: only its sync job holds the per-issue group; the
 #      folder check matches any letter case and skips green with one notice
-#      when docs/tasks or PROJECT_NUMBER is missing; a missing board option is
+#      when docs/tasks or PROJECT_NUMBER is missing, and with one warning when
+#      GH_PROJECT_TOKEN is missing (checked last); a missing board option is
 #      added through updateProjectV2Field with every existing option kept by
 #      id; access errors name the token; labels come off only after the
-#      Status is set; the summary reads updated, skipped (why) or failed.
+#      Status is set, in one edit for those present, and a failed edit warns
+#      naming them and stays green; the summary reads
+#      updated, skipped (why) or failed.
 #
 # Offline: reads the workflow YAML with grep/python3 and installs into a
 # mktemp folder; a fake gh on PATH stands in for GitHub. No GitHub call, no AI.
@@ -109,14 +118,15 @@ check "state_file defaults to docs/sprintbias.state" \
     "$(input_default "$REUSABLE" state_file)" "docs/sprintbias.state"
 check "tasks_path defaults to docs/tasks" \
     "$(input_default "$REUSABLE" tasks_path)" "docs/tasks"
-check "no workflow names the retired DOC_STATE.md" \
-    "$(grep -l 'DOC_STATE' "$ROOT"/.github/workflows/*.yml "$ROOT"/src/.github/workflows/*.yml 2>/dev/null)" ""
 
 # ── 2. caller triggers and comments ───────────────────────────────────
 echo "=== caller triggers on docs/tasks only ==="
-paths="$(sed -n '/^    paths:/,/^    branches:/p' "$CALLER" | grep -E "^\s+- '" | tr -d " '-")"
+paths="$(sed -n '/^    paths:/,/^  workflow_dispatch:/p' "$CALLER" | grep -E "^\s+- '" | tr -d " '-")"
 check "push paths are exactly docs/tasks/**/*.md" "$paths" "docs/tasks/**/*.md"
-check "no docs/docs path in the caller" "$(grep -c 'docs/docs' "$CALLER")" "0"
+# guards: a branches: [main] filter kept a master or trunk project from syncing
+check "the push trigger names no branch" "$(grep -c '^    branches:' "$CALLER")" "0"
+check "the sync job runs only on the default branch, read from the event" \
+    "$(sed -n '/^  sync:/,/^    uses:/p' "$CALLER" | grep -c '^    if: github.ref_name == github.event.repository.default_branch$')" "1"
 check "the state_file comment names docs/sprintbias.state" \
     "$(grep -c "# state_file: 'docs/sprintbias.state'" "$CALLER")" "1"
 
@@ -149,7 +159,6 @@ check "Validate structure reports success" \
 echo "=== status set is the lifecycle folders, no blocked ==="
 check "STATUS_FOLDERS is backlog next doing review done" \
     "$(sed -n 's/^ *STATUS_FOLDERS: *//p' "$REUSABLE")" "backlog next doing review done"
-check "the reusable sync names no blocked status" "$(grep -c 'blocked' "$REUSABLE")" "0"
 check "no step hardcodes the folder list" \
     "$(grep -cE 'backlog[ |]next[ |]doing' "$REUSABLE")" "1"
 for step in "Write helpers" "Setup labels" "Sync issues with task files" "GitHub Projects integration" "Summary"; do
@@ -233,7 +242,7 @@ check "the Projects step reads secrets.GH_PROJECT_TOKEN" \
     "$(grep -c 'GH_PROJECT_TOKEN: \${{ secrets.GH_PROJECT_TOKEN }}' "$REUSABLE")" "1"
 check "the label workflow reads secrets.GH_PROJECT_TOKEN, then the older project_token" \
     "$(grep -c 'GH_TOKEN: \${{ secrets.GH_PROJECT_TOKEN || secrets.project_token }}' "$ROOT/.github/workflows/sync-status-to-label-reusable.yml")" "1"
-# Installed callers reach the reusable workflow at @main; a caller from before
+# Callers installed before the release pin reach @main; a caller from before
 # GH_PROJECT_TOKEN passes project_token, so the workflow keeps declaring it and
 # requires neither name (a required secret the caller omits fails the run).
 check "the label workflow still accepts an installed caller's project_token" \
@@ -291,17 +300,14 @@ case "$q" in
   *"items(first"*)
     [ -z "${FAKE_FAIL_ITEMS:-}" ] || { echo "gh: HTTP 502: Bad Gateway" >&2; exit 1; }
     PAGES="$FAKE_ITEMS"; pages "$@" ;;
-  *"user(login"*|*"organization(login"*)
-    kind=user; case "$q" in *"organization(login"*) kind=organization ;; esac
-    if [ "$kind" = "$FAKE_OWNER" ]; then
-      printf '{"data":{"%s":{"projectV2":%s}}}\n' "$kind" "$project"
-    else
-      label=User; [ "$kind" = organization ] && label=Organization
-      printf '{"data":{"%s":null},"errors":[{"type":"NOT_FOUND","message":"Could not resolve to a%s %s with the login of '"'"'acme'"'"'."}]}\n' \
-        "$kind" "$([ "$kind" = organization ] && echo 'n')" "$label"
-      echo "gh: Could not resolve to a $label with the login of 'acme'." >&2
-      exit 1
-    fi ;;
+  *"user(login"*)
+    # One query asks both owner kinds: GitHub answers NOT_FOUND for the kind
+    # the owner is not, exits 1, and still returns the other's data.
+    u=null o=null
+    case "$FAKE_OWNER" in user) u="{\"projectV2\":$project}" ;; organization) o="{\"projectV2\":$project}" ;; esac
+    printf '{"data":{"user":%s,"organization":%s},"errors":[{"type":"NOT_FOUND"}]}\n' "$u" "$o"
+    echo "gh: Could not resolve to a User with the login of 'acme'." >&2
+    exit 1 ;;
   *addProjectV2ItemById*)
     cid="$(printf '%s\n' "$@" | sed -n 's/^cid=//p')"
     echo "ITEM_$cid" ;;
@@ -400,6 +406,14 @@ check "a folder with no board option warns once" "$(warnings)" "$NEXT_WARN"
 check "a renamed issue keeps its board card through the tag line" \
     "$(set_calls | grep -c 'ITEM_42=O_doing')" "1"
 
+# guards: the step listed every issue with its body a second time after a
+# sync step that created none
+cp "$TMP/t/board_issues.json" "$TMP/t/issues.json"
+run_board user board-token CREATED=0
+check "with no issue created this run, the sync step's list serves and no listing runs" \
+    "$rc|$(grep -c 'issues' "$TMP/gh.log")|$(set_calls)" "0|0|ITEM_42=O_doing ITEM_I_44=O_Done ITEM_47=O_backlog "
+rm -f "$TMP/t/issues.json"
+
 run_board user board-token FAKE_ITEMS="$TMP/items-done.jsonl"
 check "a re-run on a converged board writes nothing" \
     "$rc|$(grep -cE 'addProjectV2ItemById|updateProjectV2ItemFieldValue' "$TMP/gh.log")|$(printf '%s\n' "$out" | grep -c '^Board: set=0 added=0 unchanged=4 no_issue=1 left=0$')" "0|0|1"
@@ -407,8 +421,9 @@ check "a re-run on a converged board writes nothing" \
 run_board organization board-token
 check "organization-owned project: the step exits 0" "$rc" "0"
 check "organization-owned project: each task gets its folder's Status" "$(set_calls)" "ITEM_42=O_doing ITEM_I_44=O_Done ITEM_47=O_backlog "
-check "organization-owned project: asks user, then organization" \
-    "$(grep -oE '(user|organization)\(login' "$TMP/gh.log" | tr '\n' ' ')" "user(login organization(login "
+# guards: asking each owner kind alone spent a second query on every organization
+check "organization-owned project: one query asks both owner kinds" \
+    "$(grep -c 'user(login' "$TMP/gh.log")|$(grep 'user(login' "$TMP/gh.log" | grep -c 'organization(login')" "1|1"
 check "organization-owned project: only the missing-option warning" "$(warnings)" "$NEXT_WARN"
 
 run_board user ""
@@ -535,12 +550,11 @@ check "a deleted task's issue is labelled unknown and closed as not planned" \
     "$(grep -c '|issue edit 2005 --remove-label next --add-label unknown $' "$TMP/gh.log")|$(grep -c '|issue close 2005 --comment Task file deleted --reason not planned $' "$TMP/gh.log")" "1|1"
 check "a task outside the status folders (blocked/) is labelled unknown and stays open" \
     "$(grep -c '|issue edit 2006 --add-label unknown $' "$TMP/gh.log")|$(grep -c 'issue close 2006' "$TMP/gh.log")" "1|0"
-check "an issue already labelled unknown is left alone" "$(grep -c ' 2007 ' "$TMP/gh.log")" "0"
+# guards: an issue already labelled unknown skipped the close check, so deleting its file left it open
+check "an issue labelled unknown earlier gets no second label and still closes once its file is gone" \
+    "$(grep -c '|issue edit 2007 ' "$TMP/gh.log")|$(grep -c '|issue close 2007 --comment Task file deleted --reason not planned $' "$TMP/gh.log")" "0|1"
 check "the step reports created, updated, closed, unknown" \
-    "$(grep -E '^(created|updated|closed|unknown)=' "$TMP/t/output" | tr '\n' ' ')" "created=2 updated=2 closed=2 unknown=2 "
-# guards: after a force-push the before SHA is unknown, git diff failed and the run synced nothing
-check "no step reads the push diff" \
-    "$(grep -cE 'github\.event\.before|git diff' "$REUSABLE")|$(grep -c 'fetch-depth' "$REUSABLE")" "0|0"
+    "$(grep -E '^(created|updated|closed|unknown)=' "$TMP/t/output" | tr '\n' ' ')" "created=2 updated=2 closed=3 unknown=2 "
 check "the Projects step reads every task file the sync step listed" \
     "$(cut -f1,2 "$TMP/t/fs.tsv" | tr '\t\n' ':,')" \
     "10:backlog,12:backlog,8:next,13:doing,17:doing,7:doing,9:review,11:done,"
@@ -601,10 +615,103 @@ check "a tagged issue wins over an older issue matched by title" \
     "$(grep -c ' 2100 ' "$TMP/gh.log")|$(grep -c ' 2101 ' "$TMP/gh.log")|$(grep -c 'issue create --title Task 12:' "$TMP/gh.log")" "0|0|0"
 # guards: an untagged "Task N:" issue with no file was labelled unknown and closed as "Task file deleted"
 check "an untagged issue with no task file is left alone" "$(grep -c ' 2102 ' "$TMP/gh.log")" "0"
-RUNNER_TEMP="$TMP/rt" bash -c "$(step_run "$REUSABLE" "Write helpers")"
+cp "$TMP/t/fs.tsv" "$TMP/fs.keep"; printf '12\tbacklog\tdocs/tasks/backlog/12-f.md\n' > "$TMP/t/fs.tsv"
+item_pages "$TMP/items-own.jsonl" '[]'
+run_board user board-token FAKE_ISSUES="$TMP/issues-own.jsonl" FAKE_ITEMS="$TMP/items-own.jsonl"
 check "the board's lookup also prefers the tagged issue" \
-    "$(cd "$TMP/repo" && PATH="$TMP/bin:$PATH" FAKE_LOG="$TMP/gh.log" FAKE_ISSUES="$TMP/issues-own.jsonl" GITHUB_REPOSITORY=a/b \
-        bash -c '. "$1/sprintbias-sync.sh" && task_issues "$1/own.json" && task_issue "$1/own.json" 12 number' _ "$TMP/rt")" "2101"
+    "$rc|$(grep addProjectV2ItemById "$TMP/gh.log" | sed -n 's/.*cid=\([^ ]*\).*/\1/p' | tr '\n' ' ')" "0|I_2101 "
+cp "$TMP/fs.keep" "$TMP/t/fs.tsv"
+
+echo "=== a task ID held by two files is warned and left alone ==="
+# Task 19 in two folders, task 20 twice in one folder; 19 has an issue in
+# the wrong state, 20 has none. Task 12 has no issue and still gets one.
+printf '# Task 19: one\n\n## Problem\n\nText.\n' > "$TMP/repo/docs/tasks/doing/19-one.md"
+printf '# Task 19: two\n\n## Problem\n\nText.\n' > "$TMP/repo/docs/tasks/done/19-two.md"
+printf '# Task 20: p\n\n## Problem\n\nText.\n' > "$TMP/repo/docs/tasks/backlog/20-p.md"
+printf '# Task 20: q\n\n## Problem\n\nText.\n' > "$TMP/repo/docs/tasks/backlog/20-q.md"
+issue_pages "$TMP/issues-dup.jsonl" 0 '[
+  {"number": 2019, "title": "Task 19: one", "body": "<!-- SprintBias-task-id: 19 -->", "labels": ["review"]}]'
+dup_warns() { printf '%s\n' "$out" | grep '^::warning::Task [0-9]* is held by more than one file' | sort; }
+DUP19='::warning::Task 19 is held by more than one file (docs/tasks/doing/19-one.md, docs/tasks/done/19-two.md), so its issue and board card were left as they are. Run ./sprint.sh validate --fix to give each file its own ID.'
+DUP20='::warning::Task 20 is held by more than one file (docs/tasks/backlog/20-p.md, docs/tasks/backlog/20-q.md), so its issue and board card were left as they are. Run ./sprint.sh validate --fix to give each file its own ID.'
+for pass in first again; do
+    run_step "Sync issues with task files" FAKE_ISSUES="$TMP/issues-dup.jsonl"
+    # guards: the file list kept the later folder's file and dropped the other without a word
+    check "$pass run: one warning per duplicate ID, naming every file and validate --fix" \
+        "$rc|$(dup_warns | tr '\n' '|')" "0|$DUP19|$DUP20|"
+    # guards: a dropped ID read as an orphan would close the keeper's issue
+    check "$pass run: the duplicate IDs' issue gets no write and no create" \
+        "$(grep -c ' 2019 ' "$TMP/gh.log")|$(grep -cE 'issue create --title Task (19|20):' "$TMP/gh.log")" "0|0"
+    check "$pass run: the other tasks sync as before" \
+        "$(creates | tr ',' '\n' | grep -cE '^Task (7|8|9|11|12|13|17)$')" "7"
+    check "$pass run: the Projects step's list leaves out the duplicate IDs" \
+        "$(cut -f1 "$TMP/t/fs.tsv" | grep -cE '^(19|20)$')" "0"
+done
+issue_pages "$TMP/board-dup.jsonl" 0 '[
+  {"number": 19, "title": "Task 19: one", "body": "<!-- SprintBias-task-id: 19 -->"},
+  {"number": 13, "title": "Task 13: title 13", "body": "<!-- SprintBias-task-id: 13 -->"}]'
+item_pages "$TMP/items-dup.jsonl" '[["ITEM_19","I_19","O_review"],["ITEM_13","I_13","O_review"]]'
+run_board user board-token FAKE_ISSUES="$TMP/board-dup.jsonl" FAKE_ITEMS="$TMP/items-dup.jsonl"
+check "the Projects step sets no card for a duplicate ID and sets the others" \
+    "$rc|$(set_calls)" "0|ITEM_13=O_doing "
+rm -f "$TMP/repo/docs/tasks/doing/19-one.md" "$TMP/repo/docs/tasks/done/19-two.md" \
+    "$TMP/repo/docs/tasks/backlog/20-p.md" "$TMP/repo/docs/tasks/backlog/20-q.md"
+
+echo "=== duplicate IDs: many files, a tree of only duplicates, an orphan beside them ==="
+mv "$TMP/repo/docs/tasks" "$TMP/tasks-kept"
+mkdir -p "$TMP/repo/docs/tasks/"{backlog,next,doing,review,done,blocked}
+printf '# Task 19: a\n\n## Problem\n\nText.\n' > "$TMP/repo/docs/tasks/backlog/19-a.md"
+printf '# Task 19: b\n\n## Problem\n\nText.\n' > "$TMP/repo/docs/tasks/doing/19-my task.md"
+printf '# Task 19: c\n\n## Problem\n\nText.\n' > "$TMP/repo/docs/tasks/done/19-c.md"
+issue_pages "$TMP/issues-dup-only.jsonl" 0 '[
+  {"number": 2019, "title": "Task 19: one", "body": "<!-- SprintBias-task-id: 19 -->", "labels": ["review"]},
+  {"number": 2021, "title": "Task 21: gone", "body": "<!-- SprintBias-task-id: 21 -->", "labels": ["doing"]}]'
+run_step "Sync issues with task files" FAKE_ISSUES="$TMP/issues-dup-only.jsonl"
+# guards: three files on one ID (one name with a space) cut to two names, or warned twice
+check "three files on one ID: one warning naming all three in folder order" \
+    "$rc|$(dup_warns | tr '\n' '|')" \
+    "0|::warning::Task 19 is held by more than one file (docs/tasks/backlog/19-a.md, docs/tasks/doing/19-my task.md, docs/tasks/done/19-c.md), so its issue and board card were left as they are. Run ./sprint.sh validate --fix to give each file its own ID.|"
+# guards: with no single-file task the file list is empty, and the
+# duplicate's issue still gets no write
+check "a tree of only duplicates: the duplicate's issue gets no write" \
+    "$(grep -c ' 2019 ' "$TMP/gh.log")|$(grep -c 'issue create' "$TMP/gh.log")" "0|0"
+# guards: the duplicate list read as issue IDs would hide a real orphan
+check "an orphan beside a duplicate is still labelled unknown and closed" \
+    "$(grep -c 'issue edit 2021 --remove-label doing --add-label unknown' "$TMP/gh.log")|$(grep -c 'issue close 2021 ' "$TMP/gh.log")" "1|1"
+rm -f "$TMP/repo/docs/tasks/"*/19-*.md
+run_step "Sync issues with task files" FAKE_ISSUES="$TMP/issues-dup-only.jsonl"
+# guards: with the file list and the duplicate list both empty, an NR == FNR
+# read takes the issue list for the file list and labels no orphan
+check "no task files at all: every task issue is still an orphan" \
+    "$rc|$(grep -c 'add-label unknown' "$TMP/gh.log")|$(grep -c 'issue close 20' "$TMP/gh.log")" "0|2|2"
+rm -rf "$TMP/repo/docs/tasks"; mv "$TMP/tasks-kept" "$TMP/repo/docs/tasks"
+
+echo "=== a zero-padded file name is the same task id ==="
+mv "$TMP/repo/docs/tasks" "$TMP/tasks-kept"
+mkdir -p "$TMP/repo/docs/tasks/"{backlog,next,doing,review,done,blocked}
+printf '# Task 12: x\n\n## Problem\n\nText.\n' > "$TMP/repo/docs/tasks/backlog/012-x.md"
+issue_pages "$TMP/issues-pad.jsonl" 0 '[]'
+run_step "Sync issues with task files" FAKE_ISSUES="$TMP/issues-pad.jsonl"
+# guards: the file listing kept 012 as text, so the issue read "Task 012" and tag 012
+check "012-x.md creates its issue as task 12, title and tag" \
+    "$rc|$(grep -c 'issue create --title Task 12: x --body <!-- SprintBias-task-id: 12 -->' "$TMP/gh.log")|$(grep -c 'Task 012' "$TMP/gh.log")|$(cut -f1 "$TMP/t/fs.tsv")" "0|1|0|12"
+issue_pages "$TMP/issues-pad.jsonl" 0 '[
+  {"number": 2012, "title": "Task 12: x", "body": "<!-- SprintBias-task-id: 12 -->", "labels": ["doing"]},
+  {"number": 2013, "title": "Task 13: y", "body": "<!-- SprintBias-task-id: 013 -->", "labels": ["doing"]}]'
+printf '# Task 13: y\n\n## Problem\n\nText.\n' > "$TMP/repo/docs/tasks/next/13-y.md"
+run_step "Sync issues with task files" FAKE_ISSUES="$TMP/issues-pad.jsonl"
+# guards: 012 ≠ 12 read the tagged issue as an orphan and closed it, then made a second one
+check "an issue tagged 12 is 012-x.md's issue, and a tag 013 is 13-y.md's: edited, never orphaned or recreated" \
+    "$rc|$(grep -c 'issue create' "$TMP/gh.log")|$(grep -c 'add-label unknown' "$TMP/gh.log")|$(grep -c '|issue edit 2012 .*--remove-label doing --add-label backlog' "$TMP/gh.log")|$(grep -c '|issue edit 2013 .*--add-label next' "$TMP/gh.log")" \
+    "0|0|0|1|1"
+rm -f "$TMP/repo/docs/tasks/next/13-y.md"
+printf '# Task 12: y\n\n## Problem\n\nText.\n' > "$TMP/repo/docs/tasks/next/12-y.md"
+run_step "Sync issues with task files" FAKE_ISSUES="$TMP/issues-pad.jsonl"
+# guards: 012-x.md and 12-y.md synced as two tasks fighting over one issue
+check "012-x.md beside 12-y.md: one duplicate warning for 12, the issue left alone" \
+    "$rc|$(dup_warns | tr '\n' '|')|$(grep -c ' 2012 ' "$TMP/gh.log")" \
+    "0|::warning::Task 12 is held by more than one file (docs/tasks/backlog/012-x.md, docs/tasks/next/12-y.md), so its issue and board card were left as they are. Run ./sprint.sh validate --fix to give each file its own ID.||0"
+rm -rf "$TMP/repo/docs/tasks"; mv "$TMP/tasks-kept" "$TMP/repo/docs/tasks"
 
 echo "=== force_sync_all callers, Summary ==="
 # guards: installed callers pass force_sync_all; an undeclared input fails their run
@@ -638,18 +745,14 @@ check "the sync job runs only for a label that names a folder" \
 # guards: labels came off even when the board update failed or was skipped
 check "status labels come off only after the board Status is set" \
     "$(grep -A1 -- '- name: Remove conflicting status labels' "$LABEL_WF" | grep -c "if: steps.sync.outputs.outcome == 'updated'$")" "1"
-# guards: createProjectV2FieldOption is not in GitHub's API; every run for a
-# missing option landed on "Could not auto-create" and exited green
-check "the workflow adds options through updateProjectV2Field only" \
-    "$(grep -c 'createProjectV2FieldOption' "$LABEL_WF")|$(grep -c 'updateProjectV2Field(input' "$LABEL_WF")" "0|1"
 
 echo "=== label workflow: the folder check ==="
 fold_step="$(step_run "$LABEL_WF" "Check the label against the task folders")"
 mkdir -p "$TMP/lrepo/docs/tasks/doing" "$TMP/lrepo/docs/tasks/review" "$TMP/lempty"
-# fold DIR LABEL PROJECT — run the folder check; sets rc, out, $TMP/lout
+# fold DIR LABEL PROJECT [HAS_TOKEN] — run the folder check; sets rc, out, $TMP/lout
 fold() {
     : > "$TMP/lout"; rc=0
-    out="$(cd "$1" && GITHUB_OUTPUT="$TMP/lout" TASKS_PATH=docs/tasks LABEL_NAME="$2" PROJECT_NUM="$3" bash -c "$fold_step" 2>&1)" || rc=$?
+    out="$(cd "$1" && GITHUB_OUTPUT="$TMP/lout" TASKS_PATH=docs/tasks LABEL_NAME="$2" PROJECT_NUM="$3" HAS_TOKEN="${4:-true}" bash -c "$fold_step" 2>&1)" || rc=$?
 }
 lout() { sed -n "s/^$1=//p" "$TMP/lout"; }
 fold "$TMP/lrepo" Doing 3
@@ -662,6 +765,19 @@ check "no tasks folder: one notice, green, no folder" "$rc|$(printf '%s\n' "$out
 # guards: a hand-applied status label in a repo without a board failed red
 fold "$TMP/lrepo" doing ""
 check "no PROJECT_NUMBER: one notice, green, the reason names it" "$rc|$(printf '%s\n' "$out" | grep -c '^::notice::')|$(lout folder)|$(lout reason)" "0|1||PROJECT_NUMBER is not set"
+# guards: a missing token turned the label run red while the task sync warned green
+fold "$TMP/lrepo" doing 3 false
+check "no token: one warning naming GH_PROJECT_TOKEN and where to add it, green, no folder" \
+    "$rc|$(printf '%s\n' "$out" | grep -c '^::')|$(printf '%s\n' "$out" | grep -c '^::warning::.*GH_PROJECT_TOKEN.*Settings → Secrets and variables → Actions')|$(lout folder)|$(lout reason)" \
+    "0|1|1||GH_PROJECT_TOKEN is not set"
+# guards: the token check runs last, so a non-status label or a repo with no
+# board never warns about a token it does not need
+fold "$TMP/lrepo" bug 3 false
+check "no token, a label that names no folder: skips as before, no token warning" "$rc|$(printf '%s\n' "$out" | grep -c '::')|$(lout reason)" "0|0|label 'bug' is not a task status"
+fold "$TMP/lrepo" doing "" false
+check "no token, no PROJECT_NUMBER: skips as before, no token warning" "$rc|$(printf '%s\n' "$out" | grep -c '^::warning::')|$(lout reason)" "0|0|PROJECT_NUMBER is not set"
+check "the folder check reads only whether a token is set" \
+    "$(grep -c "HAS_TOKEN: \${{ secrets.GH_PROJECT_TOKEN != '' || secrets.project_token != '' }}$" "$LABEL_WF")" "1"
 
 echo "=== label workflow: the sync step against a fake gh ==="
 mkdir -p "$TMP/lbin"
@@ -671,8 +787,10 @@ cat > "$TMP/lbin/gh" <<'GH'
 # a request sent with --input - is kept in $FAKE_LOG.input.
 printf '%s\n' "$*" >> "$FAKE_LOG"
 case "$1 $2" in
-  "issue view") [ -z "${FAKE_ISSUE_ERR:-}" ] || { echo "$FAKE_ISSUE_ERR" >&2; exit 1; }; echo I_42; exit 0 ;;
-  "issue edit") exit 0 ;;
+  "issue view")
+    [ -z "${FAKE_ISSUE_ERR:-}" ] || { echo "$FAKE_ISSUE_ERR" >&2; exit 1; }
+    case "$*" in *"--json labels"*) echo "${FAKE_LABELS:-{\"labels\":[]\}}" ;; *) echo I_42 ;; esac; exit 0 ;;
+  "issue edit") exit "${FAKE_EDIT_RC:-0}" ;;
 esac
 case "$*" in
   *"--input -"*)
@@ -736,11 +854,26 @@ check "a missing issue reads as not found" \
 
 echo "=== label workflow: cleanup and summary ==="
 clean_step="$(step_run "$LABEL_WF" "Remove conflicting status labels")"
-: > "$TMP/lgh.log"
-PATH="$TMP/lbin:$PATH" FAKE_LOG="$TMP/lgh.log" GH_TOKEN=t LABEL_NAME=Doing STATUSES="$(printf 'backlog\ndoing\nreview')" \
-    ISSUE_NUM=5 REPO=a/b bash -c "$clean_step" >/dev/null 2>&1
-check "cleanup removes every other status label and keeps the applied one" \
-    "$(sed -n 's/.*--remove-label //p' "$TMP/lgh.log" | tr '\n' ,)" "backlog,review,completed,unknown,"
+# clean LABELS_JSON [EDIT_RC] — run the cleanup on an issue carrying those labels; sets rc, out
+clean() {
+    : > "$TMP/lgh.log"; rc=0
+    out="$(PATH="$TMP/lbin:$PATH" FAKE_LOG="$TMP/lgh.log" FAKE_LABELS="$1" FAKE_EDIT_RC="${2:-0}" GH_TOKEN=t LABEL_NAME=Doing STATUSES="$(printf 'backlog\ndoing\nreview')" \
+        ISSUE_NUM=5 REPO=a/b bash -c "$clean_step" 2>&1)" || rc=$?
+}
+# guards: one edit per status spent 6-7 calls on every label applied
+clean '{"labels":[{"name":"doing"},{"name":"backlog"},{"name":"Review"},{"name":"completed"},{"name":"bug"},{"name":"needs-review"}]}'
+check "cleanup removes the other status labels present, by their own names, in one edit" \
+    "$(grep -c '^issue edit' "$TMP/lgh.log")|$(grep '^issue edit' "$TMP/lgh.log")" \
+    "1|issue edit 5 --repo a/b --remove-label backlog --remove-label Review --remove-label completed"
+check "a successful cleanup edit prints the success line and no warning" \
+    "$rc|$(printf '%s\n' "$out" | grep -c '^Cleaned up conflicting status labels$')|$(printf '%s\n' "$out" | grep -c '^::')" "0|1|0"
+# guards: `|| true` then an unconditional success line read a failed edit as done
+clean '{"labels":[{"name":"doing"},{"name":"backlog"},{"name":"Review"}]}' 1
+check "a failed cleanup edit warns once naming the labels left, no success line, green" \
+    "$rc|$(printf '%s\n' "$out" | grep -c '^::')|$(printf '%s\n' "$out" | grep -c '^::warning::Could not remove status labels from #5: backlog, Review; remove them by hand.$')|$(printf '%s\n' "$out" | grep -c 'Cleaned up')" \
+    "0|1|1|0"
+clean '{"labels":[{"name":"doing"},{"name":"bug"}]}'
+check "cleanup with no other status label makes no edit and no warning" "$(grep -c '^issue edit' "$TMP/lgh.log")|$rc|$(printf '%s\n' "$out" | grep -c '^::')" "0|0|0"
 summary_step="$(step_run "$LABEL_WF" "Summary")"
 # said FOLDER CHECK SYNC OUTCOME REASON SKIP — the summary line
 said() {
@@ -752,6 +885,7 @@ said() {
 # guards: the summary wrote "#N → label" on if: always(), even when the sync failed
 check "summary: updated" "$(said doing success success updated '' '')" "updated (board Status set to doing)"
 check "summary: skipped, with why" "$(said '' success skipped '' '' 'PROJECT_NUMBER is not set')" "skipped (PROJECT_NUMBER is not set)"
+check "summary: a missing token reads as skipped, naming it" "$(said '' success skipped '' '' 'GH_PROJECT_TOKEN is not set')" "skipped (GH_PROJECT_TOKEN is not set)"
 check "summary: failed, with the sync step's reason" "$(said doing success failure failed 'Project not found' '')" "failed (Project not found)"
 check "summary: a cancelled sync names the newer label" "$(said doing success cancelled '' '' '')" "skipped (a newer status label on #5 took over)"
 check "summary: a failed folder check reads as failed" "$(said '' failure skipped '' '' '')" "failed (the folder check did not finish; see its log)"

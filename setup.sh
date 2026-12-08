@@ -613,60 +613,6 @@ _in_list() {
     return 1
 }
 
-# setup_ai_file "" "target_path" "display_name" [create] — writes pointer_block
-# - If target doesn't exist and create=yes, create it (no prompt)
-# - If target doesn't exist and create is unset, skip
-# - If target exists without DOCUMENTATION.md reference, prepend automatically
-# - If target already references DOCUMENTATION.md, skip
-setup_ai_file() {
-    local target="$2"
-    local name="$3"
-    local create="${4:-}"
-    local block cls
-    block="$(pointer_block)"
-    cls="$(classify_target "$target")"
-
-    case "$cls" in
-        absent)
-            [ "$create" = "yes" ] || return 0
-            local target_dir
-            target_dir="$(dirname "$target")"
-            [ "$target_dir" != "." ] && safe_mkdir "$target_dir"
-            if printf '%s\n' "$block" > "$target" 2>/dev/null; then
-                msg_success "Created $name"
-                ((FILES_COPIED++))
-            else
-                msg_error "Failed to create $name"
-            fi ;;
-        ours-current:*)
-            msg_step "$name up to date (v${cls#ours-current:})" ;;
-        ours-old:*)
-            if _replace_md_block "$target" "$block"; then
-                msg_success "$name upgraded (${cls#ours-old:} → $CURRENT_VERSION)"
-            else
-                msg_error "Failed to upgrade $name"
-            fi ;;
-        theirs)
-            if _prepend_md_block "$target" "$block"; then
-                msg_success "Prepended SprintBias pointer to $name"
-            else
-                msg_error "Failed to prepend to $name"
-            fi ;;
-    esac
-}
-
-# Human-friendly label for each AI instruction file path
-_ai_label() {
-    case "$1" in
-        CLAUDE.md)                       echo "Claude Code / Claude" ;;
-        .cursorrules)                    echo "Cursor" ;;
-        .github/copilot-instructions.md) echo "GitHub Copilot" ;;
-        AGENTS.md)                       echo "Agents.md (multi-agent)" ;;
-        .windsurfrules)                  echo "Windsurf" ;;
-        *)                               echo "$1" ;;
-    esac
-}
-
 # ----------------------------------------------------------------------------
 # Version-marked scaffold: classify, stamp, prepend, upgrade
 # ----------------------------------------------------------------------------
@@ -987,22 +933,52 @@ github_file_ours() {
     grep -qiE 'sprintbias|sprint\.md|5daydocs' "$1" 2>/dev/null
 }
 
+# github_pin — set GH_PIN, the ref the installed workflows call SprintBias at:
+# v$CURRENT_VERSION when that tag is on GitHub, else main with one line saying
+# so. A helper step: offline, no git or a slow network reads as no tag. Checked
+# once per run.
+GH_PIN=""
+github_pin() {
+    [ -n "$GH_PIN" ] && return 0
+    if GIT_TERMINAL_PROMPT=0 GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=10 \
+        git ls-remote --exit-code --tags https://github.com/jnun/sprintbias.git \
+        "refs/tags/v$CURRENT_VERSION" >/dev/null 2>&1; then
+        GH_PIN="v$CURRENT_VERSION"
+    else
+        GH_PIN="main"
+        msg_step "Sync workflows call SprintBias @main: tag v$CURRENT_VERSION was not found on GitHub"
+    fi
+}
+
 # install_github_files — copy src/.github into the project, file by file. A
 # project's own file stays and is named; an unchanged one is left untouched.
+# A workflow is written with its `uses:` pinned to GH_PIN (src/ holds @main).
 # GH_CHANGED counts the files written, for the closing commit-and-push line.
 GH_CHANGED=0
 install_github_files() {
-    local gf rel
+    local gf rel from rendered
+    rendered="$(mktemp "${TMPDIR:-/tmp}/sb-gh.XXXXXX")" || return 0
+    chmod 644 "$rendered" 2>/dev/null || true
     while IFS= read -r gf; do
         rel="${gf#"$SRC_DIR"/}"
         if ! github_file_ours "$rel"; then
-            msg_step "Kept $rel (your own)"
+            case "$rel" in
+                .github/workflows/*) msg_warning "Kept $rel (your own): GitHub sync runs only once this file is SprintBias's; rename yours to turn sync on" ;;
+                *) msg_step "Kept $rel (your own)" ;;
+            esac
             continue
         fi
-        cmp -s "$gf" "$rel" && continue
+        from="$gf"
+        case "$rel" in
+            .github/workflows/*)
+                github_pin
+                sed "s#\(uses: jnun/sprintbias/[^@]*\)@main#\1@$GH_PIN#" "$gf" > "$rendered" && from="$rendered" ;;
+        esac
+        cmp -s "$from" "$rel" && continue
         safe_mkdir "$(dirname "$rel")"
-        if safe_copy "$gf" "$rel" "$rel"; then ((FILES_COPIED++)); ((GH_CHANGED++)); fi
+        if safe_copy "$from" "$rel" "$rel"; then ((FILES_COPIED++)); ((GH_CHANGED++)); fi
     done < <(find "$SRC_DIR/.github" -type f)
+    rm -f "$rendered"
 }
 
 # remove_github_sync — remove SprintBias's own sync workflows; name the
@@ -1021,26 +997,14 @@ remove_github_sync() {
     done
 }
 
-# write_platform_config — record $PLATFORM in docs/.platform-config.
-write_platform_config() {
-    cat > docs/.platform-config <<CFG
-# SprintBias Platform Configuration
-# Generated: $(date +%Y-%m-%d)
-PLATFORM="$PLATFORM"
-CFG
+# github_sync_on — true when sync is on: SprintBias's own
+# sync-tasks-to-issues.yml is installed. The workflow is what GitHub runs, so
+# it is the one switch; sync.sh checks it with the same grep.
+github_sync_on() {
+    [ -f .github/workflows/sync-tasks-to-issues.yml ] \
+        && github_file_ours .github/workflows/sync-tasks-to-issues.yml
 }
 # <<< SprintBias GitHub files <<<
-
-# install_github_sync — turn GitHub Issues sync on: the workflows and issue/PR
-# templates from src/.github (the copilot dotfile is written from pointer_block
-# with the other AI dotfiles). Reachable only under "More options?".
-install_github_sync() {
-    PLATFORM="github-issues"
-    install_github_files
-    write_platform_config
-    GH_TURNED_ON=true
-    msg_success "GitHub Issues sync installed"
-}
 
 # >>> SprintBias legacy-submodule removal
 # remove_legacy_submodules — delete a leftover 5daydocs submodule with git rm
@@ -1331,17 +1295,6 @@ if $UPDATE_MODE; then
 fi
 
 
-# ============================================================================
-# PLATFORM CONFIGURATION
-# ============================================================================
-
-# Determine current platform (used as default during updates)
-CURRENT_PLATFORM=""
-if $UPDATE_MODE && [ -f "docs/.platform-config" ]; then
-    # A hand edit may drop or swap the quotes (PLATFORM=none, PLATFORM='none').
-    CURRENT_PLATFORM=$(sed -n 's/^PLATFORM=//p' docs/.platform-config | head -n 1 | tr -d "\"' \r")
-fi
-
 # --- Two doors: the whole first impression --------------------------------
 # [Enter] Claude Code, [g] Grok Build. Both doors run the identical silent
 # scaffold batch below — the only difference is the agent CLI/provider written
@@ -1359,14 +1312,11 @@ esac
 msg_success "Agent: $SELECTED_CLI (provider tier: $SELECTED_PROVIDER)"
 echo ""
 
-# GitHub Issues sync is opt-in behind "More options?" at the end. Default to no
-# sync; on update, keep whatever the project already had until the user changes
-# it there.
-if $UPDATE_MODE && [ -n "$CURRENT_PLATFORM" ]; then
-    PLATFORM="$CURRENT_PLATFORM"
-else
-    PLATFORM="none"
-fi
+# GitHub Issues sync is opt-in behind "More options?" at the end. It is on
+# exactly when SprintBias's own sync workflow is installed; an update keeps
+# that until the user changes it there.
+GH_SYNC_ON=false
+if github_sync_on; then GH_SYNC_ON=true; fi
 
 # ============================================================================
 # CREATE DIRECTORY STRUCTURE
@@ -1403,12 +1353,6 @@ safe_mkdir "docs/features"
 safe_mkdir "docs/guides"
 safe_mkdir "docs/tests"
 safe_mkdir "docs/tmp"
-
-# Platform-specific directories
-if [ "$PLATFORM" != "none" ]; then
-    safe_mkdir ".github/workflows"
-    safe_mkdir ".github/ISSUE_TEMPLATE"
-fi
 
 # Add .gitkeep files to preserve empty directories
 find docs -type d -empty -exec touch {}/.gitkeep \; 2>/dev/null || true
@@ -1477,8 +1421,11 @@ else
 fi
 unset _state_was _old_state _kv _k _want _got
 
-# Store platform configuration
-write_platform_config
+# The installed workflow is the sync switch; the old record of it goes.
+if [ -f docs/.platform-config ]; then
+    { git rm -q -f docs/.platform-config 2>/dev/null || rm -f docs/.platform-config; } \
+        && msg_step "Removed docs/.platform-config (the sync workflow is the switch)"
+fi
 
 # ============================================================================
 # DETECTION + DECISION HELPERS
@@ -1505,7 +1452,6 @@ FILES_COPIED=0
 #
 # Behavior lists (relative paths under src/):
 #   SKIP_FILES       — metadata, never copied (VERSION, .gitignore.template)
-#   USER_TERRITORY   — copy only on fresh install; skip if file already exists
 #   .github/**       — only copied when platform is github-based
 #   Everything else  — standard overwrite via safe_copy
 
@@ -1523,29 +1469,15 @@ SKIP_FILES=(
     "AGENTS.md"
 )
 
-# The AI dotfiles, written from pointer_block (src/ holds no copy): silently
-# prepended into pre-existing files, and push-created only under
-# "More options? → Add all AI instructions". CLAUDE.md and AGENTS.md are the
-# scaffold batch's (scaffold_pointer).
-AI_DOTFILES=(
-    ".cursorrules"
-    ".windsurfrules"
-    ".github/copilot-instructions.md"
-)
 
-# A project's own files (settings, state) live outside src/'s tree, so no
-# shipped file is the user's: the list is empty and kept for the walk below.
-USER_TERRITORY=()
-
-
-# --- Platform=none cleanup: remove SprintBias's sync workflows from prior installs ---
-if [ "$PLATFORM" = "none" ]; then
+# --- Sync off: remove SprintBias's sync workflows left from prior installs ---
+if ! $GH_SYNC_ON; then
     remove_github_sync
 fi
 
 # --- Walk src/ and install each file by its relative path ---
-# Uses a FIFO on fd 3 for find output so stdin stays available for interactive
-# prompts inside setup_ai_file. (A plain pipe would steal stdin.)
+# Uses a FIFO on fd 3 for find output so stdin stays free for the prompts
+# that follow. (A plain pipe would steal stdin.)
 SRC_DIR="$SPRINTBIAS_SOURCE_DIR/src"
 _find_fifo="$(mktemp -d)/find_fifo"
 mkfifo "$_find_fifo"
@@ -1555,7 +1487,7 @@ while IFS= read -r -d '' src_file <&3; do
     rel_path="${src_file#"$SRC_DIR"/}"
 
     # Skip metadata files
-    if _in_list "$rel_path" "${SKIP_FILES[@]}" "${AI_DOTFILES[@]}"; then continue; fi
+    if _in_list "$rel_path" "${SKIP_FILES[@]}"; then continue; fi
 
     # Never install compiled Python artifacts. The learning demos are plain .py
     # run in place; bytecode is generated, and its bytes embed the source path
@@ -1569,12 +1501,6 @@ while IFS= read -r -d '' src_file <&3; do
     # .github/** installs after the walk (install_github_files), with sync on
     if [[ "$rel_path" == .github/* ]]; then continue; fi
 
-    # User territory — preserve an existing file on update
-    if [ ${#USER_TERRITORY[@]} -gt 0 ] && _in_list "$rel_path" "${USER_TERRITORY[@]}" && [ -f "$rel_path" ]; then
-        msg_step "Preserved $rel_path (user-territory)"
-        continue
-    fi
-
     # Standard copy
     safe_mkdir "$(dirname "$rel_path")"
     if safe_copy "$src_file" "$rel_path" "$rel_path"; then
@@ -1586,7 +1512,7 @@ while IFS= read -r -d '' src_file <&3; do
 done
 exec 3<&-
 rm -f "$_find_fifo" && rmdir "$(dirname "$_find_fifo")" 2>/dev/null
-if [ "$PLATFORM" != "none" ]; then install_github_files; fi
+if $GH_SYNC_ON; then install_github_files; fi
 
 # The manual is DOCUMENTATION.md unless the user already owns one — then ours
 # installs as SPRINTDOCUMENTATION.md and every pointer (CLAUDE.md, AGENTS.md,
@@ -1616,20 +1542,6 @@ fi
 # stale copy of ours is already gone above); then theirs stays and ours installs
 # as SPRINTDOCUMENTATION.md, said in one line where the manual installs.
 MANUAL_FILE="$(resolve_manual_file)"
-
-# --- AI dotfiles (pointer_block) ------------------------------------------
-# Pre-existing dotfiles get a silent version-marked prepend; absent ones are
-# collected into NEED_CREATE and push-created only under "More options?".
-# .github/ files follow the platform: none skips them.
-NEED_CREATE=()
-for rel_path in "${AI_DOTFILES[@]}"; do
-    if [[ "$rel_path" == .github/* ]] && [ "$PLATFORM" = "none" ]; then continue; fi
-    if [ -f "$rel_path" ]; then
-        setup_ai_file "" "$rel_path" "$rel_path"
-    else
-        NEED_CREATE+=("$rel_path")
-    fi
-done
 
 # Recommended .gitignore entries (template or inline fallback). Loaded here so
 # the scaffold batch below can merge them.
@@ -2192,12 +2104,12 @@ fi
 # ============================================================================
 # MORE OPTIONS — everything past the Easy Button hides here (Enter = No)
 # ============================================================================
-# Behind this gate: conflict binary (Prepend/Overwrite), GitHub Issues sync,
-# and residual AI dotfiles. Default path never offers Overwrite — it silent-
-# prepends deferred conflicts after this prompt.
+# Behind this gate: conflict binary (Prepend/Overwrite) and GitHub Issues
+# sync. The default path never offers Overwrite: it prepends deferred
+# conflicts silently after this prompt.
 
 echo ""
-_more_opts_hint="GitHub Issues sync, extra AI files"
+_more_opts_hint="GitHub Issues sync"
 if [ ${#CONFLICTS[@]} -gt 0 ]; then
     _more_opts_hint="per-file choices, ${_more_opts_hint}"
 fi
@@ -2214,43 +2126,25 @@ if [ "$MORE_OPTIONS" = "yes" ]; then
     # --- GitHub Issues sync ---
     # With sync on, Enter keeps it; with sync off, Enter leaves it off.
     echo ""
-    if [ "$PLATFORM" != "none" ]; then
+    if $GH_SYNC_ON; then
         prompt_yes_no GH_SYNC "Keep GitHub Issues sync (workflows + issue/PR templates)?" "yes"
         if [ "$GH_SYNC" = "yes" ]; then
             msg_step "Kept GitHub Issues sync"
         else
-            PLATFORM="none"
-            write_platform_config
+            GH_SYNC_ON=false
             remove_github_sync
-            msg_success "GitHub Issues sync is off (PLATFORM=\"none\" in docs/.platform-config)"
+            msg_success "GitHub Issues sync is off (its workflows are removed)"
         fi
     else
         prompt_yes_no GH_SYNC "Enable GitHub Issues sync (workflows + issue/PR templates)?" "no"
         if [ "$GH_SYNC" = "yes" ]; then
-            install_github_sync
-            # The Copilot pointer joins the dotfiles now that .github/ is in play.
-            _cp=".github/copilot-instructions.md"
-            if [ -f "$_cp" ]; then
-                setup_ai_file "" "$_cp" "$_cp"
-            elif ! _in_list "$_cp" "${NEED_CREATE[@]}"; then
-                NEED_CREATE+=("$_cp")
+            install_github_files
+            if github_sync_on; then
+                GH_SYNC_ON=true; GH_TURNED_ON=true
+                msg_success "GitHub Issues sync installed"
             fi
-            unset _cp
         else
             msg_step "Skipped GitHub Issues sync"
-        fi
-    fi
-
-    # --- Extra AI instruction dotfiles (Cursor, Windsurf, Copilot) ---
-    if [ ${#NEED_CREATE[@]} -gt 0 ]; then
-        echo ""
-        prompt_yes_no ADD_ALL_AI "Add all AI instructions (Cursor, Windsurf, Copilot)?" "no"
-        if [ "$ADD_ALL_AI" = "yes" ]; then
-            for rel_path in "${NEED_CREATE[@]}"; do
-                setup_ai_file "" "$rel_path" "$rel_path" "yes"
-            done
-        else
-            msg_step "Skipped extra AI instruction files"
         fi
     fi
 else
@@ -2448,8 +2342,8 @@ fi
 
 echo ""
 
-if [ "$PLATFORM" != "none" ] && { ${GH_TURNED_ON:-false} || [ "$GH_CHANGED" -gt 0 ]; }; then
-    echo "Next for GitHub sync: commit and push .github/ and docs/.platform-config, then ./sprint.sh sync --all"
+if $GH_SYNC_ON && { ${GH_TURNED_ON:-false} || [ "$GH_CHANGED" -gt 0 ]; }; then
+    echo "Next for GitHub sync: commit and push .github/, then ./sprint.sh sync --all"
     echo ""
 fi
 
@@ -2465,7 +2359,7 @@ if $UPDATE_MODE; then
     echo "  Scripts synced from src/ and docs/sprintbias.state reconciled"
 else
     msg_success "SprintBias installed to: $TARGET_PATH"
-    echo "Platform: $PLATFORM"
+    if $GH_SYNC_ON; then echo "GitHub sync: on"; else echo "GitHub sync: off"; fi
     echo "Files installed: $FILES_COPIED"
     echo ""
     echo "Directory structure created in docs/"

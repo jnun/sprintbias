@@ -9,6 +9,29 @@ renames that section to the new version and date on each bump.
 
 ## Unreleased
 
+## 0.0.167 — 2026-12-08
+
+### Changed
+
+- GitHub sync is on exactly when SprintBias's `.github/workflows/sync-tasks-to-issues.yml` is installed, because that workflow is what GitHub runs. Setup no longer writes `docs/.platform-config` and removes an old one on update; to turn sync off, answer no to **Keep GitHub Issues sync?** or delete that workflow. When your own workflow holds that name, `./sprint.sh sync` stops with one line asking you to rename it, instead of pushing and promising issue updates that never run.
+- GitHub sync works on your repository's default branch (`master`, `trunk`, …), not only `main`: `./sprint.sh sync` pushes to the branch `origin/HEAD` names, and the task-sync workflow runs on pushes to the default branch.
+- The sync workflows setup installs now call SprintBias at the release you installed (`@v<version>`) instead of `@main`, so a bad change to SprintBias never breaks your sync unasked; re-run `./setup.sh` to take newer workflows. When that release's tag is not on GitHub, setup writes `@main` and says so.
+- GitHub sync runs faster and makes fewer API calls: the task sync matches every task to its issue in one pass and reuses its issue list for the board, and the label workflow removes conflicting status labels in one edit.
+- `./sprint.sh validate` runs faster on projects with many finished tasks: a `done/` task gets the duplicate-ID check only, and every other folder keeps every check.
+- Setup no longer asks "Add all AI instructions (Cursor, Windsurf, Copilot)?" and no longer writes or edits `.cursorrules`, `.windsurfrules` or `.github/copilot-instructions.md`. Cursor, Windsurf and GitHub Copilot read `AGENTS.md`, which setup already points at the manual. Pointer blocks earlier installs wrote into those files stay where they are.
+
+### Fixed
+
+- `./sprint.sh sync` no longer pushes a commit of your own when there are no task changes; your unpushed commits go out only alongside task changes, as a plain `git push` would send them. A task moved between folders now counts once in its summary.
+- Setup warns when a project keeps its own workflow under a SprintBias sync workflow's name, since GitHub sync cannot run until that file is renamed.
+- GitHub task sync closes a deleted task's issue even when an earlier run had already labelled it `unknown`; before, such an issue stayed open.
+- `./sprint.sh ship 012` signs off a task whose file is named `012-…` again, and an id too long to be a number no longer wraps around to another task.
+- `ship` and `work` read task ids the same way: `ship 012` and `work 012` find the task whether its file is `012-…` or `12-…`, `12 012` runs it once, and `work` no longer wraps an id longer than 19 digits onto another task.
+- `./sprint.sh validate --fix` now repairs duplicate task IDs instead of stopping with "need a human". The older task keeps the ID; each other copy moves to the next free ID with a `**Renumbered from**: N (duplicate ID)` line, and links only it can mean follow it. Links that could mean either task are listed for you to decide. `--fix --dry-run` shows the plan first; a doing/ task a live run holds waits for the next run.
+- GitHub task sync now warns when two or more task files share an ID, naming every file and `./sprint.sh validate --fix`, and leaves that ID's issue and board card untouched until the files are fixed. Before, it silently kept one file and the other task never got an issue. Every other task syncs as usual.
+- A zero-padded task file (`012-…`) and `12-…` are now one task ID everywhere: `validate` reports them as a duplicate and `--fix` renumbers one, GitHub sync files `012-…` as task 12, and a lookup that finds both stops with one line naming the two files and `./sprint.sh validate --fix` instead of quietly picking one.
+- The GitHub label workflow now skips green with one warning when `GH_PROJECT_TOKEN` is not set, as the task sync does, instead of failing red. When it cannot remove the other status labels from an issue, it warns naming them instead of reporting them cleaned up.
+
 ## 0.0.166 — 2026-12-07
 
 ### Changed

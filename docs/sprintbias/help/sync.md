@@ -1,6 +1,6 @@
 Push task changes to GitHub.
 
-Commits and pushes task file changes to main, which triggers
+Commits and pushes task file changes to the default branch, triggering
 the GitHub Actions workflow that creates/updates issues.
 
 Usage:
@@ -8,7 +8,7 @@ Usage:
   ./sprint.sh sync --all      # sync all task files (needs the gh CLI)
 
 Requirements:
-  - A git repository on the main branch
+  - A git repository on its default branch (origin/HEAD or main)
   - An 'origin' remote to push to
   - GitHub sync installed (./setup.sh, under More options)
   - For --all: the gh CLI, logged in (gh auth login), and the

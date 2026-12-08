@@ -937,6 +937,22 @@ s20() {
         '[ "$rc" -eq 1 ] && [[ "$out" == *"▸ In review: 842 · Not in review: 843"* ]]'
     check "pipeline sign-off lists only named ids" \
         '[[ "$out" == *"#842 Thing 842"* && "$out" != *"#841 Thing 841 →"* ]]'
+
+    # fail: work read ids with $((10#...)), so 012 lost its file and a long id wrapped (#822).
+    rm -f "$B"/docs/tasks/*/*.md; : > "$STUB_EVENTS"
+    task 851; task 0852; task 855
+    out="$(work 0851 851 --no-break)"
+    check "012 then 12 names one task and runs it once" \
+        '[ "$(grep -c "^work-start 851 " "$STUB_EVENTS")" -eq 1 ] && [ -f "$B/docs/tasks/review/851-thing-851.md" ]'
+    out="$(work 0852 --dry-run)"
+    check "a zero-padded file resolves by the id as typed" '[[ "$out" == *"would work #0852 from next/"* ]]'
+    # 2^64 + 855: $((10#...)) wraps it onto 855.
+    out="$(work 18446744073709552471 --dry-run)"
+    check "an id past 19 digits names no task and never wraps" \
+        '[[ "$out" == *"No task 18446744073709552471 found"* && "$out" != *"#855"* ]]'
+    out="$(work 18446744073709552471 855 --dry-run)"
+    check "a long id and its wrapped twin stay two ids" \
+        '[[ "$out" == *"▸ #18446744073709552471"* && "$out" == *"▸ #855"* ]]'
 }
 # ── Runner: each group on its own board, all at once ──────────────────
 # Groups are balanced so none runs much past the others. Sections 9-14 set

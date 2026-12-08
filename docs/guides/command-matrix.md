@@ -241,7 +241,7 @@ profile				Create or update the project map — stack, code, commands, sources o
 profile show		Print the project map, no AI
 profile check		Map drift check, no AI — work + plan start run it; exit 1 when stale
 sync [--all]		Push task changes to GitHub (`--all` resyncs every task; needs `gh`)
-validate [--fix]	Integrity: IDs, edges, Tests paths; `--fix` repairs the safe ones (`--dry-run` shows them)
+validate [--fix]	Integrity: IDs, edges, Tests paths; `--fix` repairs the safe ones and renumbers duplicate IDs (`--dry-run` shows them)
 cleanup [--force]	Clear stale scratch files (lists them, asks y/N; `--force` skips the question)
 config				Interactive walk: AI provider + default model into config (terminal)
 config show			Each setting (CLI, PROVIDER, FAST, MODEL_DEFAULT, MODEL_<ROLE>) with its value and source (no AI)

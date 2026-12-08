@@ -70,7 +70,7 @@ for arg in "$@"; do
     # Bare numbers are TASK IDS — work just those tasks; a repeat runs once.
     [0-9]*)
       [[ "$arg" =~ ^[0-9]+$ ]] || _ids_only "$arg"
-      case " ${TASK_IDS[*]-} " in *" $((10#$arg)) "*) ;; *) TASK_IDS+=("$((10#$arg))") ;; esac
+      TASK_IDS+=("$arg")
       ;;
     # No silent ignore: an unknown flag or stray token is a mistake, not a no-op.
     -*|"") echo "✗ Unknown argument: $arg" >&2; echo "  See: ./sprint.sh help work" >&2; exit 1 ;;
@@ -79,6 +79,8 @@ for arg in "$@"; do
   esac
 done
 [ "$_next_is_jobs" -eq 1 ] && { echo "✗ --jobs needs a number" >&2; exit 1; }
+# 012 and 12 repeat one id: it runs once, kept as typed so 012-x.md resolves.
+if [ ${#TASK_IDS[@]} -gt 1 ]; then sprintbias_ids "${TASK_IDS[@]}"; TASK_IDS=("${_sb_ids[@]}"); fi
 [ "$_next_is_count" -eq 1 ] && { echo "✗ count needs a number: ./sprint.sh work count N" >&2; exit 1; }
 [ "$_next_is_plan" -eq 1 ] && { echo "✗ plan needs a number: ./sprint.sh work plan N" >&2; exit 1; }
 [ -n "$PLAN_ID" ] && [ ${#TASK_IDS[@]} -gt 0 ] && { echo "✗ work takes task ids or plan N, not both" >&2; exit 1; }
@@ -466,8 +468,8 @@ _rank_tasks() {
   local f id deps doing i=0 kind dep p n _a rows=""
   [ ${#TASK_FILES[@]} -gt 1 ] || { _CHAIN=" "; return 0; }
   for f in "${TASK_FILES[@]}"; do
-    id="$(task_id "$f")"; id=$((10#${id:-0})); deps=""
-    while read -r kind dep; do [ "$kind" != id ] || deps="$deps $((10#$dep))"; done <<REOF
+    sprintbias_id "$(task_id "$f")" || true; id="${_sb_tid:-0}"; deps=""
+    while read -r kind dep; do [ "$kind" = id ] && sprintbias_id "$dep" && deps="$deps $_sb_tid"; done <<REOF
 $(sprintbias_iter_id_list "$(sprintbias_meta_value "$f" "Depends on")")
 REOF
     if [[ "$f" == "$WORKING_DIR"/* ]]; then doing=0; else doing=1; fi
@@ -573,7 +575,8 @@ REOF
 }
 # _chain_of ID -> the chain length _rank_tasks found for ID (0 when unranked).
 _chain_of() {
-  local id=$((10#$1)) rest
+  local id rest
+  sprintbias_id "$1" || true; id="$_sb_tid"
   case "$_CHAIN" in
     *" $id:"*) rest="${_CHAIN#*" $id:"}"; printf '%s' "${rest%% *}" ;;
     *) printf '0' ;;
@@ -1673,7 +1676,7 @@ _follow_ons() {
     case "$held$_FOLLOW_SEEN" in *" $n "*) continue ;; esac
     p="$(sprintbias_meta_value "$f" Parent | tr -d '[:space:]')"
     p="${p#\#}"; p="${p%%[!0-9]*}"
-    [ -n "$p" ] && [ "$((10#$p))" -eq "$((10#$id))" ] || continue
+    sprintbias_id "$p" && [ "$_sb_tid" = "$key" ] || continue
     printf '%s\n' "$f"
   done
   return 0
@@ -1683,9 +1686,11 @@ _follow_ons() {
 # those that join this run (added to the plan's members when missing).
 _JOIN=()
 _take_follow_ons() {
-  local f n id m plan where pf
+  local f n id m plan where pf key pkey=""
   _JOIN=()
   id="$(task_id "$1")"
+  sprintbias_id "$id" || true; key="$_sb_tid"
+  [ -z "$PLAN_ID" ] || { sprintbias_id "$PLAN_ID" || true; pkey="$_sb_tid"; }
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     n="${f##*/}"; m="$(task_id "$n")"
@@ -1711,8 +1716,9 @@ _take_follow_ons() {
     if [ "$f" != "$NEXT_DIR/$n" ]; then move_file "$f" "$NEXT_DIR/$n"; f="$NEXT_DIR/$n"; fi
     plan="$(sprintbias_meta_value "$f" Plan | tr -d '[:space:]')"
     plan="${plan#\#}"; plan="${plan%%[!0-9]*}"
-    if [ -n "$PLAN_ID" ] && [ -n "$plan" ] && [ "$((10#$plan))" -eq "$((10#$PLAN_ID))" ]; then
-      case "$_PLAN_MEMBERS" in *" $((10#$m)) "*|*" $m "*) ;; *)
+    if [ -n "$pkey" ] && sprintbias_id "$plan" && [ "$_sb_tid" = "$pkey" ]; then
+      sprintbias_id "$m" || true
+      case "$_PLAN_MEMBERS" in *" $_sb_tid "*|*" $m "*) ;; *)
         pf="$(sprintbias_find_plan "$PLAN_ID" 2>/dev/null)" \
           && sprintbias_plan_add_member "$pf" "$m" >/dev/null 2>&1 || true
         _PLAN_MEMBERS="$_PLAN_MEMBERS$m "
@@ -2099,7 +2105,8 @@ _stall_check() {
     sprintbias_is_task_name "$n" || continue
     case "$busy" in *" $n "*) continue ;; esac
     if [ -n "$_STALL_SCOPE" ]; then
-      case "$_STALL_SCOPE" in *" $((10#$id)) "*|*" $id "*) ;; *) continue ;; esac
+      sprintbias_id "$id" || true
+      case "$_STALL_SCOPE" in *" $_sb_tid "*|*" $id "*) ;; *) continue ;; esac
     fi
     case "$_RUN_HOLD" in *" $n "*) continue ;; esac
     sprintbias_is_human_task "$f" && continue

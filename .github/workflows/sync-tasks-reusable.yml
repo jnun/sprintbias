@@ -3,9 +3,10 @@
 #
 # All sync logic lives here. This file exists separately from sync-tasks-to-issues.yml
 # because GitHub requires workflow_call (reusable) and push/workflow_dispatch triggers
-# to be in different files. User projects call this workflow remotely via
-# `uses: jnun/sprintbias/.github/workflows/sync-tasks-reusable.yml@main`, so updates
-# here are picked up automatically without users re-copying anything.
+# to be in different files. User projects call this workflow remotely at the
+# release they installed (`uses: jnun/sprintbias/.github/workflows/sync-tasks-reusable.yml@v<VERSION>`,
+# or @main when setup found no tag), so a change here reaches a project when it
+# re-runs ./setup.sh after the release that carries it.
 #
 # See also: sync-tasks-to-issues.yml (the thin caller wrapper)
 
@@ -176,18 +177,11 @@ jobs:
                   tid: ($tag // ([(.title // "") | capture("^Task (?<n>[0-9]+):") | .n] | first)),
                   tagged: ($tag != null), number, id: .node_id, state: (.state | ascii_upcase), labels: [.labels[].name],
                   title: (.title // ""), body: (.body // "")
-                } | select(.tid != null)' "$raw" 2>>"$err" | jq -c -s 'sort_by((.tagged | not), .number) | .[]' >"$1"; then
+                } | select(.tid != null) | .tid |= sub("^0+(?=[0-9])"; "")' "$raw" 2>>"$err" | jq -c -s 'sort_by((.tagged | not), .number) | .[]' >"$1"; then
               LIST_ERR=$(head -1 "$err")
               : > "$1"
               return 1
             fi
-          }
-
-          # task_issue CACHE TID FIELD: FIELD (number, id, state, labels) of the
-          # first issue for task TID (tagged, then oldest); empty when none.
-          task_issue() {
-            jq -r -n --arg t "$2" --arg f "$3" \
-              'first(inputs | select(.tid == $t)) | .[$f] | if type == "array" then join(" ") else . end' "$1"
           }
 
           # create_issue TID TITLE BODY LABEL: open the task's issue (closed when
@@ -267,9 +261,15 @@ jobs:
           # norm TEXT: TEXT without carriage returns or trailing spaces, so a
           # body GitHub stored with CRLF compares equal to the file's.
           norm() { printf '%s\n' "$1" | tr -d '\r' | sed 's/[[:space:]]*$//'; }
-          # label_of NAME: the issue's label that is NAME in any letter case,
-          # by its own name; a label sharing a word (needs-review) is not NAME.
-          label_of() { grep -ixF -- "$1" <<<"$labels" | head -1 || true; }
+          # label_of NAME: sets have to the issue's label that is NAME in any
+          # letter case, by its own name, or ""; a label sharing a word
+          # (needs-review) is not NAME.
+          label_of() {
+            local l; have=""
+            shopt -s nocasematch
+            while IFS= read -r l; do [[ "$l" != "$1" ]] || { have="$l"; break; }; done <<<"$labels"
+            shopt -u nocasematch
+          }
 
           # An empty listing would open a new issue for every task: a failed
           # listing stops the run instead.
@@ -278,66 +278,96 @@ jobs:
             exit 1
           }
 
-          # Filesystem: tid, folder, file (a task id in two folders: the later
-          # folder). The Projects step reads this list too.
+          # Filesystem: tid, folder, file. The Projects step reads this list
+          # too. The id drops leading zeros, so 012-x.md is task 12, as an issue
+          # tag is. A task id held by two or more files, in one folder or
+          # several, is warned and left out here and from the orphans below,
+          # so its issue and card stay as they are until the files are fixed.
           for folder in $STATUS_FOLDERS; do
             for f in "$TASKS_PATH/$folder"/[0-9]*.md; do
               [ -f "$f" ] || continue
-              printf '%s\t%s\t%s\n' "$(basename "$f" | grep -oE '^[0-9]+')" "$folder" "$f"
+              tid="${f##*/}"; tid="${tid%%[!0-9]*}"; tid="${tid#"${tid%%[!0]*}"}"
+              printf '%s\t%s\t%s\n' "${tid:-0}" "$folder" "$f"
             done
-          done | awk -F'\t' '!($1 in row) { ids[n++] = $1 } { row[$1] = $0 } END { for (i = 0; i < n; i++) print row[ids[i]] }' \
-            > /tmp/fs.tsv
+          done | awk -F'\t' -v dups=/tmp/dups.tsv '
+            !($1 in row) { ids[n++] = $1 }
+            { row[$1] = $0; files[$1] = (count[$1]++ ? files[$1] ", " : "") $3 }
+            END {
+              printf "" > dups
+              for (i = 0; i < n; i++) {
+                if (count[ids[i]] > 1) print ids[i] "\t" files[ids[i]] > dups
+                else print row[ids[i]]
+              }
+            }' > /tmp/fs.tsv
+          while IFS=$'\t' read -r tid files; do
+            echo "::warning::Task $tid is held by more than one file ($files), so its issue and board card were left as they are. Run ./sprint.sh validate --fix to give each file its own ID."
+          done < /tmp/dups.tsv
           # The work: every task file, then every tagged issue whose task has no
           # file in a status folder ("-" marks an empty field). An untagged
           # issue with no file is a person's own "Task N:" issue: left alone.
           jq -r -s 'map(select(.tagged)) | unique_by(.tid)[] | .tid' /tmp/issues.json > /tmp/gh_tids.txt
           {
             awk -F'\t' '{ print "task\t" $0 }' /tmp/fs.tsv
-            awk -F'\t' 'NR == FNR { fs[$1]; next } !($1 in fs) { print "orphan\t" $1 "\t-\t-" }' /tmp/fs.tsv /tmp/gh_tids.txt
+            awk -F'\t' 'FILENAME != "/tmp/gh_tids.txt" { fs[$1]; next } !($1 in fs) { print "orphan\t" $1 "\t-\t-" }' /tmp/fs.tsv /tmp/dups.tsv /tmp/gh_tids.txt
           } > /tmp/work.tsv
           TOTAL=$(wc -l < /tmp/work.tsv | tr -d ' ')
           echo "Task files: $(wc -l < /tmp/fs.tsv | tr -d ' '), task issues: $(wc -l < /tmp/gh_tids.txt | tr -d ' ')"
 
+          # One join gives each work line its issue (the first for the task:
+          # tagged, then oldest), as nine NUL-ended fields: kind, tid, folder,
+          # file, number, state, labels (one a line), title, body. Fields with
+          # no issue are empty; NUL bytes are dropped, as a shell read drops them.
+          jq -j -R -n --slurpfile issues /tmp/issues.json '
+            (reduce $issues[] as $i ({}; .[$i.tid] //= $i)) as $by
+            | inputs | split("\t") | ($by[.[1]] // {}) as $i
+            | . + [($i.number // "" | tostring), $i.state // "", ($i.labels // [] | join("\n")), $i.title // "", $i.body // ""]
+            | map(gsub("\u0000"; "") + "\u0000") | add' /tmp/work.tsv > /tmp/work.bin
+          row() {
+            local f
+            for f in kind tid folder file num state labels title body; do
+              IFS= read -r -d '' -u 3 "$f" || return
+            done
+          }
+          # write WHAT GH-ARGS...: one issue write, then the pace. A failure
+          # warns "could not be WHAT", adds one to FAILED and returns 1.
+          write() {
+            local what="$1"; shift
+            if gh "$@" >/dev/null; then pace; return 0; fi
+            echo "::warning::Task $tid: #$num could not be $what"
+            FAILED=$((FAILED + 1)); pace; return 1
+          }
+
           i=0
-          while IFS=$'\t' read -r kind tid folder file; do
+          while row; do
             if [ "$SECONDS" -ge "$BUDGET" ]; then
               LEFT=$((TOTAL - i))
               echo "::warning::Stopped after ${BUDGET}s of writing with $LEFT task(s) left; the next run syncs them."
               break
             fi
             i=$((i + 1))
-            ISSUE=$(jq -c -n --arg t "$tid" 'first(inputs | select(.tid == $t)) // empty' /tmp/issues.json)
-            num="" state="" labels=""
-            if [ -n "$ISSUE" ]; then
-              num=$(jq -r .number <<<"$ISSUE"); state=$(jq -r .state <<<"$ISSUE")
-              labels=$(jq -r '.labels[]' <<<"$ISSUE")
-            fi
 
             # An issue whose task has no file → label "unknown"; closed as not
             # planned when no file for the task is left anywhere (deleted).
             if [ "$kind" = orphan ]; then
-              [ -z "$(label_of unknown)" ] || continue
-              ARGS=()
-              for l in $STATUS_FOLDERS; do
-                have=$(label_of "$l"); [ -z "$have" ] || ARGS+=(--remove-label "$have")
-              done
-              if gh issue edit "$num" ${ARGS[@]+"${ARGS[@]}"} --add-label unknown >/dev/null; then
-                echo "Labelled #$num as unknown (task $tid has no file in a status folder)"
-                K=$((K + 1))
-              else
-                echo "::warning::Task $tid: #$num could not be labelled unknown"
-                FAILED=$((FAILED + 1))
+              # The label waits for its absence; the close check below always
+              # runs, so an issue labelled unknown earlier still closes once its
+              # file is deleted.
+              label_of unknown
+              if [ -z "$have" ]; then
+                ARGS=()
+                for l in $STATUS_FOLDERS; do
+                  label_of "$l"; [ -z "$have" ] || ARGS+=(--remove-label "$have")
+                done
+                if write "labelled unknown" issue edit "$num" ${ARGS[@]+"${ARGS[@]}"} --add-label unknown; then
+                  echo "Labelled #$num as unknown (task $tid has no file in a status folder)"
+                  K=$((K + 1))
+                fi
               fi
-              pace
               if [ "$state" = OPEN ] && [ -z "$(find "$TASKS_PATH" -name "${tid}-*.md" -type f | head -1)" ]; then
-                if gh issue close "$num" --comment "Task file deleted" --reason "not planned" >/dev/null; then
+                if write closed issue close "$num" --comment "Task file deleted" --reason "not planned"; then
                   echo "Closed #$num (task $tid deleted)"
                   X=$((X + 1))
-                else
-                  echo "::warning::Task $tid: #$num could not be closed"
-                  FAILED=$((FAILED + 1))
                 fi
-                pace
               fi
               continue
             fi
@@ -361,46 +391,32 @@ jobs:
             # A matched issue: one edit for whatever differs (title, body,
             # status label), then close or reopen to match done/.
             ARGS=()
-            [ "$(jq -r .title <<<"$ISSUE")" = "Task $tid: $TITLE" ] || ARGS+=(--title "Task $tid: $TITLE")
+            [ "$title" = "Task $tid: $TITLE" ] || ARGS+=(--title "Task $tid: $TITLE")
             # The body rewrite also tags an issue found by its title.
-            [ "$(norm "$(jq -r '.body // ""' <<<"$ISSUE")")" = "$(norm "$BODY")" ] || ARGS+=(--body "$BODY")
+            [ "$(norm "$body")" = "$(norm "$BODY")" ] || ARGS+=(--body "$BODY")
             for l in $STATUS_FOLDERS unknown; do
               [ "$l" != "$folder" ] || continue
-              have=$(label_of "$l"); [ -z "$have" ] || ARGS+=(--remove-label "$have")
+              label_of "$l"; [ -z "$have" ] || ARGS+=(--remove-label "$have")
             done
-            [ -n "$(label_of "$folder")" ] || ARGS+=(--add-label "$folder")
+            label_of "$folder"; [ -n "$have" ] || ARGS+=(--add-label "$folder")
             wrote=""
-            if [ ${#ARGS[@]} -gt 0 ]; then
-              if gh issue edit "$num" "${ARGS[@]}" >/dev/null; then
-                wrote=1
-              else
-                echo "::warning::Task $tid: #$num could not be updated"
-                FAILED=$((FAILED + 1))
-              fi
-              pace
+            if [ ${#ARGS[@]} -gt 0 ] && write updated issue edit "$num" "${ARGS[@]}"; then
+              wrote=1
             fi
             if [ "$folder" = "done" ] && [ "$state" = OPEN ]; then
-              if gh issue close "$num" --reason completed >/dev/null; then
+              if write closed issue close "$num" --reason completed; then
                 X=$((X + 1)) wrote=1
-              else
-                echo "::warning::Task $tid: #$num could not be closed"
-                FAILED=$((FAILED + 1))
               fi
-              pace
             elif [ "$folder" != "done" ] && [ "$state" = CLOSED ]; then
-              if gh issue reopen "$num" >/dev/null; then
+              if write reopened issue reopen "$num"; then
                 wrote=1
-              else
-                echo "::warning::Task $tid: #$num could not be reopened"
-                FAILED=$((FAILED + 1))
               fi
-              pace
             fi
             if [ -n "$wrote" ]; then
               echo "Updated #$num (task $tid, $folder)"
               U=$((U + 1))
             fi
-          done < /tmp/work.tsv
+          done 3< /tmp/work.bin
 
           # Failures fail the run in Summary, after the board step ran.
           {
@@ -417,9 +433,11 @@ jobs:
         # Runs whenever a project number is set: brings every task's card to
         # its folder (GITHUB_TOKEN labels start no label workflow).
         if: inputs.project_number != ''
-        # It lists issues after the sync step, so an issue created this run
-        # gets its card this run, and it writes only the cards that differ.
+        # It reads the sync step's issue list, listed again when that step
+        # created issues so they get their cards this run, and it writes only
+        # the cards that differ.
         env:
+          CREATED: ${{ steps.sync.outputs.created }}
           GH_PROJECT_TOKEN: ${{ secrets.GH_PROJECT_TOKEN }}
           REPO_TOKEN: ${{ secrets.token || secrets.GITHUB_TOKEN }}
           PROJECT_NUM: ${{ inputs.project_number }}
@@ -442,25 +460,17 @@ jobs:
           pace() { [ "$PACE" = 0 ] || sleep "$PACE"; }
           ghp() { GH_TOKEN="$GH_PROJECT_TOKEN" gh "$@"; }
 
-          # project_json KIND — the Status field of the project, for an owner
-          # of one kind (user or organization). Each kind is asked alone: a
-          # combined query always errors on the kind the owner is not.
-          project_json() {
-            ghp api graphql -f query="
-              query(\$owner: String!, \$num: Int!) {
-                $1(login: \$owner) {
-                  projectV2(number: \$num) {
-                    id
-                    field(name: \"Status\") {
-                      ... on ProjectV2SingleSelectField { id options { id name } }
-                    }
-                  }
-                }
-              }" -f owner="$PROJECT_OWNER" -F num="$PROJECT_NUM" 2>>"$ERR" \
-              | jq -c --arg k "$1" '.data[$k].projectV2 // empty' 2>/dev/null
-          }
-          PROJECT="$(project_json user)"
-          [ -n "$PROJECT" ] || PROJECT="$(project_json organization)"
+          # The project and its Status field. One query asks for the owner as a
+          # user and as an organization: GitHub answers NOT_FOUND for the kind
+          # the owner is not (gh exits 1) and still returns the other's data.
+          FIELD_SEL='field(name: "Status") { ... on ProjectV2SingleSelectField { id options { id name color description } } }'
+          PROJECT="$(ghp api graphql -f query="
+            query(\$owner: String!, \$num: Int!) {
+              user(login: \$owner) { projectV2(number: \$num) { id $FIELD_SEL } }
+              organization(login: \$owner) { projectV2(number: \$num) { id $FIELD_SEL } }
+            }
+          " -f owner="$PROJECT_OWNER" -F num="$PROJECT_NUM" 2>"$ERR" \
+            | jq -c '(.data.user.projectV2 // .data.organization.projectV2) // empty' 2>/dev/null)"
           PROJECT_ID="$(jq -r '.id // empty' <<<"$PROJECT" 2>/dev/null)"
           if [ -z "$PROJECT_ID" ]; then
             echo "::warning::Project $PROJECT_NUM of $PROJECT_OWNER not found: check PROJECT_NUMBER and that GH_PROJECT_TOKEN can read the project. $(head -1 "$ERR")"
@@ -474,14 +484,19 @@ jobs:
             exit 0
           fi
 
-          # The shared lookup maps task ids to issue node ids, by the tag line
-          # (a title edit keeps the card). The board is optional: a failed
-          # listing warns and leaves the issue sync green.
-          . "$RUNNER_TEMP/sprintbias-sync.sh"
-          if ! GH_TOKEN="$REPO_TOKEN" task_issues /tmp/board_issues.json; then
-            echo "::warning::Could not list issues for the Project board: $LIST_ERR"
-            echo "::endgroup::"
-            exit 0
+          # The sync step's issue list maps task ids to issue node ids, by the
+          # tag line (a title edit keeps the card); issues it created need a
+          # new listing. The board is optional: a failed listing warns and
+          # leaves the issue sync green.
+          ISSUES=/tmp/issues.json
+          if [ "${CREATED:-}" != 0 ] || [ ! -f "$ISSUES" ]; then
+            . "$RUNNER_TEMP/sprintbias-sync.sh"
+            ISSUES=/tmp/board_issues.json
+            if ! GH_TOKEN="$REPO_TOKEN" task_issues "$ISSUES"; then
+              echo "::warning::Could not list issues for the Project board: $LIST_ERR"
+              echo "::endgroup::"
+              exit 0
+            fi
           fi
 
           # The board's cards, every page, one JSON line each: {c: issue node
@@ -520,24 +535,28 @@ jobs:
             [ -n "$id" ] || echo "::warning::The Project has no Status option named \"$folder\", so its tasks' cards were not set."
           done
 
+          # One join gives each task file its issue's node id (the first for
+          # the task: tagged, then oldest), its card id and its Status option.
+          # A field is empty only when the ones after it are too, so a tab
+          # read keeps them in place.
+          jq -r -R -n --slurpfile issues "$ISSUES" --slurpfile cards /tmp/board_items.json '
+            (reduce $issues[] as $i ({}; .[$i.tid] //= $i.id)) as $node
+            | (reduce $cards[] as $c ({}; .[$c.c] //= $c)) as $card
+            | inputs | split("\t") | (($node[.[0]] // "") as $n | [.[0], .[1], $n, $card[$n].i // "", $card[$n].o // ""])
+            | @tsv' /tmp/fs.tsv > /tmp/board_work.tsv
+
           SET=0 ADDED=0 SAME=0 NOISSUE=0 LEFT=0 i=0
           TOTAL=$(wc -l < /tmp/fs.tsv | tr -d ' ')
-          while IFS=$'\t' read -r tid folder file; do
+          while IFS=$'\t' read -r tid folder NODE_ID ITEM_ID CUR; do
             if [ "$SECONDS" -ge "$BUDGET" ]; then
               LEFT=$((TOTAL - i))
               echo "::warning::Stopped after ${BUDGET}s with $LEFT card(s) left; the next run sets them."
               break
             fi
             i=$((i + 1))
-            OPT_ID="$(tr ' ' '\n' <<<"$OPTS" | sed -n "s/^$folder=//p")"
+            OPT_ID="${OPTS#* "$folder"=}"; OPT_ID="${OPT_ID%% *}"
             [ -n "$OPT_ID" ] || continue
-            NODE_ID="$(task_issue /tmp/board_issues.json "$tid" id)"
             if [ -z "$NODE_ID" ]; then NOISSUE=$((NOISSUE + 1)); continue; fi
-            CARD="$(jq -c -n --arg c "$NODE_ID" 'first(inputs | select(.c == $c)) // empty' /tmp/board_items.json)"
-            ITEM_ID="" CUR=""
-            if [ -n "$CARD" ]; then
-              ITEM_ID="$(jq -r .i <<<"$CARD")"; CUR="$(jq -r .o <<<"$CARD")"
-            fi
             if [ "$CUR" = "$OPT_ID" ]; then SAME=$((SAME + 1)); continue; fi
 
             if [ -z "$ITEM_ID" ]; then
@@ -564,7 +583,7 @@ jobs:
               echo "::warning::Task $tid: setting Status to \"$folder\" failed: $(head -1 "$ERR")"
             fi
             pace
-          done < /tmp/fs.tsv
+          done < /tmp/board_work.tsv
 
           echo "Board: set=$SET added=$ADDED unchanged=$SAME no_issue=$NOISSUE left=$LEFT"
           echo "::endgroup::"

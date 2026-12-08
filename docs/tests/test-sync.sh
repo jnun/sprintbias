@@ -7,8 +7,10 @@
 # stays staged), a rerun after a rejected push pushes the waiting commit, and
 # a task moved with plain mv lands on the remote in one folder only, the
 # printed fix after a rejection works with other work staged, a stopped commit
-# restores the index, non-ASCII task names sync, and .platform-config reads
-# the way setup reads it.
+# restores the index, non-ASCII task names sync, sync is on exactly when
+# SprintBias's own sync-tasks-to-issues.yml is installed (the same ownership
+# check as setup), and sync works on the default branch origin/HEAD names
+# (main when unset).
 # Runs in a scratch repo with a local bare remote and a fake gh on PATH;
 # never against this repo.
 
@@ -17,6 +19,8 @@ set -euo pipefail
 PASS=0
 FAIL=0
 SPRINTBIAS_SRC="$(cd "$(dirname "$0")/../sprintbias" && pwd)"
+REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+SYNC_WF=".github/workflows/sync-tasks-to-issues.yml"
 BASE_TMP="${TMPDIR:-/tmp}"
 ROOT=$(mktemp -d "$BASE_TMP/test-sync.XXXXXX")
 trap 'rm -rf "$ROOT"' EXIT
@@ -59,7 +63,8 @@ setup() {
     cp "$SPRINTBIAS_SRC/lib.sh" "$P/docs/sprintbias/"
     cp -R "$SPRINTBIAS_SRC/cli" "$P/docs/sprintbias/"
     for f in backlog next doing review done; do mkdir -p "$P/docs/tasks/$f"; touch "$P/docs/tasks/$f/.gitkeep"; done
-    printf 'PLATFORM="github-issues"\n' > "$P/docs/.platform-config"
+    mkdir -p "$P/.github/workflows"
+    cp "$REPO_ROOT/src/$SYNC_WF" "$P/$SYNC_WF"
     echo "# Task 1" > "$P/docs/tasks/doing/1-a.md"
     echo "app" > "$P/app.txt"
     git -C "$P" add -A
@@ -85,7 +90,7 @@ assert_stopped() {
 
 echo "Test 1: sync not installed stops before staging"
 setup
-rm "$P/docs/.platform-config"
+rm "$P/$SYNC_WF"
 echo "# Task 2" > "$P/docs/tasks/backlog/2-b.md"
 before=$(head_of "$P")
 run_sync
@@ -227,21 +232,66 @@ run_sync
 if [ "$rc" = 0 ]; then pass "exits 0"; else fail "exits 0 (got: $out)"; fi
 check "remote has the task" git -C "$R" cat-file -e "main:docs/tasks/backlog/2-café.md"
 
-echo "Test 14: docs/.platform-config reads the way setup reads it"
-# guards: a hand edit that drops or swaps the quotes, or saves CRLF; setup keeps sync on for these
-for line in "PLATFORM=github-issues" "PLATFORM='github-issues'" $'PLATFORM="github-issues"\r'; do
-    setup
-    printf '%s\n' "$line" > "$P/docs/.platform-config"
-    echo "# Task 2" > "$P/docs/tasks/backlog/2-b.md"
-    run_sync
-    if [ "$rc" = 0 ]; then pass "syncs with: $line"; else fail "syncs with: $line (got: $out)"; fi
-done
+echo "Test 14: sync is on exactly when SprintBias's own workflow is installed"
+# guards: setup recorded sync on while the project kept its own workflow of
+# that name, so sync pushed and promised issue updates that never ran
+own_pattern() { grep -o "grep -qiE '[^']*'" "$1" | head -n 1; }
+check "sync.sh and setup.sh share one ownership pattern" \
+    [ "$(own_pattern "$SPRINTBIAS_SRC/scripts/sync.sh")" = "$(own_pattern "$REPO_ROOT/setup.sh")" ]
 setup
-printf 'PLATFORM="none"\n' > "$P/docs/.platform-config"
+printf 'name: Our own sync\non: push\n' > "$P/$SYNC_WF"
 echo "# Task 2" > "$P/docs/tasks/backlog/2-b.md"
 before=$(head_of "$P")
 run_sync
-assert_stopped "./setup.sh" "$before"
+assert_stopped "$SYNC_WF is your own workflow" "$before"
+check "one error line, naming the rename" [ "$(grep -c "ERROR.*Rename it" <<<"$out")" = 1 ]
+if has "$out" "GitHub Actions will update"; then fail "promises no issue updates"; else pass "promises no issue updates"; fi
+
+echo "Test: an unpushed commit of the person's own, no task changes"
+# guards: sync counted every unpushed commit as waiting and pushed a person's WIP commit
+setup
+echo "wip" >> "$P/app.txt"
+git -C "$P" commit -q -am "WIP: my unfinished feature"
+before=$(git --git-dir="$R" rev-parse main)
+run_sync
+check "exits 0 with nothing to sync" [ "$rc" = 0 ]
+if has "$out" "No task changes to sync."; then pass "says there are no task changes"; else fail "says there are no task changes (got: $out)"; fi
+check "the person's commit stays unpushed" [ "$(git --git-dir="$R" rev-parse main)" = "$before" ]
+
+echo "Test: one task moved between folders counts once"
+# guards: a backlog → next move printed "backlog: 1, next: 1" and "Synced 2 file(s)"
+setup
+git -C "$P" mv docs/tasks/doing/1-a.md docs/tasks/review/1-a.md
+run_sync
+check "exits 0" [ "$rc" = 0 ]
+if has "$out" "Synced 1 file(s)"; then pass "counts the move once"; else fail "counts the move once (got: $out)"; fi
+if has "$out" "doing:"; then fail "names no line for the folder it left"; else pass "names no line for the folder it left"; fi
+
+echo "Test: a project whose default branch is master syncs to master"
+# guards: sync refused every branch but main, so a master or trunk project could not sync
+setup
+git -C "$P" branch -q -m main master
+git -C "$P" push -q -u origin master
+git --git-dir="$R" symbolic-ref HEAD refs/heads/master
+git -C "$P" remote set-head origin master >/dev/null
+echo "# Task 2" > "$P/docs/tasks/backlog/2-b.md"
+run_sync
+check "exits 0" [ "$rc" = 0 ]
+if has "$out" "origin/master"; then pass "names origin/master"; else fail "names origin/master (got: $out)"; fi
+check "remote master has the task" git -C "$R" cat-file -e master:docs/tasks/backlog/2-b.md
+# A branch other than the default stops and names the default.
+git -C "$P" checkout -q -b feature
+echo "# Task 3" > "$P/docs/tasks/backlog/3-c.md"
+before=$(git -C "$P" rev-parse HEAD)
+run_sync
+check "exits 1 off the default branch" [ "$rc" = 1 ]
+if has "$out" "git checkout master"; then pass "names git checkout master"; else fail "names git checkout master (got: $out)"; fi
+check "no new commit off the default branch" [ "$(git -C "$P" rev-parse HEAD)" = "$before" ]
+# No origin/HEAD reads as main.
+git -C "$P" checkout -q master
+git -C "$P" remote set-head origin -d >/dev/null
+run_sync
+if has "$out" "git checkout main"; then pass "an unknown default branch reads as main"; else fail "an unknown default branch reads as main (got: $out)"; fi
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

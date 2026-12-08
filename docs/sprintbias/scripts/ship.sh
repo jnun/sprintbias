@@ -141,10 +141,8 @@ sprintbias_defer_human_test() {
         { print }' "$plan" > "$tmp" && cat "$tmp" > "$plan"
     rm -f "$tmp"
     for f in "Plan:none" "From plan:$pid" "Deferred:$today — plan $pid closes without this test; run it later, then ./sprint.sh ship --accept $hid"; do
-        _sprintbias_write_field "$ht" "${f%%:*}" "${f#*:}" || {
-            tmp=$(mktemp "${TMPDIR:-/tmp}/sprintbias-defer.XXXXXX") || return 1
-            awk -v line="**${f%%:*}**: ${f#*:}" 'NR == 1 { print; print ""; print line; next } { print }' "$ht" > "$tmp" \
-                && cat "$tmp" > "$ht"; rm -f "$tmp"; }
+        # Writes under **Depends on**, else under the title line.
+        _sprintbias_write_field "$ht" "${f%%:*}" "${f#*:}" || true
     done
     case "$ht" in docs/tasks/review/*) ;; *)
         mkdir -p docs/tasks/review
@@ -242,13 +240,14 @@ for _arg in "$@"; do
     plan:[0-9]*) PLAN_ID="${_arg#plan:}" ;;
     -h|--help) exec "$(dirname "${BASH_SOURCE[0]}")/../../../sprint.sh" help ship ;;
     [0-9]*)    case "$_arg" in *[!0-9]*) echo "Unknown argument: $_arg (try: ./sprint.sh help ship)" >&2; exit 2 ;; esac
-               _arg=$((10#$_arg))   # 012 and 12 name one task
                [ -z "$ONLY_ID" ] && ONLY_ID="$_arg"
-               case " ${IDS[*]-} " in *" $_arg "*) ;; *) IDS+=("$_arg") ;; esac ;;
+               IDS+=("$_arg") ;;
     *)         echo "Unknown argument: $_arg (try: ./sprint.sh help ship)" >&2; exit 2 ;;
   esac
 done
 unset _arg
+# 012 and 12 repeat one id: it ships once, kept as typed so 012-x.md resolves.
+if [ "${#IDS[@]}" -gt 1 ]; then sprintbias_ids "${IDS[@]}"; IDS=("${_sb_ids[@]}"); fi
 [ "$_next_is_jobs" -eq 1 ] && { echo "✗ --jobs needs a number" >&2; exit 2; }
 # The breaker before sign-off runs in parallel: 4 at a time in fast mode, 2
 # otherwise; --steady one at a time; --jobs N sets the count.
@@ -484,11 +483,12 @@ fi
 
 # ── Gather review/ tasks (optionally a single id) ────────────────────
 declare -a TASKS=() PLAN_WAIT=()
+_only_key=""; [ -z "$ONLY_ID" ] || { sprintbias_id "$ONLY_ID"; _only_key="$_sb_tid"; }
 while IFS= read -r f; do
   [ -f "$f" ] || continue
   sprintbias_is_task_name "$(basename "$f")" || continue
   if [ -n "$ONLY_ID" ]; then
-    [ "$(basename "$f" | grep -oE '^[0-9]+')" = "$ONLY_ID" ] || continue
+    sprintbias_id "$(task_id "$f")" && [ "$_sb_tid" = "$_only_key" ] || continue
   fi
   # A plan's human test is the person's to run; it closes with ship plan:N.
   if sprintbias_is_human_task "$f"; then

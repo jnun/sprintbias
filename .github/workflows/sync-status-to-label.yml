@@ -1,6 +1,9 @@
 # Sync issue labels to GitHub Project status columns
 # Powered by SprintBias: https://github.com/jnun/sprintbias
 #
+# It calls the SprintBias release this project installed (the tag on `uses:`
+# below, or main when setup found no tag); it updates when ./setup.sh re-runs.
+#
 # HOW IT WORKS:
 # When a person applies a label to an issue that matches a folder name in
 # docs/tasks/ (e.g., "backlog", "next", "doing"), this workflow updates the

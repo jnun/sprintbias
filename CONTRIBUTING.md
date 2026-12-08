@@ -42,7 +42,7 @@ it doesn't.
 | `sprint.sh`, `DOCUMENTATION.md`, `GETSTARTED.md` | yes, via `release.sh` | Launcher, user manual, onboarding guide |
 | `docs/*/.TEMPLATE-*` | yes, via `release.sh` | Work-item templates; `create-*.sh` reads the `docs/` copy |
 | `src/.github/` | yes, edit in `src/` | GitHub workflows and issue/PR templates; no `docs/` copy |
-| `pointer_block` in `setup.sh` | yes, written at install | The one AI pointer text: `CLAUDE.md`, `AGENTS.md`, `.cursorrules`, `.windsurfrules`, `.github/copilot-instructions.md` |
+| `pointer_block` in `setup.sh` | yes, written at install | The one AI pointer text: `CLAUDE.md` and `AGENTS.md` (Cursor, Windsurf and Copilot read `AGENTS.md`) |
 | Everything else under `docs/` (`tasks/`, `plans/`, `bugs/`, `features/`, `ideas/`, `crew/`, `history/`, `tests/`, `guides/`, …) | folder only | Our own work, test suite, and maintainer guides; users get the folders empty |
 | `docs/sprintbias.conf`, `.local.conf`, `.state` | no | This repo's own settings and ID counters; `setup.sh` writes each project its own |
 | `setup.sh`, `install.sh`, `release.sh` | no | Installer, curl bootstrap, mirror tool |
@@ -87,7 +87,9 @@ source; `src/` holds no copy.
    rm -rf /tmp/test-sprint
    ```
 
-6. **Commit** (maintainer). `release.sh` prints a suggested message.
+6. **Commit, tag and push** (maintainer). `release.sh` prints the commit
+   message, `git tag v<VERSION>` and `git push origin main v<VERSION>`.
+   Installs call the sync workflows at that tag, so push it with the commit.
 
 Agents do steps 1–4, then stop.
 

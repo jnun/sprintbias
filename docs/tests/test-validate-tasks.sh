@@ -55,7 +55,7 @@ EOF
 
 assert_contains() {
     local desc="$1" haystack="$2" needle="$3"
-    if grep -qF "$needle" <<<"$haystack"; then
+    if grep -qF -- "$needle" <<<"$haystack"; then
         echo "  PASS: $desc"
         PASS=$((PASS + 1))
     else
@@ -66,7 +66,7 @@ assert_contains() {
 
 assert_not_contains() {
     local desc="$1" haystack="$2" needle="$3"
-    if grep -qF "$needle" <<<"$haystack"; then
+    if grep -qF -- "$needle" <<<"$haystack"; then
         echo "  FAIL: $desc (should not contain '$needle')"
         FAIL=$((FAIL + 1))
     else
@@ -489,6 +489,373 @@ mkdir -p "$TMPDIR/docs/tasks/blocked"; : > "$TMPDIR/docs/tasks/blocked/.gitkeep"
 (cd "$TMPDIR" && bash docs/sprintbias/scripts/validate-tasks.sh --fix >/dev/null 2>&1) || true
 [ ! -d "$TMPDIR/docs/tasks/blocked" ] && { echo "  PASS: --fix removes a blocked/ holding only .gitkeep"; PASS=$((PASS + 1)); } \
     || { echo "  FAIL: --fix left an empty blocked/ with .gitkeep"; FAIL=$((FAIL + 1)); }
+
+# --- Duplicate task IDs: --fix renumbers every copy but the older one ---
+V="docs/sprintbias/scripts/validate-tasks.sh"
+tree_sum() { (cd "$TMPDIR" && find docs -type f ! -path 'docs/sprintbias/*' -o -name sprintbias.state | sort | xargs cat | cksum); }
+
+echo "Test: contactcmd shape — a 5daydocs-era review/ task and a current doing/ task share 68 (fail: one of each pair never gets a GitHub issue)"
+setup
+mkdir -p "$TMPDIR/docs/plans"
+printf 'TASK_ID=85\n' > "$TMPDIR/docs/sprintbias.state"
+cat > "$TMPDIR/docs/tasks/review/68-old-import.md" <<'EOF'
+# Task 68: Old import
+
+**Status**: done
+
+## Problem
+
+Imported from 5daydocs.
+EOF
+cat > "$TMPDIR/docs/tasks/doing/68-current-sync.md" <<'EOF'
+# Task 68: Current sync
+
+**Created**: 2026-11-01
+**Plan**: 9
+**Depends on**: 70
+**Dependents**: none
+
+## Problem
+
+Current work.
+EOF
+good_task 70 "Dep target" none 68 > "$TMPDIR/docs/tasks/backlog/70-dep-target.md"
+good_task 71 "Names 68" 68 > "$TMPDIR/docs/tasks/backlog/71-names-68.md"
+printf '# Plan 9: Sync\n\n## Member tasks\n\n- #68 — Current sync\n' > "$TMPDIR/docs/plans/9-sync.md"
+# Second duplicate pair: the doing/ copy is CRLF.
+good_task 79 "Old review" > "$TMPDIR/docs/tasks/review/79-old-review.md"
+good_task 79 "Crlf current" | sed 's/$/\r/' > "$TMPDIR/docs/tasks/doing/79-crlf-current.md"
+
+before=$(tree_sum)
+out=$(cd "$TMPDIR" && bash "$V" --fix --dry-run 2>&1) || true
+assert_contains "dry run names the keeper" "$out" "#68 keeps: docs/tasks/review/68-old-import.md"
+assert_contains "dry run names the move and new ID" "$out" "[DRY RUN] Would renumber #68 → #86: docs/tasks/doing/68-current-sync.md → docs/tasks/doing/86-current-sync.md"
+assert_contains "dry run gives the next ID to the next copy" "$out" "Would renumber #79 → #87"
+assert_contains "dry run names the reciprocal rewrite" "$out" "Would rewrite docs/tasks/backlog/70-dep-target.md **Blocks**: 68 → 86"
+assert_contains "dry run names the plan rewrite" "$out" "Would rewrite docs/plans/9-sync.md member #68 → #86"
+assert_contains "dry run lists the ambiguous reference" "$out" "check: docs/tasks/backlog/71-names-68.md **Depends on** names #68"
+[ "$(tree_sum)" = "$before" ] && { echo "  PASS: --dry-run changes no file"; PASS=$((PASS + 1)); } \
+    || { echo "  FAIL: --dry-run changed a file"; FAIL=$((FAIL + 1)); }
+
+rc=0; out=$(cd "$TMPDIR" && bash "$V" --fix 2>&1) || rc=$?
+assert_exit_code "one --fix run repairs both pairs" "0" "$rc"
+f86="$TMPDIR/docs/tasks/doing/86-current-sync.md"
+[ -f "$f86" ] && [ ! -e "$TMPDIR/docs/tasks/doing/68-current-sync.md" ] && [ -f "$TMPDIR/docs/tasks/review/68-old-import.md" ] \
+    && { echo "  PASS: the newer doing/ copy moves to 86; the older review/ task keeps 68"; PASS=$((PASS + 1)); } \
+    || { echo "  FAIL: wrong files after --fix"; FAIL=$((FAIL + 1)); }
+assert_contains "title line follows the new ID" "$(head -n1 "$f86")" "# Task 86: Current sync"
+assert_exit_code "one Renumbered from header line" "1" "$(grep -c '^\*\*Renumbered from\*\*: 68 (duplicate ID)$' "$f86")"
+assert_contains "counter raised to the last new ID" "$(cat "$TMPDIR/docs/sprintbias.state")" "TASK_ID=87"
+assert_contains "reciprocal edge follows the renumbered task" "$(cat "$TMPDIR/docs/tasks/backlog/70-dep-target.md")" "**Blocks**: 86"
+assert_contains "ambiguous reference left as written" "$(cat "$TMPDIR/docs/tasks/backlog/71-names-68.md")" "**Depends on**: 68"
+assert_contains "plan member follows the renumbered task" "$(cat "$TMPDIR/docs/plans/9-sync.md")" "- #86 — Current sync"
+f87="$TMPDIR/docs/tasks/doing/87-crlf-current.md"
+[ "$(head -n1 "$f87")" = $'# Task 87: Crlf current\r' ] && grep -q $'^\\*\\*Renumbered from\\*\\*: 79 (duplicate ID)\r$' "$f87" \
+    && [ "$(grep -c $'\r$' "$f87")" = "$(wc -l < "$f87" | tr -d ' ')" ] \
+    && { echo "  PASS: a CRLF task repairs and keeps CRLF on every line"; PASS=$((PASS + 1)); } \
+    || { echo "  FAIL: CRLF task lost its endings or was not repaired"; FAIL=$((FAIL + 1)); }
+rc=0; out=$(cd "$TMPDIR" && bash "$V" 2>&1) || rc=$?
+assert_not_contains "validate reports no duplicate after the repair" "$out" "Duplicate task ID"
+after=$(tree_sum)
+(cd "$TMPDIR" && bash "$V" --fix >/dev/null 2>&1) || true
+[ "$(tree_sum)" = "$after" ] && { echo "  PASS: a second --fix changes nothing"; PASS=$((PASS + 1)); } \
+    || { echo "  FAIL: a second --fix changed files"; FAIL=$((FAIL + 1)); }
+
+echo "Test: keeper order — same folder: the earlier Created keeps; no Created never reads older; three copies all repair through git mv"
+setup
+printf 'TASK_ID=12\n' > "$TMPDIR/docs/sprintbias.state"
+good_task 12 "Newer" | sed 's/2026-01-01/2026-03-01/' > "$TMPDIR/docs/tasks/backlog/12-a-newer.md"
+good_task 12 "Older" | sed 's/2026-01-01/2026-02-01/' > "$TMPDIR/docs/tasks/backlog/12-b-older.md"
+good_task 12 "Undated" | grep -v '^\*\*Created' > "$TMPDIR/docs/tasks/backlog/12-c-undated.md"
+(cd "$TMPDIR" && git init -q && git add -A) || true
+rc=0; out=$(cd "$TMPDIR" && bash "$V" --fix 2>&1) || rc=$?
+assert_exit_code "three copies repair in one run" "0" "$rc"
+[ -f "$TMPDIR/docs/tasks/backlog/12-b-older.md" ] && [ -f "$TMPDIR/docs/tasks/backlog/13-a-newer.md" ] && [ -f "$TMPDIR/docs/tasks/backlog/14-c-undated.md" ] \
+    && { echo "  PASS: earlier Created keeps 12; the others take 13 and 14 in keeper order"; PASS=$((PASS + 1)); } \
+    || { echo "  FAIL: keeper order wrong: $(ls "$TMPDIR/docs/tasks/backlog")"; FAIL=$((FAIL + 1)); }
+idx=$(cd "$TMPDIR" && git ls-files docs/tasks/backlog 2>/dev/null)
+assert_contains "the move goes through git mv: the index holds the new name" "$idx" "docs/tasks/backlog/13-a-newer.md"
+assert_not_contains "the move goes through git mv: the old name leaves the index" "$idx" "docs/tasks/backlog/12-a-newer.md"
+
+echo "Test: a doing/ copy a live run holds is named and left; the other duplicate in the same run repairs (fail: renumbering a file a live worker writes)"
+setup
+printf 'TASK_ID=40\n' > "$TMPDIR/docs/sprintbias.state"
+good_task 30 "Kept" > "$TMPDIR/docs/tasks/review/30-kept.md"
+good_task 30 "Live" > "$TMPDIR/docs/tasks/doing/30-live.md"
+good_task 31 "Kept too" > "$TMPDIR/docs/tasks/review/31-kept-too.md"
+good_task 31 "Stale claim" > "$TMPDIR/docs/tasks/doing/31-stale-claim.md"
+printf 'sleep 30\n' > "$TMPDIR/work.sh"
+bash "$TMPDIR/work.sh" & live_pid=$!
+mkdir -p "$TMPDIR/docs/tmp"
+printf '{"ts":"2026-12-07T00:00:00","event":"run","pid":"%s"}\n{"ts":"2026-12-07T00:00:01","event":"task_started","task":"30-live.md"}\n' "$live_pid" > "$TMPDIR/docs/tmp/run-work-1.jsonl"
+rc=0; out=$(cd "$TMPDIR" && bash "$V" --fix 2>&1) || rc=$?
+kill "$live_pid" 2>/dev/null; wait "$live_pid" 2>/dev/null || true
+assert_contains "held copy is named with the re-run step" "$out" "docs/tasks/doing/30-live.md is held by a live run; re-run validate --fix after the run ends"
+[ -f "$TMPDIR/docs/tasks/doing/30-live.md" ] && ! grep -q 'Renumbered' "$TMPDIR/docs/tasks/doing/30-live.md" \
+    && { echo "  PASS: held copy unchanged"; PASS=$((PASS + 1)); } || { echo "  FAIL: held copy was changed"; FAIL=$((FAIL + 1)); }
+[ -f "$TMPDIR/docs/tasks/doing/41-stale-claim.md" ] && { echo "  PASS: the unheld duplicate repairs in the same run"; PASS=$((PASS + 1)); } \
+    || { echo "  FAIL: unheld duplicate not repaired"; FAIL=$((FAIL + 1)); }
+assert_exit_code "a held duplicate keeps validate non-clean" "1" "$rc"
+
+echo "Test: the forms help/validate.md promises — flag order, '#N' ids, a checklist plan line, a run from a subfolder (fail: a documented form skips the repair)"
+setup
+mkdir -p "$TMPDIR/docs/plans"
+printf 'TASK_ID=90\n' > "$TMPDIR/docs/sprintbias.state"
+good_task 5 "Old" > "$TMPDIR/docs/tasks/review/5-old.md"
+good_task 5 "New" '#8' | sed 's/2026-01-01/2026-02-01/; s/^\*\*Feature\*\*: none/**Plan**: 3/' > "$TMPDIR/docs/tasks/doing/5-new.md"
+good_task 8 "Target" none '#5' > "$TMPDIR/docs/tasks/backlog/8-target.md"
+printf '# Plan 3: P\n\n## Member tasks\n\n- [ ] #5 New\n' > "$TMPDIR/docs/plans/3-p.md"
+before=$(tree_sum)
+out=$(cd "$TMPDIR" && bash "$V" --dry-run --fix 2>&1) || true
+assert_contains "--dry-run --fix (either order) prints the plan" "$out" "[DRY RUN] Would renumber #5 → #91"
+[ "$(tree_sum)" = "$before" ] && { echo "  PASS: --dry-run --fix changes no file"; PASS=$((PASS + 1)); } \
+    || { echo "  FAIL: --dry-run --fix changed a file"; FAIL=$((FAIL + 1)); }
+(cd "$TMPDIR/docs/tasks" && bash ../sprintbias/scripts/validate-tasks.sh --fix >/dev/null 2>&1) || true
+[ -f "$TMPDIR/docs/tasks/doing/91-new.md" ] && { echo "  PASS: --fix from a subfolder repairs at the project root"; PASS=$((PASS + 1)); } \
+    || { echo "  FAIL: --fix from a subfolder did not repair"; FAIL=$((FAIL + 1)); }
+assert_contains "a '#5' reciprocal edge follows the renumbered task" "$(cat "$TMPDIR/docs/tasks/backlog/8-target.md")" "**Blocks**: 91"
+assert_contains "a '- [ ] #5' plan line follows the renumbered task" "$(cat "$TMPDIR/docs/plans/3-p.md")" "- [ ] #91 New"
+
+echo "Test: a mention the keeper mirrors back stays silent and unchanged, as help/validate.md says (fail: noise a person must clear, or a link re-pointed)"
+setup
+printf 'TASK_ID=90\n' > "$TMPDIR/docs/sprintbias.state"
+good_task 5 "Old" none 7 > "$TMPDIR/docs/tasks/review/5-old.md"
+good_task 5 "New" | sed 's/2026-01-01/2026-02-01/' > "$TMPDIR/docs/tasks/doing/5-new.md"
+good_task 7 "Dep" 5 > "$TMPDIR/docs/tasks/backlog/7-dep.md"
+out=$(cd "$TMPDIR" && bash "$V" --fix 2>&1) || true
+assert_not_contains "a keeper-mirrored mention is not listed" "$out" "check: docs/tasks/backlog/7-dep.md"
+assert_contains "a keeper-mirrored mention stays as written" "$(cat "$TMPDIR/docs/tasks/backlog/7-dep.md")" "**Depends on**: 5"
+
+echo "Test: help/validate.md names the step the held-copy line prints (fail: the help and the output drift apart)"
+HELP="$SPRINTBIAS_SRC/help/validate.md"
+assert_contains "help names the duplicate repair" "$(tr '\n' ' ' < "$HELP")" "--fix renumbers duplicate task IDs"
+assert_contains "help names the held-copy step" "$(tr '\n' ' ' < "$HELP")" "re-run validate --fix after the run ends"
+assert_contains "help names the header line" "$(cat "$HELP")" '`**Renumbered from**: N (duplicate ID)`'
+
+echo "Test: the plan rewrite stays inside ## Member tasks (guards: a '- #68' bullet under ## Notes was renumbered too)"
+setup
+mkdir -p "$TMPDIR/docs/plans"
+printf 'TASK_ID=85\n' > "$TMPDIR/docs/sprintbias.state"
+good_task 68 "Old" > "$TMPDIR/docs/tasks/review/68-old.md"
+good_task 68 "New" | sed 's/2026-01-01/2026-02-01/; s/^\*\*Feature\*\*: none/**Plan**: 9/' > "$TMPDIR/docs/tasks/doing/68-new.md"
+printf '# Plan 9: P\n\n## Member tasks\n\n- #68 — New\n\n## Notes\n\n- #68 shipped the first cut\n' > "$TMPDIR/docs/plans/9-p.md"
+(cd "$TMPDIR" && bash "$V" --fix >/dev/null 2>&1) || true
+assert_contains "the member line follows the renumbered task" "$(cat "$TMPDIR/docs/plans/9-p.md")" "- #86 — New"
+assert_contains "the ## Notes bullet stays as written" "$(cat "$TMPDIR/docs/plans/9-p.md")" "- #68 shipped the first cut"
+
+echo "Test: a run cut short around the move finishes on the next --fix (guards: a kill right after the move lost the Renumbered from line and left the reciprocal edge on the old ID)"
+FAKEBIN=$(mktemp -d)
+# A git that does the move, then kills the validate run (its parent) before or after it.
+cat > "$FAKEBIN/git" <<'EOF'
+#!/bin/bash
+[ "$1" = mv ] || exit 1
+case "$2" in *.tmp) /bin/mv "$2" "$3"; exit 0 ;; esac
+[ "$KILL_AT" = before ] && kill -9 "$PPID"
+/bin/mv "$2" "$3"; kill -9 "$PPID"
+EOF
+chmod +x "$FAKEBIN/git"
+for at in after before; do
+    setup
+    printf 'TASK_ID=85\n' > "$TMPDIR/docs/sprintbias.state"
+    good_task 68 "Old" > "$TMPDIR/docs/tasks/review/68-old.md"
+    good_task 68 "New" 70 | sed 's/2026-01-01/2026-02-01/' > "$TMPDIR/docs/tasks/doing/68-new.md"
+    good_task 70 "Target" none 68 > "$TMPDIR/docs/tasks/backlog/70-target.md"
+    (cd "$TMPDIR"; KILL_AT=$at PATH="$FAKEBIN:$PATH" bash "$V" --fix >/dev/null 2>&1 || true) 2>/dev/null
+    rm -rf "$TMPDIR/docs/tmp/.sprint-alloc.lock"
+    (cd "$TMPDIR" && bash "$V" --fix >/dev/null 2>&1) || true
+    f86="$TMPDIR/docs/tasks/doing/86-new.md"
+    [ -f "$f86" ] && [ ! -e "$TMPDIR/docs/tasks/doing/68-new.md" ] && [ -z "$(ls "$TMPDIR/docs/tasks/doing" | grep -v '^86-new.md$')" ] \
+        && { echo "  PASS: killed $at the move: the copy ends at 86"; PASS=$((PASS + 1)); } \
+        || { echo "  FAIL: killed $at the move: doing/ holds $(ls "$TMPDIR/docs/tasks/doing" | tr '\n' ' ')"; FAIL=$((FAIL + 1)); }
+    assert_contains "killed $at the move: Renumbered from is written" "$(cat "$f86" 2>/dev/null)" "**Renumbered from**: 68 (duplicate ID)"
+    assert_contains "killed $at the move: the reciprocal edge follows" "$(cat "$TMPDIR/docs/tasks/backlog/70-target.md")" "**Blocks**: 86"
+done
+rm -rf "$FAKEBIN"
+
+echo "Test: --fix --dry-run plans a duplicate whose copy sits in blocked/ (guards: the dry run hid it while --fix moved and renumbered it)"
+setup
+mkdir -p "$TMPDIR/docs/tasks/blocked"
+printf 'TASK_ID=85\n' > "$TMPDIR/docs/sprintbias.state"
+good_task 68 "Old" > "$TMPDIR/docs/tasks/review/68-old.md"
+good_task 68 "Parked" > "$TMPDIR/docs/tasks/blocked/68-parked.md"
+out=$(cd "$TMPDIR" && bash "$V" --fix --dry-run 2>&1) || true
+assert_contains "dry run renumbers the blocked/ copy into backlog/" "$out" "Would renumber #68 → #86: docs/tasks/blocked/68-parked.md → docs/tasks/backlog/86-parked.md"
+out=$(cd "$TMPDIR" && bash "$V" --fix 2>&1) || true
+assert_contains "--fix does what the dry run planned" "$out" "Renumbered #68 → #86: docs/tasks/backlog/68-parked.md → docs/tasks/backlog/86-parked.md"
+
+echo "Test: the reference scan reads each task file once (guards: it re-read every file per duplicate ID — 600 tasks with 3 duplicates took 65s against 19s plain)"
+setup
+printf 'TASK_ID=40\n' > "$TMPDIR/docs/sprintbias.state"
+for n in 1 2 3; do
+    good_task "$n" "Old" > "$TMPDIR/docs/tasks/review/$n-old.md"
+    good_task "$n" "New" | sed 's/2026-01-01/2026-02-01/' > "$TMPDIR/docs/tasks/backlog/$n-new.md"
+done
+for n in $(seq 10 30); do good_task "$n" "T" "$((n - 1))" "$((n + 1))" > "$TMPDIR/docs/tasks/backlog/$n-t.md"; done
+# Count calls to the id-list core: the repair's own parses (dry run minus plain
+# validate) stay at or under plain validate's, and both are above zero.
+cat >> "$TMPDIR/docs/sprintbias/lib.sh" <<'EOF'
+eval "$(declare -f sprintbias_id_list | sed '1s/sprintbias_id_list/_sb_id_list_counted/')"
+sprintbias_id_list() { echo x >> "$COUNT_FILE"; _sb_id_list_counted "$@"; }
+EOF
+: > "$TMPDIR/plain.count"; : > "$TMPDIR/dry.count"
+(cd "$TMPDIR" && COUNT_FILE="$TMPDIR/plain.count" bash "$V" >/dev/null 2>&1) || true
+(cd "$TMPDIR" && COUNT_FILE="$TMPDIR/dry.count" bash "$V" --fix --dry-run >/dev/null 2>&1) || true
+plain_n=$(wc -l < "$TMPDIR/plain.count" | tr -d ' '); dry_n=$(wc -l < "$TMPDIR/dry.count" | tr -d ' ')
+repair_n=$((dry_n - plain_n))
+echo "  (core calls: plain $plain_n, repair $repair_n)"
+assert_exit_code "plain validate parses through the core" "1" "$([ "$plain_n" -gt 0 ] && echo 1 || echo 0)"
+assert_exit_code "the repair parses through the core" "1" "$([ "$repair_n" -gt 0 ] && echo 1 || echo 0)"
+assert_exit_code "the repair parses id lists no more often than plain validate" "1" "$([ "$repair_n" -le "$plain_n" ] && echo 1 || echo 0)"
+
+echo "Test: _sprintbias_write_field inserts under the title without **Depends on**, and keeps CRLF on overwrite (guards: it returned 1 with no anchor, and dropped the \\r when it overwrote a CRLF field)"
+setup
+printf '# Task 5: Bare\n\n## Problem\n\nx\n' > "$TMPDIR/bare.md"
+printf '# Task 6: Crlf\r\n\r\n**Depends on**: none\r\n**Held**: old\r\n' > "$TMPDIR/crlf.md"
+rc=0; (cd "$TMPDIR" && source docs/sprintbias/lib.sh && _sprintbias_write_field bare.md Held "x" && _sprintbias_write_field crlf.md Held "new") || rc=$?
+assert_exit_code "write_field succeeds on both files" "0" "$rc"
+assert_contains "no anchor: the field goes under the title" "$(head -n3 "$TMPDIR/bare.md" | tr '\n' '|')" "# Task 5: Bare||**Held**: x|"
+grep -q $'^\\*\\*Held\\*\\*: new\r$' "$TMPDIR/crlf.md" && { echo "  PASS: CRLF overwrite keeps the \\r"; PASS=$((PASS + 1)); } \
+    || { echo "  FAIL: CRLF overwrite dropped the \\r"; FAIL=$((FAIL + 1)); }
+
+echo "Test: a dry run with only a malformed dependency token says --fix leaves it (guards: it said 'run with --fix alone to apply', which changes nothing)"
+setup
+good_task 5 "Bad dep" "abc" > "$TMPDIR/docs/tasks/backlog/5-bad.md"
+out=$(cd "$TMPDIR" && bash "$V" --fix --dry-run 2>&1) || true
+assert_not_contains "no promise --fix applies anything" "$out" "run with --fix alone"
+assert_contains "names the hand edit" "$out" "need a hand edit"
+
+echo "Test: 012-x.md and 12-y.md are one duplicate ID 12, in two folders or one, and --fix repairs it (guards: the index compared prefixes as text, so the twin read unique)"
+for where in "backlog next" "backlog backlog"; do
+    setup
+    set -- $where
+    mkdir -p "$TMPDIR/docs/plans"; printf 'TASK_ID=40\n' > "$TMPDIR/docs/sprintbias.state"
+    good_task 12 "Padded" > "$TMPDIR/docs/tasks/$1/012-x.md"
+    sed 's/^\*\*Created\*\*: .*/**Created**: 2026-02-01/' <(good_task 12 "Plain") > "$TMPDIR/docs/tasks/$2/12-y.md"
+    rc=0; out=$(cd "$TMPDIR" && bash "$V" 2>&1) || rc=$?
+    assert_exit_code "$1+$2: validate exits 1" "1" "$rc"
+    assert_contains "$1+$2: one duplicate ID 12" "$out" "Duplicate task IDs detected: 12"
+    assert_not_contains "$1+$2: the padded title reads as its own ID" "$out" "does not match filename ID"
+    if [ "$1" = "$2" ]; then keep="$1/012-x.md" from="$2/12-y.md" to="$2/41-y.md" title="Plain"
+    else keep="$2/12-y.md" from="$1/012-x.md" to="$1/41-x.md" title="Padded"; fi
+    rc=0; out=$(cd "$TMPDIR" && bash "$V" --fix 2>&1) || rc=$?
+    # The keeper rules stand: the later folder, then the older **Created**.
+    assert_contains "$1+$2: one copy keeps 12" "$out" "#12 keeps: docs/tasks/$keep"
+    # guards: dest kept the padded prefix behind the new id (41-012-x.md)
+    assert_contains "$1+$2: the other gets a fresh ID, its whole prefix replaced" "$out" "#12 → #41: docs/tasks/$from → docs/tasks/$to"
+    [ -f "$TMPDIR/docs/tasks/$keep" ] && [ -f "$TMPDIR/docs/tasks/$to" ] && [ "$(head -n1 "$TMPDIR/docs/tasks/$to")" = "# Task 41: $title" ] \
+        && { echo "  PASS: $1+$2: files and title follow the repair"; PASS=$((PASS + 1)); } \
+        || { echo "  FAIL: $1+$2: files after the repair: $(cd "$TMPDIR" && ls docs/tasks/*/)"; FAIL=$((FAIL + 1)); }
+    rc=0; out=$(cd "$TMPDIR" && bash "$V" 2>&1) || rc=$?
+    assert_exit_code "$1+$2: clean after the repair" "0" "$rc"
+done
+
+echo "Test: sprintbias_task_path reads 12 and 012 as one id, indexed or not (guards: the lookup globbed ID-*.md as typed)"
+setup
+good_task 12 "Padded" > "$TMPDIR/docs/tasks/next/012-x.md"
+good_task 7 "Plain" > "$TMPDIR/docs/tasks/done/7-p.md"
+out=$(cd "$TMPDIR" && source docs/sprintbias/lib.sh && for i in 12 012 0012 7 07; do printf '%s ' "$(sprintbias_task_path "$i")"; done \
+    && sprintbias_task_index_build && for i in 12 012 0012 7 07; do printf '%s ' "$(sprintbias_task_path "$i")"; done)
+assert_contains "scan and index both find 012-x.md and 7-p.md by every spelling" "$out" \
+    "$(for k in 1 2; do printf 'docs/tasks/next/012-x.md %.0s' 1 2 3; printf 'docs/tasks/done/7-p.md %.0s' 1 2; done)"
+out=$(cd "$TMPDIR" && source docs/sprintbias/lib.sh && { sprintbias_task_path 112 || echo none; } && { sprintbias_task_path 2 || echo none; })
+assert_exit_code "a longer id (112) or a suffix (2) never matches 012-x.md" "0" "$([ "$out" = "none
+none" ] && echo 0 || echo 1)"
+
+echo "Test: 012-x.md and 12-y.md on disk: the lookup returns no path and names both files and validate --fix (guards: it quietly picked one)"
+good_task 12 "Plain" > "$TMPDIR/docs/tasks/done/12-y.md"
+for mode in scan index; do
+    rc=0; err=$(cd "$TMPDIR" && source docs/sprintbias/lib.sh && { [ "$mode" = scan ] || sprintbias_task_index_build; } \
+        && { p=$(sprintbias_task_path 12) && printf 'PATH:%s' "$p"; } 2>&1) || rc=$?
+    assert_exit_code "$mode: no path" "1" "$rc"
+    assert_exit_code "$mode: one line" "1" "$(printf '%s\n' "$err" | grep -c .)"
+    assert_contains "$mode: names both files and the repair" "$err" \
+        "Task id 12 is on more than one file (docs/tasks/next/012-x.md, docs/tasks/done/12-y.md): run ./sprint.sh validate --fix"
+done
+
+echo "Test: the id-list core reads every accepted form (guards: two parsers drifted on zeros and reversed ranges)"
+LIB="$SPRINTBIAS_SRC/lib.sh"
+iter() { (source "$LIB" && sprintbias_iter_id_list "$1" | paste -sd'|' -); }
+assert_exit_code "none, n/a, -, empty print nothing" "||||" "$(iter none)|$(iter 'N/A')|$(iter -)|$(iter '')|$(iter 'None — x')"
+assert_exit_code "commas, spaces, #, CR, a range" "id 5|id 6|id 7|id 8|id 9" "$(iter $'#5, 6 7-9\r')"
+assert_exit_code "#012 and 012 read as 12" "id 12|id 12" "$(iter '#012, 012')"
+assert_exit_code "a zero-padded range reads stripped" "id 8|id 9|id 10" "$(iter '08-010')"
+assert_exit_code "a reversed range and a word are bad tokens" "id 3|bad 9-5|bad abc" "$(iter '9-5, 3, abc')"
+assert_exit_code "a glob token stays a bad token" "bad *" "$(cd "$TMPDIR" && iter '*')"
+# Polish (plan 58): a typo'd range end past 18 digits wrapped the loop count and
+# spun validate forever, with a `[` error on stderr; it is one bad token.
+assert_exit_code "a range end past 18 digits is a bad token, no stderr" "id 4|bad 5-99999999999999999999" \
+    "$(iter '5-99999999999999999999, 4' 2>&1)"
+# Polish (plan 58): a range built its list by string appends, quadratic in bash
+# 3.2 (1-20000 took 14s); it reads every id once, in order.
+assert_exit_code "a wide range keeps every id in order" "20000|1|20000" \
+    "$(source "$LIB" && sprintbias_id_list '1-20000' && set -- $_sb_list_ids && echo "$#|$1|${20000}")"
+# Polish (plan 58): a caller's IFS (IFS=, in a read loop) must not change the split.
+assert_exit_code "a caller's IFS leaves the split alone" " 7 12 |9-5" \
+    "$(source "$LIB" && IFS=, && sprintbias_id_list '9-5 7, 012' && IFS=' ' && printf '%s|%s' "$_sb_list_ids" "${_sb_list_bad[*]}")"
+(source "$LIB" && sprintbias_id_list '1, 3-4, x' && printf '%s|%s' "$_sb_list_ids" "${_sb_list_bad[*]}") > "$TMPDIR/core.out"
+assert_exit_code "the core sets its variables" " 1 3 4 |x" "$(cat "$TMPDIR/core.out")"
+
+echo "Test: the id-list core and check_id_list_field run no subprocess (guards: a \$( capture, pipe or tr per field per file)"
+body=$(awk '/^sprintbias_id_list\(\) \{/,/^\}/' "$LIB"; awk '/^check_id_list_field\(\) \{/,/^\}/' "$SCRIPT_UNDER_TEST")
+assert_exit_code "both bodies found" "2" "$(printf '%s\n' "$body" | grep -c '() {$')"
+hits=$(printf '%s\n' "$body" | grep -nE '\$\(|(^|[^|])\|([^|]|$)|(^|[^A-Za-z0-9_])tr([^A-Za-z0-9_]|$)' || true)
+assert_exit_code "no \$(, pipe or tr${hits:+: $hits}" "" "$hits"
+
+echo "Test: a done/ task gets the duplicate-ID check only (guards: validate re-checking every finished task's fields)"
+setup
+broken_task() {
+    cat <<EOF
+# Task 99: Wrong title
+
+**Depends on**: abc
+**Tests**: docs/tests/missing-check.sh
+EOF
+}
+broken_task > "$TMPDIR/docs/tasks/done/30-finished.md"
+rc=0; out=$(cd "$TMPDIR" && bash "$V" 2>&1) || rc=$?
+assert_exit_code "a broken done/ task leaves validate clean" "0" "$rc"
+assert_not_contains "done/: no title line" "$out" "Title ID"
+assert_not_contains "done/: no Depends on line" "$out" "Malformed **Depends on**"
+assert_not_contains "done/: no Tests line" "$out" "#30  Tests"
+assert_contains "done/: still counted in Total files" "$out" "Total files:    1"
+mv "$TMPDIR/docs/tasks/done/30-finished.md" "$TMPDIR/docs/tasks/review/30-finished.md"
+rc=0; out=$(cd "$TMPDIR" && bash "$V" 2>&1) || rc=$?
+assert_exit_code "the same file in review/ fails validate" "1" "$rc"
+assert_contains "review/: title line" "$out" "Title ID (99) does not match filename ID (30)"
+assert_contains "review/: Depends on line" "$out" "Malformed **Depends on** token (not a task ID or none): abc"
+assert_contains "review/: Tests line" "$out" "#30  Tests: docs/tests/missing-check.sh → file not found"
+
+echo "Test: a done/ task and an open task sharing an ID are reported and repaired (guards: the done/ skip dropping the uniqueness check)"
+setup
+printf 'TASK_ID=40\n' > "$TMPDIR/docs/sprintbias.state"
+broken_task > "$TMPDIR/docs/tasks/done/30-finished.md"
+good_task 30 "Open copy" > "$TMPDIR/docs/tasks/backlog/30-open-copy.md"
+rc=0; out=$(cd "$TMPDIR" && bash "$V" 2>&1) || rc=$?
+assert_exit_code "the duplicate fails validate" "1" "$rc"
+assert_contains "the done/ copy names the open one" "$out" "Duplicate task ID 30 (also at: $TMPDIR/docs/tasks/backlog/30-open-copy.md)"
+assert_contains "the open copy names the done/ one" "$out" "Duplicate task ID 30 (also at: $TMPDIR/docs/tasks/done/30-finished.md)"
+rc=0; out=$(cd "$TMPDIR" && bash "$V" --fix 2>&1) || rc=$?
+assert_exit_code "--fix repairs it" "0" "$rc"
+[ -f "$TMPDIR/docs/tasks/done/30-finished.md" ] && [ -f "$TMPDIR/docs/tasks/backlog/41-open-copy.md" ] \
+    && { echo "  PASS: the done/ task keeps 30; the open copy moves to 41"; PASS=$((PASS + 1)); } \
+    || { echo "  FAIL: wrong files after --fix"; FAIL=$((FAIL + 1)); }
+
+echo "Test: 160 done/ tasks cost validate under 60% of the same tasks in review/ (guards: per-file checks creeping back onto done/)"
+setup
+mkdir -p "$TMPDIR/docs/tests"; : > "$TMPDIR/docs/tests/check.sh"
+for i in $(seq 1 200); do
+    d=backlog; [ "$i" -le 160 ] && d=done
+    { good_task "$i" "Load $i" "$((i + 300)), $((i + 400))"; printf '**Tests**: docs/tests/check.sh\n'; } > "$TMPDIR/docs/tasks/$d/$i-load.md"
+done
+vtime() { local TIMEFORMAT=%R; { time (cd "$TMPDIR" && bash "$V" >/dev/null 2>&1); } 2>&1; }
+t_done=$(vtime)
+mv "$TMPDIR"/docs/tasks/done/*.md "$TMPDIR/docs/tasks/review/"
+t_review=$(vtime)
+if awk -v a="$t_done" -v b="$t_review" 'BEGIN { exit !(a < 0.6 * b) }'; then
+    echo "  PASS: done/ ${t_done}s vs review/ ${t_review}s"; PASS=$((PASS + 1))
+else
+    echo "  FAIL: done/ ${t_done}s is not under 60% of review/ ${t_review}s"; FAIL=$((FAIL + 1))
+fi
 
 # --- Summary ---
 echo ""

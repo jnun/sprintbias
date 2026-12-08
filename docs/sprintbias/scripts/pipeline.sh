@@ -40,10 +40,9 @@ while [ $# -gt 0 ]; do
     --no-break) NOBREAK=1 ;;
     plan:[0-9]*) SCOPE_PLAN="${1#plan:}" ;;
     [0-9]*)
-      # A repeat runs once; work.sh's check below stops a malformed id.
+      # work.sh's check below stops a malformed id.
       if [[ "$1" =~ ^[0-9]+$ ]]; then
-        case " $SCOPE_TASK " in *" $((10#$1)) "*) ;; *) SCOPE_TASK="${SCOPE_TASK:+$SCOPE_TASK }$((10#$1))" ;; esac
-        ALL+=("$1"); shift; continue
+        SCOPE_TASK="${SCOPE_TASK:+$SCOPE_TASK }$1"; ALL+=("$1"); shift; continue
       fi ;;
     --fast|--steady) POLISH_ARGS+=("$1") ;;
     --jobs) [ $# -ge 2 ] && { POLISH_ARGS+=("$1" "$2"); PASS+=("$1" "$2"); ALL+=("$1" "$2"); shift 2; continue; } ;;
@@ -77,7 +76,12 @@ if [ -n "$SCOPE_PLAN" ]; then
   _pf="$(sprintbias_find_plan "$SCOPE_PLAN")" || { echo "✗ No plan $SCOPE_PLAN in $SPRINTBIAS_PLANS_DIR/" >&2; exit 1; }
   _SCOPE_IDS=" $(sprintbias_plan_member_ids "$_pf" | tr '\n' ' ') "
 elif [ -n "$SCOPE_TASK" ]; then
-  _SCOPE_IDS=" $SCOPE_TASK "
+  # A repeat (12 after 012) runs once; each id keeps its spelling for lookups,
+  # and _SCOPE_IDS holds the keys _in_scope compares.
+  # shellcheck disable=SC2086
+  sprintbias_ids $SCOPE_TASK; SCOPE_TASK="${_sb_ids[*]}"
+  for _id in $SCOPE_TASK; do sprintbias_id "$_id"; _SCOPE_IDS="$_SCOPE_IDS $_sb_tid"; done
+  _SCOPE_IDS="$_SCOPE_IDS "; unset _id
 fi
 # _ids_short -> the named ids not yet in review/ or done/: the ids a look-again
 # round works (round 1 takes every id, so a named review/ task re-runs).
@@ -91,7 +95,8 @@ _ids_short() {
 _in_scope() {
   local id; id="$(task_id "$1")"
   [ -z "$_SCOPE_IDS" ] && return 0
-  case "$_SCOPE_IDS" in *" $((10#$id)) "*) return 0 ;; esac
+  sprintbias_id "$id" || return 1
+  case "$_SCOPE_IDS" in *" $_sb_tid "*) return 0 ;; esac
   return 1
 }
 

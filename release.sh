@@ -206,6 +206,18 @@ bump_version() {
     printf '%s.%s.%s' "$major" "$minor" "$patch"
 }
 
+# ── Closing lines ────────────────────────────────────────────────────
+# closing_lines VERSION — the maintainer's commit, tag and push, printed by the
+# real run and by --dry-run (with the previewed version). release.sh runs none
+# of them: the tag must point at the release commit, which does not exist yet.
+closing_lines() {
+    echo "  Review and commit:"
+    echo "    git add -A && git status"
+    echo "    git commit -m \"release: v$1\""
+    echo "    git tag v$1"
+    echo "    git push origin main v$1"
+}
+
 # ── Changelog helper ─────────────────────────────────────────────────
 # CHANGELOG.md is repo-only (never mirrored into src/). On a real bump we roll
 # its top "## Unreleased" section into "## <new-version> — <date>" and open a
@@ -343,6 +355,12 @@ if [ "$DRY_RUN" -eq 1 ]; then
             echo -e "${YELLOW}▸ CHANGELOG:${NC} no '## Unreleased' section — would leave CHANGELOG.md untouched"
         fi
     fi
+    echo ""
+    if [ "$NO_BUMP" -eq 0 ]; then
+        closing_lines "$(bump_version "$CUR" "$BUMP" 2>/dev/null || echo '?')"
+    else
+        closing_lines "$CUR"
+    fi
     echo -e "${YELLOW}Dry run complete. Re-run without --dry-run to apply.${NC}"
     exit 0
 fi
@@ -469,6 +487,4 @@ echo ""
 
 # ── Done ─────────────────────────────────────────────────────────────
 echo -e "${GREEN}${BOLD}✓ Shipped.${NC}"
-echo "  Review and commit:"
-echo "    git add -A && git status"
-echo "    git commit -m \"release: v$(cat src/VERSION)\""
+closing_lines "$(cat src/VERSION)"

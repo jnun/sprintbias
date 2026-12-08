@@ -872,6 +872,32 @@ assert_eq "exit 0" "0" "$RC"
 assert_eq "in done/" "true" "$(in_done 773-multi-pad.md)"
 assert_eq "one sign-off, through the single-id path" "0" "$(printf '%s\n' "$OUT" | grep -c '\[1/2\]')"
 
+echo "Test S8: a zero-padded file name ships by the id as typed"
+setup
+write_pass_test green.sh
+make_review 0774 multi-padfile "**Tests**: docs/tests/green.sh"
+run_promote 0774
+assert_eq "exit 0" "0" "$RC"
+assert_eq "in done/" "true" "$(in_done 0774-multi-padfile.md)"
+
+# Guards #822: ship and work read ids through one helper, so they agree.
+echo "Test S9: 012 ships 12-x.md"
+setup
+write_pass_test green.sh
+make_review 775 multi-padarg "**Tests**: docs/tests/green.sh"
+run_promote 0775
+assert_eq "exit 0" "0" "$RC"
+assert_eq "in done/" "true" "$(in_done 775-multi-padarg.md)"
+
+echo "Test S10: an id past 19 digits names no task and never wraps"
+setup
+write_pass_test green.sh
+make_review 777 multi-long "**Tests**: docs/tests/green.sh"
+# 2^64 + 777: $((10#...)) wraps it onto 777.
+run_promote 18446744073709552393
+assert_eq "777 stays in review/" "true" "$(in_review 777-multi-long.md)"
+assert_not_contains "777 is not named" "$OUT" "#777"
+
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] && exit 0 || exit 1

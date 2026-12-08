@@ -205,7 +205,7 @@ then `./sprint.sh ship --accept <N>`.
 # keep — config & maintenance
 ./sprint.sh profile             # build/refresh the project map (show, check)
 ./sprint.sh sync                # push task changes to GitHub
-./sprint.sh validate            # integrity-check IDs + deps
+./sprint.sh validate            # check IDs, deps; --fix renumbers duplicates
 ./sprint.sh cleanup             # clean stale docs/tmp/ files
 ./sprint.sh config              # walk provider + model, or show / set <KEY> <value> / models
 ```

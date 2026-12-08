@@ -138,6 +138,7 @@ docs/sprintbias/learning/example.py	git status --short	the learn demo shows the 
 docs/sprintbias/learning/example.py	one git diff to review	the learn demo's beat: the person reviews the run in one diff
 GETSTARTED.md	git diff                 # check the change	the person's own check after a work run
 setup.sh	git ls-files --error-unmatch "$old"	asks whether the old project map is tracked, so its move goes through git mv
+setup.sh	git ls-remote --exit-code --tags https://github.com/jnun/sprintbias.git	reads whether the installed release tag is on GitHub, to pin the sync workflows; touches no local repo
 LIST
 
 # scan ROOT → "path:line: text" for each git call the rules above do not allow.

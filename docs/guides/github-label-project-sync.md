@@ -80,7 +80,7 @@ Create the folder with a placeholder so git tracks it:
 mkdir docs/tasks/qa && touch docs/tasks/qa/.gitkeep
 ```
 
-Push to main. The next time a `qa` label is applied to an issue, the workflow will:
+Push to your default branch. The next time a `qa` label is applied to an issue, the workflow will:
 1. See that `qa` matches the `docs/tasks/qa/` folder
 2. Add a gray `qa` option to the board's Status field (if it doesn't exist)
 3. Set the issue's status to `qa`
@@ -93,7 +93,7 @@ Two workflows, two responsibilities:
 
 | Workflow | Trigger | What it does |
 |----------|---------|-------------|
-| `sync-tasks-to-issues.yml` | Push to `main` changing `docs/tasks/**/*.md`, or Run workflow | Creates/updates issues, applies labels, sets board Status when `PROJECT_NUMBER` and `GH_PROJECT_TOKEN` are set |
+| `sync-tasks-to-issues.yml` | Push to the default branch changing `docs/tasks/**/*.md`, or Run workflow | Creates/updates issues, applies labels, sets board Status when `PROJECT_NUMBER` and `GH_PROJECT_TOKEN` are set |
 | `sync-status-to-label.yml` | Label applied to issue | Updates project board status |
 
 The task sync applies its labels with `GITHUB_TOKEN`, and GitHub starts no workflow from `GITHUB_TOKEN` events. So the task sync sets board Status itself in the same run, and this workflow handles labels people apply by hand.
@@ -107,6 +107,9 @@ The task sync applies its labels with `GITHUB_TOKEN`, and GitHub starts no workf
 
 ### "PROJECT_NUMBER is not set"
 - The run skipped with this notice: add the `PROJECT_NUMBER` repository variable (Setup step 3) to sync labels to a board
+
+### "GH_PROJECT_TOKEN is not set"
+- The run skipped green with this warning and left the board as it was: add the `GH_PROJECT_TOKEN` secret (Setup step 3) to sync labels to a board
 
 ### "PROJECT_NUMBER must be numeric"
 - Set the `PROJECT_NUMBER` variable to the number in your project's URL
@@ -130,4 +133,5 @@ The task sync applies its labels with `GITHUB_TOKEN`, and GitHub starts no workf
 
 ### Labels not being cleaned up
 - The workflow removes conflicting status labels using `GITHUB_TOKEN`, and only after the board Status is set; a failed or skipped run leaves the labels as they were
+- When that edit fails, the run stays green and warns "Could not remove status labels from #N", naming the labels to remove by hand
 - `GITHUB_TOKEN` label changes do NOT re-trigger this workflow (GitHub's built-in infinite-loop prevention)

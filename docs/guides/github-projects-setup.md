@@ -6,13 +6,13 @@ This guide shows you how to set up the automated GitHub Projects kanban board fo
 
 Syncs your task files to GitHub Issues and a visual kanban board that non-technical partners can view:
 
-- **Move a file between folders and push to `main`** → Issue updates → Kanban board updates
+- **Move a file between folders and push to your default branch** → Issue updates → Kanban board updates
 - **No manual updating** required
 - **Share with partners** via GitHub Projects URL
 
 ## What Gets Installed
 
-GitHub sync is opt-in. During `./setup.sh`, answer yes to **More options?** and then to **Enable GitHub Issues sync**. Setup copies these files into your project and records `PLATFORM="github-issues"` in `docs/.platform-config`. A file of the same name that is your own stays as you wrote it, and setup names it ("Kept … (your own)"):
+GitHub sync is opt-in. During `./setup.sh`, answer yes to **More options?** and then to **Enable GitHub Issues sync**. Setup copies these files into your project; sync is on exactly while SprintBias's `.github/workflows/sync-tasks-to-issues.yml` is installed, because that workflow is what GitHub runs. A file of the same name that is your own stays as you wrote it, and setup names it ("Kept … (your own)"):
 
 | File | Purpose |
 |------|---------|
@@ -21,9 +21,9 @@ GitHub sync is opt-in. During `./setup.sh`, answer yes to **More options?** and 
 | `.github/ISSUE_TEMPLATE/` (`task.md`, `bug_report.md`, `feature_request.md`) | Issue forms |
 | `.github/pull_request_template.md` | Pull request form |
 
-Both workflows are thin callers. The sync logic lives in reusable workflows in the SprintBias repo (`jnun/sprintbias/.github/workflows/*-reusable.yml@main`), so engine updates reach your project without re-copying files. Next, commit and push `.github/` and `docs/.platform-config`, so the workflows are on GitHub before your first `./sprint.sh sync --all`; setup's closing lines say the same.
+Both workflows are thin callers. The sync logic lives in reusable workflows in the SprintBias repo, called at the release you installed (`jnun/sprintbias/.github/workflows/*-reusable.yml@v<VERSION>`), so a bad change to SprintBias never reaches your project unasked. Re-run `./setup.sh` to take a newer release's workflows along with the framework. When GitHub has no tag for your release, setup writes `@main` and says so in one line. Next, commit and push `.github/`, so the workflows are on GitHub before your first `./sprint.sh sync --all`; setup's closing lines say the same.
 
-A later `./setup.sh` run keeps the platform recorded in `docs/.platform-config`; under **More options?** it asks **Keep GitHub Issues sync?**, and Enter keeps it. To turn sync off, answer no there, or set `PLATFORM="none"` in `docs/.platform-config` and run `./setup.sh` again. Setup removes SprintBias's own two sync workflows and names any workflow of the same name that is yours, which stays.
+A later `./setup.sh` run keeps sync on while that workflow is installed; under **More options?** it asks **Keep GitHub Issues sync?**, and Enter keeps it. To turn sync off, answer no there, or delete `.github/workflows/sync-tasks-to-issues.yml` and run `./setup.sh` again. Setup removes SprintBias's own two sync workflows and names any workflow of the same name that is yours, which stays. While your own workflow holds that name, `./sprint.sh sync` stops and asks you to rename it.
 
 Turning the board on takes one repository variable (`PROJECT_NUMBER`) and one secret (`GH_PROJECT_TOKEN`), set up in Steps 4–7 below. Without them, the task sync still keeps issues and labels in step with your task files.
 
@@ -192,11 +192,11 @@ Both workflows match option names in any letter case, so a default board's `Done
 ### Step 9: Test the Setup
 
 1. Move a task file between folders (e.g., from `backlog` to `next`)
-2. Commit and push to `main`. `./sprint.sh sync` does both for every lifecycle folder and `docs/sprintbias.state`; by hand:
+2. Commit and push to your default branch. `./sprint.sh sync` does both for every lifecycle folder and `docs/sprintbias.state`; by hand:
    ```bash
    git add docs/tasks/
    git commit -m "Test: Move task to next folder"
-   git push origin main
+   git push origin HEAD
    ```
 3. Go to **Actions** tab in GitHub and watch the "Sync Tasks to Issues" workflow run
 4. Check your project board - the task should appear in the correct column
@@ -235,6 +235,10 @@ Every run brings every task's issue to its file's state, so a run GitHub skipped
 - `PROJECT_NUMBER` is set and the `GH_PROJECT_TOKEN` secret is missing, so the run updated issues and labels and left the board alone
 - Add the secret (Step 7), then run `./sprint.sh sync --all` to place every card
 
+### "Task N is held by more than one file"
+- Two or more task files share that ID, so the sync leaves its issue and board card as they are; every other task syncs as usual
+- Run `./sprint.sh validate --fix` to give each file its own ID, then push; the next run syncs them
+
 ### "Status field not found on project"
 - Complete Step 8 above so a single-select **Status** field exists
 - Option names match folder names: `backlog`, `next`, `doing`, `review`, `done`
@@ -248,9 +252,9 @@ Every run brings every task's issue to its file's state, so a run GitHub skipped
 - Ensure the project is owned by the repository owner
 
 ### Workflow doesn't run
-- The task sync runs on pushes to `main` that change `docs/tasks/**/*.md`, and on **Run workflow**
+- The task sync runs on pushes to the repository's default branch that change `docs/tasks/**/*.md`, and on **Run workflow**
 - Verify Actions are enabled (Settings → Actions → General)
-- Run `./sprint.sh sync` from the `main` branch with an `origin` remote; it stops with the fixing command otherwise
+- Run `./sprint.sh sync` from the default branch (`origin/HEAD`, or `main` when unset; `git remote set-head origin -a` sets it) with an `origin` remote; it stops with the fixing command otherwise
 
 ## Sharing the Board
 

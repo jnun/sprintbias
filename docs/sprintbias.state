@@ -1,5 +1,5 @@
 # SprintBias project state: scripts keep these counters; the next id is the counter + 1.
 VERSION=0.0.3
-TASK_ID=816
+TASK_ID=827
 BUG_ID=23
-PLAN_ID=56
+PLAN_ID=58

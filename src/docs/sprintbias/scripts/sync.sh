@@ -12,8 +12,9 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib.sh"
 
 # Exit codes (documented in help/sync.md):
 #   0  success, or nothing to sync
-#   1  not ready (no git repo, wrong branch, no remote, sync not installed,
-#      gh not ready for --all), or the push was rejected
+#   1  not ready (no git repo, wrong branch, no remote, sync not installed or
+#      the workflow is the project's own, gh not ready for --all), or the push
+#      was rejected
 
 # One red line naming the problem and the command that fixes it.
 fail() { echo -e "${RED}ERROR: $1${NC} $2"; exit 1; }
@@ -28,22 +29,30 @@ fi
 # run either completes or changes nothing.
 git rev-parse --is-inside-work-tree >/dev/null 2>&1 \
     || fail "Not a git repository." "Run: git init"
+# The repository's default branch, read once from origin/HEAD (main when
+# unset); the branch check, the ahead count and the push all use it.
+DEFAULT_BRANCH=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)
+DEFAULT_BRANCH="${DEFAULT_BRANCH#origin/}"
+[ -n "$DEFAULT_BRANCH" ] || DEFAULT_BRANCH="main"
 BRANCH=$(git branch --show-current)
-[ "$BRANCH" = "main" ] \
-    || fail "Must be on main branch (currently on '$BRANCH')." "Switch with: git checkout main"
+[ "$BRANCH" = "$DEFAULT_BRANCH" ] \
+    || fail "Must be on the default branch $DEFAULT_BRANCH (currently on '$BRANCH')." "Switch with: git checkout $DEFAULT_BRANCH"
 git remote get-url origin >/dev/null 2>&1 \
     || fail "No 'origin' remote configured." "Add one with: git remote add origin <url>"
-# Read as setup reads it: a hand edit may drop or swap the quotes.
-PLATFORM=$(sed -n 's/^PLATFORM=//p' docs/.platform-config 2>/dev/null | head -n 1 | tr -d "\"' \r" || true)
-[ "$PLATFORM" = "github-issues" ] \
+# Sync is on exactly when SprintBias's own workflow is installed: it is what
+# GitHub runs. The ownership grep matches setup.sh's github_file_ours.
+SYNC_WF=".github/workflows/sync-tasks-to-issues.yml"
+[ -f "$SYNC_WF" ] \
     || fail "GitHub sync is not installed." "Install it with: ./setup.sh (choose More options)"
+grep -qiE 'sprintbias|sprint\.md|5daydocs' "$SYNC_WF" 2>/dev/null \
+    || fail "$SYNC_WF is your own workflow, so GitHub sync cannot run." "Rename it, then run ./setup.sh (choose More options)"
 if [ "$FORCE_ALL" = "true" ]; then
     command -v gh >/dev/null 2>&1 \
         || fail "gh CLI is required for --all." "Install from https://cli.github.com"
     gh auth status >/dev/null 2>&1 \
         || fail "gh is not logged in." "Run: gh auth login"
     gh workflow view sync-tasks-to-issues.yml >/dev/null 2>&1 \
-        || fail "Workflow sync-tasks-to-issues.yml is not on GitHub." "Push it first: git push origin main"
+        || fail "Workflow sync-tasks-to-issues.yml is not on GitHub." "Push it first: git push origin $DEFAULT_BRANCH"
 fi
 
 echo -e "${CYAN}=== SprintBias GitHub Sync ===${NC}"
@@ -57,13 +66,16 @@ STAGED=0
 for folder in "${SPRINTBIAS_STAGES[@]}"; do
     DIR="docs/tasks/$folder"
     [ -d "$DIR" ] || continue
-    if [ -n "$(git status --porcelain "$DIR" 2>/dev/null || true)" ]; then
-        # -A stages a task moved out of this folder (its old path) as well
-        git add -A -- "$DIR" 2>/dev/null || true
-    fi
-    # Count distinct staged task files in this folder (accurate for
-    # renames/deletes, which raw porcelain line-counting miscounts).
-    COUNT=$(git diff --cached --name-only -- "$DIR" 2>/dev/null | grep -c '\.md$' || true)
+    # -A stages a task moved out of this folder (its old path) as well
+    [ -z "$(git status --porcelain "$DIR" 2>/dev/null || true)" ] \
+        || git add -A -- "$DIR" 2>/dev/null || true
+done
+STAGE_DIRS=()
+for folder in "${SPRINTBIAS_STAGES[@]}"; do STAGE_DIRS+=("docs/tasks/$folder"); done
+# One task file per line, a move counted once under its new folder (-M).
+CHANGED=$(git diff --cached -M --name-only -- "${STAGE_DIRS[@]}" 2>/dev/null | grep '\.md$' || true)
+for folder in "${SPRINTBIAS_STAGES[@]}"; do
+    COUNT=$(printf '%s\n' "$CHANGED" | grep -c "^docs/tasks/$folder/" || true)
     if [ "$COUNT" -gt 0 ]; then
         echo -e "  ${GREEN}+${NC} $folder: $COUNT file(s)"
         STAGED=$((STAGED + COUNT))
@@ -80,17 +92,18 @@ fi
 # The exact paths this run commits, both sides of every move. A pathspec
 # commit leaves the person's other staged work staged and out of it.
 SYNC_PATHS=()
-STAGE_DIRS=()
-for folder in "${SPRINTBIAS_STAGES[@]}"; do STAGE_DIRS+=("docs/tasks/$folder"); done
 # -z keeps a non-ASCII or quoted file name as the literal path.
 while IFS= read -r -d '' path; do
     [ -n "$path" ] && SYNC_PATHS+=("$path")
 done < <(git diff --cached --name-only -z --no-renames -- "${STAGE_DIRS[@]}" docs/sprintbias.state 2>/dev/null || true)
 
-# Commits on main that origin has not received (a push rejected last run).
-AHEAD=$(git rev-list --count main --not --remotes=origin 2>/dev/null || echo 0)
+# Commits on the default branch that origin has not received. A sync commit among them is
+# one a rejected push left behind; the person's own commits go out only with
+# task changes, as a plain git push would send them.
+AHEAD=$(git rev-list --count "$DEFAULT_BRANCH" --not --remotes=origin 2>/dev/null || echo 0)
+WAITING=$(git rev-list --count --grep='^sync: update task files' "$DEFAULT_BRANCH" --not --remotes=origin 2>/dev/null || echo 0)
 
-if [ "${#SYNC_PATHS[@]}" -eq 0 ] && [ "$AHEAD" -eq 0 ] && [ "$FORCE_ALL" != "true" ]; then
+if [ "${#SYNC_PATHS[@]}" -eq 0 ] && [ "$WAITING" -eq 0 ] && [ "$FORCE_ALL" != "true" ]; then
     echo -e "${YELLOW}No task changes to sync.${NC}"
     echo "Use --all to force a full resync of all tasks."
     exit 0
@@ -104,14 +117,14 @@ if [ "${#SYNC_PATHS[@]}" -gt 0 ]; then
         fail "The commit was stopped (git's reason is above); nothing changed." "Fix that, then run: ./sprint.sh sync"
     fi
     AHEAD=$((AHEAD + 1))
-elif [ "$AHEAD" -gt 0 ]; then
+elif [ "$WAITING" -gt 0 ]; then
     echo -e "  ${GREEN}+${NC} $AHEAD commit(s) waiting for origin"
 fi
 
-if [ "$AHEAD" -gt 0 ]; then
-    echo -e "${CYAN}Pushing $AHEAD commit(s) to origin/main...${NC}"
-    git push -q origin main \
-        || fail "Push rejected; the commit waits on main." "Run: git pull --rebase --autostash origin main && ./sprint.sh sync"
+if [ "${#SYNC_PATHS[@]}" -gt 0 ] || [ "$WAITING" -gt 0 ]; then
+    echo -e "${CYAN}Pushing $AHEAD commit(s) to origin/$DEFAULT_BRANCH...${NC}"
+    git push -q origin "$DEFAULT_BRANCH" \
+        || fail "Push rejected; the commit waits on $DEFAULT_BRANCH." "Run: git pull --rebase --autostash origin $DEFAULT_BRANCH && ./sprint.sh sync"
     echo ""
     echo -e "${GREEN}Synced $STAGED file(s) in $AHEAD commit(s). GitHub Actions will update issues shortly.${NC}"
 fi

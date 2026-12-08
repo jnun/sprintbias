@@ -2,8 +2,10 @@
 # Powered by SprintBias: https://github.com/jnun/sprintbias
 #
 # Thin caller wrapper — triggers on push/dispatch and delegates to the reusable
-# workflow in the SprintBias repo where all sync logic lives. Updates to the sync
-# engine are picked up automatically without re-copying this file.
+# workflow in the SprintBias repo where all sync logic lives. It runs on the
+# repository's default branch and calls the SprintBias release this project
+# installed (the tag on `uses:` below, or main when setup found no tag); it
+# updates when ./setup.sh re-runs.
 
 name: Sync Tasks to Issues
 
@@ -11,8 +13,6 @@ on:
   push:
     paths:
       - 'docs/tasks/**/*.md'
-    branches:
-      - main
   workflow_dispatch:
     inputs:
       force_sync_all:
@@ -22,6 +22,9 @@ on:
 
 jobs:
   sync:
+    # The default branch only: GitHub reads its name from the event, so a
+    # renamed branch keeps working.
+    if: github.ref_name == github.event.repository.default_branch
     permissions:
       issues: write
       contents: read

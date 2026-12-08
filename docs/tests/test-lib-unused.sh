@@ -269,6 +269,22 @@ else
     fail "lib.sh functions and config keys all have a shipped reader"
 fi
 
+# Guards: task ids read through sprintbias_id, so $((10#...)) never wraps a long id onto
+# another task. Exempt: counting up (alloc_id) and the date math.
+echo "=== task ids read as text ==="
+out="$(cd "$REPO" && awk '
+    FNR == 1 { fn = "" }
+    /^[A-Za-z_][A-Za-z0-9_]*\(\) *\{/ { fn = $1; sub(/\(\).*/, "", fn) }
+    /10#/ && !/^[[:space:]]*#/ && fn !~ /^(alloc_id|_sprintbias_pid_started_after)$/ {
+        print FILENAME ":" FNR ": " $0 }' \
+    docs/sprintbias/lib.sh docs/sprintbias/scripts/work.sh docs/sprintbias/scripts/pipeline.sh)"
+if [ -z "$out" ]; then
+    pass "no 10# on a task id in lib.sh, work.sh or pipeline.sh"
+else
+    printf '%s\n' "$out" | sed 's/^/    /'
+    fail "no 10# on a task id in lib.sh, work.sh or pipeline.sh (use sprintbias_id)"
+fi
+
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

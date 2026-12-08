@@ -87,6 +87,8 @@ jobs:
           TASKS_PATH: ${{ inputs.tasks_path }}
           LABEL_NAME: ${{ inputs.label_name }}
           PROJECT_NUM: ${{ inputs.project_number }}
+          # Only whether a token is set reaches this job, never its value.
+          HAS_TOKEN: ${{ secrets.GH_PROJECT_TOKEN != '' || secrets.project_token != '' }}
         run: |
           set -euo pipefail
           skip() { echo "folder=" >> "$GITHUB_OUTPUT"; echo "reason=$1" >> "$GITHUB_OUTPUT"; echo "Skipped: $1"; exit 0; }
@@ -110,6 +112,12 @@ jobs:
           if [ -z "$PROJECT_NUM" ]; then
             echo "::notice::Label '$LABEL_NAME' is a task status, and PROJECT_NUMBER is not set, so there is no board to update. Add the PROJECT_NUMBER variable to sync labels to a board."
             skip "PROJECT_NUMBER is not set"
+          fi
+
+          # No token means no board write: one warning, green run, like the task sync.
+          if [ "${HAS_TOKEN:-}" != "true" ]; then
+            echo "::warning::Label '$LABEL_NAME' is a task status, and the GH_PROJECT_TOKEN secret is not set, so the board was not updated. Add it under Settings → Secrets and variables → Actions."
+            skip "GH_PROJECT_TOKEN is not set"
           fi
 
           echo "folder=$FOLDER" >> "$GITHUB_OUTPUT"
@@ -160,16 +168,17 @@ jobs:
           # ----------------------------------------------------------------
           # Step 1: the project, its Status field and every option
           # ----------------------------------------------------------------
-          # One query asks user and organization; GitHub errors on the kind
-          # the owner is not and still returns the data for the other.
+          # One query asks for the owner as a user and as an organization:
+          # GitHub answers NOT_FOUND for the kind the owner is not (gh exits 1)
+          # and still returns the other's data.
           FIELD_SEL='field(name: "Status") { ... on ProjectV2SingleSelectField { id options { id name color description } } }'
-          DATA=$(gh api graphql -f query="
+          PROJECT=$(gh api graphql -f query="
             query(\$owner: String!, \$num: Int!) {
               user(login: \$owner) { projectV2(number: \$num) { id $FIELD_SEL } }
               organization(login: \$owner) { projectV2(number: \$num) { id $FIELD_SEL } }
             }
-          " -f owner="$PROJECT_OWNER" -F num="$PROJECT_NUM" 2>/tmp/gql_err.txt) || true
-          PROJECT=$(printf '%s' "$DATA" | jq -c '(.data.user.projectV2 // .data.organization.projectV2) // empty' 2>/dev/null | head -1 || true)
+          " -f owner="$PROJECT_OWNER" -F num="$PROJECT_NUM" 2>/tmp/gql_err.txt \
+            | jq -c '(.data.user.projectV2 // .data.organization.projectV2) // empty' 2>/dev/null) || true
           PROJECT_ID=$(printf '%s' "$PROJECT" | jq -r '.id // empty' 2>/dev/null || true)
           [ -n "$PROJECT_ID" ] || fail "Project not found (owner=$PROJECT_OWNER, number=$PROJECT_NUM); check PROJECT_NUMBER and that GH_PROJECT_TOKEN can read the project. $(oneline /tmp/gql_err.txt)"
 
@@ -251,14 +260,22 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
-          printf '%s\n' "$STATUSES" completed unknown | while IFS= read -r status; do
-            [ -n "$status" ] || continue
-            [ "$(lower "$status")" != "$(lower "$LABEL_NAME")" ] || continue
-            # Silent: no error when the label is not on the issue
-            gh issue edit "$ISSUE_NUM" --repo "$REPO" --remove-label "$status" >/dev/null 2>&1 || true
-          done
-          echo "Cleaned up conflicting status labels"
+          # The issue's labels that name another status (letter case ignored)
+          # come off by their own names in one edit; none, no edit.
+          ARGS=(); NAMES=()
+          while IFS= read -r name; do
+            ARGS+=(--remove-label "$name"); NAMES+=("$name")
+          done < <(gh issue view "$ISSUE_NUM" --repo "$REPO" --json labels 2>/dev/null \
+            | jq -r --arg keep "$LABEL_NAME" --arg s "$STATUSES"$'\ncompleted\nunknown' '
+                ($s | ascii_downcase | split("\n")) as $st
+                | .labels[].name | select(ascii_downcase | IN($st[]) and . != ($keep | ascii_downcase))')
+          # The board Status is already set, so a failed edit warns and stays green.
+          if [ ${#ARGS[@]} -eq 0 ] || gh issue edit "$ISSUE_NUM" --repo "$REPO" "${ARGS[@]}" >/dev/null 2>&1; then
+            echo "Cleaned up conflicting status labels"
+          else
+            LIST=$(printf '%s, ' "${NAMES[@]}"); LIST=${LIST%, }
+            echo "::warning::Could not remove status labels from #$ISSUE_NUM: $LIST; remove them by hand."
+          fi
 
   summary:
     needs: [check-folder, sync-status]
