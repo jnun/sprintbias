@@ -37,5 +37,8 @@ jobs:
       # Moving a task file then moves its card in the same run.
       project_number: ${{ vars.PROJECT_NUMBER }}
       # project_owner: 'your-username-or-org'   # defaults to the repo owner
-    # Passes GH_PROJECT_TOKEN to the sync under its own name.
-    secrets: inherit
+    # Passes GH_PROJECT_TOKEN by name: `secrets: inherit` reaches only a
+    # reusable workflow in your own organization, and this one lives in
+    # jnun/sprintbias.
+    secrets:
+      GH_PROJECT_TOKEN: ${{ secrets.GH_PROJECT_TOKEN }}

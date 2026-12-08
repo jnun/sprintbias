@@ -863,6 +863,15 @@ assert_eq "exit 0" "0" "$RC"
 assert_eq "nothing moved" "true" "$(in_review 772-multi-dry-b.md)"
 assert_contains "dry-run tally" "$OUT" "▸ (dry-run) Previewed: 771 772 · Failed: none"
 
+echo "Test S7: a zero-padded repeat (12 and 012) names one task and runs once"
+setup
+write_pass_test green.sh
+make_review 773 multi-pad "**Tests**: docs/tests/green.sh"
+run_promote 773 0773
+assert_eq "exit 0" "0" "$RC"
+assert_eq "in done/" "true" "$(in_done 773-multi-pad.md)"
+assert_eq "one sign-off, through the single-id path" "0" "$(printf '%s\n' "$OUT" | grep -c '\[1/2\]')"
+
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] && exit 0 || exit 1

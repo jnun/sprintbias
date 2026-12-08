@@ -16,14 +16,34 @@
 #      comments; a task with no Done when section reads "No criteria".
 #   7. Project board: the callers pass PROJECT_NUMBER, one secret name
 #      (GH_PROJECT_TOKEN) runs through workflows and guides, and the
-#      "GitHub Projects integration" step, run against a fake gh, sets each
-#      moved task's Status for a user or an organization owner, logs one
-#      line naming GH_PROJECT_TOKEN when the token is missing, and warns
-#      per task when a mutation fails.
+#      "GitHub Projects integration" step, run against a fake gh, reads the
+#      board's cards through every page and brings every task's card to its
+#      folder for a user or an organization owner: a card already right gets
+#      no write, a card in the wrong column is set, an issue not on the board
+#      is added and set, a title-case Done option serves done/, a re-run
+#      writes nothing; it logs one line naming GH_PROJECT_TOKEN when the token
+#      is missing, warns per task when a mutation fails, and stops at its budget.
 #   8. Hand-edit and earlier-version forms: CRLF task files, a heading with a
 #      trailing space, ## Success criteria from the earlier template, a ## line
-#      inside a code fence, a fence cut by the 20-line cap; and the label
-#      workflow's combined query resolving user and organization owners.
+#      inside a code fence, a fence cut by the 20-line cap.
+#   9. Setup labels and the sync step run against the fake gh: labels and
+#      issues are read through every page, a failed listing stops the step
+#      with one error line and no create, a failed create warns naming its
+#      task and the run goes on and counts it, a title-less task file is
+#      skipped with one warning, and issues match by the tag line (a renamed
+#      issue keeps its task and board card; a tag quoted in prose claims
+#      nothing; an untagged issue matches by title).
+#  10. Every run syncs every task: an issue that matches its file gets no
+#      write, a drifted title, body, label or state is fixed with no push
+#      diff read, writes stop at the run budget and report what is left,
+#      force_sync_all callers still run, and the Projects step and Summary
+#      read the sync step's task list and counts.
+#  11. The label workflow: only its sync job holds the per-issue group; the
+#      folder check matches any letter case and skips green with one notice
+#      when docs/tasks or PROJECT_NUMBER is missing; a missing board option is
+#      added through updateProjectV2Field with every existing option kept by
+#      id; access errors name the token; labels come off only after the
+#      Status is set; the summary reads updated, skipped (why) or failed.
 #
 # Offline: reads the workflow YAML with grep/python3 and installs into a
 # mktemp folder; a fake gh on PATH stands in for GitHub. No GitHub call, no AI.
@@ -132,7 +152,7 @@ check "STATUS_FOLDERS is backlog next doing review done" \
 check "the reusable sync names no blocked status" "$(grep -c 'blocked' "$REUSABLE")" "0"
 check "no step hardcodes the folder list" \
     "$(grep -cE 'backlog[ |]next[ |]doing' "$REUSABLE")" "1"
-for step in "Write helpers" "Setup labels" "Sync tasks" "Reconcile issues with filesystem" "GitHub Projects integration"; do
+for step in "Write helpers" "Setup labels" "Sync issues with task files" "GitHub Projects integration" "Summary"; do
     body="$(step_run "$REUSABLE" "$step")"
     rc=1; [ -n "$body" ] && { bash -n <<<"$body" 2>/dev/null; rc=$?; }
     check "the $step step parses as bash" "$rc" "0"
@@ -203,13 +223,21 @@ echo "=== Project board: callers, secret name ==="
 f="$ROOT/src/.github/workflows/sync-tasks-to-issues.yml"
 check "the task-sync caller passes vars.PROJECT_NUMBER" \
     "$(grep -c '^      project_number: \${{ vars.PROJECT_NUMBER }}$' "$f")" "1"
-check "the task-sync caller keeps secrets: inherit" "$(grep -c '^    secrets: inherit$' "$f")" "1"
+# `secrets: inherit` reaches only a reusable workflow in the caller's own
+# organization; installed projects call jnun/sprintbias, so the token goes by name.
+check "the task-sync caller passes GH_PROJECT_TOKEN by name" \
+    "$(grep -c '^      GH_PROJECT_TOKEN: \${{ secrets.GH_PROJECT_TOKEN }}$' "$f")|$(grep -c '^    secrets: inherit$' "$f")" "1|0"
 check "the Projects step runs whenever project_number is set" \
-    "$(grep -A4 -- '- name: GitHub Projects integration' "$REUSABLE" | grep -c "if: steps.files.outputs.count != '0' && inputs.project_number != ''")" "1"
+    "$(grep -A4 -- '- name: GitHub Projects integration' "$REUSABLE" | grep -c "if: inputs.project_number != ''$")" "1"
 check "the Projects step reads secrets.GH_PROJECT_TOKEN" \
     "$(grep -c 'GH_PROJECT_TOKEN: \${{ secrets.GH_PROJECT_TOKEN }}' "$REUSABLE")" "1"
-check "the label workflow reads secrets.GH_PROJECT_TOKEN" \
-    "$(grep -c 'GH_TOKEN: \${{ secrets.GH_PROJECT_TOKEN }}' "$ROOT/.github/workflows/sync-status-to-label-reusable.yml")" "1"
+check "the label workflow reads secrets.GH_PROJECT_TOKEN, then the older project_token" \
+    "$(grep -c 'GH_TOKEN: \${{ secrets.GH_PROJECT_TOKEN || secrets.project_token }}' "$ROOT/.github/workflows/sync-status-to-label-reusable.yml")" "1"
+# Installed callers reach the reusable workflow at @main; a caller from before
+# GH_PROJECT_TOKEN passes project_token, so the workflow keeps declaring it and
+# requires neither name (a required secret the caller omits fails the run).
+check "the label workflow still accepts an installed caller's project_token" \
+    "$(sed -n '/^    secrets:/,/^[a-z]/p' "$ROOT/.github/workflows/sync-status-to-label-reusable.yml" | grep -c '^      project_token:$')|$(sed -n '/^    secrets:/,/^[a-z]/p' "$ROOT/.github/workflows/sync-status-to-label-reusable.yml" | grep -c 'required: true')" "1|0"
 for f in "$REUSABLE" "$ROOT/.github/workflows/sync-status-to-label-reusable.yml"; do
     check "$(basename "$f") declares the GH_PROJECT_TOKEN secret" \
         "$(sed -n '/^    secrets:/,/^[a-z]/p' "$f" | grep -c '^      GH_PROJECT_TOKEN:$')" "1"
@@ -220,27 +248,49 @@ for f in "$ROOT"/src/.github/workflows/sync-status-to-label.yml "$ROOT"/.github/
 done
 check "no workflow or guide names another Projects token secret" \
     "$(grep -inE '(^|[^_a-z])project_token' "$ROOT"/.github/workflows/*.yml "$ROOT"/src/.github/workflows/*.yml \
-        "$ROOT"/docs/guides/github-projects-setup.md "$ROOT"/docs/guides/github-label-project-sync.md)" ""
+        "$ROOT"/docs/guides/github-projects-setup.md "$ROOT"/docs/guides/github-label-project-sync.md \
+        | grep -v '^[^:]*sync-status-to-label-reusable.yml:')" ""
 check "the label workflow header says it serves labels people apply" \
     "$(grep -c 'When a person applies a label' "$ROOT/src/.github/workflows/sync-status-to-label.yml")" "1"
-check "the Projects step runs after the issue and label steps" \
-    "$(grep -nE -- '- name: (Sync tasks|Reconcile issues with filesystem|GitHub Projects integration)$' "$REUSABLE" | sed 's/.*name: //' | tr '\n' '|')" \
-    "Sync tasks|Reconcile issues with filesystem|GitHub Projects integration|"
+check "the Projects step and Summary run after the sync step" \
+    "$(grep -nE -- '- name: (Sync issues with task files|GitHub Projects integration|Summary)$' "$REUSABLE" | sed 's/.*name: //' | tr '\n' '|')" \
+    "Sync issues with task files|GitHub Projects integration|Summary|"
 
 echo "=== Project board: the step against a fake gh ==="
-mkdir -p "$TMP/bin" "$TMP/repo/docs/tasks/doing" "$TMP/repo/docs/tasks/review"
+mkdir -p "$TMP/bin" "$TMP/repo/docs/tasks/doing" "$TMP/repo/docs/tasks/review" "$TMP/t" "$TMP/rt"
 cat > "$TMP/bin/gh" <<'GH'
 #!/bin/bash
 # Fake gh: logs each call with its token, answers from FAKE_* settings.
+# FAKE_ISSUES and FAKE_LABELS hold one page (a JSON array) per line; only
+# --paginate reads past the first page, as the real gh does.
 printf '%s|%s\n' "${GH_TOKEN:-}" "$(printf '%s ' "$@" | tr '\n' ' ')" >> "$FAKE_LOG"
+pages() { case " $* " in *" --paginate "*) cat "$PAGES" ;; *) head -1 "$PAGES" ;; esac; }
 case "$1 $2" in
-  "issue list") printf '42\tI_42\n43\tI_43\n'; exit 0 ;;
   "api graphql") ;;
+  "api --paginate"|"api repos/"*)
+    case "$*" in
+      *issues*) [ -z "${FAKE_FAIL_LIST:-}" ] || { echo "gh: HTTP 502: Bad Gateway" >&2; exit 1; }; PAGES="$FAKE_ISSUES" ;;
+      *labels*) [ -z "${FAKE_FAIL_LIST:-}" ] || { echo "gh: HTTP 502: Bad Gateway" >&2; exit 1; }; PAGES="$FAKE_LABELS" ;;
+    esac
+    pages "$@"; exit 0 ;;
+  "label create")
+    case " ${FAKE_LABEL_RACE:-} " in *" $3 "*) echo "label with name \"$3\" already exists; use \`--force\` to update" >&2; exit 1 ;; esac
+    exit 0 ;;
+  "issue create")
+    title="$(printf '%s\n' "$@" | sed -n '/^--title$/{n;p;}')"
+    case "$title" in "${FAKE_FAIL_CREATE:-none}"*) echo "gh: HTTP 500: Internal Server Error" >&2; exit 1 ;; esac
+    n=$(( $(cat "$FAKE_LOG.n" 2>/dev/null || echo 3000) + 1 )); echo "$n" > "$FAKE_LOG.n"
+    echo "https://github.com/a/b/issues/$n"; exit 0 ;;
+  "issue edit"|"issue close"|"issue reopen") exit 0 ;;
   *) echo "fake gh: unexpected $*" >&2; exit 2 ;;
 esac
 q="$*"
-project='{"id":"P_1","field":{"id":"F_1","options":[{"id":"O_doing","name":"doing"},{"id":"O_review","name":"review"}]}}'
+# A default board's columns are title case; next/ has no option here.
+project='{"id":"P_1","field":{"id":"F_1","options":[{"id":"O_backlog","name":"backlog"},{"id":"O_doing","name":"doing"},{"id":"O_review","name":"Review"},{"id":"O_Done","name":"Done"}]}}'
 case "$q" in
+  *"items(first"*)
+    [ -z "${FAKE_FAIL_ITEMS:-}" ] || { echo "gh: HTTP 502: Bad Gateway" >&2; exit 1; }
+    PAGES="$FAKE_ITEMS"; pages "$@" ;;
   *"user(login"*|*"organization(login"*)
     kind=user; case "$q" in *"organization(login"*) kind=organization ;; esac
     if [ "$kind" = "$FAKE_OWNER" ]; then
@@ -262,39 +312,104 @@ case "$q" in
 esac
 GH
 chmod +x "$TMP/bin/gh"
-touch "$TMP/repo/docs/tasks/doing/42-a.md" "$TMP/repo/docs/tasks/review/43-b.md"
-printf 'docs/tasks/doing/42-a.md\ndocs/tasks/review/43-b.md\ndocs/tasks/done/44-gone.md\n' > "$TMP/files.txt"
+# issue_pages OUT FILLER JSON — GitHub's issue listing as pages of 100: FILLER
+# non-task issues (one a pull request) first, then the JSON list of
+# {number, title, body, state, labels} issues; node ids read I_<number>.
+issue_pages() {
+    python3 -I - "$@" <<'PY2'
+import json, sys
+out, filler, extra = sys.argv[1], int(sys.argv[2]), json.loads(sys.argv[3])
+items = [{"number": 10000 + i, "node_id": "I_%d" % (10000 + i), "title": "Chore %d" % i,
+          "body": "nothing", "state": "open", "labels": []} for i in range(filler)]
+if items: items[0]["pull_request"] = {"url": "x"}
+for e in extra:
+    items.append({"number": e["number"], "node_id": "I_%d" % e["number"], "title": e["title"],
+                  "body": e.get("body"), "state": e.get("state", "open"),
+                  "labels": [{"name": n} for n in e.get("labels", [])]})
+with open(out, "w") as f:
+    for i in range(0, max(len(items), 1), 100):
+        f.write(json.dumps(items[i:i + 100]) + "\n")
+PY2
+}
+issue_pages "$TMP/board-issues.jsonl" 0 '[
+  {"number": 42, "title": "A person renamed this", "body": "<!-- SprintBias-task-id: 42 -->\n| Field | Value |"},
+  {"number": 43, "title": "Task 43: b", "body": "made before the tag"},
+  {"number": 44, "title": "Task 44: c", "body": "<!-- SprintBias-task-id: 44 -->", "state": "closed"},
+  {"number": 45, "title": "Task 45: d", "body": "<!-- SprintBias-task-id: 45 -->"},
+  {"number": 47, "title": "Task 47: f", "body": "<!-- SprintBias-task-id: 47 -->"}]'
+RUNNER_TEMP="$TMP/rt" bash -c "$(step_run "$REUSABLE" "Write helpers")"
+# The sync step's task list: every task file (46 has no issue yet).
+printf '42\tdoing\tdocs/tasks/doing/42-a.md\n43\treview\tdocs/tasks/review/43-b.md\n44\tdone\tdocs/tasks/done/44-c.md\n45\tnext\tdocs/tasks/next/45-d.md\n46\tbacklog\tdocs/tasks/backlog/46-e.md\n47\tbacklog\tdocs/tasks/backlog/47-f.md\n' > "$TMP/t/fs.tsv"
+# item_pages OUT JSON... — the board's cards, one page per JSON argument, each
+# a list of [card id, issue node id or "", option id or null].
+item_pages() {
+    local out="$1"; shift; : > "$out"
+    for page in "$@"; do
+        jq -c '{data: {node: {items: {pageInfo: {hasNextPage: true, endCursor: "c"},
+            nodes: [.[] | {id: .[0], content: (if .[1] == "" then {} else {id: .[1]} end),
+                           fieldValueByName: (if .[2] == null then null else {optionId: .[2]} end)}]}}}}' <<<"$page" >> "$out"
+    done
+}
+# Page 1: a draft, task 43 already right, 47 with no Status, another repo's
+# issue; page 2: task 42 in the wrong column. Task 44 has no card.
+item_pages "$TMP/items.jsonl" '[["DRAFT","",null],["ITEM_43","I_43","O_review"],["ITEM_47","I_47",null],["ITEM_X","I_999","O_doing"]]' \
+    '[["ITEM_42","I_42","O_review"]]'
+# The same board once converged.
+item_pages "$TMP/items-done.jsonl" '[["ITEM_43","I_43","O_review"],["ITEM_47","I_47","O_backlog"],["ITEM_I_44","I_44","O_Done"]]' \
+    '[["ITEM_42","I_42","O_doing"]]'
 board="$(step_run "$REUSABLE" "GitHub Projects integration")"
-board="${board//\/tmp\/task_files.txt/$TMP/files.txt}"
+board="${board//\/tmp\//$TMP/t/}"
 folders="$(sed -n 's/^ *STATUS_FOLDERS: *//p' "$REUSABLE")"
-# run_board OWNER TOKEN — run the step; output in $out, exit code in $rc, gh log in $TMP/gh.log
+# run_board OWNER TOKEN [VAR=value...] — run the step; output in $out, exit code in $rc, gh log in $TMP/gh.log
 run_board() {
+    local owner="$1" token="$2"; shift 2
     : > "$TMP/gh.log"; rc=0
-    out="$(cd "$TMP/repo" && PATH="$TMP/bin:$PATH" FAKE_LOG="$TMP/gh.log" FAKE_OWNER="$1" \
-        GH_PROJECT_TOKEN="$2" REPO_TOKEN=repo-token PROJECT_NUM=3 PROJECT_OWNER=acme \
-        STATUS_FOLDERS="$folders" bash -c "$board" 2>&1)" || rc=$?
+    out="$(cd "$TMP/repo" && env PATH="$TMP/bin:$PATH" FAKE_LOG="$TMP/gh.log" FAKE_OWNER="$owner" \
+        FAKE_ISSUES="$TMP/board-issues.jsonl" FAKE_ITEMS="$TMP/items.jsonl" RUNNER_TEMP="$TMP/rt" GITHUB_REPOSITORY=a/b \
+        GH_PROJECT_TOKEN="$token" REPO_TOKEN=repo-token PROJECT_NUM=3 PROJECT_OWNER=acme SYNC_PACE=0 \
+        STATUS_FOLDERS="$folders" "$@" bash -c "$board" 2>&1)" || rc=$?
 }
 # set_calls — "item=option" for each Status mutation, in order
 set_calls() {
     grep updateProjectV2ItemFieldValue "$TMP/gh.log" | sed -E 's/.*iid=([^ ]+).*oid=([^ ]+).*/\1=\2/' | tr '\n' ' '
 }
+warnings() { printf '%s\n' "$out" | grep '^::warning::' | tr '\n' '|'; }
+NEXT_WARN='::warning::The Project has no Status option named "next", so its tasks'"'"' cards were not set.|'
 
+# guards: the step set Status only for the files one push changed, so a card
+# missed by a cancelled run, or for an issue Reconcile created, stayed put
 run_board user board-token
 check "user-owned project: the step exits 0" "$rc" "0"
-check "user-owned project: each moved task gets its folder's Status" "$(set_calls)" "ITEM_I_42=O_doing ITEM_I_43=O_review "
+check "every task's card is brought to its folder, only where it differs" \
+    "$(set_calls)" "ITEM_42=O_doing ITEM_I_44=O_Done ITEM_47=O_backlog "
+check "an issue missing from the board is added, then set" \
+    "$(grep addProjectV2ItemById "$TMP/gh.log" | sed -n 's/.*cid=\([^ ]*\).*/\1/p' | tr '\n' ' ')" "I_44 "
+# guards: select(.name == $n) missed a default board's title-case Done column
+check "Status options match the folder in any letter case (Done serves done/)" \
+    "$(set_calls | grep -c 'O_Done')|$(grep -c 'oid=O_review' "$TMP/gh.log")" "1|0"
+check "the board's cards are read through every page in one listing" \
+    "$(grep 'items(first' "$TMP/gh.log" | grep -c -- '--paginate')|$(grep -c 'items(first' "$TMP/gh.log")" "1|1"
 check "user-owned project: graphql calls carry GH_PROJECT_TOKEN" \
     "$(grep 'api graphql' "$TMP/gh.log" | grep -vc '^board-token|')" "0"
-check "user-owned project: the issue listing carries the repo token" \
-    "$(grep -c '^repo-token|issue list' "$TMP/gh.log")" "1"
-check "user-owned project: the log counts both tasks" "$(printf '%s\n' "$out" | grep -c 'Board Status set for 2 task(s)')" "1"
-check "user-owned project: no warning" "$(printf '%s\n' "$out" | grep -c '::warning::')" "0"
+check "the issue listing runs in this step, after the sync step's creates" \
+    "$(grep -c '^repo-token|api --paginate repos/a/b/issues' "$TMP/gh.log")" "1"
+check "the log counts set, added, unchanged and issueless cards" \
+    "$(printf '%s\n' "$out" | grep -c '^Board: set=3 added=1 unchanged=1 no_issue=1 left=0$')" "1"
+check "a folder with no board option warns once" "$(warnings)" "$NEXT_WARN"
+# guards: a person renaming an issue lost its board card (the step matched titles)
+check "a renamed issue keeps its board card through the tag line" \
+    "$(set_calls | grep -c 'ITEM_42=O_doing')" "1"
+
+run_board user board-token FAKE_ITEMS="$TMP/items-done.jsonl"
+check "a re-run on a converged board writes nothing" \
+    "$rc|$(grep -cE 'addProjectV2ItemById|updateProjectV2ItemFieldValue' "$TMP/gh.log")|$(printf '%s\n' "$out" | grep -c '^Board: set=0 added=0 unchanged=4 no_issue=1 left=0$')" "0|0|1"
 
 run_board organization board-token
 check "organization-owned project: the step exits 0" "$rc" "0"
-check "organization-owned project: each moved task gets its folder's Status" "$(set_calls)" "ITEM_I_42=O_doing ITEM_I_43=O_review "
+check "organization-owned project: each task gets its folder's Status" "$(set_calls)" "ITEM_42=O_doing ITEM_I_44=O_Done ITEM_47=O_backlog "
 check "organization-owned project: asks user, then organization" \
     "$(grep -oE '(user|organization)\(login' "$TMP/gh.log" | tr '\n' ' ')" "user(login organization(login "
-check "organization-owned project: no warning" "$(printf '%s\n' "$out" | grep -c '::warning::')" "0"
+check "organization-owned project: only the missing-option warning" "$(warnings)" "$NEXT_WARN"
 
 run_board user ""
 check "no token: the step exits 0" "$rc" "0"
@@ -302,28 +417,273 @@ check "no token: one plain line naming GH_PROJECT_TOKEN" \
     "$(printf '%s\n' "$out" | grep -c .)|$(printf '%s\n' "$out" | grep -c '^::warning::.*GH_PROJECT_TOKEN')" "1|1"
 check "no token: gh is never called" "$(grep -c . "$TMP/gh.log")" "0"
 
-FAKE_FAIL_ITEM=ITEM_I_43 run_board user board-token
+run_board user board-token FAKE_FAIL_ITEM=ITEM_47
 check "a failed Status mutation: the step still exits 0" "$rc" "0"
 check "a failed Status mutation: one warning names the task" \
-    "$(printf '%s\n' "$out" | grep -c '^::warning::Task 43: setting Status to "review" failed: gh: Resource not accessible')" "1"
-check "a failed Status mutation: the other task is still set" \
-    "$(printf '%s\n' "$out" | grep -c 'Board Status set for 1 task(s)')" "1"
+    "$(printf '%s\n' "$out" | grep -c '^::warning::Task 47: setting Status to "backlog" failed: gh: Resource not accessible')" "1"
+check "a failed Status mutation: the other tasks are still set" \
+    "$(printf '%s\n' "$out" | grep -c '^Board: set=2 ')" "1"
 
 run_board nobody board-token
 check "project not found: one warning, exit 0" \
     "$rc|$(printf '%s\n' "$out" | grep -c '^::warning::Project 3 of acme not found')" "0|1"
 
-# guards: the label workflow asks user and organization in one query, which
-# always errors on the kind the owner is not; both owner kinds still resolve
-echo "=== label workflow: user and organization owners ==="
+cp "$TMP/t/fs.tsv" "$TMP/fs.keep"; : > "$TMP/t/fs.tsv"
+run_board user board-token
+check "no task files: the board step exits 0 with no gh call" \
+    "$rc|$(grep -c . "$TMP/gh.log")" "0|0"
+cp "$TMP/fs.keep" "$TMP/t/fs.tsv"
+
+run_board user board-token FAKE_FAIL_LIST=1
+check "a failed issue listing: the board warns once and exits 0" \
+    "$rc|$(printf '%s\n' "$out" | grep -c '^::warning::Could not list issues for the Project board: gh: HTTP 502')|$(grep -c addProjectV2ItemById "$TMP/gh.log")" "0|1|0"
+
+# guards: an unread board would add every card again and write every Status
+run_board user board-token FAKE_FAIL_ITEMS=1
+check "a failed card listing: the board warns once, writes nothing, exits 0" \
+    "$rc|$(printf '%s\n' "$out" | grep -c "^::warning::Could not list the Project's cards, so the board is unchanged: gh: HTTP 502")|$(grep -cE 'addProjectV2ItemById|updateProjectV2ItemFieldValue' "$TMP/gh.log")" "0|1|0"
+
+# guards: a first board sync on hundreds of tasks ran past the job timeout
+run_board user board-token BOARD_BUDGET=0
+check "a spent board budget writes nothing and reports the cards left" \
+    "$rc|$(grep -cE 'addProjectV2ItemById|updateProjectV2ItemFieldValue' "$TMP/gh.log")|$(printf '%s\n' "$out" | grep -c '^::warning::Stopped after 0s with 6 card(s) left; the next run sets them.$')" "0|0|1"
+
+# ── 9. issue and label steps against the fake gh ─────────────────────
+echo "=== Setup labels and the sync step against a fake gh ==="
+# run_step STEP [VAR=value...] — run a step in $TMP/repo with /tmp moved into
+# $TMP/t; output in $out, exit code in $rc, gh log in $TMP/gh.log
+run_step() {
+    local s="$1"; shift
+    local body; body="$(step_run "$REUSABLE" "$s")"; body="${body//\/tmp\//$TMP/t/}"
+    : > "$TMP/gh.log"; : > "$TMP/t/output"; rc=0
+    out="$(cd "$TMP/repo" && env PATH="$TMP/bin:$PATH" FAKE_LOG="$TMP/gh.log" RUNNER_TEMP="$TMP/rt" \
+        GITHUB_REPOSITORY=a/b GITHUB_OUTPUT="$TMP/t/output" GH_TOKEN=repo-token TASKS_PATH=docs/tasks \
+        SYNC_PACE=0 STATUS_FOLDERS="$folders" FAKE_ISSUES="$TMP/issues.jsonl" FAKE_LABELS="$TMP/labels.jsonl" "$@" \
+        bash -c "$body" 2>&1)" || rc=$?
+}
+creates() { sed -n 's/.*|issue create --title \(Task [0-9]*\):.*/\1/p' "$TMP/gh.log" | tr '\n' ','; }
+
+# guards: gh label list reads 30 labels, so a status label past 30 read as
+# missing and its create stopped the job
+python3 -I -c '
+import json
+names = ["area-%02d" % i for i in range(40)] + ["backlog", "next", "doing", "review"]
+for i in range(0, len(names), 30): print(json.dumps([{"name": n} for n in names[i:i + 30]]))' > "$TMP/labels.jsonl"
+run_step "Setup labels" FAKE_LABEL_RACE=done
+check "Setup labels reads every page and creates only the missing labels" \
+    "$rc|$(grep -c 'api --paginate repos/a/b/labels' "$TMP/gh.log")|$(sed -n 's/.*|label create \([a-z]*\) .*/\1/p' "$TMP/gh.log" | tr '\n' ',')" \
+    "0|1|done,unknown,"
+check "a label that already exists on create counts as present" \
+    "$(printf '%s\n' "$out" | grep -c '^Label already present: done$')|$(printf '%s\n' "$out" | grep -c '::')" "1|0"
+run_step "Setup labels" FAKE_FAIL_LIST=1
+check "a failed label listing: one error line, no label created" \
+    "$rc|$(printf '%s\n' "$out" | grep -c .)|$(printf '%s\n' "$out" | grep -c '^::error::Could not list labels')|$(grep -c 'label create' "$TMP/gh.log")" "1|1|1|0"
+
+# The board as a large repo has it: 1200 other issues first, so the task issues
+# sit on page 13, past any fixed 1000 limit.
+rm -rf "$TMP/repo/docs/tasks"; mkdir -p "$TMP/repo/docs/tasks/"{backlog,next,doing,review,done,blocked}
+for spec in doing/7-a next/8-b review/9-c done/11-e backlog/12-f doing/13-g doing/17-h blocked/15-x; do
+    id="${spec#*/}"; id="${id%%-*}"
+    printf '# Task %s: title %s\n\n## Problem\n\nText.\n' "$id" "$id" > "$TMP/repo/docs/tasks/$spec.md"
+done
+printf 'No title line.\n\n## Problem\n\nText.\n' > "$TMP/repo/docs/tasks/backlog/10-d.md"
+# Issues 2004 and 2017 already match their files (2017 as GitHub stores a body
+# edited on the web, with CRLF); 2005-2007 have no file in a status folder.
+synced_body() { (cd "$TMP/repo" && . "$TMP/rt/sprintbias-sync.sh" && issue_body "docs/tasks/doing/$1" "$2" doing); }
+issue_pages "$TMP/issues.jsonl" 1200 "$(jq -n --arg b13 "$(synced_body 13-g.md 13)" --arg b17 "$(synced_body 17-h.md 17 | sed 's/$/\r/')" '[
+  {"number": 2001, "title": "A person renamed this", "body": "<!-- SprintBias-task-id: 7 -->\n| Field | Value |", "labels": ["next"]},
+  {"number": 2002, "title": "Bug: copy of 8", "body": "Quoted: <!-- SprintBias-task-id: 8 --> in prose"},
+  {"number": 2003, "title": "Task 9: made before the tag", "body": "no tag here", "state": "closed", "labels": ["review"]},
+  {"number": 2004, "title": "Task 13: title 13", "body": $b13, "labels": ["doing", "bug"]},
+  {"number": 2005, "title": "Task 14: deleted", "body": "<!-- SprintBias-task-id: 14 -->", "labels": ["next"]},
+  {"number": 2006, "title": "Task 15: blocked", "body": "<!-- SprintBias-task-id: 15 -->", "labels": []},
+  {"number": 2007, "title": "Task 16: seen", "body": "<!-- SprintBias-task-id: 16 -->", "labels": ["unknown"]},
+  {"number": 2017, "title": "Task 17: title 17", "body": $b17, "labels": ["doing"]}]')"
+
+# guards: a failed gh issue list wrote an empty cache, and every task got a new issue
+run_step "Sync issues with task files" FAKE_FAIL_LIST=1
+check "a failed issue listing stops the sync with one error line and creates nothing" \
+    "$rc|$(printf '%s\n' "$out" | grep -c .)|$(printf '%s\n' "$out" | grep -c '^::error::Could not list issues, so nothing was synced: gh: HTTP 502')|$(grep -c 'issue create' "$TMP/gh.log")" "1|1|1|0"
+
+# guards: one failed create ended the step; a title-less file exited under pipefail;
+# --limit 1000 counted other issues, so older task issues fell out and were duplicated
+run_step "Sync issues with task files" FAKE_FAIL_CREATE="Task 8:"
+check "the sync reads every issue page in one listing and finishes after a failed create" \
+    "$rc|$(grep -c 'api --paginate' "$TMP/gh.log")" "0|1"
+check "the failed create warns once, naming its task" \
+    "$(printf '%s\n' "$out" | grep -c '^::warning::Task 8: its issue could not be created: gh: HTTP 500')" "1"
+check "only the tasks with no issue are created, the ones after the failure too" "$(creates)" "Task 12,Task 8,Task 11,"
+check "the step reports the failure count" \
+    "$(printf '%s\n' "$out" | grep -c 'errors=1 left=0$')|$(grep -c '^errors=1$' "$TMP/t/output")" "1|1"
+check "a title-less task file is skipped with one warning naming it" \
+    "$(printf '%s\n' "$out" | grep -c '::warning.*backlog/10-d.md has no .# Task 10:. title line')|$(grep -c 'Task 10' "$TMP/gh.log")" "1|0"
+# guards: a person renaming an issue, or an issue quoting another task's tag
+check "a renamed issue gets its title, body and label back in one edit" \
+    "$(grep '|issue edit 2001 ' "$TMP/gh.log" | grep -c '^repo-token|issue edit 2001 --title Task 7: title 7 --body <!-- SprintBias-task-id: 7 -->.* --remove-label next --add-label doing $')" "1"
+check "an issue quoting a tag in prose claims no task" "$(grep -c ' 2002 ' "$TMP/gh.log")" "0"
+check "an untagged issue matches by title and the edit writes its tag" \
+    "$(grep -c '|issue edit 2003 --title Task 9: title 9 --body <!-- SprintBias-task-id: 9 -->' "$TMP/gh.log")" "1"
+check "the closed review issue reopens" "$(grep -c '|issue reopen 2003' "$TMP/gh.log")" "1"
+check "a created done task is closed" "$(grep -cE '\|issue close 30[0-9]+ --reason completed' "$TMP/gh.log")" "1"
+
+echo "=== every run syncs every task ==="
+# guards: each run rewrote only the pushed files, so a cancelled run's edits were lost;
+# rewriting every issue instead would spend GitHub's write limit for nothing
+check "an issue that matches its file gets no write" "$(grep -c ' 2004 ' "$TMP/gh.log")" "0"
+check "a body GitHub stored with CRLF still matches" "$(grep -c ' 2017 ' "$TMP/gh.log")" "0"
+check "a deleted task's issue is labelled unknown and closed as not planned" \
+    "$(grep -c '|issue edit 2005 --remove-label next --add-label unknown $' "$TMP/gh.log")|$(grep -c '|issue close 2005 --comment Task file deleted --reason not planned $' "$TMP/gh.log")" "1|1"
+check "a task outside the status folders (blocked/) is labelled unknown and stays open" \
+    "$(grep -c '|issue edit 2006 --add-label unknown $' "$TMP/gh.log")|$(grep -c 'issue close 2006' "$TMP/gh.log")" "1|0"
+check "an issue already labelled unknown is left alone" "$(grep -c ' 2007 ' "$TMP/gh.log")" "0"
+check "the step reports created, updated, closed, unknown" \
+    "$(grep -E '^(created|updated|closed|unknown)=' "$TMP/t/output" | tr '\n' ' ')" "created=2 updated=2 closed=2 unknown=2 "
+# guards: after a force-push the before SHA is unknown, git diff failed and the run synced nothing
+check "no step reads the push diff" \
+    "$(grep -cE 'github\.event\.before|git diff' "$REUSABLE")|$(grep -c 'fetch-depth' "$REUSABLE")" "0|0"
+check "the Projects step reads every task file the sync step listed" \
+    "$(cut -f1,2 "$TMP/t/fs.tsv" | tr '\t\n' ':,')" \
+    "10:backlog,12:backlog,8:next,13:doing,17:doing,7:doing,9:review,11:done,"
+
+# guards: a first sync on hundreds of tasks wrote past GitHub's rate limit and the 15-minute timeout
+run_step "Sync issues with task files" SYNC_BUDGET=0
+check "a spent budget writes nothing and leaves every task for the next run" \
+    "$rc|$(grep -vc 'api --paginate' "$TMP/gh.log")|$(grep -c '^left=11$' "$TMP/t/output")|$(printf '%s\n' "$out" | grep -c '^::warning::Stopped after 0s of writing with 11 task(s) left; the next run syncs them.$')" \
+    "0|0|1|1"
+run_step "Sync issues with task files" SYNC_PACE=1 SYNC_BUDGET=2
+left="$(sed -n 's/^left=//p' "$TMP/t/output")"
+check "writes are paced and stop at the budget, part done and part left" \
+    "$rc|$([ "${left:-0}" -gt 0 ] && [ "$left" -lt 11 ] && echo partial)|$([ "$(grep -vc 'api --paginate' "$TMP/gh.log")" -gt 0 ] && echo wrote)" "0|partial|wrote"
+run_step "Sync issues with task files"
+check "the next run finishes the rest" "$rc|$(grep -c '^left=0$' "$TMP/t/output")" "0|1"
+
+echo "=== a converged issue stays converged on real labels and titles ==="
+# Real repos carry labels that share a word with a status (needs-review,
+# Ready for review) or a status label in title case (Done, made by hand or by
+# the label workflow's users); a hand-edited title keeps trailing spaces.
+printf '# Task 18: spaced title  \n\n## Problem\n\nText.\n' > "$TMP/repo/docs/tasks/doing/18-s.md"
+body_in() { (cd "$TMP/repo" && . "$TMP/rt/sprintbias-sync.sh" && issue_body "docs/tasks/$1/$2" "$3" "$1"); }
+issue_pages "$TMP/issues-real.jsonl" 0 "$(jq -n --arg b13 "$(body_in doing 13-g.md 13)" --arg b9 "$(body_in review 9-c.md 9)" \
+    --arg b7 "$(body_in doing 7-a.md 7)" --arg b18 "$(body_in doing 18-s.md 18)" '[
+  {"number": 2001, "title": "Task 7: title 7", "body": $b7, "labels": ["Doing", "needs-review"]},
+  {"number": 2003, "title": "Task 9: title 9", "body": $b9, "labels": ["needs-review"]},
+  {"number": 2004, "title": "Task 13: title 13", "body": $b13, "labels": ["doing", "Ready for review"]},
+  {"number": 2018, "title": "Task 18: spaced title", "body": $b18, "labels": ["doing"]}]')"
+run_step "Sync issues with task files" FAKE_ISSUES="$TMP/issues-real.jsonl"
+# guards: grep -w read needs-review as the review label, so every run re-sent --remove-label review
+check "a label sharing a word with a status (needs-review) is not that status" \
+    "$(grep -c ' 2004 ' "$TMP/gh.log")" "0"
+# guards: a status label in title case (Doing) read as missing, so every run re-added doing
+check "a status label in another letter case counts as the status" \
+    "$(grep -c ' 2001 ' "$TMP/gh.log")" "0"
+check "a review task whose issue has only needs-review gets the review label" \
+    "$(grep -c '|issue edit 2003 --add-label review $' "$TMP/gh.log")" "1"
+# guards: GitHub trims a title, so a task title with trailing spaces was rewritten every run
+check "a task title with trailing spaces matches GitHub's trimmed title" \
+    "$(grep -c ' 2018 ' "$TMP/gh.log")" "0"
+issue_pages "$TMP/issues-real.jsonl" 0 "$(jq -n --arg b7 "$(body_in doing 7-a.md 7)" '[
+  {"number": 2001, "title": "Task 7: title 7", "body": $b7, "labels": ["Review", "needs-review"]}]')"
+run_step "Sync issues with task files" FAKE_ISSUES="$TMP/issues-real.jsonl"
+check "a stale status label in title case is removed by its own name" \
+    "$(grep -c '|issue edit 2001 --remove-label Review --add-label doing $' "$TMP/gh.log")" "1"
+rm -f "$TMP/repo/docs/tasks/doing/18-s.md"
+
+echo "=== a title alone never outranks a tag or closes a person's issue ==="
+# A person's own issue titled "Task N: ..." carries no tag; every issue the
+# sync makes has carried one since the first release.
+issue_pages "$TMP/issues-own.jsonl" 0 "$(jq -n --arg b12 "$(body_in backlog 12-f.md 12)" '[
+  {"number": 2100, "title": "Task 12: my own older note", "body": "hand written", "labels": ["bug"]},
+  {"number": 2101, "title": "Task 12: title 12", "body": $b12, "labels": ["backlog"]},
+  {"number": 2102, "title": "Task 99: buy milk", "body": "hand written", "labels": []}]')"
+run_step "Sync issues with task files" FAKE_ISSUES="$TMP/issues-own.jsonl"
+# guards: oldest-first let an untagged issue claim a task that has its tagged issue, and rewrote it
+check "a tagged issue wins over an older issue matched by title" \
+    "$(grep -c ' 2100 ' "$TMP/gh.log")|$(grep -c ' 2101 ' "$TMP/gh.log")|$(grep -c 'issue create --title Task 12:' "$TMP/gh.log")" "0|0|0"
+# guards: an untagged "Task N:" issue with no file was labelled unknown and closed as "Task file deleted"
+check "an untagged issue with no task file is left alone" "$(grep -c ' 2102 ' "$TMP/gh.log")" "0"
+RUNNER_TEMP="$TMP/rt" bash -c "$(step_run "$REUSABLE" "Write helpers")"
+check "the board's lookup also prefers the tagged issue" \
+    "$(cd "$TMP/repo" && PATH="$TMP/bin:$PATH" FAKE_LOG="$TMP/gh.log" FAKE_ISSUES="$TMP/issues-own.jsonl" GITHUB_REPOSITORY=a/b \
+        bash -c '. "$1/sprintbias-sync.sh" && task_issues "$1/own.json" && task_issue "$1/own.json" 12 number' _ "$TMP/rt")" "2101"
+
+echo "=== force_sync_all callers, Summary ==="
+# guards: installed callers pass force_sync_all; an undeclared input fails their run
+check "force_sync_all stays a declared boolean input the caller passes" \
+    "$(sed -n '/^      force_sync_all:/,/default:/p' "$REUSABLE" | grep -c 'type: boolean')|$(grep -c "force_sync_all: \${{ github.event.inputs.force_sync_all == 'true' }}" "$CALLER")" "1|1"
+missing=""
+for id in $(grep -oE 'steps\.[a-z_]+\.' "$REUSABLE" | cut -d. -f2 | sort -u); do
+    grep -qE "^ +id: $id$" "$REUSABLE" || missing="$missing $id"
+done
+check "every step output the workflow reads comes from a step that exists" "$missing" ""
+summary="$(step_run "$REUSABLE" "Summary")"
+: > "$TMP/t/summary"; rc=0
+GITHUB_STEP_SUMMARY="$TMP/t/summary" C=2 U=1 X=1 K=1 E=0 L=3 bash -c "$summary" || rc=$?
+check "Summary shows the sync counts in one table and passes with no errors" \
+    "$rc|$(grep -cE '^\| (Created \| 2|Updated \| 1|Closed \| 1|Labelled unknown \| 1|Errors \| 0|Left for the next run \| 3) \|$' "$TMP/t/summary")|$(grep -c '^## ' "$TMP/t/summary")" "0|6|1"
+rc=0; GITHUB_STEP_SUMMARY="$TMP/t/summary" E=1 bash -c "$summary" || rc=$?
+check "Summary fails the run on a sync error" "$rc" "1"
+rc=0; GITHUB_STEP_SUMMARY="$TMP/t/summary" bash -c "$summary" || rc=$?
+check "Summary passes with no counts (the sync step never ran)" "$rc" "0"
+
+# ── 11. label workflow ────────────────────────────────────────────────
+LABEL_WF="$ROOT/.github/workflows/sync-status-to-label-reusable.yml"
+echo "=== label workflow: jobs ==="
+# guards: a `bug` label added with `doing` cancelled the status run when the
+# whole workflow held the per-issue group; only the sync job holds it now
+check "only the sync job holds the per-issue concurrency group" \
+    "$(grep -c '^concurrency:' "$LABEL_WF")|$(grep -c '^    concurrency:' "$LABEL_WF")|$(sed -n '/^  sync-status:$/,/^  summary:$/p' "$LABEL_WF" | grep -c '^    concurrency:$')|$(sed -n '/^  check-folder:$/,/^  sync-status:$/p' "$LABEL_WF" | grep -c 'concurrency')" \
+    "0|1|1|0"
+check "the sync job runs only for a label that names a folder" \
+    "$(sed -n '/^  sync-status:$/,/^    steps:$/p' "$LABEL_WF" | grep -c "^    if: needs.check-folder.outputs.folder != ''$")" "1"
+# guards: labels came off even when the board update failed or was skipped
+check "status labels come off only after the board Status is set" \
+    "$(grep -A1 -- '- name: Remove conflicting status labels' "$LABEL_WF" | grep -c "if: steps.sync.outputs.outcome == 'updated'$")" "1"
+# guards: createProjectV2FieldOption is not in GitHub's API; every run for a
+# missing option landed on "Could not auto-create" and exited green
+check "the workflow adds options through updateProjectV2Field only" \
+    "$(grep -c 'createProjectV2FieldOption' "$LABEL_WF")|$(grep -c 'updateProjectV2Field(input' "$LABEL_WF")" "0|1"
+
+echo "=== label workflow: the folder check ==="
+fold_step="$(step_run "$LABEL_WF" "Check the label against the task folders")"
+mkdir -p "$TMP/lrepo/docs/tasks/doing" "$TMP/lrepo/docs/tasks/review" "$TMP/lempty"
+# fold DIR LABEL PROJECT — run the folder check; sets rc, out, $TMP/lout
+fold() {
+    : > "$TMP/lout"; rc=0
+    out="$(cd "$1" && GITHUB_OUTPUT="$TMP/lout" TASKS_PATH=docs/tasks LABEL_NAME="$2" PROJECT_NUM="$3" bash -c "$fold_step" 2>&1)" || rc=$?
+}
+lout() { sed -n "s/^$1=//p" "$TMP/lout"; }
+fold "$TMP/lrepo" Doing 3
+check "a label matches its folder in any letter case" "$rc|$(lout folder)|$(sed -n '/^statuses<</,/^SB_STATUSES_EOF$/p' "$TMP/lout" | sed '1d;$d' | tr '\n' ,)" "0|doing|doing,review,"
+fold "$TMP/lrepo" bug 3
+check "a label that names no folder skips green, saying why" "$rc|$(lout folder)|$(lout reason)|$(printf '%s\n' "$out" | grep -c '::')" "0||label 'bug' is not a task status|0"
+# guards: a repo with no docs/tasks failed every label red, bug included
+fold "$TMP/lempty" bug 3
+check "no tasks folder: one notice, green, no folder" "$rc|$(printf '%s\n' "$out" | grep -c '^::notice::')|$(printf '%s\n' "$out" | grep -c '^::error::')|$(lout folder)" "0|1|0|"
+# guards: a hand-applied status label in a repo without a board failed red
+fold "$TMP/lrepo" doing ""
+check "no PROJECT_NUMBER: one notice, green, the reason names it" "$rc|$(printf '%s\n' "$out" | grep -c '^::notice::')|$(lout folder)|$(lout reason)" "0|1||PROJECT_NUMBER is not set"
+
+echo "=== label workflow: the sync step against a fake gh ==="
 mkdir -p "$TMP/lbin"
 cat > "$TMP/lbin/gh" <<'GH'
 #!/bin/bash
+# Fake gh for the label workflow. FAKE_OPTIONS is the Status option list;
+# a request sent with --input - is kept in $FAKE_LOG.input.
 printf '%s\n' "$*" >> "$FAKE_LOG"
-case "$1 $2" in "issue view") echo I_42; exit 0 ;; "issue edit") exit 0 ;; esac
-p='{"id":"P_1","field":{"id":"F_1","options":[{"id":"O_doing","name":"doing"}]}}'
+case "$1 $2" in
+  "issue view") [ -z "${FAKE_ISSUE_ERR:-}" ] || { echo "$FAKE_ISSUE_ERR" >&2; exit 1; }; echo I_42; exit 0 ;;
+  "issue edit") exit 0 ;;
+esac
 case "$*" in
+  *"--input -"*)
+    cat > "$FAKE_LOG.input"
+    [ -z "${FAKE_FAIL_FIELD:-}" ] || { echo "gh: Resource not accessible by personal access token" >&2; exit 1; }
+    python3 -I -c 'import json,sys
+r = json.load(open(sys.argv[1]))
+opts = [dict(o, id=o.get("id") or "O_new") for o in r["variables"]["options"]]
+print(json.dumps({"data": {"updateProjectV2Field": {"projectV2Field": {"options": opts}}}}))' "$FAKE_LOG.input" ;;
   *"organization(login"*)
+    p="{\"id\":\"P_1\",\"field\":{\"id\":\"F_1\",\"options\":$FAKE_OPTIONS}}"
     if [ "$FAKE_OWNER" = user ]; then u="{\"projectV2\":$p}" o=null; else u=null o="{\"projectV2\":$p}"; fi
     printf '{"data":{"user":%s,"organization":%s},"errors":[{"type":"NOT_FOUND"}]}\n' "$u" "$o"
     echo "gh: Could not resolve to an owner with the login of 'acme'." >&2; exit 1 ;;
@@ -332,14 +692,69 @@ case "$*" in
 esac
 GH
 chmod +x "$TMP/lbin/gh"
-label_step="$(step_run "$ROOT/.github/workflows/sync-status-to-label-reusable.yml" "Sync label to project status")"
+label_step="$(step_run "$LABEL_WF" "Sync label to project status")"
+BOARD='[{"id":"O_doing","name":"doing","color":"GREEN","description":"Work in progress"},{"id":"O_rev","name":"Review","color":"BLUE","description":""}]'
+# sync FOLDER [VAR=value...] — run the sync step; sets rc, out, $TMP/lgh.log, $TMP/lout
+sync() {
+    local folder="$1"; shift
+    : > "$TMP/lgh.log"; : > "$TMP/lout"; rm -f "$TMP/lgh.log.input"; rc=0
+    out="$(env PATH="$TMP/lbin:$PATH" FAKE_LOG="$TMP/lgh.log" FAKE_OWNER=user FAKE_OPTIONS="$BOARD" GH_TOKEN=t PROJECT_NUM=3 \
+        PROJECT_OWNER=acme FOLDER="$folder" ISSUE_NUM=5 REPO=a/b GITHUB_OUTPUT="$TMP/lout" "$@" bash -c "$label_step" 2>&1)" || rc=$?
+}
+# guards: the combined query errors on the owner kind it is not; both still resolve
 for owner in user organization; do
-    : > "$TMP/lgh.log"; rc=0
-    out="$(PATH="$TMP/lbin:$PATH" FAKE_LOG="$TMP/lgh.log" FAKE_OWNER="$owner" GH_TOKEN=t PROJECT_NUM=3 \
-        PROJECT_OWNER=acme LABEL_NAME=doing ISSUE_NUM=5 REPO=a/b bash -c "$label_step" 2>&1)" || rc=$?
-    check "label workflow, $owner-owned project: sets the Status" \
-        "$rc|$(grep -c 'oid=O_doing' "$TMP/lgh.log")|$(printf '%s\n' "$out" | grep -c "Updated issue #5")" "0|1|1"
+    sync doing FAKE_OWNER="$owner"
+    check "$owner-owned project: sets the Status and reports updated" \
+        "$rc|$(grep -c 'oid=O_doing' "$TMP/lgh.log")|$(lout outcome)|$(printf '%s\n' "$out" | grep -c "Updated issue #5")" "0|1|updated|1"
 done
+sync review
+check "a board option matches its folder in any letter case" \
+    "$rc|$(grep -c 'oid=O_rev' "$TMP/lgh.log")|$(grep -c -- '--input' "$TMP/lgh.log")" "0|1|0"
+# guards: the missing option is added, and the request keeps every existing
+# option by id (an option sent without its id clears the cards that use it)
+sync qa
+check "a folder with no board option adds it and sets it" \
+    "$rc|$(grep -c 'oid=O_new' "$TMP/lgh.log")|$(lout outcome)" "0|1|updated"
+check "the add-option request carries every existing option, then the new one in gray" \
+    "$(python3 -I -c 'import json,sys
+v = json.load(open(sys.argv[1]))["variables"]
+print(v["fieldId"], json.dumps(v["options"], sort_keys=True))' "$TMP/lgh.log.input")" \
+    'F_1 [{"color": "GREEN", "description": "Work in progress", "id": "O_doing", "name": "doing"}, {"color": "BLUE", "description": "", "id": "O_rev", "name": "Review"}, {"color": "GRAY", "description": "", "name": "qa"}]'
+sync qa FAKE_FAIL_FIELD=1
+check "a failed add-option is a red run naming the token, with no Status set" \
+    "$rc|$(printf '%s\n' "$out" | grep -c '^::error::Could not add the status option.*GH_PROJECT_TOKEN')|$(grep -c updateProjectV2ItemFieldValue "$TMP/lgh.log")|$(lout outcome)" "1|1|0|failed"
+sync doing GH_TOKEN=
+check "no token: stops with a line naming GH_PROJECT_TOKEN" \
+    "$rc|$(printf '%s\n' "$out" | grep -c '^::error::.*GH_PROJECT_TOKEN')|$(lout outcome)" "1|1|failed"
+# guards: a token that cannot see the repo read as "Issue #N not found"
+sync doing FAKE_ISSUE_ERR="GraphQL: Could not resolve to a Repository with the name 'a/b'."
+check "an issue access error names the token" \
+    "$rc|$(printf '%s\n' "$out" | grep -c '^::error::GH_PROJECT_TOKEN could not read issue #5')" "1|1"
+sync doing FAKE_ISSUE_ERR="GraphQL: Could not resolve to an issue or pull request with the number of 5."
+check "a missing issue reads as not found" \
+    "$rc|$(printf '%s\n' "$out" | grep -c '^::error::Issue #5 not found')" "1|1"
+
+echo "=== label workflow: cleanup and summary ==="
+clean_step="$(step_run "$LABEL_WF" "Remove conflicting status labels")"
+: > "$TMP/lgh.log"
+PATH="$TMP/lbin:$PATH" FAKE_LOG="$TMP/lgh.log" GH_TOKEN=t LABEL_NAME=Doing STATUSES="$(printf 'backlog\ndoing\nreview')" \
+    ISSUE_NUM=5 REPO=a/b bash -c "$clean_step" >/dev/null 2>&1
+check "cleanup removes every other status label and keeps the applied one" \
+    "$(sed -n 's/.*--remove-label //p' "$TMP/lgh.log" | tr '\n' ,)" "backlog,review,completed,unknown,"
+summary_step="$(step_run "$LABEL_WF" "Summary")"
+# said FOLDER CHECK SYNC OUTCOME REASON SKIP — the summary line
+said() {
+    : > "$TMP/lsum"
+    GITHUB_STEP_SUMMARY="$TMP/lsum" LABEL_NAME=doing ISSUE_NUM=5 FOLDER="$1" CHECK_RESULT="$2" SYNC_RESULT="$3" \
+        SYNC_OUTCOME="$4" SYNC_REASON="$5" SKIP_REASON="$6" bash -c "$summary_step" >/dev/null 2>&1
+    sed 's/^### Label sync: #5 .doing. //' "$TMP/lsum"
+}
+# guards: the summary wrote "#N → label" on if: always(), even when the sync failed
+check "summary: updated" "$(said doing success success updated '' '')" "updated (board Status set to doing)"
+check "summary: skipped, with why" "$(said '' success skipped '' '' 'PROJECT_NUMBER is not set')" "skipped (PROJECT_NUMBER is not set)"
+check "summary: failed, with the sync step's reason" "$(said doing success failure failed 'Project not found' '')" "failed (Project not found)"
+check "summary: a cancelled sync names the newer label" "$(said doing success cancelled '' '' '')" "skipped (a newer status label on #5 took over)"
+check "summary: a failed folder check reads as failed" "$(said '' failure skipped '' '' '')" "failed (the folder check did not finish; see its log)"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

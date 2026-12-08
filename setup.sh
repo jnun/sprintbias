@@ -978,24 +978,67 @@ apply_deferred_conflicts() {
 }
 # <<< SprintBias scaffold helpers <<<
 
-# install_github_sync — copy the GitHub Issues sync workflows and issue/PR
-# templates from src/.github (the copilot dotfile is written from pointer_block
-# with the other AI dotfiles). Reachable only under "More options?".
-install_github_sync() {
-    PLATFORM="github-issues"
-    safe_mkdir ".github/workflows"
-    safe_mkdir ".github/ISSUE_TEMPLATE"
+# >>> SprintBias GitHub files
+# github_file_ours FILE — true when FILE is absent or is SprintBias's own: it
+# names SprintBias or a name the product shipped under before (sprint.md,
+# 5daydocs). Every shipped .github/ file names SprintBias, so no extra marker.
+github_file_ours() {
+    [ -f "$1" ] || return 0
+    grep -qiE 'sprintbias|sprint\.md|5daydocs' "$1" 2>/dev/null
+}
+
+# install_github_files — copy src/.github into the project, file by file. A
+# project's own file stays and is named; an unchanged one is left untouched.
+# GH_CHANGED counts the files written, for the closing commit-and-push line.
+GH_CHANGED=0
+install_github_files() {
     local gf rel
     while IFS= read -r gf; do
         rel="${gf#"$SRC_DIR"/}"
+        if ! github_file_ours "$rel"; then
+            msg_step "Kept $rel (your own)"
+            continue
+        fi
+        cmp -s "$gf" "$rel" && continue
         safe_mkdir "$(dirname "$rel")"
-        if safe_copy "$gf" "$rel" "$rel"; then ((FILES_COPIED++)); fi
+        if safe_copy "$gf" "$rel" "$rel"; then ((FILES_COPIED++)); ((GH_CHANGED++)); fi
     done < <(find "$SRC_DIR/.github" -type f)
+}
+
+# remove_github_sync — remove SprintBias's own sync workflows; name the
+# project's own files of the same name, which stay.
+remove_github_sync() {
+    local wf
+    for wf in ".github/workflows/sync-tasks-to-issues.yml" ".github/workflows/sync-status-to-label.yml"; do
+        [ -f "$wf" ] || continue
+        if ! github_file_ours "$wf"; then
+            msg_step "Kept $wf (your own)"
+        elif rm -f "$wf" 2>/dev/null; then
+            msg_step "Removed $wf (sync is off)"
+        else
+            msg_warning "Could not remove $wf"
+        fi
+    done
+}
+
+# write_platform_config — record $PLATFORM in docs/.platform-config.
+write_platform_config() {
     cat > docs/.platform-config <<CFG
 # SprintBias Platform Configuration
 # Generated: $(date +%Y-%m-%d)
 PLATFORM="$PLATFORM"
 CFG
+}
+# <<< SprintBias GitHub files <<<
+
+# install_github_sync — turn GitHub Issues sync on: the workflows and issue/PR
+# templates from src/.github (the copilot dotfile is written from pointer_block
+# with the other AI dotfiles). Reachable only under "More options?".
+install_github_sync() {
+    PLATFORM="github-issues"
+    install_github_files
+    write_platform_config
+    GH_TURNED_ON=true
     msg_success "GitHub Issues sync installed"
 }
 
@@ -1295,7 +1338,8 @@ fi
 # Determine current platform (used as default during updates)
 CURRENT_PLATFORM=""
 if $UPDATE_MODE && [ -f "docs/.platform-config" ]; then
-    CURRENT_PLATFORM=$(grep '^PLATFORM=' docs/.platform-config | cut -d'"' -f2)
+    # A hand edit may drop or swap the quotes (PLATFORM=none, PLATFORM='none').
+    CURRENT_PLATFORM=$(sed -n 's/^PLATFORM=//p' docs/.platform-config | head -n 1 | tr -d "\"' \r")
 fi
 
 # --- Two doors: the whole first impression --------------------------------
@@ -1434,11 +1478,7 @@ fi
 unset _state_was _old_state _kv _k _want _got
 
 # Store platform configuration
-cat > docs/.platform-config << CONFIG_EOF
-# SprintBias Platform Configuration
-# Generated: $(date +%Y-%m-%d)
-PLATFORM="$PLATFORM"
-CONFIG_EOF
+write_platform_config
 
 # ============================================================================
 # DETECTION + DECISION HELPERS
@@ -1498,17 +1538,9 @@ AI_DOTFILES=(
 USER_TERRITORY=()
 
 
-# --- Platform=none cleanup: remove sync workflows from prior installs ---
+# --- Platform=none cleanup: remove SprintBias's sync workflows from prior installs ---
 if [ "$PLATFORM" = "none" ]; then
-    for wf in ".github/workflows/sync-tasks-to-issues.yml" ".github/workflows/sync-status-to-label.yml"; do
-        if [ -f "$wf" ]; then
-            if rm -f "$wf" 2>/dev/null; then
-                msg_step "Removed $wf (opted out of sync)"
-            else
-                msg_warning "Could not remove $wf"
-            fi
-        fi
-    done
+    remove_github_sync
 fi
 
 # --- Walk src/ and install each file by its relative path ---
@@ -1534,12 +1566,8 @@ while IFS= read -r -d '' src_file <&3; do
         *__pycache__/*|*.pyc|*.pyo) continue ;;
     esac
 
-    # Platform filter: .github/** only for github-based platforms
-    if [[ "$rel_path" == .github/* ]]; then
-        if [ "$PLATFORM" = "none" ]; then
-            continue
-        fi
-    fi
+    # .github/** installs after the walk (install_github_files), with sync on
+    if [[ "$rel_path" == .github/* ]]; then continue; fi
 
     # User territory — preserve an existing file on update
     if [ ${#USER_TERRITORY[@]} -gt 0 ] && _in_list "$rel_path" "${USER_TERRITORY[@]}" && [ -f "$rel_path" ]; then
@@ -1558,6 +1586,7 @@ while IFS= read -r -d '' src_file <&3; do
 done
 exec 3<&-
 rm -f "$_find_fifo" && rmdir "$(dirname "$_find_fifo")" 2>/dev/null
+if [ "$PLATFORM" != "none" ]; then install_github_files; fi
 
 # The manual is DOCUMENTATION.md unless the user already owns one — then ours
 # installs as SPRINTDOCUMENTATION.md and every pointer (CLAUDE.md, AGENTS.md,
@@ -2183,12 +2212,33 @@ if [ "$MORE_OPTIONS" = "yes" ]; then
     done
 
     # --- GitHub Issues sync ---
+    # With sync on, Enter keeps it; with sync off, Enter leaves it off.
     echo ""
-    prompt_yes_no GH_SYNC "Enable GitHub Issues sync (workflows + issue/PR templates)?" "no"
-    if [ "$GH_SYNC" = "yes" ]; then
-        install_github_sync
+    if [ "$PLATFORM" != "none" ]; then
+        prompt_yes_no GH_SYNC "Keep GitHub Issues sync (workflows + issue/PR templates)?" "yes"
+        if [ "$GH_SYNC" = "yes" ]; then
+            msg_step "Kept GitHub Issues sync"
+        else
+            PLATFORM="none"
+            write_platform_config
+            remove_github_sync
+            msg_success "GitHub Issues sync is off (PLATFORM=\"none\" in docs/.platform-config)"
+        fi
     else
-        msg_step "Skipped GitHub Issues sync"
+        prompt_yes_no GH_SYNC "Enable GitHub Issues sync (workflows + issue/PR templates)?" "no"
+        if [ "$GH_SYNC" = "yes" ]; then
+            install_github_sync
+            # The Copilot pointer joins the dotfiles now that .github/ is in play.
+            _cp=".github/copilot-instructions.md"
+            if [ -f "$_cp" ]; then
+                setup_ai_file "" "$_cp" "$_cp"
+            elif ! _in_list "$_cp" "${NEED_CREATE[@]}"; then
+                NEED_CREATE+=("$_cp")
+            fi
+            unset _cp
+        else
+            msg_step "Skipped GitHub Issues sync"
+        fi
     fi
 
     # --- Extra AI instruction dotfiles (Cursor, Windsurf, Copilot) ---
@@ -2397,6 +2447,11 @@ if [ ${#WARNINGS[@]} -gt 0 ]; then
 fi
 
 echo ""
+
+if [ "$PLATFORM" != "none" ] && { ${GH_TURNED_ON:-false} || [ "$GH_CHANGED" -gt 0 ]; }; then
+    echo "Next for GitHub sync: commit and push .github/ and docs/.platform-config, then ./sprint.sh sync --all"
+    echo ""
+fi
 
 if $UPDATE_MODE; then
     msg_success "SprintBias updated to version $CURRENT_VERSION"

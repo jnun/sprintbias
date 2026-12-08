@@ -21,11 +21,11 @@ No hardcoded mapping. Add `docs/tasks/qa/` and `qa` becomes a valid label and pr
 1. Someone applies a label to a GitHub issue
 2. GitHub Actions fires `sync-status-to-label.yml`, which calls the reusable `sync-status-to-label-reusable.yml` in the SprintBias repo
 3. The workflow reads the folder names under `docs/tasks/` on the default branch to discover valid statuses
-4. If the label matches a folder name, it adds the issue to the project board and sets its Status
-5. If the status option doesn't exist on the board yet, it creates one (names match case-insensitively, so `Done` serves `done`)
-6. Conflicting status labels are removed, along with `unknown` and `completed` (only one status at a time)
+4. If the label matches a folder name, it adds the issue to the project board and sets its Status. Names match in any letter case, so a `Doing` label or a `Done` option serves its folder
+5. If the board's Status field has no option for that folder yet, the workflow adds one in gray and keeps every existing option and its cards
+6. Once the Status is set, the other status labels come off, along with `unknown` and `completed` (one status at a time)
 
-A label that matches no folder is skipped.
+A label that matches no folder is skipped, and so is every label in a repo with no `docs/tasks/` folder or no `PROJECT_NUMBER` variable: the run stays green with one notice. A status label added together with another label (`bug`, a priority) still updates the board. The run summary reads updated, skipped (with the reason) or failed.
 
 **No webhook setup required.** GitHub Actions responds to label events natively — there is nothing to configure on the GitHub website beyond the items below.
 
@@ -82,7 +82,7 @@ mkdir docs/tasks/qa && touch docs/tasks/qa/.gitkeep
 
 Push to main. The next time a `qa` label is applied to an issue, the workflow will:
 1. See that `qa` matches the `docs/tasks/qa/` folder
-2. Create a `qa` status option on the project board (if it doesn't exist)
+2. Add a gray `qa` option to the board's Status field (if it doesn't exist)
 3. Set the issue's status to `qa`
 
 The task sync handles only the built-in folders (`backlog`, `next`, `doing`, `review`, `done`), so a custom status is one you apply by label.
@@ -106,7 +106,10 @@ The task sync applies its labels with `GITHUB_TOKEN`, and GitHub starts no workf
 - Labels applied by the task sync don't trigger it; the task sync sets the board itself (see above)
 
 ### "PROJECT_NUMBER is not set"
-- Add the `PROJECT_NUMBER` repository variable (Setup step 3); it must be a number
+- The run skipped with this notice: add the `PROJECT_NUMBER` repository variable (Setup step 3) to sync labels to a board
+
+### "PROJECT_NUMBER must be numeric"
+- Set the `PROJECT_NUMBER` variable to the number in your project's URL
 
 ### "Project not found"
 - Verify `PROJECT_NUMBER` is set correctly in repository variables
@@ -117,11 +120,14 @@ The task sync applies its labels with `GITHUB_TOKEN`, and GitHub starts no workf
 - Your project needs a field called **Status** (type: single select)
 - New GitHub Projects create this by default, but check Settings → Custom fields
 
-### "Could not auto-create status option"
-- The PAT may lack Projects access — regenerate with Account → Projects: Read and write
-- Organization projects may require admin-level access for field modifications
-- Add the option by hand: Project Settings → Custom fields → Status
+### "Could not add the status option"
+- The PAT needs Account → Projects: Read and write; regenerate it with that permission
+- Organization projects may require admin-level access to change fields
+- Or add the option by hand: Project Settings → Custom fields → Status
+
+### "GH_PROJECT_TOKEN could not read issue"
+- The PAT cannot see this repository; give it Repository → Issues: Read and write on this repo (Setup step 2)
 
 ### Labels not being cleaned up
-- The workflow removes conflicting status labels using `GITHUB_TOKEN`
+- The workflow removes conflicting status labels using `GITHUB_TOKEN`, and only after the board Status is set; a failed or skipped run leaves the labels as they were
 - `GITHUB_TOKEN` label changes do NOT re-trigger this workflow (GitHub's built-in infinite-loop prevention)

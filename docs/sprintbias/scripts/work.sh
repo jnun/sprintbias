@@ -361,7 +361,10 @@ if [ ${#TASK_IDS[@]} -gt 0 ]; then
     _named_resolve "$_nid"
     # One id keeps the one-task run's endings; in a list each id stands alone.
     if [ ${#TASK_IDS[@]} -eq 1 ]; then
-      case "$_ONE_RC" in 1) exit 1 ;; 2) exit 0 ;; esac
+      case "$_ONE_RC" in
+        1) exit 1 ;;
+        2) [ "$DRY_RUN" -eq 1 ] && echo "Next: ./sprint.sh work $_nid"; exit 0 ;;
+      esac
     else
       [ "$_ONE_RC" -eq 0 ] || _named_note "$_nid" "$_ONE_WHY"
       echo ""

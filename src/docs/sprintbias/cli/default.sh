@@ -8,7 +8,7 @@
 # time a run actually supplies one, a one-line warning naming the dropped
 # capabilities is printed to stderr (once per shell session).
 #
-# Sourced automatically by config.sh when no matching profile is found.
+# Loaded by sprintbias_load_profile (lib.sh) when no matching profile is found.
 
 sprintbias_provider_exec() {
   local prompt=""

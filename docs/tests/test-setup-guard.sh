@@ -17,6 +17,9 @@
 #      removes the retired docs/tests/.TEMPLATE-test.md.
 #   6. A DOCUMENTATION.md the person wrote stays; ours installs as
 #      SPRINTDOCUMENTATION.md with one line and no question (task 749).
+#   7. GitHub sync leaves a project's own .github/ files in place, turns off
+#      on an upgrade's no, writes the Copilot pointer the run it turns on, and
+#      names commit-and-push as the next step (task 813).
 #
 # Every setup.sh run targets a mktemp folder. No AI.
 
@@ -255,6 +258,84 @@ check "their DOCUMENTATION.md is kept as it was" "$(cat "$MD/DOCUMENTATION.md")"
 has   "ours installs as SPRINTDOCUMENTATION.md" "$(head -n 3 "$MD/SPRINTDOCUMENTATION.md" 2>/dev/null)" "SprintBias v$VERSION"
 check "one line says so" "$(grep -c 'Your DOCUMENTATION.md left in place; installing manual as SPRINTDOCUMENTATION.md' <<<"$out")" "1"
 case "$out" in *Replace*) bad "setup offers Replace" ;; *) ok "setup offers no Replace" ;; esac
+
+echo ""
+echo "=== GitHub sync leaves the project's own .github/ files (task 813) ==="
+GH="$TMP/gh-own"
+mkdir -p "$GH/.github/ISSUE_TEMPLATE" "$GH/.github/workflows"
+printf '# Our bug form\n' > "$GH/.github/ISSUE_TEMPLATE/bug_report.md"
+printf '# Our PR checklist\n' > "$GH/.github/pull_request_template.md"
+# Answers (a fresh install asks no continue): agent, More options, enable
+# sync, add all AI files, alias.
+printf '\ny\ny\ny\nn\n' > "$TMP/gh-on"
+rc=0; out="$(bash "$SETUP_SH" "$GH" < "$TMP/gh-on" 2>&1)" || rc=$?
+check "an install turning sync on exits 0" "$rc" "0"
+check "sync is on" "$(grep '^PLATFORM=' "$GH/docs/.platform-config")" 'PLATFORM="github-issues"'
+check "their bug_report.md stays as written" "$(cat "$GH/.github/ISSUE_TEMPLATE/bug_report.md")" "# Our bug form"
+check "their pull_request_template.md stays as written" "$(cat "$GH/.github/pull_request_template.md")" "# Our PR checklist"
+has   "setup names the kept bug form" "$out" "Kept .github/ISSUE_TEMPLATE/bug_report.md (your own)"
+has   "setup names the kept PR template" "$out" "Kept .github/pull_request_template.md (your own)"
+check "an absent template is written" "$(grep -c SprintBias "$GH/.github/ISSUE_TEMPLATE/task.md" 2>/dev/null || echo 0)" "$(grep -c SprintBias "$ROOT/src/.github/ISSUE_TEMPLATE/task.md")"
+check "the sync workflow is written" "$(cmp -s "$ROOT/src/.github/workflows/sync-tasks-to-issues.yml" "$GH/.github/workflows/sync-tasks-to-issues.yml" && echo same)" "same"
+has   "the Copilot pointer is written on the run that turns sync on" "$(cat "$GH/.github/copilot-instructions.md" 2>/dev/null)" "manages its work with SprintBias"
+has   "the closing lines name commit and push" "$out" "commit and push .github/ and docs/.platform-config, then ./sprint.sh sync --all"
+
+# An upgrade with sync on: Enter through More options keeps it; their files stay.
+printf 'y\n\ny\n\n' > "$TMP/gh-keep"
+rc=0; out="$(bash "$SETUP_SH" "$GH" < "$TMP/gh-keep" 2>&1)" || rc=$?
+check "an upgrade keeping sync exits 0" "$rc" "0"
+has   "the upgrade asks to keep sync, yes by default" "$out" "Keep GitHub Issues sync (workflows + issue/PR templates)? [Y/n]"
+check "Enter keeps sync on" "$(grep '^PLATFORM=' "$GH/docs/.platform-config")" 'PLATFORM="github-issues"'
+check "the upgrade leaves their bug form" "$(cat "$GH/.github/ISSUE_TEMPLATE/bug_report.md")" "# Our bug form"
+case "$out" in *"commit and push .github/"*) bad "an upgrade that changes no .github/ file repeats the commit line" ;; *) ok "an upgrade that changes nothing skips the commit line" ;; esac
+
+# An upgrade answering no: sync turns off and says so; their workflow stays.
+printf 'name: our own sync\non: push\n' > "$GH/.github/workflows/sync-status-to-label.yml"
+printf 'y\n\ny\nn\n' > "$TMP/gh-off"
+rc=0; out="$(bash "$SETUP_SH" "$GH" < "$TMP/gh-off" 2>&1)" || rc=$?
+check "an upgrade turning sync off exits 0" "$rc" "0"
+check "no on an upgrade writes PLATFORM=none" "$(grep '^PLATFORM=' "$GH/docs/.platform-config")" 'PLATFORM="none"'
+has   "setup says sync is off" "$out" "GitHub Issues sync is off"
+check "SprintBias's workflow is removed" "$([ -e "$GH/.github/workflows/sync-tasks-to-issues.yml" ] && echo there || echo gone)" "gone"
+check "their own workflow of the same name stays" "$(head -n 1 "$GH/.github/workflows/sync-status-to-label.yml")" "name: our own sync"
+has   "setup names their kept workflow" "$out" "Kept .github/workflows/sync-status-to-label.yml (your own)"
+# A later default run stays off and copies nothing back.
+rc=0; bash "$SETUP_SH" "$GH" </dev/null >/dev/null 2>&1 || rc=$?
+check "a later run keeps sync off" "$(grep '^PLATFORM=' "$GH/docs/.platform-config")" 'PLATFORM="none"'
+check "a later run copies no workflow back" "$([ -e "$GH/.github/workflows/sync-tasks-to-issues.yml" ] && echo there || echo gone)" "gone"
+
+# A hand edit of docs/.platform-config (the guide's turn-off path) may drop or
+# swap the quotes; setup reads the value the person meant and rewrites it.
+# Guards: PLATFORM=none unquoted kept sync on and wrote PLATFORM="PLATFORM=none".
+printf 'PLATFORM=github-issues\r\n' > "$GH/docs/.platform-config"
+bash "$SETUP_SH" "$GH" </dev/null >/dev/null 2>&1
+check "unquoted, CRLF PLATFORM=github-issues reads as sync on" "$(grep '^PLATFORM=' "$GH/docs/.platform-config")" 'PLATFORM="github-issues"'
+check "sync on from a hand edit copies the workflow" "$([ -e "$GH/.github/workflows/sync-tasks-to-issues.yml" ] && echo there || echo gone)" "there"
+printf 'PLATFORM=none\n' > "$GH/docs/.platform-config"
+bash "$SETUP_SH" "$GH" </dev/null >/dev/null 2>&1
+check "unquoted PLATFORM=none reads as sync off" "$(grep '^PLATFORM=' "$GH/docs/.platform-config")" 'PLATFORM="none"'
+check "unquoted PLATFORM=none removes SprintBias's workflow" "$([ -e "$GH/.github/workflows/sync-tasks-to-issues.yml" ] && echo there || echo gone)" "gone"
+printf 'PLATFORM=github-issues\n' > "$GH/docs/.platform-config"
+bash "$SETUP_SH" "$GH" </dev/null >/dev/null 2>&1
+printf "PLATFORM='none'\n" > "$GH/docs/.platform-config"
+bash "$SETUP_SH" "$GH" </dev/null >/dev/null 2>&1
+check "single-quoted PLATFORM='none' reads as sync off" "$(grep '^PLATFORM=' "$GH/docs/.platform-config")" 'PLATFORM="none"'
+check "single-quoted none removes SprintBias's workflow" "$([ -e "$GH/.github/workflows/sync-tasks-to-issues.yml" ] && echo there || echo gone)" "gone"
+
+# A fresh install declining sync removes only SprintBias-marked workflows.
+GD="$TMP/gh-decline"
+mkdir -p "$GD/.github/workflows"
+printf 'name: our issue sync\non: push\n' > "$GD/.github/workflows/sync-tasks-to-issues.yml"
+cp "$ROOT/src/.github/workflows/sync-status-to-label.yml" "$GD/.github/workflows/"
+printf '\ny\nn\nn\nn\n' > "$TMP/gh-decline-answers"
+rc=0; out="$(bash "$SETUP_SH" "$GD" < "$TMP/gh-decline-answers" 2>&1)" || rc=$?
+check "a fresh install declining sync exits 0" "$rc" "0"
+check "their own sync-tasks-to-issues.yml stays" "$(head -n 1 "$GD/.github/workflows/sync-tasks-to-issues.yml")" "name: our issue sync"
+has   "setup names the kept workflow" "$out" "Kept .github/workflows/sync-tasks-to-issues.yml (your own)"
+check "a SprintBias-marked workflow is removed" "$([ -e "$GD/.github/workflows/sync-status-to-label.yml" ] && echo there || echo gone)" "gone"
+
+# The setup guide names the same next step.
+has "the setup guide names commit and push" "$(cat "$ROOT/docs/guides/github-projects-setup.md")" 'commit and push `.github/` and `docs/.platform-config`'
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

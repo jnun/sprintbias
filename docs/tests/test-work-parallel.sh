@@ -302,6 +302,7 @@ s18() {
     local out18="$TMP/out18" wpid n=0
     (SPRINTBIAS_BREAK=off work plan 5 > "$out18") & wpid=$!
     while ! grep -qF "#412 waits on #411 (crew: dill)" "$out18" 2>/dev/null && [ "$n" -lt 30 ]; do sleep 1; n=$((n + 1)); done
+    n=0
     while [ -z "$(at work-end 413)" ] && [ "$n" -lt 30 ]; do sleep 1; n=$((n + 1)); done; sleep 2
     check "plan run: 412 waits, named with the routed task and its member" 'grep -qF "#412 waits on #411 (crew: dill)" "$out18"'
     check "plan run: still running while 411 sits with dill" 'kill -0 "$wpid" 2>/dev/null && [ -z "$(at work-start 412)" ]'

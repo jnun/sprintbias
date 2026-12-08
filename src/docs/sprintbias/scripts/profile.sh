@@ -279,7 +279,7 @@ if [ "$(sprintbias_ai_mode)" = "exec" ] && ! sprintbias_interactive_ok; then
 fi
 
 _rc=0
-_before="$(cksum < "$PROFILE_FILE" 2>/dev/null || true)"
+_before="$(cksum 2>/dev/null < "$PROFILE_FILE" || true)"
 sprintbias_run_interactive \
   --append-system-prompt "$APPEND_PROMPT" \
   ${_model_args[@]+"${_model_args[@]}"} \
@@ -290,7 +290,7 @@ sprintbias_run_interactive \
 # A map the session wrote gets its fingerprint. Emit mode only prints the prompt:
 # that map is written later and keeps a date-only stamp.
 if [ "${SPRINTBIAS_LAST_MODE:-}" != "emit" ] \
-   && [ "$(cksum < "$PROFILE_FILE" 2>/dev/null || true)" != "$_before" ]; then
+   && [ "$(cksum 2>/dev/null < "$PROFILE_FILE" || true)" != "$_before" ]; then
   (cd "$PROJECT_ROOT" && sprintbias_map_stamp "$PROFILE_REL") || true
 fi
 exit "$_rc"

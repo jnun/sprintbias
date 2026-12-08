@@ -6,7 +6,7 @@
 #   became workable (at most 3 more rounds)  4. polish what landed (polish.sh)  5. the
 #   sign-off list: what is ready, what needs the person and why, the commands,
 #   and one cost line for the whole run (lib.sh sprintbias_cost_report).
-# `work N` and `work plan N` run the same stages on that scope. Bounds: 3
+# `work N`, `work N M …` and `work plan N` run the same stages on that scope. Bounds: 3
 # look-again rounds, a second CLI crash stops the run, --hours N caps the wall
 # clock (checked between stages). --safe: polish reports and files, changes no
 # code. --no-break skips the breaker and the polish pass. --dry-run, `count N`
@@ -26,7 +26,9 @@ _RAW_ARGS="$*"  # as typed, for work.sh's emit line (--model, --safe, --hours st
 sprintbias_plan_args --bare --cmd work "$@"
 set -- ${SPRINTBIAS_ARGS[@]+"${SPRINTBIAS_ARGS[@]}"}
 HOURS=0; SAFE=0; DIRECT=0; NOBREAK=0; SCOPE_PLAN=""; SCOPE_TASK=""
-PASS=(); POLISH_ARGS=()
+# PASS: what each round's work.sh gets but the ids (a round names the ids
+# still short of review/); ALL: every argument in order, for the checks.
+PASS=(); ALL=(); POLISH_ARGS=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --hours)
@@ -37,16 +39,21 @@ while [ $# -gt 0 ]; do
     # --no-break: no breaker, so no polish pass either (it breaks and audits).
     --no-break) NOBREAK=1 ;;
     plan:[0-9]*) SCOPE_PLAN="${1#plan:}" ;;
-    [0-9]*) SCOPE_TASK="$1" ;;
+    [0-9]*)
+      # A repeat runs once; work.sh's check below stops a malformed id.
+      if [[ "$1" =~ ^[0-9]+$ ]]; then
+        case " $SCOPE_TASK " in *" $((10#$1)) "*) ;; *) SCOPE_TASK="${SCOPE_TASK:+$SCOPE_TASK }$((10#$1))" ;; esac
+        ALL+=("$1"); shift; continue
+      fi ;;
     --fast|--steady) POLISH_ARGS+=("$1") ;;
-    --jobs) [ $# -ge 2 ] && { POLISH_ARGS+=("$1" "$2"); PASS+=("$1" "$2"); shift 2; continue; } ;;
+    --jobs) [ $# -ge 2 ] && { POLISH_ARGS+=("$1" "$2"); PASS+=("$1" "$2"); ALL+=("$1" "$2"); shift 2; continue; } ;;
   esac
-  PASS+=("$1"); shift
+  PASS+=("$1"); ALL+=("$1"); shift
 done
 # work.sh checks the flags once, with its own messages, before any stage runs.
-_SPRINTBIAS_ARGS_ONLY=1 bash "$SCRIPT_DIR/work.sh" ${PASS[@]+"${PASS[@]}"} < /dev/null > /dev/null || exit 1
+_SPRINTBIAS_ARGS_ONLY=1 bash "$SCRIPT_DIR/work.sh" ${ALL[@]+"${ALL[@]}"} < /dev/null > /dev/null || exit 1
 if [ "$DIRECT" -eq 1 ] || [ "$(sprintbias_ai_mode)" = emit ]; then
-  _SPRINTBIAS_WORK_ARGS="$_RAW_ARGS" exec bash "$SCRIPT_DIR/work.sh" ${PASS[@]+"${PASS[@]}"}
+  _SPRINTBIAS_WORK_ARGS="$_RAW_ARGS" exec bash "$SCRIPT_DIR/work.sh" ${ALL[@]+"${ALL[@]}"}
 fi
 
 NEXT_DIR="docs/tasks/next"; DOING_DIR="docs/tasks/doing"
@@ -70,8 +77,17 @@ if [ -n "$SCOPE_PLAN" ]; then
   _pf="$(sprintbias_find_plan "$SCOPE_PLAN")" || { echo "✗ No plan $SCOPE_PLAN in $SPRINTBIAS_PLANS_DIR/" >&2; exit 1; }
   _SCOPE_IDS=" $(sprintbias_plan_member_ids "$_pf" | tr '\n' ' ') "
 elif [ -n "$SCOPE_TASK" ]; then
-  _SCOPE_IDS=" $((10#$SCOPE_TASK)) "
+  _SCOPE_IDS=" $SCOPE_TASK "
 fi
+# _ids_short -> the named ids not yet in review/ or done/: the ids a look-again
+# round works (round 1 takes every id, so a named review/ task re-runs).
+_ids_short() {
+  local id out=""
+  for id in $SCOPE_TASK; do
+    case "$(sprintbias_task_stage "$id" 2>/dev/null || true)" in review|done) ;; *) out="$out $id" ;; esac
+  done
+  printf '%s' "${out# }"
+}
 _in_scope() {
   local id; id="$(task_id "$1")"
   [ -z "$_SCOPE_IDS" ] && return 0
@@ -104,7 +120,8 @@ _workable() {
 _jval() { printf '%s' "$1" | sed -n "s/.*\"$2\":\"\([^\"]*\)\".*/\1/p"; }
 
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-echo "▸ Work: ${SCOPE_PLAN:+plan $SCOPE_PLAN}${SCOPE_TASK:+task #$SCOPE_TASK}$([ -n "$_SCOPE_IDS" ] || echo everything) → sign-off$([ "$HOURS" -gt 0 ] && echo " (at most ${HOURS}h)")"
+case "$SCOPE_TASK" in *" "*) _scope_words="tasks #${SCOPE_TASK// /, #}" ;; *) _scope_words="${SCOPE_TASK:+task #$SCOPE_TASK}" ;; esac
+echo "▸ Work: ${SCOPE_PLAN:+plan $SCOPE_PLAN}${_scope_words}$([ -n "$_SCOPE_IDS" ] || echo everything) → sign-off$([ "$HOURS" -gt 0 ] && echo " (at most ${HOURS}h)")"
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 echo ""
 # The project map check runs once per run, here; each stage this run starts
@@ -127,8 +144,18 @@ while :; do
   _journal="docs/tmp/run-work-$(date +%Y%m%d-%H%M%S)-pipeline$$-$ROUND.jsonl"
   JOURNALS+=("$_journal")
   _rc=0
+  _ids="$SCOPE_TASK"
+  if [ "$ROUND" -gt 1 ]; then
+    # Look again: the ids still short of review/ that this run does not hold.
+    _ids=""
+    for _id in $(_ids_short); do
+      _tp="$(sprintbias_task_path "$_id" 2>/dev/null || true)"
+      case " $_HOLD " in *" ${_tp##*/} "*) ;; *) _ids="$_ids $_id" ;; esac
+    done
+  fi
+  if [ -n "$SCOPE_TASK" ] && [ -z "$_ids" ]; then break; fi
   _SPRINTBIAS_RUN_JOURNAL="$_journal" _SPRINTBIAS_RUN_HOLD="$_HOLD" _SPRINTBIAS_PIPELINE=1 _SPRINTBIAS_MAP_CHECKED=1 \
-    bash "$SCRIPT_DIR/work.sh" ${PASS[@]+"${PASS[@]}"} || _rc=$?
+    bash "$SCRIPT_DIR/work.sh" $_ids ${PASS[@]+"${PASS[@]}"} || _rc=$?
   echo ""
   if [ "$_INT" -eq 1 ] || [ "$_rc" -eq 130 ] || [ "$_rc" -eq 143 ]; then STOP="$INTERRUPTED"; break; fi
   # Score the round: a crash counts toward the stop; a task that stopped
@@ -160,17 +187,29 @@ done
 
 # ── Stage 4: polish what landed ─────────────────────────────────────
 if [ -z "$STOP" ] && time_up; then STOP="time limit reached (${HOURS}h)"; fi
-_target=""
-if [ -n "$SCOPE_PLAN" ]; then _target="plan:$SCOPE_PLAN"
+# Polish targets: the plan, or per named id its open plan (plan:P), else the
+# id itself once in review/; one pass per distinct target. "" = everything.
+_targets=""
+if [ -n "$SCOPE_PLAN" ]; then _targets="plan:$SCOPE_PLAN"
 elif [ -n "$SCOPE_TASK" ]; then
-  _tp="$(sprintbias_task_path "$SCOPE_TASK" 2>/dev/null || true)"
-  _p="$( { sprintbias_meta_value "$_tp" Plan 2>/dev/null || true; } | tr -dc '0-9')"
-  if [ -n "$_p" ] && sprintbias_in_open_plan "$_tp"; then _target="plan:$_p"
-  else case "$_tp" in "$REVIEW_DIR"/*) _target="$SCOPE_TASK" ;; *) _target="-" ;; esac; fi
+  _targets=" "
+  for _id in $SCOPE_TASK; do
+    _tp="$(sprintbias_task_path "$_id" 2>/dev/null || true)"
+    _p="$( { sprintbias_meta_value "$_tp" Plan 2>/dev/null || true; } | tr -dc '0-9')"
+    if [ -n "$_p" ] && sprintbias_in_open_plan "$_tp"; then _t="plan:$_p"
+    else case "$_tp" in "$REVIEW_DIR"/*) _t="$_id" ;; *) continue ;; esac; fi
+    case "$_targets" in *" $_t "*) ;; *) _targets="$_targets$_t " ;; esac
+  done
 fi
-if [ -z "$STOP" ] && [ "$_target" != "-" ] && [ "$NOBREAK" -eq 0 ]; then
-  bash "$SCRIPT_DIR/polish.sh" ${_target:+"$_target"} ${POLISH_ARGS[@]+"${POLISH_ARGS[@]}"} < /dev/null || true
-  echo ""
+if [ -z "$STOP" ] && [ "$NOBREAK" -eq 0 ]; then
+  if [ -z "$_targets" ]; then
+    bash "$SCRIPT_DIR/polish.sh" ${POLISH_ARGS[@]+"${POLISH_ARGS[@]}"} < /dev/null || true
+    echo ""
+  fi
+  for _t in $_targets; do
+    bash "$SCRIPT_DIR/polish.sh" "$_t" ${POLISH_ARGS[@]+"${POLISH_ARGS[@]}"} < /dev/null || true
+    echo ""
+  done
 fi
 
 # ── Stage 5: the sign-off list ──────────────────────────────────────
@@ -179,7 +218,7 @@ while IFS= read -r _pf; do
   [ -n "$_pf" ] || continue
   _pid="$(sprintbias_plan_file_id "$_pf")"
   [ -z "$SCOPE_PLAN" ] || [ "$_pid" = "$SCOPE_PLAN" ] || continue
-  [ -z "$SCOPE_TASK" ] || [ "plan:$_pid" = "${_target:-}" ] || continue
+  [ -z "$SCOPE_TASK" ] || case "$_targets" in *" plan:$_pid "*) ;; *) false ;; esac || continue
   [ "$(sprintbias_plan_state "$_pf")" = review ] || continue
   if sprintbias_polish_fresh "plan-$_pid"; then
     _ht="$(sprintbias_plan_ensure_human_test "$_pf" 2>/dev/null || true)"
@@ -233,7 +272,16 @@ if [ -n "$STOP" ]; then _next="./sprint.sh work${SCOPE_PLAN:+ plan $SCOPE_PLAN}$
 elif [ ${#READY[@]} -gt 0 ]; then _next="${READY[0]##*→ }"
 elif [ ${#NEEDS[@]} -gt 0 ]; then _next="${NEEDS[0]##*→ }"
 else _next="./sprint.sh status"; fi
+# Several ids: one tally line; the run exits non-zero while any is short of review/.
+_short=""
+case "$SCOPE_TASK" in
+  *" "*)
+    _short="$(_ids_short)"
+    _in=""; for _id in $SCOPE_TASK; do case " $_short " in *" $_id "*) ;; *) _in="$_in $_id" ;; esac; done
+    echo "▸ In review: ${_in# }$([ -n "$_in" ] || echo none) · Not in review: ${_short:-none}" ;;
+esac
 echo "Next: $_next"
 [ "$STOP" != "$INTERRUPTED" ] || exit 130
+if [ -n "$_short" ]; then echo "✗ Not in review/: $_short" >&2; exit 1; fi
 exit 0
 }

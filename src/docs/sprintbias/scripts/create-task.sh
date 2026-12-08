@@ -111,5 +111,5 @@ fi
 echo -e "${GREEN}Created task: docs/tasks/backlog/$FILENAME${NC}"
 echo ""
 echo "Next: talk it into shape — ./sprint.sh chat $NEW_ID"
-echo "      (fills in the problem, success criteria, and notes one question at a time;"
+echo "      (fills in the problem, the Done when checks, and notes one question at a time;"
 echo "       or just edit the file directly if you already know what it needs.)"

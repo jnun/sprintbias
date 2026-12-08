@@ -2,8 +2,7 @@
 <!-- Brief description of changes -->
 
 ## Related Task(s)
-<!-- Reference task IDs from docs/tasks/ -->
-- Closes #[TASK_ID]
+<!-- Name the task file; GitHub sync closes its issue when the task reaches done/ -->
 - Related: `docs/tasks/[stage]/[ID]-[description].md`
 
 ## Changes Made
@@ -23,7 +22,7 @@
 # Tasks moving to review:
 git mv docs/tasks/doing/ID-*.md docs/tasks/review/
 
-# Signed off (./sprint.sh promote moves them to done/)
+# Signed off (./sprint.sh ship moves them to done/)
 ```
 
 ## Checklist

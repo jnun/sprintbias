@@ -12,7 +12,7 @@ Syncs your task files to GitHub Issues and a visual kanban board that non-techni
 
 ## What Gets Installed
 
-GitHub sync is opt-in. During `./setup.sh`, answer yes to **More options?** and then to **Enable GitHub Issues sync**. Setup copies these files into your project and records `PLATFORM="github-issues"` in `docs/.platform-config`:
+GitHub sync is opt-in. During `./setup.sh`, answer yes to **More options?** and then to **Enable GitHub Issues sync**. Setup copies these files into your project and records `PLATFORM="github-issues"` in `docs/.platform-config`. A file of the same name that is your own stays as you wrote it, and setup names it ("Kept … (your own)"):
 
 | File | Purpose |
 |------|---------|
@@ -21,7 +21,9 @@ GitHub sync is opt-in. During `./setup.sh`, answer yes to **More options?** and 
 | `.github/ISSUE_TEMPLATE/` (`task.md`, `bug_report.md`, `feature_request.md`) | Issue forms |
 | `.github/pull_request_template.md` | Pull request form |
 
-Both workflows are thin callers. The sync logic lives in reusable workflows in the SprintBias repo (`jnun/sprintbias/.github/workflows/*-reusable.yml@main`), so engine updates reach your project without re-copying files. A later `./setup.sh` run keeps the platform recorded in `docs/.platform-config`. To turn sync off, set `PLATFORM="none"` there and run `./setup.sh` again; it removes the two workflow files.
+Both workflows are thin callers. The sync logic lives in reusable workflows in the SprintBias repo (`jnun/sprintbias/.github/workflows/*-reusable.yml@main`), so engine updates reach your project without re-copying files. Next, commit and push `.github/` and `docs/.platform-config`, so the workflows are on GitHub before your first `./sprint.sh sync --all`; setup's closing lines say the same.
+
+A later `./setup.sh` run keeps the platform recorded in `docs/.platform-config`; under **More options?** it asks **Keep GitHub Issues sync?**, and Enter keeps it. To turn sync off, answer no there, or set `PLATFORM="none"` in `docs/.platform-config` and run `./setup.sh` again. Setup removes SprintBias's own two sync workflows and names any workflow of the same name that is yours, which stays.
 
 Turning the board on takes one repository variable (`PROJECT_NUMBER`) and one secret (`GH_PROJECT_TOKEN`), set up in Steps 4–7 below. Without them, the task sync still keeps issues and labels in step with your task files.
 
@@ -94,7 +96,7 @@ Each issue body carries the task's `## Problem` text and its `## Done when (auto
 
 A task file that moves out of `done/` reopens its issue. A task file deleted from every folder closes its issue as "not planned". An issue whose task ID matches no file gets the `unknown` label.
 
-The task sync handles these five folders by name. Files in any other folder are skipped with an `Unexpected pattern` warning. The label sync accepts any folder name, so a custom folder such as `docs/tasks/qa/` becomes a board column when you apply a `qa` label by hand — see [Label-to-Project Status Sync](github-label-project-sync.md).
+The task sync handles these five folders by name. An issue whose task file sits in any other folder (such as `blocked/`) is labelled `unknown`. The label sync accepts any folder name, so a custom folder such as `docs/tasks/qa/` becomes a board column when you apply a `qa` label by hand — see [Label-to-Project Status Sync](github-label-project-sync.md).
 
 ## Create and Configure the Project Board
 
@@ -173,7 +175,7 @@ The built-in `GITHUB_TOKEN` cannot reach Projects v2, so the workflows need a Pe
    - **Value**: Your project number (e.g., `3`)
 4. Click **"Add variable"**
 
-Both workflows read this one variable and one secret, with no edits to the workflow files. The task sync sets each moved task's board Status in the same run that updates its issue.
+Both workflows read this one variable and one secret, with no edits to the workflow files. Every task sync run brings every task's board card to its folder's Status: it adds a card for an issue not yet on the board (one created that run included) and writes only the cards whose Status differs.
 
 ### Step 8: Add the Status Options
 
@@ -185,7 +187,7 @@ The board needs a single-select field named **Status** (new projects have it by 
 4. In the left sidebar, click **Custom fields**
 5. Open **Status** and add the options `backlog`, `next`, `doing`, `review`, `done`
 
-The label sync creates a missing option on first use, matching names case-insensitively. The task sync's Projects step sets a column only when an option with the exact lowercase folder name already exists, so add them here.
+Both workflows match option names in any letter case, so a default board's `Done` column serves `done/`. The label sync creates a missing option on first use; the task sync sets a column only when its option exists and warns once per missing folder, so add them here.
 
 ### Step 9: Test the Setup
 
@@ -199,7 +201,7 @@ The label sync creates a missing option on first use, matching names case-insens
 3. Go to **Actions** tab in GitHub and watch the "Sync Tasks to Issues" workflow run
 4. Check your project board - the task should appear in the correct column
 
-To resync every task, run `./sprint.sh sync --all`. It pushes any task changes, then starts the workflow with `force_sync_all=true` through `gh workflow run`. You can also start it from the Actions tab with **Run workflow** → **Force sync all tasks**.
+Every run brings every task's issue to its file's state, so a run GitHub skipped or cancelled is caught by the next one. To start a run without a push, run `./sprint.sh sync --all`. It pushes any task changes, then starts the workflow through `gh workflow run`. You can also start it from the Actions tab with **Run workflow**. A first sync of hundreds of tasks paces its writes to GitHub's limits; when it stops before the job timeout, the log names how many tasks are left and the next run syncs them.
 
 ## Verification
 
@@ -237,8 +239,8 @@ To resync every task, run `./sprint.sh sync --all`. It pushes any task changes, 
 - Complete Step 8 above so a single-select **Status** field exists
 - Option names match folder names: `backlog`, `next`, `doing`, `review`, `done`
 
-### "Could not auto-create status option"
-- Add the option by hand (Step 8); the PAT needs Projects: Read and write to create it
+### "Could not add the status option"
+- The label workflow adds a missing Status option when the PAT has Projects: Read and write; or add the option by hand (Step 8)
 
 ### Project not found
 - Verify the `PROJECT_NUMBER` variable is correct

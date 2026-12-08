@@ -31,15 +31,15 @@ on:
         type: string
         default: ''
       force_sync_all:
-        description: 'Force sync all tasks'
+        description: 'Accepted from installed callers; every run syncs every task'
         type: boolean
         default: false
     secrets:
       token:
-        description: 'GitHub token with issues:write permission (or use secrets: inherit)'
+        description: 'GitHub token with issues:write permission (optional; the run token is used when absent)'
         required: false
       GH_PROJECT_TOKEN:
-        description: 'Token with Projects read/write (optional, sets board Status; secrets: inherit passes it by name)'
+        description: 'Token with Projects read/write (optional, sets board Status; the caller passes it by name)'
         required: false
 
 concurrency:
@@ -62,7 +62,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
           token: ${{ secrets.token || secrets.GITHUB_TOKEN }}
 
       - name: Validate structure
@@ -151,6 +150,65 @@ jobs:
               "## Done when" \
               "${criteria:-No criteria}"
           }
+
+          # task_title FILE: the title after "# Task N: ", empty when the file has
+          # none; trailing spaces dropped, as GitHub trims a stored title.
+          task_title() {
+            awk '{ sub(/[ \t\r]+$/, "") } sub(/^# Task [0-9]+: /, "") { print; exit }' "$1"
+          }
+
+          # task_issues OUT: every task issue in the repo, all pages, one JSON
+          # line each: {tid, tagged, number, id, state, labels, title, body}. The
+          # task id is the tag line issue_body writes first; an issue with no tag
+          # line (its tag edited away) falls back to its "Task N:" title. Tagged
+          # issues come first, then oldest first, so a title never outranks a
+          # tag. A failed listing returns 1 with its first error line in
+          # LIST_ERR, and OUT stays empty.
+          task_issues() {
+            local raw err
+            raw=$(mktemp); err=$(mktemp); LIST_ERR=""
+            : > "$1"
+            if ! gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=all&per_page=100" >"$raw" 2>"$err" \
+              || ! jq -c '.[] | select(.pull_request == null)
+                | ([(.body // "") | splits("\r?\n")
+                    | capture("^<!-- (SprintBias|sprint\\.md)-task-id: (?<n>[0-9]+) -->[ \t]*$") | .n] | first) as $tag
+                | {
+                  tid: ($tag // ([(.title // "") | capture("^Task (?<n>[0-9]+):") | .n] | first)),
+                  tagged: ($tag != null), number, id: .node_id, state: (.state | ascii_upcase), labels: [.labels[].name],
+                  title: (.title // ""), body: (.body // "")
+                } | select(.tid != null)' "$raw" 2>>"$err" | jq -c -s 'sort_by((.tagged | not), .number) | .[]' >"$1"; then
+              LIST_ERR=$(head -1 "$err")
+              : > "$1"
+              return 1
+            fi
+          }
+
+          # task_issue CACHE TID FIELD: FIELD (number, id, state, labels) of the
+          # first issue for task TID (tagged, then oldest); empty when none.
+          task_issue() {
+            jq -r -n --arg t "$2" --arg f "$3" \
+              'first(inputs | select(.tid == $t)) | .[$f] | if type == "array" then join(" ") else . end' "$1"
+          }
+
+          # create_issue TID TITLE BODY LABEL: open the task's issue (closed when
+          # LABEL is done) and set ISSUE_NUM. A failure warns naming the task,
+          # adds one to FAILED and returns 1; the caller goes on to the next task.
+          FAILED=0
+          create_issue() {
+            local url err
+            err=$(mktemp); ISSUE_NUM=""
+            url=$(gh issue create --title "Task $1: $2" --body "$3" --label "$4" 2>"$err") || true
+            ISSUE_NUM=$(printf '%s\n' "$url" | grep -oE '/issues/[0-9]+$' | grep -oE '[0-9]+' || true)
+            if [ -z "$ISSUE_NUM" ]; then
+              echo "::warning::Task $1: its issue could not be created: $(head -1 "$err")"
+              FAILED=$((FAILED + 1))
+              return 1
+            fi
+            echo "Created #$ISSUE_NUM for task $1"
+            if [ "$4" = "done" ]; then
+              gh issue close "$ISSUE_NUM" --reason completed >/dev/null || echo "::warning::Task $1: #$ISSUE_NUM could not be closed"
+            fi
+          }
           LIB
 
       - name: Setup labels
@@ -158,418 +216,209 @@ jobs:
           GH_TOKEN: ${{ secrets.token || secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          EXISTING=$(gh label list --json name --jq '.[].name' | sort)
+          # Every label, all pages: a fixed --limit reads labels past it as missing.
+          ERR=$(mktemp)
+          EXISTING=$(gh api --paginate "repos/$GITHUB_REPOSITORY/labels?per_page=100" 2>"$ERR" | jq -r '.[].name' 2>>"$ERR") || {
+            echo "::error::Could not list labels, so nothing was synced: $(head -1 "$ERR")"
+            exit 1
+          }
 
           # Colors for the known labels; a folder added to STATUS_FOLDERS gets grey.
-          declare -A COLORS=(
-            ["backlog"]="E4E669" ["next"]="FFA500" ["doing"]="0E8A16"
-            ["review"]="C2E0C6" ["done"]="98FB98" ["unknown"]="CCCCCC"
-          )
+          color_of() {
+            case "$1" in
+              backlog) echo E4E669 ;; next) echo FFA500 ;; doing) echo 0E8A16 ;;
+              review) echo C2E0C6 ;; done) echo 98FB98 ;; *) echo CCCCCC ;;
+            esac
+          }
 
           for label in $STATUS_FOLDERS unknown; do
             if ! grep -qx "$label" <<<"$EXISTING"; then
-              color="${COLORS[$label]:-CCCCCC}"
+              color=$(color_of "$label")
               if [ "$label" = unknown ]; then desc="Task issue not found in filesystem"
               else desc="Task in $label/"; fi
-              gh label create "$label" --color "$color" --description "$desc"
-              echo "Created label: $label"
-            fi
-          done
-
-      - name: Determine files to process
-        id: files
-        env:
-          TASKS_PATH: ${{ inputs.tasks_path }}
-          FORCE_SYNC: ${{ inputs.force_sync_all }}
-        run: |
-          set -euo pipefail
-          SYNC_ALL="false"
-
-          if [ "$FORCE_SYNC" = "true" ]; then
-            SYNC_ALL="true"
-            echo "::notice::Force sync enabled via workflow_dispatch"
-          fi
-
-          echo "sync_all=$SYNC_ALL" >> "$GITHUB_OUTPUT"
-
-          if [ "$SYNC_ALL" = "true" ]; then
-            FILES=$(find "$TASKS_PATH" -type f -name '*.md' ! -name '*INDEX*' ! -name '*TEMPLATE*' | sort)
-          else
-            BASE_SHA="${{ github.event.before }}"
-            if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ]; then
-              BASE_SHA="HEAD~1"
-            fi
-            FILES=$(git diff --name-only --diff-filter=ACDMR "$BASE_SHA" HEAD -- "$TASKS_PATH/**/*.md" | grep -vE '(INDEX|TEMPLATE)' || true)
-            # Also capture deleted files explicitly
-            DELETED=$(git diff --name-only --diff-filter=D "$BASE_SHA" HEAD -- "$TASKS_PATH/**/*.md" | grep -vE '(INDEX|TEMPLATE)' || true)
-            if [ -n "$DELETED" ]; then
-              FILES=$(printf '%s\n%s' "$FILES" "$DELETED" | sort -u | sed '/^$/d')
-            fi
-          fi
-
-          if [ -n "$FILES" ]; then
-            echo "$FILES" > /tmp/task_files.txt
-            echo "files<<EOF" >> "$GITHUB_OUTPUT"
-            echo "$FILES" >> "$GITHUB_OUTPUT"
-            echo "EOF" >> "$GITHUB_OUTPUT"
-            FILE_COUNT=$(echo "$FILES" | wc -l | tr -d ' ')
-            echo "count=$FILE_COUNT" >> "$GITHUB_OUTPUT"
-            echo "::notice::Found $FILE_COUNT file(s) to process"
-          else
-            echo "" > /tmp/task_files.txt
-            echo "files=" >> "$GITHUB_OUTPUT"
-            echo "count=0" >> "$GITHUB_OUTPUT"
-            echo "::notice::No files to process"
-          fi
-
-      - name: Build issue cache
-        id: cache
-        if: steps.files.outputs.count != '0'
-        env:
-          GH_TOKEN: ${{ secrets.token || secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          # Fetch all task issues (title pattern: "Task {ID}:") with body for metadata lookup.
-          # Output as compact JSONL (one object per line) so downstream `head -1` reads a
-          # complete object instead of truncating a multi-line pretty-printed object to "{".
-          gh issue list \
-            --state all \
-            --limit 1000 \
-            --json number,title,state,body \
-            | jq -c '.[] | select(.title | test("^Task [0-9]+:")) | {number, title, state, body}' \
-            > /tmp/cache.json 2>/dev/null || echo "" > /tmp/cache.json
-
-          echo "Cached $(wc -l < /tmp/cache.json | tr -d ' ') existing task issues"
-
-      - name: Sync tasks
-        if: steps.files.outputs.count != '0'
-        id: sync
-        env:
-          GH_TOKEN: ${{ secrets.token || secrets.GITHUB_TOKEN }}
-          TASKS_PATH: ${{ inputs.tasks_path }}
-        run: |
-          set -euo pipefail
-          echo "0" > /tmp/created
-          echo "0" > /tmp/updated
-          echo "0" > /tmp/closed
-          echo "0" > /tmp/errors
-
-          inc() { echo "$(($(cat /tmp/$1) + 1))" > /tmp/$1; }
-          . "$RUNNER_TEMP/sprintbias-sync.sh"
-          FOLDER_RE="(${STATUS_FOLDERS// /|})"
-
-          while IFS= read -r file; do
-            [ -z "$file" ] && continue
-            echo "::group::$file"
-
-            # Validate pattern
-            if [[ ! "$file" =~ ^$TASKS_PATH/$FOLDER_RE/[0-9]+-.*\.md$ ]]; then
-              echo "::warning::Unexpected pattern: $file"
-              echo "::endgroup::"
-              continue
-            fi
-            # The status label is the task's folder name.
-            STATUS_LABEL="${BASH_REMATCH[1]}"
-
-            TASK_ID=$(basename "$file" | grep -oE '^[0-9]+')
-
-            # Validate task ID is numeric
-            if ! [[ "$TASK_ID" =~ ^[0-9]+$ ]]; then
-              echo "::warning::Non-numeric task ID in $file"
-              echo "::endgroup::"
-              continue
-            fi
-
-            # Idempotent lookup: first try HTML comment metadata (current + legacy
-            # product-name tags), then fall back to title
-            METADATA_TAG="<!-- SprintBias-task-id: $TASK_ID -->"
-            METADATA_TAG_LEGACY="<!-- sprint.md-task-id: $TASK_ID -->"
-            EXISTING=$(jq -c "select(.body | contains(\"$METADATA_TAG\"))" /tmp/cache.json 2>/dev/null | head -1 || true)
-            if [ -z "$EXISTING" ]; then
-              EXISTING=$(jq -c "select(.body | contains(\"$METADATA_TAG_LEGACY\"))" /tmp/cache.json 2>/dev/null | head -1 || true)
-            fi
-            if [ -z "$EXISTING" ]; then
-              # Fallback: title-based lookup for issues created before metadata was added
-              EXISTING=$(jq -c "select(.title | startswith(\"Task $TASK_ID:\"))" /tmp/cache.json 2>/dev/null | head -1 || true)
-            fi
-            if [ -n "$EXISTING" ]; then
-              ISSUE_NUM=$(echo "$EXISTING" | jq -r '.number')
-              ISSUE_STATE=$(echo "$EXISTING" | jq -r '.state')
-            else
-              ISSUE_NUM=""
-              ISSUE_STATE=""
-            fi
-
-            # Deleted file — check if task was moved (exists in another folder)
-            if [ ! -f "$file" ]; then
-              if [ -n "$ISSUE_NUM" ]; then
-                MOVED_TO=$(find "$TASKS_PATH" -name "${TASK_ID}-*.md" -type f 2>/dev/null | head -1)
-                if [ -n "$MOVED_TO" ]; then
-                  echo "Skipping deleted path (task moved to $MOVED_TO)"
-                else
-                  gh issue close "$ISSUE_NUM" --comment "Task file deleted" --reason "not_planned" || true
-                  echo "Closed #$ISSUE_NUM"
-                  inc closed
-                fi
-              fi
-              echo "::endgroup::"
-              continue
-            fi
-
-            # Parse file
-            TITLE=$(grep -E '^# Task [0-9]+:' "$file" | sed -E 's/^# Task [0-9]+: //' | head -1)
-            if [ -z "$TITLE" ]; then
-              echo "::error file=$file::Missing title"
-              inc errors
-              echo "::endgroup::"
-              continue
-            fi
-
-            BODY=$(issue_body "$file" "$TASK_ID" "$STATUS_LABEL")
-
-            if [ -z "$ISSUE_NUM" ]; then
-              # Create issue (task ID in title is the identifier)
-              ISSUE_URL=$(gh issue create \
-                --title "Task $TASK_ID: $TITLE" \
-                --body "$BODY" \
-                --label "$STATUS_LABEL")
-              ISSUE_NUM=$(echo "$ISSUE_URL" | grep -oE '[0-9]+$')
-
-              if [ -n "$ISSUE_NUM" ]; then
-                echo "Created #$ISSUE_NUM"
-                inc created
-                # Close immediately if task is already done
-                if [ "$STATUS_LABEL" = "done" ]; then
-                  gh issue close "$ISSUE_NUM" --reason "completed" || true
-                  echo "Closed #$ISSUE_NUM (done)"
-                  inc closed
-                fi
+              # A label made since the listing answers "already exists": present.
+              if gh label create "$label" --color "$color" --description "$desc" 2>"$ERR"; then
+                echo "Created label: $label"
+              elif grep -qi 'already exists' "$ERR"; then
+                echo "Label already present: $label"
               else
-                echo "::error file=$file::Failed to create issue"
-                inc errors
+                echo "::warning::Label $label could not be created: $(head -1 "$ERR")"
               fi
-            else
-              # Update
-              gh issue edit "$ISSUE_NUM" --title "Task $TASK_ID: $TITLE" --body "$BODY" || {
-                echo "::error::Failed to update #$ISSUE_NUM"
-                inc errors
-                echo "::endgroup::"
-                continue
-              }
-
-              # Get current state
-              DATA=$(gh issue view "$ISSUE_NUM" --json labels,state)
-              CUR_LABELS=$(echo "$DATA" | jq -r '.labels[].name' | tr '\n' ' ')
-              CUR_STATE=$(echo "$DATA" | jq -r '.state')
-
-              # Update labels — use word-boundary matching to avoid false positives
-              LABEL_ARGS=()
-              for l in $STATUS_FOLDERS unknown; do
-                if echo " $CUR_LABELS " | grep -qw "$l"; then
-                  [ "$l" != "$STATUS_LABEL" ] && LABEL_ARGS+=(--remove-label "$l")
-                fi
-              done
-              if ! echo " $CUR_LABELS " | grep -qw "$STATUS_LABEL"; then
-                LABEL_ARGS+=(--add-label "$STATUS_LABEL")
-              fi
-              if [ ${#LABEL_ARGS[@]} -gt 0 ]; then
-                gh issue edit "$ISSUE_NUM" "${LABEL_ARGS[@]}" || echo "::warning::Failed to update labels on #$ISSUE_NUM"
-              fi
-
-              # State transitions
-              if [ "$STATUS_LABEL" = "done" ] && [ "$CUR_STATE" = "OPEN" ]; then
-                gh issue close "$ISSUE_NUM" --reason "completed" || true
-              elif [ "$STATUS_LABEL" != "done" ] && [ "$CUR_STATE" = "CLOSED" ]; then
-                gh issue reopen "$ISSUE_NUM" || true
-              fi
-
-              echo "Updated #$ISSUE_NUM"
-              inc updated
             fi
+          done
 
-            echo "::endgroup::"
-          done < /tmp/task_files.txt
-
-          echo "created=$(cat /tmp/created)" >> "$GITHUB_OUTPUT"
-          echo "updated=$(cat /tmp/updated)" >> "$GITHUB_OUTPUT"
-          echo "closed=$(cat /tmp/closed)" >> "$GITHUB_OUTPUT"
-          echo "errors=$(cat /tmp/errors)" >> "$GITHUB_OUTPUT"
-
-      - name: Reconcile issues with filesystem
-        id: reconcile
+      - name: Sync issues with task files
+        id: sync
+        # Every run brings every task's issue to its file's state, so a push
+        # this run never saw (cancelled, force-pushed, or past paths:) lands
+        # here. force_sync_all is still accepted from installed callers.
         env:
           GH_TOKEN: ${{ secrets.token || secrets.GITHUB_TOKEN }}
           TASKS_PATH: ${{ inputs.tasks_path }}
         run: |
           set -euo pipefail
-          echo "::group::Reconciliation"
-          echo "0" > /tmp/reconcile_created
-          echo "0" > /tmp/reconcile_updated
-          echo "0" > /tmp/reconcile_closed
-          echo "0" > /tmp/reconcile_unknown
-
-          rinc() { echo "$(($(cat /tmp/reconcile_$1) + 1))" > /tmp/reconcile_$1; }
           . "$RUNNER_TEMP/sprintbias-sync.sh"
+          # Seconds between writes (GitHub allows about 80 creates a minute),
+          # and the seconds of writing one run spends before it stops and
+          # leaves the rest to the next run (the job times out at 15 minutes).
+          PACE="${SYNC_PACE:-1}" BUDGET="${SYNC_BUDGET:-600}"
+          C=0 U=0 X=0 K=0 LEFT=0
+          pace() { [ "$PACE" = 0 ] || sleep "$PACE"; }
+          # norm TEXT: TEXT without carriage returns or trailing spaces, so a
+          # body GitHub stored with CRLF compares equal to the file's.
+          norm() { printf '%s\n' "$1" | tr -d '\r' | sed 's/[[:space:]]*$//'; }
+          # label_of NAME: the issue's label that is NAME in any letter case,
+          # by its own name; a label sharing a word (needs-review) is not NAME.
+          label_of() { grep -ixF -- "$1" <<<"$labels" | head -1 || true; }
 
-          STATUS_LABELS="$STATUS_FOLDERS unknown"
+          # An empty listing would open a new issue for every task: a failed
+          # listing stops the run instead.
+          task_issues /tmp/issues.json || {
+            echo "::error::Could not list issues, so nothing was synced: $LIST_ERR"
+            exit 1
+          }
 
-          # --- Build filesystem map: task_id -> folder ---
-          declare -A FS_MAP
+          # Filesystem: tid, folder, file (a task id in two folders: the later
+          # folder). The Projects step reads this list too.
           for folder in $STATUS_FOLDERS; do
-            dir="$TASKS_PATH/$folder"
-            [ -d "$dir" ] || continue
-            for f in "$dir"/[0-9]*.md; do
+            for f in "$TASKS_PATH/$folder"/[0-9]*.md; do
               [ -f "$f" ] || continue
-              tid=$(basename "$f" | grep -oE '^[0-9]+')
-              [ -n "$tid" ] && FS_MAP["$tid"]="$folder"
+              printf '%s\t%s\t%s\n' "$(basename "$f" | grep -oE '^[0-9]+')" "$folder" "$f"
             done
-          done
-          echo "Filesystem tasks: ${#FS_MAP[@]}"
+          done | awk -F'\t' '!($1 in row) { ids[n++] = $1 } { row[$1] = $0 } END { for (i = 0; i < n; i++) print row[ids[i]] }' \
+            > /tmp/fs.tsv
+          # The work: every task file, then every tagged issue whose task has no
+          # file in a status folder ("-" marks an empty field). An untagged
+          # issue with no file is a person's own "Task N:" issue: left alone.
+          jq -r -s 'map(select(.tagged)) | unique_by(.tid)[] | .tid' /tmp/issues.json > /tmp/gh_tids.txt
+          {
+            awk -F'\t' '{ print "task\t" $0 }' /tmp/fs.tsv
+            awk -F'\t' 'NR == FNR { fs[$1]; next } !($1 in fs) { print "orphan\t" $1 "\t-\t-" }' /tmp/fs.tsv /tmp/gh_tids.txt
+          } > /tmp/work.tsv
+          TOTAL=$(wc -l < /tmp/work.tsv | tr -d ' ')
+          echo "Task files: $(wc -l < /tmp/fs.tsv | tr -d ' '), task issues: $(wc -l < /tmp/gh_tids.txt | tr -d ' ')"
 
-          # --- Fetch ALL task issues from GitHub ---
-          gh issue list \
-            --state all \
-            --limit 1000 \
-            --json number,title,state,body,labels \
-            | jq -c '.[] | select(.title | test("^Task [0-9]+:")) | {number, title, state, body, labels: [.labels[].name]}' \
-            > /tmp/reconcile_cache.json 2>/dev/null || echo "" > /tmp/reconcile_cache.json
-          echo "GitHub task issues: $(wc -l < /tmp/reconcile_cache.json | tr -d ' ')"
-
-          # --- Build GitHub map: task_id -> issue_number ---
-          declare -A GH_MAP
-          declare -A GH_LABELS
-          declare -A GH_STATE
-          while IFS= read -r line; do
-            [ -z "$line" ] && continue
-            num=$(echo "$line" | jq -r '.number')
-            title=$(echo "$line" | jq -r '.title')
-            state=$(echo "$line" | jq -r '.state')
-            labels=$(echo "$line" | jq -r '.labels | join(" ")')
-
-            # Extract task ID from metadata comment (current or legacy) or title
-            body=$(echo "$line" | jq -r '.body // ""')
-            tid=""
-            if echo "$body" | grep -qoE '(SprintBias|sprint\.md)-task-id: [0-9]+'; then
-              tid=$(echo "$body" | grep -oE '(SprintBias|sprint\.md)-task-id: [0-9]+' | grep -oE '[0-9]+' | head -1)
+          i=0
+          while IFS=$'\t' read -r kind tid folder file; do
+            if [ "$SECONDS" -ge "$BUDGET" ]; then
+              LEFT=$((TOTAL - i))
+              echo "::warning::Stopped after ${BUDGET}s of writing with $LEFT task(s) left; the next run syncs them."
+              break
             fi
-            if [ -z "$tid" ]; then
-              tid=$(echo "$title" | grep -oE '^Task ([0-9]+):' | grep -oE '[0-9]+')
+            i=$((i + 1))
+            ISSUE=$(jq -c -n --arg t "$tid" 'first(inputs | select(.tid == $t)) // empty' /tmp/issues.json)
+            num="" state="" labels=""
+            if [ -n "$ISSUE" ]; then
+              num=$(jq -r .number <<<"$ISSUE"); state=$(jq -r .state <<<"$ISSUE")
+              labels=$(jq -r '.labels[]' <<<"$ISSUE")
             fi
 
-            if [ -n "$tid" ]; then
-              GH_MAP["$tid"]="$num"
-              GH_LABELS["$tid"]="$labels"
-              GH_STATE["$tid"]="$state"
-            fi
-          done < /tmp/reconcile_cache.json
-
-          # --- 1. GitHub issues with no matching filesystem file → label "unknown" ---
-          for tid in "${!GH_MAP[@]}"; do
-            if [ -z "${FS_MAP[$tid]:-}" ]; then
-              num="${GH_MAP[$tid]}"
-              cur_labels="${GH_LABELS[$tid]}"
-              # Skip if already labelled unknown
-              if echo " $cur_labels " | grep -qw "unknown"; then
-                continue
-              fi
-              # Remove any status labels, add unknown
-              LABEL_ARGS=()
-              for l in $STATUS_LABELS; do
-                if echo " $cur_labels " | grep -qw "$l"; then
-                  LABEL_ARGS+=(--remove-label "$l")
-                fi
+            # An issue whose task has no file → label "unknown"; closed as not
+            # planned when no file for the task is left anywhere (deleted).
+            if [ "$kind" = orphan ]; then
+              [ -z "$(label_of unknown)" ] || continue
+              ARGS=()
+              for l in $STATUS_FOLDERS; do
+                have=$(label_of "$l"); [ -z "$have" ] || ARGS+=(--remove-label "$have")
               done
-              LABEL_ARGS+=(--add-label "unknown")
-              gh issue edit "$num" "${LABEL_ARGS[@]}" || echo "::warning::Failed to label #$num as unknown"
-              echo "Labelled #$num as unknown (task $tid not in filesystem)"
-              rinc unknown
-            fi
-          done
-
-          # --- 2. Filesystem tasks with no matching GitHub issue → create ---
-          for tid in "${!FS_MAP[@]}"; do
-            if [ -z "${GH_MAP[$tid]:-}" ]; then
-              folder="${FS_MAP[$tid]}"
-              file=$(find "$TASKS_PATH/$folder" -name "${tid}-*.md" -type f 2>/dev/null | head -1)
-              [ -z "$file" ] && continue
-
-              TITLE=$(grep -E '^# Task [0-9]+:' "$file" | sed -E 's/^# Task [0-9]+: //' | head -1)
-              [ -z "$TITLE" ] && { echo "::warning::Task $tid missing title, skipping"; continue; }
-
-              STATUS_LABEL="$folder"
-              BODY=$(issue_body "$file" "$tid" "$STATUS_LABEL")
-
-              ISSUE_URL=$(gh issue create \
-                --title "Task $tid: $TITLE" \
-                --body "$BODY" \
-                --label "$STATUS_LABEL") || { echo "::warning::Failed to create issue for task $tid"; continue; }
-              ISSUE_NUM=$(echo "$ISSUE_URL" | grep -oE '[0-9]+$')
-              echo "Created #$ISSUE_NUM for task $tid (reconciliation)"
-              rinc created
-
-              if [ "$STATUS_LABEL" = "done" ] && [ -n "$ISSUE_NUM" ]; then
-                gh issue close "$ISSUE_NUM" --reason "completed" || true
-                rinc closed
+              if gh issue edit "$num" ${ARGS[@]+"${ARGS[@]}"} --add-label unknown >/dev/null; then
+                echo "Labelled #$num as unknown (task $tid has no file in a status folder)"
+                K=$((K + 1))
+              else
+                echo "::warning::Task $tid: #$num could not be labelled unknown"
+                FAILED=$((FAILED + 1))
               fi
-            fi
-          done
-
-          # --- 3. Matched issues with wrong labels → fix ---
-          for tid in "${!FS_MAP[@]}"; do
-            num="${GH_MAP[$tid]:-}"
-            [ -z "$num" ] && continue
-
-            EXPECTED="${FS_MAP[$tid]}"
-
-            cur_labels="${GH_LABELS[$tid]}"
-            cur_state="${GH_STATE[$tid]}"
-
-            # Check if label correction needed
-            LABEL_ARGS=()
-            for l in $STATUS_LABELS; do
-              if echo " $cur_labels " | grep -qw "$l"; then
-                [ "$l" != "$EXPECTED" ] && LABEL_ARGS+=(--remove-label "$l")
+              pace
+              if [ "$state" = OPEN ] && [ -z "$(find "$TASKS_PATH" -name "${tid}-*.md" -type f | head -1)" ]; then
+                if gh issue close "$num" --comment "Task file deleted" --reason "not planned" >/dev/null; then
+                  echo "Closed #$num (task $tid deleted)"
+                  X=$((X + 1))
+                else
+                  echo "::warning::Task $tid: #$num could not be closed"
+                  FAILED=$((FAILED + 1))
+                fi
+                pace
               fi
+              continue
+            fi
+
+            TITLE=$(task_title "$file")
+            if [ -z "$TITLE" ]; then
+              echo "::warning file=$file::$file has no '# Task $tid:' title line, so it was skipped"
+              continue
+            fi
+            BODY=$(issue_body "$file" "$tid" "$folder")
+
+            if [ -z "$num" ]; then
+              if create_issue "$tid" "$TITLE" "$BODY" "$folder"; then
+                C=$((C + 1))
+                [ "$folder" = "done" ] && X=$((X + 1))
+              fi
+              pace
+              continue
+            fi
+
+            # A matched issue: one edit for whatever differs (title, body,
+            # status label), then close or reopen to match done/.
+            ARGS=()
+            [ "$(jq -r .title <<<"$ISSUE")" = "Task $tid: $TITLE" ] || ARGS+=(--title "Task $tid: $TITLE")
+            # The body rewrite also tags an issue found by its title.
+            [ "$(norm "$(jq -r '.body // ""' <<<"$ISSUE")")" = "$(norm "$BODY")" ] || ARGS+=(--body "$BODY")
+            for l in $STATUS_FOLDERS unknown; do
+              [ "$l" != "$folder" ] || continue
+              have=$(label_of "$l"); [ -z "$have" ] || ARGS+=(--remove-label "$have")
             done
-            if ! echo " $cur_labels " | grep -qw "$EXPECTED"; then
-              LABEL_ARGS+=(--add-label "$EXPECTED")
+            [ -n "$(label_of "$folder")" ] || ARGS+=(--add-label "$folder")
+            wrote=""
+            if [ ${#ARGS[@]} -gt 0 ]; then
+              if gh issue edit "$num" "${ARGS[@]}" >/dev/null; then
+                wrote=1
+              else
+                echo "::warning::Task $tid: #$num could not be updated"
+                FAILED=$((FAILED + 1))
+              fi
+              pace
             fi
-
-            if [ ${#LABEL_ARGS[@]} -gt 0 ]; then
-              gh issue edit "$num" "${LABEL_ARGS[@]}" || echo "::warning::Failed to fix labels on #$num"
-              echo "Fixed labels on #$num (task $tid: expected=$EXPECTED)"
-              rinc updated
+            if [ "$folder" = "done" ] && [ "$state" = OPEN ]; then
+              if gh issue close "$num" --reason completed >/dev/null; then
+                X=$((X + 1)) wrote=1
+              else
+                echo "::warning::Task $tid: #$num could not be closed"
+                FAILED=$((FAILED + 1))
+              fi
+              pace
+            elif [ "$folder" != "done" ] && [ "$state" = CLOSED ]; then
+              if gh issue reopen "$num" >/dev/null; then
+                wrote=1
+              else
+                echo "::warning::Task $tid: #$num could not be reopened"
+                FAILED=$((FAILED + 1))
+              fi
+              pace
             fi
-
-            # Fix open/closed state
-            if [ "$EXPECTED" = "done" ] && [ "$cur_state" = "OPEN" ]; then
-              gh issue close "$num" --reason "completed" || true
-              echo "Closed #$num (task $tid done)"
-              rinc closed
-            elif [ "$EXPECTED" != "done" ] && [ "$cur_state" = "CLOSED" ]; then
-              gh issue reopen "$num" || true
-              echo "Reopened #$num (task $tid is $EXPECTED)"
-              rinc updated
+            if [ -n "$wrote" ]; then
+              echo "Updated #$num (task $tid, $folder)"
+              U=$((U + 1))
             fi
-          done
+          done < /tmp/work.tsv
 
-          echo "::endgroup::"
-
-          RC=$(cat /tmp/reconcile_created)
-          RU=$(cat /tmp/reconcile_updated)
-          RX=$(cat /tmp/reconcile_closed)
-          RK=$(cat /tmp/reconcile_unknown)
-          echo "reconcile_created=$RC" >> "$GITHUB_OUTPUT"
-          echo "reconcile_updated=$RU" >> "$GITHUB_OUTPUT"
-          echo "reconcile_closed=$RX" >> "$GITHUB_OUTPUT"
-          echo "reconcile_unknown=$RK" >> "$GITHUB_OUTPUT"
-          echo "Reconciliation: created=$RC updated=$RU closed=$RX unknown=$RK"
+          # Failures fail the run in Summary, after the board step ran.
+          {
+            echo "created=$C"
+            echo "updated=$U"
+            echo "closed=$X"
+            echo "unknown=$K"
+            echo "errors=$FAILED"
+            echo "left=$LEFT"
+          } >> "$GITHUB_OUTPUT"
+          echo "Sync: created=$C updated=$U closed=$X unknown=$K errors=$FAILED left=$LEFT"
 
       - name: GitHub Projects integration
-        # Runs whenever a project number is set. GITHUB_TOKEN events start no
-        # workflow, so the label workflow never sees this run's labels; this
-        # step sets each moved task's board Status itself.
-        if: steps.files.outputs.count != '0' && inputs.project_number != ''
+        # Runs whenever a project number is set: brings every task's card to
+        # its folder (GITHUB_TOKEN labels start no label workflow).
+        if: inputs.project_number != ''
+        # It lists issues after the sync step, so an issue created this run
+        # gets its card this run, and it writes only the cards that differ.
         env:
           GH_PROJECT_TOKEN: ${{ secrets.GH_PROJECT_TOKEN }}
           REPO_TOKEN: ${{ secrets.token || secrets.GITHUB_TOKEN }}
@@ -581,14 +430,23 @@ jobs:
             echo "::warning::PROJECT_NUMBER is set and the GH_PROJECT_TOKEN secret is missing: issues and labels are synced, the Project board is unchanged."
             exit 0
           fi
+          if [ ! -s /tmp/fs.tsv ]; then
+            echo "No task files, so the board is unchanged"
+            exit 0
+          fi
           echo "::group::Projects Integration"
           ERR="$(mktemp)"
+          # Seconds between writes and the seconds of writing this step spends
+          # before it leaves the rest to the next run, as in the sync step.
+          PACE="${SYNC_PACE:-1}" BUDGET="${BOARD_BUDGET:-180}"
+          pace() { [ "$PACE" = 0 ] || sleep "$PACE"; }
+          ghp() { GH_TOKEN="$GH_PROJECT_TOKEN" gh "$@"; }
 
           # project_json KIND — the Status field of the project, for an owner
           # of one kind (user or organization). Each kind is asked alone: a
           # combined query always errors on the kind the owner is not.
           project_json() {
-            GH_TOKEN="$GH_PROJECT_TOKEN" gh api graphql -f query="
+            ghp api graphql -f query="
               query(\$owner: String!, \$num: Int!) {
                 $1(login: \$owner) {
                   projectV2(number: \$num) {
@@ -616,88 +474,121 @@ jobs:
             exit 0
           fi
 
-          # One listing maps task ids to issue node ids. A listing reads issues
-          # created moments ago; the search index can lag behind them.
-          ISSUES="$(GH_TOKEN="$REPO_TOKEN" gh issue list --state all --limit 1000 --json id,title \
-            --jq '.[] | select(.title | test("^Task [0-9]+:")) | "\(.title | capture("^Task (?<n>[0-9]+):").n)\t\(.id)"' 2>"$ERR")" || {
-            echo "::warning::Could not list issues for the Project board: $(head -1 "$ERR")"
+          # The shared lookup maps task ids to issue node ids, by the tag line
+          # (a title edit keeps the card). The board is optional: a failed
+          # listing warns and leaves the issue sync green.
+          . "$RUNNER_TEMP/sprintbias-sync.sh"
+          if ! GH_TOKEN="$REPO_TOKEN" task_issues /tmp/board_issues.json; then
+            echo "::warning::Could not list issues for the Project board: $LIST_ERR"
             echo "::endgroup::"
             exit 0
-          }
+          fi
 
-          SET=0
-          while IFS= read -r file; do
-            { [ -z "$file" ] || [ ! -f "$file" ]; } && continue
-            TASK_ID="$(basename "$file" | grep -oE '^[0-9]+' || true)"
-            [ -n "$TASK_ID" ] || continue
-            NODE_ID="$(awk -F'\t' -v id="$TASK_ID" '$1 == id { print $2; exit }' <<<"$ISSUES")"
-            if [ -z "$NODE_ID" ]; then
-              echo "::warning::Task $TASK_ID has no issue, so its board card was not set."
-              continue
+          # The board's cards, every page, one JSON line each: {c: issue node
+          # id, i: card id, o: Status option id ("" when unset)}. Drafts and
+          # pull requests carry no issue id and are left out.
+          if ! ghp api graphql --paginate -f query='
+              query($pid: ID!, $endCursor: String) {
+                node(id: $pid) {
+                  ... on ProjectV2 {
+                    items(first: 100, after: $endCursor) {
+                      pageInfo { hasNextPage endCursor }
+                      nodes {
+                        id
+                        content { ... on Issue { id } }
+                        fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { optionId } }
+                      }
+                    }
+                  }
+                }
+              }' -f pid="$PROJECT_ID" 2>"$ERR" \
+            | jq -c '.data.node.items.nodes[] | select(.content.id? != null)
+                | {c: .content.id, i: .id, o: (.fieldValueByName.optionId? // "")}' >/tmp/board_items.json 2>>"$ERR"; then
+            echo "::warning::Could not list the Project's cards, so the board is unchanged: $(head -1 "$ERR")"
+            echo "::endgroup::"
+            exit 0
+          fi
+
+          # Status option for each folder: the option whose name is the folder
+          # name in any letter case ("Done" serves done/), as the label workflow
+          # matches. A folder with no option warns once.
+          OPTS=""
+          for folder in $STATUS_FOLDERS; do
+            id="$(jq -r --arg n "$folder" \
+              'first(.field.options[]? | select((.name | ascii_downcase) == ($n | ascii_downcase)) | .id) // empty' <<<"$PROJECT")"
+            OPTS="$OPTS $folder=$id"
+            [ -n "$id" ] || echo "::warning::The Project has no Status option named \"$folder\", so its tasks' cards were not set."
+          done
+
+          SET=0 ADDED=0 SAME=0 NOISSUE=0 LEFT=0 i=0
+          TOTAL=$(wc -l < /tmp/fs.tsv | tr -d ' ')
+          while IFS=$'\t' read -r tid folder file; do
+            if [ "$SECONDS" -ge "$BUDGET" ]; then
+              LEFT=$((TOTAL - i))
+              echo "::warning::Stopped after ${BUDGET}s with $LEFT card(s) left; the next run sets them."
+              break
             fi
-
-            # Status option name = folder name, verbatim, the same name the
-            # label workflow targets.
-            SNAME="$(basename "$(dirname "$file")")"
-            case " $STATUS_FOLDERS " in *" $SNAME "*) ;; *) continue ;; esac
-            OPT_ID="$(jq -r --arg n "$SNAME" '.field.options[]? | select(.name == $n) | .id' <<<"$PROJECT" | head -1)"
-            if [ -z "$OPT_ID" ]; then
-              echo "::warning::Task $TASK_ID: the Project has no Status option named \"$SNAME\"."
-              continue
+            i=$((i + 1))
+            OPT_ID="$(tr ' ' '\n' <<<"$OPTS" | sed -n "s/^$folder=//p")"
+            [ -n "$OPT_ID" ] || continue
+            NODE_ID="$(task_issue /tmp/board_issues.json "$tid" id)"
+            if [ -z "$NODE_ID" ]; then NOISSUE=$((NOISSUE + 1)); continue; fi
+            CARD="$(jq -c -n --arg c "$NODE_ID" 'first(inputs | select(.c == $c)) // empty' /tmp/board_items.json)"
+            ITEM_ID="" CUR=""
+            if [ -n "$CARD" ]; then
+              ITEM_ID="$(jq -r .i <<<"$CARD")"; CUR="$(jq -r .o <<<"$CARD")"
             fi
+            if [ "$CUR" = "$OPT_ID" ]; then SAME=$((SAME + 1)); continue; fi
 
-            ITEM_ID="$(GH_TOKEN="$GH_PROJECT_TOKEN" gh api graphql -f query='
-              mutation($pid: ID!, $cid: ID!) {
-                addProjectV2ItemById(input: {projectId: $pid, contentId: $cid}) { item { id } }
-              }
-            ' -f pid="$PROJECT_ID" -f cid="$NODE_ID" --jq '.data.addProjectV2ItemById.item.id' 2>"$ERR")"
             if [ -z "$ITEM_ID" ]; then
-              echo "::warning::Task $TASK_ID could not be added to the Project: $(head -1 "$ERR")"
-              continue
+              ITEM_ID="$(ghp api graphql -f query='
+                mutation($pid: ID!, $cid: ID!) {
+                  addProjectV2ItemById(input: {projectId: $pid, contentId: $cid}) { item { id } }
+                }
+              ' -f pid="$PROJECT_ID" -f cid="$NODE_ID" --jq '.data.addProjectV2ItemById.item.id' 2>"$ERR")"
+              pace
+              if [ -z "$ITEM_ID" ]; then
+                echo "::warning::Task $tid could not be added to the Project: $(head -1 "$ERR")"
+                continue
+              fi
+              ADDED=$((ADDED + 1))
             fi
-            if GH_TOKEN="$GH_PROJECT_TOKEN" gh api graphql -f query='
+            if ghp api graphql -f query='
                 mutation($pid: ID!, $iid: ID!, $fid: ID!, $oid: String!) {
                   updateProjectV2ItemFieldValue(input: {projectId: $pid, itemId: $iid, fieldId: $fid, value: {singleSelectOptionId: $oid}}) { projectV2Item { id } }
                 }
               ' -f pid="$PROJECT_ID" -f iid="$ITEM_ID" -f fid="$FIELD_ID" -f oid="$OPT_ID" >/dev/null 2>"$ERR"; then
-              echo "Task $TASK_ID set to $SNAME"
+              echo "Task $tid set to $folder"
               SET=$((SET + 1))
             else
-              echo "::warning::Task $TASK_ID: setting Status to \"$SNAME\" failed: $(head -1 "$ERR")"
+              echo "::warning::Task $tid: setting Status to \"$folder\" failed: $(head -1 "$ERR")"
             fi
-          done < /tmp/task_files.txt
+            pace
+          done < /tmp/fs.tsv
 
-          echo "Board Status set for $SET task(s)"
+          echo "Board: set=$SET added=$ADDED unchanged=$SAME no_issue=$NOISSUE left=$LEFT"
           echo "::endgroup::"
 
       - name: Summary
         if: always()
+        env:
+          C: ${{ steps.sync.outputs.created }}
+          U: ${{ steps.sync.outputs.updated }}
+          X: ${{ steps.sync.outputs.closed }}
+          K: ${{ steps.sync.outputs.unknown }}
+          E: ${{ steps.sync.outputs.errors }}
+          L: ${{ steps.sync.outputs.left }}
         run: |
-          C="${{ steps.sync.outputs.created || '0' }}"
-          U="${{ steps.sync.outputs.updated || '0' }}"
-          X="${{ steps.sync.outputs.closed || '0' }}"
-          E="${{ steps.sync.outputs.errors || '0' }}"
-          RC="${{ steps.reconcile.outputs.reconcile_created || '0' }}"
-          RU="${{ steps.reconcile.outputs.reconcile_updated || '0' }}"
-          RX="${{ steps.reconcile.outputs.reconcile_closed || '0' }}"
-          RK="${{ steps.reconcile.outputs.reconcile_unknown || '0' }}"
-
           {
             echo "## Task Sync Summary"
             echo "| Metric | Count |"
             echo "|--------|------:|"
-            echo "| Created | $C |"
-            echo "| Updated | $U |"
-            echo "| Closed | $X |"
-            echo "| Errors | $E |"
-            echo ""
-            echo "## Reconciliation"
-            echo "| Metric | Count |"
-            echo "|--------|------:|"
-            echo "| Created (missing) | $RC |"
-            echo "| Updated (label fix) | $RU |"
-            echo "| Closed (completed) | $RX |"
-            echo "| Labelled unknown | $RK |"
+            echo "| Created | ${C:-0} |"
+            echo "| Updated | ${U:-0} |"
+            echo "| Closed | ${X:-0} |"
+            echo "| Labelled unknown | ${K:-0} |"
+            echo "| Errors | ${E:-0} |"
+            echo "| Left for the next run | ${L:-0} |"
           } >> "$GITHUB_STEP_SUMMARY"
 
-          [ "$E" -gt 0 ] && exit 1 || exit 0
+          [ "${E:-0}" -gt 0 ] && exit 1 || exit 0

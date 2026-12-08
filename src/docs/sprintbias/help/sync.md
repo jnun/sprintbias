@@ -10,13 +10,16 @@ Usage:
 Requirements:
   - A git repository on the main branch
   - An 'origin' remote to push to
-  - The gh CLI (github.com/cli/cli) for --all only
+  - GitHub sync installed (./setup.sh, under More options)
+  - For --all: the gh CLI, logged in (gh auth login), and the
+    sync-tasks-to-issues.yml workflow already on GitHub
 
---all is checked for gh up front: if gh is missing the run stops before
-committing, so a run either completes or changes nothing.
+Every requirement is checked before anything is staged, so a run either
+completes or changes nothing. The sync commit holds only task files and
+docs/sprintbias.state; other staged work stays staged. A commit left by a
+rejected push is pushed by the next run.
 
 Exit codes:
   0   success, or nothing to sync
-  1   environment not ready — not a git repo, not on main, no 'origin'
-      remote, or --all requested without the gh CLI. Each error names
-      the command that fixes it.
+  1   a requirement is missing, or the push was rejected. Each error is
+      one line naming the command that fixes it.

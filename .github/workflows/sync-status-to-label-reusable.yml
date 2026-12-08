@@ -3,8 +3,15 @@
 #
 # When a label is applied to an issue, this workflow checks if it matches a
 # task folder name (docs/tasks/backlog/, docs/tasks/next/, etc.) and updates
-# the issue's status on the GitHub Project board to match. If the status
-# option doesn't exist on the board yet, it creates one automatically.
+# the issue's status on the GitHub Project board to match. If the board's
+# Status field has no option for that folder yet, it adds one (gray, through
+# updateProjectV2Field, keeping every existing option and its cards).
+#
+# Three jobs: the folder check runs for every label; only a status label
+# reaches the sync job, which holds the per-issue concurrency group, so a
+# `bug` label added with `doing` never cancels the board update. The other
+# status labels come off only after the board Status is set. The summary
+# reports updated, skipped (with why) or failed.
 #
 # This complements sync-tasks-reusable.yml:
 #   - sync-tasks-reusable: file push → issue, label and project status
@@ -32,9 +39,9 @@ on:
         type: string
         default: 'docs/tasks'
       project_number:
-        description: 'GitHub Project number (required)'
+        description: 'GitHub Project number; empty skips the run with a notice'
         type: string
-        required: true
+        default: ''
       project_owner:
         description: 'GitHub Project owner (defaults to repository owner)'
         type: string
@@ -50,18 +57,23 @@ on:
     secrets:
       GH_PROJECT_TOKEN:
         description: 'Token with Projects read/write (PAT required for Projects v2)'
-        required: true
+        required: false
+      project_token:
+        description: 'The name callers installed before GH_PROJECT_TOKEN pass the same token under; read when GH_PROJECT_TOKEN is absent'
+        required: false
 
-concurrency:
-  group: SprintBias-label-sync-${{ github.repository }}-${{ inputs.issue_number }}
-  cancel-in-progress: true
 
 jobs:
-  sync-status:
+  # Runs for every label and holds no concurrency group, so a label that is
+  # not a status never cancels or waits on a status update.
+  check-folder:
     runs-on: ubuntu-latest
     permissions:
-      issues: write
       contents: read
+    outputs:
+      folder: ${{ steps.folders.outputs.folder }}
+      statuses: ${{ steps.folders.outputs.statuses }}
+      reason: ${{ steps.folders.outputs.reason }}
     steps:
       - name: Checkout (to read folder names)
         uses: actions/checkout@v4
@@ -69,163 +81,148 @@ jobs:
           sparse-checkout: ${{ inputs.tasks_path }}
           sparse-checkout-cone-mode: true
 
-      - name: Discover valid status folders
+      - name: Check the label against the task folders
         id: folders
         env:
           TASKS_PATH: ${{ inputs.tasks_path }}
           LABEL_NAME: ${{ inputs.label_name }}
+          PROJECT_NUM: ${{ inputs.project_number }}
         run: |
           set -euo pipefail
+          skip() { echo "folder=" >> "$GITHUB_OUTPUT"; echo "reason=$1" >> "$GITHUB_OUTPUT"; echo "Skipped: $1"; exit 0; }
 
-          # List directory names under tasks_path — these are the valid statuses
+          # A repo that has not set up task folders is not broken: one notice, green run.
           if [ ! -d "$TASKS_PATH" ]; then
-            echo "::error::Tasks directory not found: $TASKS_PATH"
-            exit 1
+            echo "::notice::No $TASKS_PATH folder on the default branch, so no label is a task status. Label sync skipped."
+            skip "no $TASKS_PATH folder on the default branch"
           fi
 
+          # The folder names are the valid statuses.
           FOLDERS=$(find "$TASKS_PATH" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; | sort)
           echo "Valid status folders:"
           echo "$FOLDERS"
-          echo "$FOLDERS" > /tmp/valid_statuses.txt
+          { echo "statuses<<SB_STATUSES_EOF"; printf '%s\n' "$FOLDERS"; echo "SB_STATUSES_EOF"; } >> "$GITHUB_OUTPUT"
 
-          # Check if the applied label matches a folder name
-          if echo "$FOLDERS" | grep -qxF "$LABEL_NAME"; then
-            echo "match=true" >> "$GITHUB_OUTPUT"
-            echo "Label '$LABEL_NAME' matches a task status folder"
-          else
-            echo "match=false" >> "$GITHUB_OUTPUT"
-            echo "Label '$LABEL_NAME' does not match any task status folder — skipping"
+          # Letter case is ignored: a `Doing` label names the doing/ folder.
+          FOLDER=$(printf '%s\n' "$FOLDERS" | awk -v l="$LABEL_NAME" 'tolower($0) == tolower(l) { print; exit }')
+          [ -n "$FOLDER" ] || skip "label '$LABEL_NAME' is not a task status"
+
+          if [ -z "$PROJECT_NUM" ]; then
+            echo "::notice::Label '$LABEL_NAME' is a task status, and PROJECT_NUMBER is not set, so there is no board to update. Add the PROJECT_NUMBER variable to sync labels to a board."
+            skip "PROJECT_NUMBER is not set"
           fi
 
+          echo "folder=$FOLDER" >> "$GITHUB_OUTPUT"
+          echo "reason=" >> "$GITHUB_OUTPUT"
+          echo "Label '$LABEL_NAME' matches the task folder '$FOLDER'"
+
+  # Only status labels reach this job. It holds the per-issue group: the
+  # newest status label is the one the person means.
+  sync-status:
+    needs: check-folder
+    if: needs.check-folder.outputs.folder != ''
+    runs-on: ubuntu-latest
+    concurrency:
+      group: SprintBias-label-sync-${{ github.repository }}-${{ inputs.issue_number }}
+      cancel-in-progress: true
+    permissions:
+      issues: write
+      contents: read
+    outputs:
+      outcome: ${{ steps.sync.outputs.outcome }}
+      reason: ${{ steps.sync.outputs.reason }}
+    steps:
       - name: Sync label to project status
-        if: steps.folders.outputs.match == 'true'
+        id: sync
         env:
-          GH_TOKEN: ${{ secrets.GH_PROJECT_TOKEN }}
+          GH_TOKEN: ${{ secrets.GH_PROJECT_TOKEN || secrets.project_token }}
           PROJECT_NUM: ${{ inputs.project_number }}
           PROJECT_OWNER: ${{ inputs.project_owner || github.repository_owner }}
-          LABEL_NAME: ${{ inputs.label_name }}
+          FOLDER: ${{ needs.check-folder.outputs.folder }}
           ISSUE_NUM: ${{ inputs.issue_number }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           echo "::group::Label → Project Status Sync"
-
-          # Guard: project_number must be set and numeric
-          if [ -z "$PROJECT_NUM" ]; then
-            echo "::error::PROJECT_NUMBER is not set. Add it as a repository variable (Settings → Variables → Actions)."
+          # fail MESSAGE — one error line, the outcome for the summary, a red run
+          fail() {
+            echo "::error::$1"
+            echo "outcome=failed" >> "$GITHUB_OUTPUT"
+            printf 'reason=%s\n' "$(printf '%s' "$1" | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
             echo "::endgroup::"
             exit 1
-          fi
-          if ! echo "$PROJECT_NUM" | grep -qE '^[0-9]+$'; then
-            echo "::error::PROJECT_NUMBER must be numeric, got: '$PROJECT_NUM'"
-            echo "::endgroup::"
-            exit 1
-          fi
+          }
+          oneline() { tr '\n' ' ' < "$1" | sed 's/ *$//'; }
+
+          [ -n "${GH_TOKEN:-}" ] || fail "The GH_PROJECT_TOKEN secret is not set. Add it under Settings → Secrets and variables → Actions."
+          [[ "$PROJECT_NUM" =~ ^[0-9]+$ ]] || fail "PROJECT_NUMBER must be numeric, got: '$PROJECT_NUM'"
 
           # ----------------------------------------------------------------
-          # Step 1: Fetch project details and Status field options
+          # Step 1: the project, its Status field and every option
           # ----------------------------------------------------------------
-          GQL_ERR=""
-          DATA=$(gh api graphql -f query='
-            query($owner: String!, $num: Int!) {
-              user(login: $owner) {
-                projectV2(number: $num) {
-                  id
-                  field(name: "Status") {
-                    ... on ProjectV2SingleSelectField { id options { id name } }
-                  }
-                }
-              }
-              organization(login: $owner) {
-                projectV2(number: $num) {
-                  id
-                  field(name: "Status") {
-                    ... on ProjectV2SingleSelectField { id options { id name } }
-                  }
-                }
-              }
+          # One query asks user and organization; GitHub errors on the kind
+          # the owner is not and still returns the data for the other.
+          FIELD_SEL='field(name: "Status") { ... on ProjectV2SingleSelectField { id options { id name color description } } }'
+          DATA=$(gh api graphql -f query="
+            query(\$owner: String!, \$num: Int!) {
+              user(login: \$owner) { projectV2(number: \$num) { id $FIELD_SEL } }
+              organization(login: \$owner) { projectV2(number: \$num) { id $FIELD_SEL } }
             }
-          ' -f owner="$PROJECT_OWNER" -F num="$PROJECT_NUM" 2>/tmp/gql_err.txt || { GQL_ERR=$(cat /tmp/gql_err.txt); echo "{}"; })
+          " -f owner="$PROJECT_OWNER" -F num="$PROJECT_NUM" 2>/tmp/gql_err.txt) || true
+          PROJECT=$(printf '%s' "$DATA" | jq -c '(.data.user.projectV2 // .data.organization.projectV2) // empty' 2>/dev/null | head -1 || true)
+          PROJECT_ID=$(printf '%s' "$PROJECT" | jq -r '.id // empty' 2>/dev/null || true)
+          [ -n "$PROJECT_ID" ] || fail "Project not found (owner=$PROJECT_OWNER, number=$PROJECT_NUM); check PROJECT_NUMBER and that GH_PROJECT_TOKEN can read the project. $(oneline /tmp/gql_err.txt)"
 
-          PROJECT_ID=$(echo "$DATA" | jq -r '.data.user.projectV2.id // .data.organization.projectV2.id // empty' 2>/dev/null || true)
-          if [ -z "$PROJECT_ID" ]; then
-            echo "::error::Project not found (owner=$PROJECT_OWNER, number=$PROJECT_NUM)"
-            [ -n "$GQL_ERR" ] && echo "::error::GraphQL error: $GQL_ERR"
-            echo "::endgroup::"
-            exit 1
-          fi
+          FIELD_ID=$(printf '%s' "$PROJECT" | jq -r '.field.id // empty')
+          [ -n "$FIELD_ID" ] || fail "Status field not found on project. Create a 'Status' single-select field in your project settings."
 
-          FIELD_ID=$(echo "$DATA" | jq -r '(.data.user.projectV2.field.id // .data.organization.projectV2.field.id) // empty' 2>/dev/null || true)
-          if [ -z "$FIELD_ID" ]; then
-            echo "::error::Status field not found on project. Create a 'Status' single-select field in your project settings."
-            echo "::endgroup::"
-            exit 1
-          fi
-
-          # Build options map: name=id
-          echo "$DATA" | jq -r '(.data.user.projectV2.field.options // .data.organization.projectV2.field.options // [])[] | "\(.name)=\(.id)"' > /tmp/opts.txt 2>/dev/null || true
-
-          echo "Existing status options:"
-          cat /tmp/opts.txt || true
+          OPTIONS=$(printf '%s' "$PROJECT" | jq -c '.field.options // []')
+          echo "Existing status options: $(printf '%s' "$OPTIONS" | jq -r 'map(.name) | join(", ")')"
+          # opt_id JSON — the id of the option named FOLDER, letter case ignored
+          opt_id() { printf '%s' "$1" | jq -r --arg n "$FOLDER" 'map(select((.name | ascii_downcase) == ($n | ascii_downcase)))[0].id // empty'; }
+          OPT_ID=$(opt_id "$OPTIONS")
 
           # ----------------------------------------------------------------
-          # Step 2: Ensure the status option exists (create if missing)
+          # Step 2: add the option when the board has none for this folder
           # ----------------------------------------------------------------
-          OPT_ID=$(awk -F= -v name="$LABEL_NAME" 'tolower($1) == tolower(name) { for(i=2;i<=NF;i++) printf "%s%s", (i>2?"=":""), $i; print ""; exit }' /tmp/opts.txt 2>/dev/null || true)
-
+          # updateProjectV2Field replaces the whole option list: send every
+          # current option with its id (an option sent without its id loses
+          # its cards), then the new one in gray.
           if [ -z "$OPT_ID" ]; then
-            echo "Status option '$LABEL_NAME' not found — attempting to create it..."
-            # createProjectV2FieldOption requires project admin access and may not
-            # be available on all GitHub plans (e.g., GitHub Enterprise Server).
-            # If this fails, the workflow exits cleanly and tells the user to
-            # create the option manually in the project's Status field settings.
-            CREATE_RESULT=$(gh api graphql -f query='
-              mutation($projectId: ID!, $fieldId: ID!, $name: String!) {
-                createProjectV2FieldOption(input: {projectId: $projectId, fieldId: $fieldId, name: $name}) {
-                  projectV2FieldOption { id name }
-                }
-              }
-            ' -f projectId="$PROJECT_ID" -f fieldId="$FIELD_ID" -f name="$LABEL_NAME" 2>&1 || echo "{}")
-
-            OPT_ID=$(echo "$CREATE_RESULT" | jq -r '.data.createProjectV2FieldOption.projectV2FieldOption.id // empty' 2>/dev/null || true)
-
-            if [ -z "$OPT_ID" ]; then
-              echo "::warning::Could not auto-create status option '$LABEL_NAME'."
-              echo "::warning::Add it manually: Project Settings → Custom fields → Status → add '$LABEL_NAME'"
-              echo "::warning::GraphQL response: $CREATE_RESULT"
-              echo "::endgroup::"
-              exit 0
-            fi
-            echo "Created status option '$LABEL_NAME' (id=$OPT_ID)"
+            echo "Status option '$FOLDER' not found; adding it to the board"
+            REQUEST=$(jq -n --arg fid "$FIELD_ID" --arg name "$FOLDER" --argjson opts "$OPTIONS" '{
+              query: "mutation($fieldId: ID!, $options: [ProjectV2SingleSelectFieldOptionInput!]) { updateProjectV2Field(input: {fieldId: $fieldId, singleSelectOptions: $options}) { projectV2Field { ... on ProjectV2SingleSelectField { options { id name } } } } }",
+              variables: {fieldId: $fid,
+                options: ([$opts[] | {id, name, color, description: (.description // "")}] + [{name: $name, color: "GRAY", description: ""}])}}')
+            RESULT=$(printf '%s' "$REQUEST" | gh api graphql --input - 2>/tmp/gql_err.txt) || true
+            OPT_ID=$(opt_id "$(printf '%s' "$RESULT" | jq -c '.data.updateProjectV2Field.projectV2Field.options // []' 2>/dev/null || echo '[]')")
+            [ -n "$OPT_ID" ] || fail "Could not add the status option '$FOLDER' to the board; GH_PROJECT_TOKEN needs Projects: Read and write, or add it by hand under the project's Status field. $(oneline /tmp/gql_err.txt)"
+            echo "Added status option '$FOLDER' (id=$OPT_ID)"
           else
-            echo "Status option '$LABEL_NAME' already exists (id=$OPT_ID)"
+            echo "Status option '$FOLDER' already exists (id=$OPT_ID)"
           fi
 
           # ----------------------------------------------------------------
-          # Step 3: Get the issue's node ID and add it to the project
+          # Step 3: the issue's node id, then its project item
           # ----------------------------------------------------------------
-          NODE_ID=$(gh issue view "$ISSUE_NUM" --repo "$REPO" --json id --jq '.id' 2>/dev/null || echo "")
+          NODE_ID=$(gh issue view "$ISSUE_NUM" --repo "$REPO" --json id --jq '.id' 2>/tmp/gh_err.txt) || NODE_ID=""
           if [ -z "$NODE_ID" ]; then
-            echo "::error::Issue #$ISSUE_NUM not found"
-            echo "::endgroup::"
-            exit 1
+            if grep -qi 'could not resolve to an issue' /tmp/gh_err.txt; then
+              fail "Issue #$ISSUE_NUM not found in $REPO"
+            fi
+            fail "GH_PROJECT_TOKEN could not read issue #$ISSUE_NUM in $REPO; give the token Issues: Read and write on this repository. $(oneline /tmp/gh_err.txt)"
           fi
 
-          # addProjectV2ItemById is idempotent — safe to call even if already added
+          # addProjectV2ItemById is idempotent: safe when the issue is already on the board
           ITEM_ID=$(gh api graphql -f query='
             mutation($pid: ID!, $cid: ID!) {
               addProjectV2ItemById(input: {projectId: $pid, contentId: $cid}) { item { id } }
             }
-          ' -f pid="$PROJECT_ID" -f cid="$NODE_ID" --jq '.data.addProjectV2ItemById.item.id' 2>/dev/null || echo "")
-
-          if [ -z "$ITEM_ID" ]; then
-            echo "::warning::Could not add issue #$ISSUE_NUM to project"
-            echo "::endgroup::"
-            exit 0
-          fi
+          ' -f pid="$PROJECT_ID" -f cid="$NODE_ID" --jq '.data.addProjectV2ItemById.item.id' 2>/tmp/gql_err.txt) || ITEM_ID=""
+          [ -n "$ITEM_ID" ] || fail "Could not add issue #$ISSUE_NUM to the project. $(oneline /tmp/gql_err.txt)"
 
           # ----------------------------------------------------------------
-          # Step 4: Set the status field on the project item
+          # Step 4: set the Status
           # ----------------------------------------------------------------
           gh api graphql -f query='
             mutation($pid: ID!, $iid: ID!, $fid: ID!, $oid: String!) {
@@ -233,54 +230,63 @@ jobs:
                 projectV2Item { id }
               }
             }
-          ' -f pid="$PROJECT_ID" -f iid="$ITEM_ID" -f fid="$FIELD_ID" -f oid="$OPT_ID" 2>/dev/null || {
-            echo "::warning::Could not update project status for issue #$ISSUE_NUM"
-            echo "::endgroup::"
-            exit 0
-          }
+          ' -f pid="$PROJECT_ID" -f iid="$ITEM_ID" -f fid="$FIELD_ID" -f oid="$OPT_ID" >/dev/null 2>/tmp/gql_err.txt \
+            || fail "Could not set the project Status of issue #$ISSUE_NUM. $(oneline /tmp/gql_err.txt)"
 
-          echo "Updated issue #$ISSUE_NUM → project status '$LABEL_NAME'"
-
+          echo "outcome=updated" >> "$GITHUB_OUTPUT"
+          echo "reason=" >> "$GITHUB_OUTPUT"
+          echo "Updated issue #$ISSUE_NUM → project status '$FOLDER'"
           echo "::endgroup::"
 
-      # Label cleanup runs as a separate step with GITHUB_TOKEN instead of the
-      # PAT. Actions taken by GITHUB_TOKEN do NOT trigger further workflow
-      # events, preventing unnecessary workflow runs for users who have other
-      # workflows listening to label events.
+      # Runs only once the board Status is set, so a failed update leaves the
+      # issue's labels as they were. Uses GITHUB_TOKEN instead of the PAT:
+      # GITHUB_TOKEN label changes start no further workflow runs.
       - name: Remove conflicting status labels
-        if: steps.folders.outputs.match == 'true'
+        if: steps.sync.outputs.outcome == 'updated'
         env:
           GH_TOKEN: ${{ github.token }}
           LABEL_NAME: ${{ inputs.label_name }}
+          STATUSES: ${{ needs.check-folder.outputs.statuses }}
           ISSUE_NUM: ${{ inputs.issue_number }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-
-          # Read the valid statuses discovered earlier
-          while IFS= read -r folder; do
-            [ -z "$folder" ] && continue
-            if [ "$folder" != "$LABEL_NAME" ]; then
-              # Remove silently — no error if label isn't on the issue
-              gh issue edit "$ISSUE_NUM" --repo "$REPO" --remove-label "$folder" 2>/dev/null || true
-            fi
-          done < /tmp/valid_statuses.txt
-
-          # Also remove the legacy "completed" and "unknown" labels if present
-          gh issue edit "$ISSUE_NUM" --repo "$REPO" --remove-label "completed" 2>/dev/null || true
-          gh issue edit "$ISSUE_NUM" --repo "$REPO" --remove-label "unknown" 2>/dev/null || true
-
+          lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+          printf '%s\n' "$STATUSES" completed unknown | while IFS= read -r status; do
+            [ -n "$status" ] || continue
+            [ "$(lower "$status")" != "$(lower "$LABEL_NAME")" ] || continue
+            # Silent: no error when the label is not on the issue
+            gh issue edit "$ISSUE_NUM" --repo "$REPO" --remove-label "$status" >/dev/null 2>&1 || true
+          done
           echo "Cleaned up conflicting status labels"
 
+  summary:
+    needs: [check-folder, sync-status]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
       - name: Summary
-        if: always()
         env:
           LABEL_NAME: ${{ inputs.label_name }}
           ISSUE_NUM: ${{ inputs.issue_number }}
-          MATCH: ${{ steps.folders.outputs.match }}
+          CHECK_RESULT: ${{ needs.check-folder.result }}
+          FOLDER: ${{ needs.check-folder.outputs.folder }}
+          SKIP_REASON: ${{ needs.check-folder.outputs.reason }}
+          SYNC_RESULT: ${{ needs.sync-status.result }}
+          SYNC_OUTCOME: ${{ needs.sync-status.outputs.outcome }}
+          SYNC_REASON: ${{ needs.sync-status.outputs.reason }}
         run: |
-          if [ "$MATCH" = "true" ]; then
-            echo "### Label Sync: #$ISSUE_NUM → $LABEL_NAME" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$CHECK_RESULT" != "success" ]; then
+            line="failed (the folder check did not finish; see its log)"
+          elif [ -z "$FOLDER" ]; then
+            line="skipped (${SKIP_REASON:-the label is not a task status})"
+          elif [ "$SYNC_RESULT" = "success" ] && [ "$SYNC_OUTCOME" = "updated" ]; then
+            line="updated (board Status set to $FOLDER)"
+          elif [ "$SYNC_RESULT" = "cancelled" ]; then
+            line="skipped (a newer status label on #$ISSUE_NUM took over)"
           else
-            echo "### Label Sync: skipped (label '$LABEL_NAME' is not a task status)" >> "$GITHUB_STEP_SUMMARY"
+            line="failed (${SYNC_REASON:-see the sync-status job log})"
           fi
+          echo "### Label sync: #$ISSUE_NUM '$LABEL_NAME' $line" >> "$GITHUB_STEP_SUMMARY"
+          echo "Label sync: #$ISSUE_NUM '$LABEL_NAME' $line"

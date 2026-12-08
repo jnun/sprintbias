@@ -23,7 +23,6 @@ assignees: ''
 - [ ] **backlog** - Planned, not started
 - [ ] **next** - Ready to build
 - [ ] **doing** - Actively being worked on
-- [ ] **blocked** - Can't start yet
 - [ ] **review** - Built, awaiting sign-off
 - [ ] **done** - Signed off
 

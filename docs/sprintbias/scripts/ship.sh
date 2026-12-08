@@ -241,7 +241,9 @@ for _arg in "$@"; do
     --test-later) TEST_LATER=1 ;;
     plan:[0-9]*) PLAN_ID="${_arg#plan:}" ;;
     -h|--help) exec "$(dirname "${BASH_SOURCE[0]}")/../../../sprint.sh" help ship ;;
-    [0-9]*)    [ -z "$ONLY_ID" ] && ONLY_ID="$_arg"
+    [0-9]*)    case "$_arg" in *[!0-9]*) echo "Unknown argument: $_arg (try: ./sprint.sh help ship)" >&2; exit 2 ;; esac
+               _arg=$((10#$_arg))   # 012 and 12 name one task
+               [ -z "$ONLY_ID" ] && ONLY_ID="$_arg"
                case " ${IDS[*]-} " in *" $_arg "*) ;; *) IDS+=("$_arg") ;; esac ;;
     *)         echo "Unknown argument: $_arg (try: ./sprint.sh help ship)" >&2; exit 2 ;;
   esac

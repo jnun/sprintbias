@@ -211,8 +211,20 @@ _next_is_jobs=0
 # a task. A bare N with no task but a plan N stops with "Did you mean".
 sprintbias_plan_args --bare "$@"
 set -- ${SPRINTBIAS_ARGS[@]+"${SPRINTBIAS_ARGS[@]}"}
+# Several ids (`ship 12 13`): an id-first list is ids only, so a non-number in
+# it prints the ids-only usage line (the matrix's Several ids rule).
+if [[ "${1:-}" =~ ^[0-9] ]]; then
+  for _arg in "$@"; do
+    case "$_arg" in --reject) break ;; -*) continue ;; esac
+    if ! [[ "$_arg" =~ ^[0-9]+$ ]]; then
+      echo "Usage: ./sprint.sh ship <id> [<id> …]   (ids only — '$_arg' is not a task id)" >&2
+      exit 2
+    fi
+  done
+fi
+IDS=()
 for _arg in "$@"; do
-  if [ "$REJECT" -eq 1 ] && [ -n "$ONLY_ID" ] && [ -z "$REPORT" ]; then
+  if [ "$REJECT" -eq 1 ] && [ -n "$ONLY_ID" ] && [ -z "$REPORT" ] && ! [[ "$_arg" =~ ^[0-9]+$ ]]; then
     REPORT="$_arg"; continue
   fi
   if [ "$_next_is_jobs" -eq 1 ]; then
@@ -229,7 +241,10 @@ for _arg in "$@"; do
     --test-later) TEST_LATER=1 ;;
     plan:[0-9]*) PLAN_ID="${_arg#plan:}" ;;
     -h|--help) exec "$(dirname "${BASH_SOURCE[0]}")/../../../sprint.sh" help ship ;;
-    [0-9]*)    [ -z "$ONLY_ID" ] && ONLY_ID="$_arg" ;;
+    [0-9]*)    case "$_arg" in *[!0-9]*) echo "Unknown argument: $_arg (try: ./sprint.sh help ship)" >&2; exit 2 ;; esac
+               _arg=$((10#$_arg))   # 012 and 12 name one task
+               [ -z "$ONLY_ID" ] && ONLY_ID="$_arg"
+               case " ${IDS[*]-} " in *" $_arg "*) ;; *) IDS+=("$_arg") ;; esac ;;
     *)         echo "Unknown argument: $_arg (try: ./sprint.sh help ship)" >&2; exit 2 ;;
   esac
 done
@@ -248,6 +263,77 @@ unset _STEADY _next_is_jobs
 if [ "$TEST_LATER" -eq 1 ] && [ -z "$PLAN_ID" ]; then
   echo "✗ --test-later applies to plan:N only: ./sprint.sh ship plan:N --test-later" >&2
   exit 2
+fi
+
+# --accept and --reject take exactly one id: a second prints the usage line.
+if [ "${#IDS[@]}" -gt 1 ]; then
+  if [ "$ACCEPT" -eq 1 ]; then echo "Usage: ./sprint.sh ship --accept <id>   (one id)" >&2; exit 2; fi
+  if [ "$REJECT" -eq 1 ]; then echo "Usage: ./sprint.sh ship --reject <id> \"what is wrong\"   (one id)" >&2; exit 2; fi
+  if [ -n "$PLAN_ID" ]; then echo "✗ plan:N stands alone: ./sprint.sh ship plan:N" >&2; exit 2; fi
+fi
+
+# ── Several ids → one ship.sh child per id, in Depends on order ──────
+# Each sign-off's moves finish before the next starts, and the single-id path
+# stays the one tested path (chat.sh's "Several ids" pattern). A prerequisite
+# named in the list runs before its dependent, so the hold rule never holds a
+# dependent whose prerequisite ships in this same run; otherwise the order
+# given. A repeated id runs once. One tally line ends the run; it exits
+# non-zero when any id did not reach done/.
+if [ "${#IDS[@]}" -gt 1 ]; then
+  _pass=()
+  [ "$DRY_RUN" -eq 1 ] && _pass+=(--dry-run)
+  [ "$NO_BREAK" -eq 1 ] && _pass+=(--no-break)
+  _pass+=(--jobs "$BREAK_JOBS")
+  # Order: take the first id in the list given whose named-in-list prereqs
+  # have all run; a cycle runs in the order given.
+  _rest=("${IDS[@]}"); _order=()
+  while [ "${#_rest[@]}" -gt 0 ]; do
+    _pick=""
+    for _id in "${_rest[@]}"; do
+      _f=$(sprintbias_task_path "$_id" 2>/dev/null || true); _wait=0
+      if [ -n "$_f" ]; then
+        while read -r _kind _dep; do
+          [ "$_kind" = id ] || continue
+          case " ${_rest[*]} " in *" $_dep "*) [ "$_dep" != "$_id" ] && _wait=1 ;; esac
+        done <<EOT
+$(sprintbias_iter_id_list "$(sprintbias_meta_value "$_f" "Depends on")")
+EOT
+      fi
+      [ "$_wait" -eq 0 ] && { _pick="$_id"; break; }
+    done
+    [ -n "$_pick" ] || _pick="${_rest[0]}"
+    _order+=("$_pick"); _next=()
+    for _id in "${_rest[@]}"; do [ "$_id" = "$_pick" ] || _next+=("$_id"); done
+    _rest=(${_next[@]+"${_next[@]}"})
+  done
+  _done=(); _open=(); _failed=(); _k=0; _n="${#_order[@]}"
+  for _id in "${_order[@]}"; do
+    _k=$((_k + 1))
+    echo ""
+    echo -e "${CYAN}[$_k/$_n] ship $_id${NC}"
+    _rc=0
+    bash "${BASH_SOURCE[0]}" "$_id" "${_pass[@]}" || _rc=$?
+    if [ "$DRY_RUN" -eq 1 ]; then
+      if [ "$_rc" -eq 0 ]; then _done+=("$_id"); echo "▸ #$_id previewed"
+      else _failed+=("$_id"); echo "▸ #$_id failed (exit $_rc)"; fi
+    elif [ "$(sprintbias_task_stage "$_id" 2>/dev/null || true)" = done ]; then
+      _done+=("$_id"); echo "▸ #$_id signed off → done/"
+    elif [ "$_rc" -ne 0 ]; then
+      _failed+=("$_id"); echo "▸ #$_id failed (exit $_rc) → $(sprintbias_task_stage "$_id" 2>/dev/null || echo missing)/"
+    else
+      _open+=("$_id"); echo "▸ #$_id held → $(sprintbias_task_stage "$_id" 2>/dev/null || echo missing)/"
+    fi
+  done
+  echo ""
+  if [ "$DRY_RUN" -eq 1 ]; then
+    echo "▸ (dry-run) Previewed: ${_done[*]:-none} · Failed: ${_failed[*]:-none}"
+  else
+    echo "▸ Signed off: ${_done[*]:-none} · Held: ${_open[*]:-none} · Failed: ${_failed[*]:-none}"
+  fi
+  [ "${#_open[@]}" -eq 0 ] && [ "${#_failed[@]}" -eq 0 ] && exit 0
+  _left=(${_failed[@]+"${_failed[@]}"} ${_open[@]+"${_open[@]}"})
+  echo "✗ Not in done/: ${_left[*]}" >&2
+  exit 1
 fi
 
 # --accept <id>: the person's sign-off for one task. A task with no **Tests**

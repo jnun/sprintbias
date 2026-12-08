@@ -9,20 +9,22 @@ sign-off. In order:
 
 - **The breaker first** — for a task in no plan, or every task under
   `BREAK=on`, ship runs the breaker once on each task without a
-  `**Breaker**:` line, 2 at a time (4 in fast mode; `--steady` one,
-  `--jobs N` N). Under `BREAK=plan` (the default) a plan member was broken
+  `**Breaker**:` line, 2 at a time (4 in fast mode, or
+  `--jobs N`). Under `BREAK=plan` (the default) a plan member was broken
   in polish already. A task whose proof the breaker removed goes back to
   `next/`. A breaker crash or timeout stamps the task checked-not-run and it
   signs off as it was. `--no-break` or `BREAK=off` skips it.
 - **Checks next** — the policy docs' `Check:` commands run once, before any
   Tests; a failure exits 1 and moves nothing.
 - **Tests** — each task's named scripts run; all green → `done/`.
+- **Several ids** — `ship 12 13` closes each in turn, prerequisites first,
+  with a result line per id; it exits 1 when one stays short of `done/`. A
+  repeat runs once.
 - **`--accept <id>`** — your sign-off for a task with no **Tests** (named
   Tests still run and must pass). A person-only task (**Owner**: human)
   closes on it from `backlog/`, `next/` or `review/`.
 - **`--reject <id> "what is wrong"`** — files a linked fix task (below).
-- **`plan:N`** — your sign-off for a whole plan; it polishes first unless a green
-  polish covers this code (below).
+- **`plan:N`** — your sign-off for a whole plan (below).
 
 Before closing anything, ship files the `### Doc follow-ups` lines from
 review/ and done/ into the one backlog task that tracks them.
@@ -41,9 +43,9 @@ with each open item named, and a later `ship` releases it.
   Words after a script are its arguments; a leading `bash`, backticks and
   `(notes)` are ignored.
 - Scripts live under `docs/tests/` or a folder in config `TEST_ROOTS`
-  (`TEST_ROOTS=scripts/ ios/scripts/`); ship runs only those.
+ ; ship runs only those.
 - `.sh` runs with bash; other files with config `TEST_RUN`
-  (`TEST_RUN=scripts/pytest.sh {file}`), else `.py` with
+ , else `.py` with
   `python3 -m pytest -q`, an executable directly. Each runs once per run.
 - `none`, no field, or prose naming no script → the task waits for
   `./sprint.sh ship --accept <id>`.
@@ -59,8 +61,8 @@ member of a plan sits in `done/`, ship names `./sprint.sh plan done <id>`.
     - export drops the last row
     - human: the empty state reads cramped"
 
-- The fix task carries `**Fixes**: #412` and the original's **Crew**,
-  **Plan** and **Tests**.
+- The fix task carries `**Fixes**: #412`, `**Found by**: person` and the
+  original's **Crew**, **Plan** and **Tests**.
 - Each `- ` item (else each paragraph) becomes a **Done when (automated)**
   line; one marked `human:` or about look and feel goes under
   **Signoff (human)**. The full report goes in its `## Test log`.
@@ -74,8 +76,7 @@ member of a plan sits in `done/`, ship names `./sprint.sh plan done <id>`.
 
 ## Plan sign-off (`plan:N`)
 
-Your one sign-off for a plan `work` built. It closes on code polish proved,
-and runs the polish pass itself when it needs to. `--dry-run` previews it,
+Your one sign-off for a plan `work` built; it closes on code polish proved. `--dry-run` previews it,
 runs no polish and moves nothing.
 
 0. **Your results first.** Each `- fail: <what you saw>` line under the
@@ -96,30 +97,29 @@ runs no polish and moves nothing.
 4. It refreshes the human test (every `## Signoff (human)` item tagged
    `#ID:`, every `### Assumptions` line tagged `#ID assumed:`), lists each
    `- Consequence:` line, and asks **Is plan N ready to close?** On `y`,
-   every member, each person-only member and the human test move to
+   every member and the human test move to
    `done/`, and the plan retires into `docs/history/`. Any other answer
    moves nothing.
 
 **`--test-later`** closes the plan now and parks its human test in
 `review/` (`**Plan**: none`, `**From plan**: N`, a dated `**Deferred**:`
-line) for checks that need the product live. Later refreshes add new checks
-to that same test. Run it, then `ship --accept <id>`: each `- fail:` line
+line) for checks that need the product live. Run it, then `ship --accept <id>`: each `- fail:` line
 becomes a fix task first, and the test closes once its fixes are in `done/`.
 
 ## Usage
 
     ./sprint.sh ship                  # list review/; close what Tests prove
     ./sprint.sh ship 293              # only task #293
+    ./sprint.sh ship 293 294          # only tasks #293 and #294
     ./sprint.sh ship --dry-run        # run the tests, report, move nothing
     ./sprint.sh ship --no-break       # skip the breaker
     ./sprint.sh ship --steady         # breakers one at a time (--jobs N: N)
     ./sprint.sh ship --accept 293     # your sign-off for #293
     ./sprint.sh ship --reject 293 "what is wrong"
-    ./sprint.sh ship plan:28          # sign off plan 28 (same as plan 28)
+    ./sprint.sh ship plan:28          # sign off plan 28
     ./sprint.sh ship plan:28 --test-later
 
-Exit 0 when no named test failed, 1 when one did (those tasks went back to
-`next/`) or when `plan:N`'s polish pass files work or stays red. Each run ends with one
+Exit 0 when no named test failed, 1 when one did or when `plan:N`'s polish pass files work or stays red. Each run ends with one
 result line and the next command:
 
     ▸ 1 shipped, 0 sent back to work, 1 held, 0 skipped (no **Tests**)

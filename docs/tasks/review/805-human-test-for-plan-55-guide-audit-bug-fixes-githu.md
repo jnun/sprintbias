@@ -39,6 +39,10 @@ each one that does not, add one `- fail:` line under Results below.
 - [ ] #797: confirm on a real organization-owned Project that the label workflow and the task sync both set Status — the fake gh models GitHub's partial-error output (data plus NOT_FOUND, exit 1); only a live org board and PAT prove it
 - [ ] #797 assumed: A live GitHub run (a real Project, user and organization owners, a real fine-grained PAT) is untested here; the fake `gh` models GitHub's GraphQL `NOT_FOUND` partial-error shape and the `--jq` output. A person confirms on a real board in the plan's human test.
 
+**4. Token type.**
+
+- [ ] The fine-grained PAT the guides describe (Account: Projects read/write) moves a card on a user-owned Project board; if it cannot, note which token type does under Results.
+
 ## Results
 
 <!-- sb:hint  One line per check that failed, in your words:

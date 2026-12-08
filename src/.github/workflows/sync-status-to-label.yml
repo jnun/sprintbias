@@ -6,8 +6,10 @@
 # docs/tasks/ (e.g., "backlog", "next", "doing"), this workflow updates the
 # issue's status column on your GitHub Project board. The task sync sets
 # status itself when it moves a task: its labels come from GITHUB_TOKEN, and
-# GitHub starts no workflow from GITHUB_TOKEN events. If the status option doesn't exist on the board yet, it
-# creates one for you.
+# GitHub starts no workflow from GITHUB_TOKEN events. If the board's Status
+# field has no option for that folder yet, it adds one. Folder names match
+# labels in any letter case; other labels, and a repo with no PROJECT_NUMBER,
+# skip with a green run.
 #
 # Folder names are the single source of truth — no hardcoded mapping to
 # maintain. Add a docs/tasks/qa/ folder and "qa" becomes a valid status.

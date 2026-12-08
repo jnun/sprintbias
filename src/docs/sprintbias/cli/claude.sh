@@ -353,17 +353,19 @@ sprintbias_provider_exec() {
     elif [ -n "$session" ] && [ -n "$prompt" ]; then
       # A turn-limit continuation: the same session, told to finish.
       cmd+=(--resume "$session" -p "$prompt")
-    elif [ -n "$system_prompt" ]; then
-      cmd+=(--append-system-prompt "$system_prompt")
     elif [ -n "$prompt" ]; then
       cmd+=(-p "$prompt")
     fi
+    # A fresh pass carries the system prompt beside its opening message.
+    [ -z "$session" ] && [ -n "$system_prompt" ] && cmd+=(--append-system-prompt "$system_prompt")
 
     # Coerce Grok-only model ids if a caller bypassed lib resolve.
     if declare -F sprintbias_coerce_model >/dev/null 2>&1; then
       model="$(sprintbias_coerce_model "$model")"
     fi
-    [ -n "$model" ]            && cmd+=(--model "$model")
+    # Empty → the Claude tier default, as cli/grok.sh fills grok-4.5.
+    [ -n "$model" ] || model="opus"
+    cmd+=(--model "$model")
     [ -n "$max_turns" ]        && cmd+=(--max-turns "$max_turns")
     [ -n "$tools" ]            && cmd+=(--allowedTools "$tools")
     [ -n "$effective_format" ] && cmd+=(--output-format "$effective_format")
@@ -581,10 +583,12 @@ sprintbias_provider_interactive() {
   if declare -F sprintbias_coerce_model >/dev/null 2>&1; then
     model="$(sprintbias_coerce_model "$model")"
   fi
+  # Empty → the Claude tier default, as cli/grok.sh fills grok-4.5.
+  [ -n "$model" ] || model="opus"
 
   local -a cmd=("$SPRINTBIAS_CLI")
   [ -n "$system_prompt" ] && cmd+=(--append-system-prompt "$system_prompt")
-  [ -n "$model" ]         && cmd+=(--model "$model")
+  cmd+=(--model "$model")
   [ -n "$tools" ]         && cmd+=(--allowedTools "$tools")
   [ -n "$name" ]          && cmd+=(--name "$name")
   if [ "$skip_permissions" -eq 1 ]; then
