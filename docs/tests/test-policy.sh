@@ -45,8 +45,18 @@ steps="$(grep -m5 '^- ' "$SB/guides/build.md" | cut -c1-25)"
 eq "build.md opens with the five steps" "$(printf '%s\n' "$steps" | tr '\n' '|')" \
    "- Question the requiremen|- Delete the part or step|- Simplify only what surv|- Speed it up only after |- Automate last, and only|"
 has "build.md: the requirement names its owner" "$BUILD" "Question the requirement, and name its owner"
+# Guards: grounding reads the project's standards choice from the map (#837):
+# a layer named under Sources of truth is the rule; a layer left out grounds
+# in the shipped standard, named on the task's **Standards:** line.
+has "build.md: a mapped layer is the rule" "$BUILD" "A layer the map names under ## Sources of truth (an adopted guide or the team's own document) is the rule for that layer."
+has "build.md: an unmapped layer names its standard" "$BUILD" "or the map leaves the layer out: name docs/sprintbias/standards/<layer>/ on the **Standards:** line"
+GL="$(cat "$SB/scripts/gate-lib.sh")"
+GR="$(sed -n '/^sprintbias_grounding_rule() {/,/^}/p' "$SB/scripts/gate-lib.sh")"
+has "the gate's grounding rule points at build.md ## Grounding" "$GR" "## Grounding"
+has "…in build.md" "$GR" "build.md"
+if grep -qF "docs/sprintbias/standards/<layer>/" <<<"$GL"; then bad "gate-lib.sh holds no copy of the layer rule"; else ok "gate-lib.sh holds no copy of the layer rule"; fi
 has "test.md says how work is proven" "$TEST" "How work is proven."
-for item in "migrations" "Configuration and secrets" "values never appear" "Existing users" "Person steps" "joins the plan's human test"; do
+for item in "migrations" "Configuration and secrets" "values never appear" "Existing users" "Person steps" "moves into the plan's human test"; do
     has "audit.md checks: $item" "$AUDIT" "$item"
 done
 has "audit.md: before review/" "$AUDIT" "## Before review"
@@ -394,6 +404,16 @@ printf '# Task 7: Audit the code against our policy docs\r\n' > "$BP/docs/tasks/
 lacks "baseline task with a CRLF title: no offer" "$(prof)" "$OFFER"
 rm -f "$BP/docs/tasks/done/7-audit-the-code.md"
 eq "only other tasks: offer stays" "$(count "$(prof)" "$OFFER")" "1"
+
+# ── Standards audit (task 838): audit.md compares a project with its layers ──
+echo "Standards audit"
+has "audit.md has a ## Standards section" "$AUDIT" "## Standards"
+eq "audit.md: ## Standards follows ## Baseline" "$(grep -E '^## (Baseline|Standards)$' <<<"$AUDIT" | tr '\n' ' ')" "## Baseline ## Standards "
+has "audit.md: layers come from Sources of truth" "$AUDIT" 'each layer `docs/project.md` ## Sources of truth names'
+has "audit.md: one newtask per gap, rule, source, choice, files, one plan" "$AUDIT" 'file one task per gap with `./sprint.sh newtask`, each naming the rule, its source, the current choice and the files, all grouped under one plan'
+has "audit.md: standard vs project guide is a team decision" "$AUDIT" "the gap is filed as a decision for the team naming both, and the project guide stays the rule until the team changes it"
+has "audit.md: no recorded layer offers adoption, files nothing" "$AUDIT" 'offer `./sprint.sh profile` or "adopt the <layer> standard" first, and file nothing'
+has "manual names how to ask for a standards audit" "$(cat "$ROOT/DOCUMENTATION.md")" '`./sprint.sh chat` → "audit us against our standards"'
 
 echo "Grounding gaps"
 GM="$SBX/gm"; mkdir -p "$GM"

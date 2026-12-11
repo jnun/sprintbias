@@ -86,6 +86,35 @@ out=$(mk task "Bad" --from-plan x 2>&1) || rc=$?
 assert_eq "non-numeric plan id exits 1" "1" "$rc"
 assert_contains "says what is wrong" "$out" "needs a plan id"
 
+echo "Task: --fixes links a fix task and records who found the defect"
+# Guards: the field trial reads **Found by** to count a defect caught (agent)
+# or escaped (person); emit mode alone is no agent signal.
+AGENT_VARS="CLAUDECODE CLAUDE_CODE_SESSION_ID CURSOR_TRACE_ID CURSOR_SESSION_ID GROK_AGENT AI_AGENT SPRINTBIAS_IN_AGENT"
+mk_person() { (for v in $AGENT_VARS; do unset "$v"; done; SPRINTBIAS_MODE=emit; export SPRINTBIAS_MODE; mk "$@"); }
+mk_agent()  { (for v in $AGENT_VARS; do unset "$v"; done; export "$1=1"; mk "${@:2}"); }
+setup task tasks/backlog tasks/.TEMPLATE-task.md
+mk_person task "Login form" >/dev/null 2>&1                  # task 11, the original
+mk_person task "Email rejected" --fixes 11 >/dev/null 2>&1   # 12
+_f=$(ls "$TMPDIR"/docs/tasks/backlog/12-*.md)
+assert_eq "--fixes N writes Fixes" "**Fixes**: #11" "$(grep -m1 '^\*\*Fixes\*\*' "$_f")"
+assert_eq "no agent variable (emit mode): Found by person" "**Found by**: person" "$(grep -m1 '^\*\*Found by\*\*' "$_f")"
+for v in CLAUDECODE GROK_AGENT SPRINTBIAS_IN_AGENT; do
+    mk_agent "$v" task "Fix by $v" --fixes=#11 >/dev/null 2>&1
+    _f=$(ls "$TMPDIR"/docs/tasks/backlog/*-fix-by-*.md | tail -1)
+    assert_eq "$v set, --fixes=#N: Found by agent" "**Found by**: agent" "$(grep -m1 '^\*\*Found by\*\*' "$_f")"
+    assert_eq "$v set, --fixes=#N: Fixes #11" "**Fixes**: #11" "$(grep -m1 '^\*\*Fixes\*\*' "$_f")"
+    rm "$_f"
+done
+assert_eq "no --fixes: no Found by line" "0" "$(grep -c '^\*\*Found by\*\*' "$TMPDIR"/docs/tasks/backlog/11-*.md)"
+_before=$(ls "$TMPDIR/docs/tasks/backlog" | wc -l | tr -d ' ')
+for bad in x 99 ""; do
+    rc=0; out=$(mk task "Bad fix" --fixes "$bad" 2>&1) || rc=$?
+    assert_eq "--fixes '$bad' exits 1" "1" "$rc"
+    assert_eq "--fixes '$bad' prints one line" "1" "$(printf '%s\n' "$out" | grep -c .)"
+done
+assert_contains "names a missing task" "$(mk task "Bad fix" --fixes 99 2>&1 || true)" "no task #99"
+assert_eq "a refused --fixes creates no file" "$_before" "$(ls "$TMPDIR/docs/tasks/backlog" | wc -l | tr -d ' ')"
+
 # ── newbug ───────────────────────────────────────────────────────────
 echo "Bug: happy path"
 setup bug bugs bugs/.TEMPLATE-bug.md

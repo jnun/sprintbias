@@ -9,6 +9,35 @@ renames that section to the new version and date on each bump.
 
 ## Unreleased
 
+## 0.0.169 — 2026-12-10
+
+### Added
+
+- `./sprint.sh status` shows what is running now: the queue `work` or `ship` run in this checkout, with its plan, start time and pid, and any single-task run. Each task in `doing/` reads `running now` or `no live run` with its resume command, so you can tell whether an agent has a run going in the background before you start another.
+- `docs/sprintbias/standards/`: a researched best-practice reference, one folder per technology layer, refreshed with each update. It covers cross-cutting rules (security, config and secrets, errors and logging, dependencies, contracts) and layers for auth, permissions, FastAPI, PostgreSQL, file storage, Next.js, offline sync, mobile, iOS and Android, drawn from decisions made building a production app plus published best practice; `_index.md` says which to read. Copy the rules your project adopts into `docs/guides/`, where your guide wins. Agents writing a missing standard start from it.
+- `./sprint.sh profile` offers the standards that match your stack (FastAPI API, Next.js web, an API with native iOS and Android clients) in its one round of questions: adopt a layer, point at your team's own document, or decide later. An adopted layer becomes `docs/guides/<layer>.md` and a line in your project map. You can also ask any agent to adopt a standard at any time, for example "adopt the auth standard".
+- `./sprint.sh profile check` names each adopted guide whose standard has been updated since you copied it (and a standard that no longer ships), without changing its exit code; the next `./sprint.sh profile` shows what changed and offers to merge the new rules or keep your guide as written.
+- Ask any agent to "audit us against our standards" (for example in `./sprint.sh chat`): it compares your code and guides with each standards layer your project map records, adopted or your team's own, and files one task per gap under one plan, naming the rule, its source, the current choice and the files. Where the published standard and your guide disagree, it files a decision for your team and your guide stays the rule; with no layer recorded, it offers `./sprint.sh profile` or adopting a standard first.
+- `./sprint.sh newtask "<the defect>" --fixes N` files a fix task linked to task N: it writes **Fixes**: #N and **Found by**: `agent` when an AI agent runs it, `person` otherwise, so the field trial counts a defect an agent caught as caught. An unknown or non-numeric id stops with one line and creates nothing.
+
+### Changed
+
+- `./sprint.sh plan check <id>` now says `in review` in its Standing column for a proven task in review/, and `in review, unproven` for one without a proof line, matching the Counts line above it; it used to say `landed` and `unproven`.
+- The manual's **Words used here** now defines **exec** (sprint.sh running the AI CLI itself, beside **emit**) and **Consequence** (a call that changes words people read, a stored name or what a person can do).
+- `./sprint.sh help` at a terminal now shows the five main commands (start, chat, work, ship, status) and asks one question: 1 list all commands, 2 search for a command, 3 walk me through the whole process (the `learn` demo). It replaces the full list followed by a free-text prompt. Off a terminal (agents, scripts, CI) bare help prints the full list as before.
+- Inside an AI session, each prompt that `work`, `plan start` and `ship` print now ends with the command that runs the same step as its own process, flags and arguments kept (`SPRINTBIAS_MODE=exec ./sprint.sh work …`), so an agent asked to run work in the background starts a real run and watches it with `./sprint.sh status`. With no AI CLI installed, the line says to install one or pick another with `./sprint.sh config`. `help work` says how to start and watch such a run.
+- Agents grounding a task now follow the standards choice in your project map: a layer named under ## Sources of truth (an adopted guide or your team's own document) is the rule, and a layer the map leaves out is grounded in the shipped standard, named on the task's **Standards:** line, with the project rule written from it.
+
+### Fixed
+
+- A first `setup.sh` install no longer reports removing `docs/sprintbias/ai/.gitkeep` it had just made, and installs leave no `.gitkeep` inside `docs/sprintbias/`; an upgrade removes the old `ai/` and `scripts/` ones.
+- With `SPRINTBIAS_CLI` set to a CLI that has no SprintBias profile, `chat`, `chat plan`, `newidea`, `newfeature` and `start` now hand that CLI the session's full instructions (modes, rules and files to write) ahead of the opening turn, instead of the opening turn alone.
+- `./sprint.sh work 12 13` now claims each task the moment it moves it into doing/, so a second `work` started during a slow readiness check leaves that task alone, and a run that ends early releases its claim at once. Ids also run in **Depends on** order, so `work 13 12` and `work 12 13` give the same result.
+- A subagent that `chat`, `work`, `plan` (fast mode) or the bug sweep starts now always does its work itself and reports the next task back, instead of being told in the same prompt to launch further subagents, which fails under Grok.
+- A one-run `-g` or `-c` switch no longer warns about a model you never chose: a saved `opus` under Grok, or `grok-4.5` under Claude, now quietly uses the other provider's default, and choosing "(tier default)" in the `./sprint.sh config` walk saves no model pin. Any other model you pinned for the other provider still converts with its warning.
+
+## 0.0.168 — 2026-12-09
+
 ## 0.0.167 — 2026-12-08
 
 ### Changed

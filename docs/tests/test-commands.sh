@@ -138,6 +138,34 @@ if [ -n "$_badrows" ]; then
     echo ""
 fi
 
+# ── Check 7: every flag in a registry row's usage is on its help page and
+#            in the command matrix; flags people file work with are also in
+#            the manual (MANUAL_FLAGS), so the filing rule reads the same
+#            everywhere.
+MATRIX="$PROJECT_ROOT/docs/guides/command-matrix.md"
+MANUAL_FLAGS=" newtask:--fixes "
+_badflags=""
+while IFS='|' read -r _c _g _u _s; do
+    _c="${_c//[[:space:]]/}"
+    case "$_c" in ''|'#'*) continue ;; esac
+    for _f in $(grep -oE -- '--[a-z][a-z-]*' <<<"$_u" | sort -u); do
+        grep -qF -- "$_f" "$HELP_DIR/$_c.md" 2>/dev/null || _badflags="$_badflags ${_c}:${_f}(help)"
+        grep -qF -- "$_f" "$MATRIX" || _badflags="$_badflags ${_c}:${_f}(matrix)"
+    done
+done < "$REGISTRY"
+for _cf in $MANUAL_FLAGS; do
+    grep -qF -- "sprint.sh ${_cf%%:*}" "$MANUAL" && grep -qF -- "${_cf#*:}" "$MANUAL" \
+        || _badflags="$_badflags ${_cf}(manual)"
+    grep -qF -- "${_cf#*:}" <<<"$(grep -E "^${_cf%%:*}[[:space:]]*\|" "$REGISTRY")" \
+        || _badflags="$_badflags ${_cf}(registry)"
+done
+if [ -n "$_badflags" ]; then
+    fail=1
+    echo -e "${RED}✗ Flags missing from a surface (command:flag(surface)):${NC}"
+    for bf in $_badflags; do echo "    $bf"; done
+    echo ""
+fi
+
 _count=$(printf '%s\n' "$REG_CMDS" | grep -cE '.')
 if [ "$fail" -eq 0 ]; then
     echo -e "${BLUE}Checked $_count command(s) across all four surfaces.${NC}"

@@ -58,6 +58,17 @@ assert_contains() {
   fi
 }
 
+assert_absent() {
+  local desc="$1" haystack="$2" needle="$3"
+  if grep -qF -- "$needle" <<<"$haystack"; then
+    echo "  FAIL: $desc (found '$needle')"
+    FAIL=$((FAIL + 1))
+  else
+    echo "  PASS: $desc"
+    PASS=$((PASS + 1))
+  fi
+}
+
 assert_not_contains() {
   local desc="$1" haystack="$2" needle="$3"
   if grep -qF -- "$needle" <<<"$haystack"; then
@@ -187,6 +198,44 @@ assert_eq "grok pin on claude → opus" "opus" "$(sprintbias_resolve_model WORK 
 unset SPRINTBIAS_MODEL_WORK
 unset SPRINTBIAS_PROVIDER
 assert_eq "back to grok-build after coerce tests" "grok-build" "$(sprintbias_ai_tier)"
+
+echo "Test 8c: the other provider's tier default counts as no pin (KK-31)"
+# Guards: a one-run -g/-c switch prints no model warning unless the person
+# pinned a model; a real cross-provider pin still warns once.
+# _coerce PROVIDER MODEL -> converted value in $_cv, its stderr in $_e
+_coerce() {
+    local f; f="$(mktemp)"
+    _SPRINTBIAS_MODEL_COERCE_WARNED=""
+    _cv="$(SPRINTBIAS_PROVIDER="$1" sprintbias_coerce_model "$2" 2>"$f")"
+    _e="$(cat "$f")"; rm -f "$f"
+}
+_coerce grok-build opus
+assert_eq "opus under -g → grok-4.5" "grok-4.5" "$_cv"
+assert_eq "opus under -g: no warning" "" "$_e"
+_coerce claude-code grok-4.5
+assert_eq "grok-4.5 under -c → opus" "opus" "$_cv"
+assert_eq "grok-4.5 under -c: no warning" "" "$_e"
+_coerce grok-build sonnet
+assert_eq "sonnet under -g → grok-4.5" "grok-4.5" "$_cv"
+assert_contains "sonnet under -g warns" "$_e" "model sonnet is not a grok-build model"
+_coerce claude-code grok-4
+assert_eq "grok-4 under -c → opus" "opus" "$_cv"
+assert_contains "grok-4 under -c warns" "$_e" "model grok-4 is not a claude-code model"
+_coerce claude-code opus
+assert_eq "opus under -c unchanged" "opus" "$_cv"
+assert_eq "opus under -c: no warning" "" "$_e"
+_coerce grok-build grok-4.5
+assert_eq "grok-4.5 under -g unchanged" "grok-4.5" "$_cv"
+assert_eq "grok-4.5 under -g: no warning" "" "$_e"
+# The silent path leaves the once-per-shell flag unset, so a later real pin still warns.
+_SPRINTBIAS_MODEL_COERCE_WARNED=""
+export SPRINTBIAS_PROVIDER=grok-build
+sprintbias_coerce_model opus >/dev/null 2>&1
+assert_eq "silent conversion leaves the warn flag unset" "" "${_SPRINTBIAS_MODEL_COERCE_WARNED:-}"
+_e="$(sprintbias_coerce_model sonnet 2>&1 >/dev/null)"
+assert_contains "a later sonnet pin still warns" "$_e" "model sonnet"
+unset SPRINTBIAS_PROVIDER
+_SPRINTBIAS_MODEL_COERCE_WARNED=""
 
 echo "Test 9: tool mapping (map known Claude names; fail-open on unknown)"
 # shellcheck source=/dev/null
@@ -378,7 +427,14 @@ _p17="$(env "${_t17_env[@]}" SPRINTBIAS_CLI=grok SPRINTBIAS_PROVIDER=grok-build 
   echo "model=$(sprintbias_tier_model WORK)"
 ' 2>&1)"
 assert_contains "pinned opus on grok converts to grok-4.5" "$_p17" "model=grok-4.5"
-assert_contains "pinned opus on grok still warns" "$_p17" "is not a grok-build model"
+assert_absent "pinned opus (the Claude tier default) on grok: no warning" "$_p17" "is not a grok-build model"
+printf 'MODEL_DEFAULT=sonnet\n' > "$_t17/sprintbias.conf"
+_p17="$(env "${_t17_env[@]}" SPRINTBIAS_CLI=grok SPRINTBIAS_PROVIDER=grok-build bash -c '
+  source "'"$SPRINTBIAS"'/lib.sh"
+  echo "model=$(sprintbias_tier_model WORK)"
+' 2>&1)"
+assert_contains "pinned sonnet on grok converts to grok-4.5" "$_p17" "model=grok-4.5"
+assert_contains "pinned sonnet on grok still warns" "$_p17" "is not a grok-build model"
 rm -rf "$_t17"
 
 echo ""

@@ -283,28 +283,9 @@ if [ "${#IDS[@]}" -gt 1 ]; then
   [ "$DRY_RUN" -eq 1 ] && _pass+=(--dry-run)
   [ "$NO_BREAK" -eq 1 ] && _pass+=(--no-break)
   _pass+=(--jobs "$BREAK_JOBS")
-  # Order: take the first id in the list given whose named-in-list prereqs
-  # have all run; a cycle runs in the order given.
-  _rest=("${IDS[@]}"); _order=()
-  while [ "${#_rest[@]}" -gt 0 ]; do
-    _pick=""
-    for _id in "${_rest[@]}"; do
-      _f=$(sprintbias_task_path "$_id" 2>/dev/null || true); _wait=0
-      if [ -n "$_f" ]; then
-        while read -r _kind _dep; do
-          [ "$_kind" = id ] || continue
-          case " ${_rest[*]} " in *" $_dep "*) [ "$_dep" != "$_id" ] && _wait=1 ;; esac
-        done <<EOT
-$(sprintbias_iter_id_list "$(sprintbias_meta_value "$_f" "Depends on")")
-EOT
-      fi
-      [ "$_wait" -eq 0 ] && { _pick="$_id"; break; }
-    done
-    [ -n "$_pick" ] || _pick="${_rest[0]}"
-    _order+=("$_pick"); _next=()
-    for _id in "${_rest[@]}"; do [ "$_id" = "$_pick" ] || _next+=("$_id"); done
-    _rest=(${_next[@]+"${_next[@]}"})
-  done
+  # Order: a prerequisite named in the list ships before its dependent;
+  # a cycle runs in the order given.
+  sprintbias_ids_by_deps "${IDS[@]}"; _order=("${_sb_ids[@]}")
   _done=(); _open=(); _failed=(); _k=0; _n="${#_order[@]}"
   for _id in "${_order[@]}"; do
     _k=$((_k + 1))
@@ -473,7 +454,7 @@ mkdir -p "$DONE_DIR"
 # A plan or full-queue ship runs the suite and breakers, so it owns the
 # checkout; one task's sign-off beside a live run needs no lock.
 if [ "$DRY_RUN" -eq 0 ] && { [ -n "$PLAN_ID" ] || [ -z "$ONLY_ID" ]; }; then
-  sprintbias_run_lock ship
+  sprintbias_run_lock ship "${PLAN_ID:+plan $PLAN_ID}"
   trap '[ "$(cut -d" " -f1 docs/tmp/run.lock 2>/dev/null)" = "$$" ] && rm -f docs/tmp/run.lock || true' EXIT
 fi
 

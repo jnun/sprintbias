@@ -407,13 +407,17 @@ sprintbias_fast_state() {
     if sprintbias_fast_on; then printf 'on'; else printf 'off'; fi
 }
 
-# sprintbias_fast_rules — the reach fast mode adds to sprintbias_assume_rule; prints nothing when
-# fast is off. Loads in every fast session: keep it short.
+# sprintbias_is_worker -> 0 in a spawned worker: its spawn instruction sets SPRINTBIAS_WORKER=1 (internal).
+sprintbias_is_worker() { [ "${SPRINTBIAS_WORKER:-}" = 1 ]; }
+
+# sprintbias_fast_rules [worker] — the reach fast mode adds; nothing when fast is off. A spawned
+# worker (marker, or the worker arg for text spliced into a subagent's instruction) builds alone.
 sprintbias_fast_rules() {
     sprintbias_fast_on || return 0
+    local reach="Start a subagent to build a missing piece the goal needs"
+    { [ "${1:-}" = worker ] || sprintbias_is_worker; } && reach="Build a missing piece yourself when the goal needs one"
+    printf 'Fast mode adds reach:\n- %s; it lands in\n' "$reach"
     cat <<'EOF'
-Fast mode adds reach:
-- Start a subagent to build a missing piece the goal needs; it lands in
   review/ with a proof line like any task.
 - Touching another plan's task: read that plan's Goal first, serve both goals,
   and add to that plan: Touched by plan N: #id — what and why
@@ -449,9 +453,10 @@ sprintbias_resolve_model() {
 }
 
 # sprintbias_coerce_model MODEL -> MODEL mapped onto the active provider (claude ids → grok-4.5
-# on grok-build, grok ids → opus on claude-code); empty stays empty. Warns once per process.
+# on grok-build, grok ids → opus on claude-code); empty stays empty. Warns once per process,
+# except for the other provider's tier default (opus / grok-4.5), which counts as no pin (KK-31).
 sprintbias_coerce_model() {
-    local model="$1" tier coerced=""
+    local model="$1" tier coerced="" silent=""
     if [ -z "$model" ]; then
         printf ''
         return 0
@@ -460,13 +465,19 @@ sprintbias_coerce_model() {
     case "$tier" in
         grok-build)
             case "$model" in
-                opus|sonnet|haiku|OPUS|SONNET|HAIKU|claude*|Claude*|CLAUDE*)
+                opus|OPUS)
+                    coerced="grok-4.5"; silent=1
+                    ;;
+                sonnet|haiku|SONNET|HAIKU|claude*|Claude*|CLAUDE*)
                     coerced="grok-4.5"
                     ;;
             esac
             ;;
         claude-code)
             case "$model" in
+                grok-4.5|GROK-4.5)
+                    coerced="opus"; silent=1
+                    ;;
                 grok*|Grok*|GROK*)
                     coerced="opus"
                     ;;
@@ -474,7 +485,7 @@ sprintbias_coerce_model() {
             ;;
     esac
     if [ -n "$coerced" ]; then
-        if [ -z "${_SPRINTBIAS_MODEL_COERCE_WARNED:-}" ]; then
+        if [ -z "$silent" ] && [ -z "${_SPRINTBIAS_MODEL_COERCE_WARNED:-}" ]; then
             printf 'SprintBias: model %s is not a %s model — this run uses %s.\n' \
                 "$model" "$tier" "$coerced" >&2
             printf '  Fine for a one-run -c/-g switch. To switch for good: ./sprint.sh config\n' >&2
@@ -1823,8 +1834,10 @@ sprintbias_discuss_open_count() {
 # edge (define it, or move the dependent back). Returns 0.
 sprintbias_next_dep_resolution() {
     local path_a
-    if [ "$(sprintbias_ai_mode)" = "emit" ] && sprintbias_orchestration_capable; then
-        path_a="Hand it to a fresh context; resolve nothing inline. $(sprintbias_subagent_spawn_phrase "the most-upstream dependency still in backlog/ (the one whose own **Depends on** has no backlog deps left; lowest id breaks ties)" chain). Its whole instruction: '$(sprintbias_subagent_no_nest) Run ./sprint.sh chat <dep-id> and carry that task as far toward READY as you can: read any *Context from chat* note in its file, refine it, decide each open question by the finishing rule, write the pick into the body as - Decided: X, because Y, and report those calls back and the next id it names.' Tell the user in one line which task the fresh agent picked up. Launch each reported id the same way."
+    if sprintbias_is_worker; then
+        path_a="Resolve nothing inline: report the most-upstream dependency still in backlog/ back to the session that spawned you; it launches the next link."
+    elif [ "$(sprintbias_ai_mode)" = "emit" ] && sprintbias_orchestration_capable; then
+        path_a="Hand it to a fresh context; resolve nothing inline. $(sprintbias_subagent_spawn_phrase "the most-upstream dependency still in backlog/ (the one whose own **Depends on** has no backlog deps left; lowest id breaks ties)" chain). Its whole instruction: '$(sprintbias_subagent_no_nest) Run SPRINTBIAS_WORKER=1 ./sprint.sh chat <dep-id> and carry that task as far toward READY as you can: read any *Context from chat* note in its file, refine it, decide each open question by the finishing rule, write the pick into the body as - Decided: X, because Y, and report those calls back and the next id it names.' Tell the user in one line which task the fresh agent picked up. Launch each reported id the same way."
     else
         path_a="Hand it off; resolve nothing inline. Give the user the command to run in a fresh window:  ./sprint.sh chat <dep-id>  (the most-upstream dependency still in backlog/). Each session stays small that way."
     fi
@@ -2041,7 +2054,7 @@ sprintbias_log_path() {
 : <<'EVENTS'
   `session_started`: command, step, task, provider, model, mode, pid, log; `session_ended` adds exit, seconds, result, summary; steps `resume` (rerun), `repair` (repair round), `continue` (a turn-limit continuation, part of its pass).
   `task_waiting`: task, reason (`files`, `deps`). `run_cost`: wall_s, ai_s, sessions, reruns, repairs, wait_files_s, wait_deps_s (fix_tasks on a plan run). `run`: pid, count, parallel, jobs, plan; `run_end`.
-  `task_started`, `post_land_started`, `skipped`: task (mode, reason). `task_landed`: task, folder, proof. `result_missing`: task, folder (a finished session gave no JSON result). `routed`: task, dest, outcome, reason/note.
+  `task_claimed`: task (a named run holds it in doing/ before launch). `task_started`, `post_land_started`, `skipped`: task (mode, reason). `task_landed`: task, folder, proof. `result_missing`: task, folder (a finished session gave no JSON result). `routed`: task, dest, outcome, reason/note.
   `crashed`: task, outcome, rc, reason/log. `follow_on`: task, parent, joined, reason. `stall_resumed`: task, age. `decision_filed`: task, decision, question.
 EVENTS
 _SB_JOURNAL="${_SB_JOURNAL:-}"
@@ -2261,12 +2274,13 @@ sprintbias_cost_last() {
     printf '%s · %s\n' "$(printf '%s' "$line" | cut -c8-17)" "$(sprintbias_cost_line "${f[@]}")"
 }
 
-# sprintbias_run_live NAME [OWN_PID] -> 0 when the work run that last started doing/ task NAME
-# is still going (its journal has no run_end and its pid is a live work.sh). No journal, or
-# the last start by OWN_PID, reads as not held.
+# sprintbias_run_live NAME [OWN_PID] -> 0 when the work run that last started or claimed doing/
+# task NAME is still going (its journal has no run_end and its pid is a live work.sh). No
+# journal, or the last start or claim by OWN_PID, reads as not held.
 sprintbias_run_live() {
     local name="$1" own="${2:-}" last j pid cmd
-    last="$(grep -HF "\"event\":\"task_started\",\"task\":\"$name\"" \
+    last="$(grep -HF -e "\"event\":\"task_started\",\"task\":\"$name\"" \
+        -e "\"event\":\"task_claimed\",\"task\":\"$name\"" \
         docs/tmp/run-work-*.jsonl 2>/dev/null \
         | sed -n 's/^\(.*\.jsonl\):{"ts":"\([^"]*\)".*/\2 \1/p' | sort | tail -1)" || last=""
     [ -n "$last" ] || return 1
@@ -2282,26 +2296,35 @@ sprintbias_run_live() {
     return 1
 }
 
-# sprintbias_run_lock KIND -> take docs/tmp/run.lock ("PID KIND START") and export
+# sprintbias_run_holder -> 0 and prints "PID KIND START [SCOPE]" when docs/tmp/run.lock names a
+# live work or ship run in this checkout (not this shell); 1 when free or stale.
+sprintbias_run_holder() {
+    local pid k started scope cmd
+    [ -f docs/tmp/run.lock ] && read -r pid k started scope < docs/tmp/run.lock || return 1
+    [ -n "${pid:-}" ] && [ "$pid" != "$$" ] && kill -0 "$pid" 2>/dev/null || return 1
+    cmd="$(ps -o command= -p "$pid" 2>/dev/null || true)"
+    # ship's old script name still holds; any other ship.sh reads stale.
+    case "$cmd" in
+        *work.sh*|*/sprintbias/scripts/pipeline.sh*|*/sprintbias/scripts/ship.sh*|*/sprintbias/scripts/promot[e].sh*)
+            printf '%s %s %s%s\n' "$pid" "$k" "$started" "${scope:+ $scope}"; return 0 ;;
+    esac
+    return 1
+}
+
+# sprintbias_run_lock KIND [SCOPE] -> take docs/tmp/run.lock ("PID KIND START [SCOPE]") and export
 # SPRINTBIAS_RUN_LOCK; a live holder stops this run with its pid and kind, a stale one is taken.
 sprintbias_run_lock() {
-    local kind="$1" lock="docs/tmp/run.lock" pid k started cmd
+    local kind="$1" scope="${2:-}" lock="docs/tmp/run.lock" pid k started rest
     if [ -n "${SPRINTBIAS_RUN_LOCK:-}" ] && kill -0 "$SPRINTBIAS_RUN_LOCK" 2>/dev/null; then
         return 0
     fi
     mkdir -p docs/tmp 2>/dev/null || return 0
-    if [ -f "$lock" ] && read -r pid k started < "$lock" && [ -n "${pid:-}" ] \
-        && [ "$pid" != "$$" ] && kill -0 "$pid" 2>/dev/null; then
-        cmd="$(ps -o command= -p "$pid" 2>/dev/null || true)"
-        # ship's old script name still holds; any other ship.sh reads stale.
-        case "$cmd" in
-            *work.sh*|*/sprintbias/scripts/ship.sh*|*/sprintbias/scripts/promot[e].sh*)
-                echo "✗ A $k run (pid $pid, started $started) is live in this checkout." >&2
-                echo "  Let it finish (or stop it: kill $pid), or run in a separate clone." >&2
-                exit 1 ;;
-        esac
+    if read -r pid k started rest <<< "$(sprintbias_run_holder)" && [ -n "${pid:-}" ]; then
+        echo "✗ A $k${rest:+ $rest} run (pid $pid, started $started) is live in this checkout." >&2
+        echo "  Let it finish (or stop it: kill $pid), or run in a separate clone." >&2
+        exit 1
     fi
-    printf '%s %s %s\n' "$$" "$kind" "$(date +%H:%M:%S)" > "$lock" 2>/dev/null || true
+    printf '%s %s %s%s\n' "$$" "$kind" "$(date +%H:%M:%S)" "${scope:+ $scope}" > "$lock" 2>/dev/null || true
     export SPRINTBIAS_RUN_LOCK="$$"
 }
 
@@ -2344,6 +2367,37 @@ sprintbias_ids() {
         sprintbias_id "$w" || { _sb_tid_bad="$w"; return 1; }
         case "$seen" in *" $_sb_tid "*) continue ;; esac
         seen="$seen$_sb_tid "; _sb_ids+=("$w")
+    done
+}
+
+# sprintbias_ids_by_deps ID... -> sets _sb_ids to the ids in Depends on order: each turn takes
+# the first id given whose prerequisites named in the list have gone; a cycle keeps the
+# order given. ship and work read an id list this one way.
+sprintbias_ids_by_deps() {
+    local id id_n f kind dep rest pick wait
+    local -a left next
+    left=("$@"); _sb_ids=()
+    while [ ${#left[@]} -gt 0 ]; do
+        rest=" "
+        for id in "${left[@]}"; do sprintbias_id "$id" && rest="$rest$_sb_tid "; done
+        pick=""
+        for id in "${left[@]}"; do
+            f="$(sprintbias_task_path "$id" 2>/dev/null || true)"; wait=0
+            sprintbias_id "$id" || true; id_n="$_sb_tid"
+            if [ -n "$f" ]; then
+                while read -r kind dep; do
+                    [ "$kind" = id ] && sprintbias_id "$dep" && [ "$_sb_tid" != "$id_n" ] || continue
+                    case "$rest" in *" $_sb_tid "*) wait=1 ;; esac
+                done <<EOT
+$(sprintbias_iter_id_list "$(sprintbias_meta_value "$f" "Depends on")")
+EOT
+            fi
+            [ "$wait" -eq 0 ] && { pick="$id"; break; }
+        done
+        [ -n "$pick" ] || pick="${left[0]}"
+        _sb_ids+=("$pick"); next=()
+        for id in "${left[@]}"; do [ "$id" = "$pick" ] || next+=("$id"); done
+        left=(${next[@]+"${next[@]}"})
     done
 }
 
@@ -5456,26 +5510,16 @@ sprintbias_subagent_type_for() {
     printf 'general-purpose'
 }
 
-# "Launch a NEW subagent …" fragment. Optional $1 = purpose phrase
-# (e.g. "the backlog dependency", "<next-id>"). Optional $2 = role for the Grok
-# subagent_type (default: chain — its only current caller is the chat handoff).
+# "Launch a NEW subagent … for PURPOSE" fragment. $1 = purpose phrase (e.g. "<next-id>").
+# Optional $2 = role for the Grok subagent_type (default: chain, the chat handoff).
 sprintbias_subagent_spawn_phrase() {
-    local purpose="${1:-}" role="${2:-chain}"
+    local purpose="$1" role="${2:-chain}"
     case "$(sprintbias_ai_tier)" in
         grok-build)
-            local type; type="$(sprintbias_subagent_type_for "$role")"
-            if [ -n "$purpose" ]; then
-                printf 'Launch a NEW subagent via spawn_subagent (subagent_type: %s) for %s' "$type" "$purpose"
-            else
-                printf 'Launch a NEW subagent via spawn_subagent (subagent_type: %s)' "$type"
-            fi
+            printf 'Launch a NEW subagent via spawn_subagent (subagent_type: %s) for %s' "$(sprintbias_subagent_type_for "$role")" "$purpose"
             ;;
         *)
-            if [ -n "$purpose" ]; then
-                printf 'Launch a NEW subagent (Task tool) for %s' "$purpose"
-            else
-                printf 'Launch a NEW subagent (Task tool)'
-            fi
+            printf 'Launch a NEW subagent (Task tool) for %s' "$purpose"
             ;;
     esac
 }
@@ -5507,6 +5551,15 @@ sprintbias_subagent_no_nest() {
 }
 
 # ── AI execution mode ────────────────────────────────────────────────
+# sprintbias_in_agent_session -> 0 inside an AI agent session (Claude Code, Cursor, Grok Build
+# GROK_AGENT=1, AI_AGENT, SPRINTBIAS_IN_AGENT). Only vars confirmed in real sessions.
+sprintbias_in_agent_session() {
+    [ -n "${CLAUDECODE:-}" ] || [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] \
+        || [ -n "${CURSOR_TRACE_ID:-}" ] || [ -n "${CURSOR_SESSION_ID:-}" ] \
+        || [ -n "${GROK_AGENT:-}" ] \
+        || [ -n "${AI_AGENT:-}" ] || [ -n "${SPRINTBIAS_IN_AGENT:-}" ]
+}
+
 # sprintbias_ai_mode -> emit (print the prompt) | exec (run the CLI). SPRINTBIAS_MODE > config MODE
 # > detect (agent session → emit; CLI present → exec; else emit). Cached per invocation.
 _SPRINTBIAS_MODE_CACHE=""
@@ -5515,12 +5568,7 @@ sprintbias_ai_mode() {
 
     local m="${SPRINTBIAS_MODE:-$(sprintbias_cfg MODE)}"
     if [ -z "$m" ]; then
-        # Agent-session env vars: Claude Code, Cursor, Grok Build (GROK_AGENT=1).
-        # Only vars confirmed in real sessions — do not invent markers.
-        if [ -n "${CLAUDECODE:-}" ] || [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] \
-           || [ -n "${CURSOR_TRACE_ID:-}" ] || [ -n "${CURSOR_SESSION_ID:-}" ] \
-           || [ -n "${GROK_AGENT:-}" ] \
-           || [ -n "${AI_AGENT:-}" ] || [ -n "${SPRINTBIAS_IN_AGENT:-}" ]; then
+        if sprintbias_in_agent_session; then
             m="emit"
         elif command -v "$SPRINTBIAS_CLI" >/dev/null 2>&1; then
             m="exec"
@@ -5556,6 +5604,10 @@ sprintbias_emit_prompt() {
     [ -n "$prompt" ] && printf '%s\n' "$prompt"
     [ ${#rest[@]} -gt 0 ] && printf '%s\n' "${rest[*]}"
     printf '%s\n' "─────────────────────────────────────────────────────────────"
+    # work, plan start and ship (sprint.sh exports _SPRINTBIAS_TYPED) close with the step's own-process command.
+    [ -n "${_SPRINTBIAS_TYPED:-}" ] || return 0
+    command -v "$SPRINTBIAS_CLI" >/dev/null 2>&1 || { printf '%s\n' "▸ No AI CLI found ($SPRINTBIAS_CLI is not on PATH): install the CLI or pick another: ./sprint.sh config"; return 0; }
+    printf '%s\n' "▸ Or run it as its own process and watch ./sprint.sh status: SPRINTBIAS_MODE=exec ./sprint.sh $_SPRINTBIAS_TYPED"
 }
 
 # sprintbias_announce_provider [CLI ARG…] — the one-line provider banner, once

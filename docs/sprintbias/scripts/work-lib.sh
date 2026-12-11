@@ -233,6 +233,12 @@ _named_note() { _NAMED_NOTES+=("$1$FAIL_DELIM$2"); }
 _named_next() {
   if [ ${#TASK_IDS[@]} -eq 1 ]; then echo "Next: $1"; else echo "  → $1"; fi
 }
+# _named_claim NAME -> journal that this run holds doing/ task NAME, before it
+# moves or resumes it, so another run reads it live (sprintbias_run_live).
+_named_claim() {
+  [ -n "${RUN_JOURNAL:-}" ] && sprintbias_journal task_claimed task "$1"
+  return 0
+}
 _named_resolve() {
   local TASK_ID="$1" _stage _path _name _todo _seen _id _ppath _pname _left _keep _d
   local _CHAIN="" _CHAIN_UNPROVEN="" _CHAIN_RESUME="" _emitted=0 _pre _held_bits _f
@@ -329,13 +335,15 @@ _named_resolve() {
 
   # doing/: resume a task whose run is over; a live one needs --force.
   if [ "$_stage" = "doing" ]; then
-    if ! sprintbias_run_live "$_name"; then
+    if ! sprintbias_run_live "$_name" "$$"; then
       echo "▸ $TASK_ID is in doing/ and its last run is over — resuming it in place."
       echo ""
+      _named_claim "$_name"
       _ONE=("$_path")
     elif [ "$FORCE" -eq 1 ]; then
       echo "▸ $TASK_ID is in doing/ with a live run — resuming it in place anyway (--force)."
       echo ""
+      _named_claim "$_name"
       _ONE=("$_path")
     else
       echo "✗ $TASK_ID is in flight: another work run has it in doing/ right now."
@@ -354,6 +362,12 @@ _named_resolve() {
     _unproven_note $_CHAIN_UNPROVEN
     _ONE_WHY="held: waiting on ${_held_bits%, }"; return 0
   fi
+
+  # A doing/ prerequisite whose run is over resumes in this run: claim it now.
+  for _id in $_CHAIN_RESUME; do
+    _pname="$(basename "$(sprintbias_task_path "$_id")")"
+    sprintbias_run_live "$_pname" "$$" || _named_claim "$_pname"
+  done
 
   # The chain comes in through the gate and runs in dependency order, N last;
   # a prerequisite that does not grade READY stops the run.
@@ -441,6 +455,7 @@ _named_resolve() {
       # so the router doesn't short-circuit, rework it, and re-route to review/.
       echo "▸ $TASK_ID is in $_stage/ — re-running it (reset audit block + rework)."
       echo ""
+      _named_claim "$_name"
       move_file "$_path" "$WORKING_DIR/$_name"
       _strip_section "$WORKING_DIR/$_name" Completed
       _ONE=("$WORKING_DIR/$_name")

@@ -15,8 +15,8 @@ it starts no plan from backlog/. `work plan N` starts plan N first.
 
 **The queue.** Each task in next/ runs in a fresh AI session, the one most
 others wait on first. A task without `Status: READY` gets the readiness
-check first. A question with a `(Suggestion: …)` is
-taken as the answer and recorded as `- Decided:`. A question with no
+check first. A `(Suggestion: …)` answers its
+question, recorded as `- Decided:`. A question with no
 suggestion becomes a decision task for you (**Owner**: human); the task waits
 in next/. `--force` skips the readiness check.
 
@@ -45,8 +45,9 @@ backlog/ by an earlier check and unchanged since.
 under **Yours** with `./sprint.sh ship --accept <id>`. A task whose **Crew**
 names a member is left to that member.
 
-**Each worker** builds by `guides/build.md`: READY and deps met → build, test, adjust, resolve, fix, submit, in that order → `## Completed` → review/.
-It will decide each open call, record it as `- Decided: X, because Y` under `### Decided` in `## Completed`, and finish.
+**Each worker** builds by `guides/build.md` (build, test, adjust, resolve, fix,
+submit), records each open call as `- Decided: X, because Y` under
+`### Decided` in `## Completed`, and finishes.
 Missing access is built to a stub and filed as your step. Only a call that
 changes the goal ends the worker with `**Result**: decision`. Past half its
 context, a worker files the rest as a follow-on (`↳ #12 continued as #15`).
@@ -83,8 +84,6 @@ gets `SPRINTBIAS_SLOT`; map it in test setup
 4 `**Size**: small` tasks sharing a file run in one session. `work N` can run
 beside a queue run in another terminal.
 
-Full logs: docs/tmp/log-work-<task>-*.json.
-
 **The sign-off list** ends every run, with the cost (a plan run counts its
 **Fixes** tasks) and one next command:
 
@@ -115,7 +114,9 @@ Usage:
   ./sprint.sh work --max            # clear the budget cap for this run
   ./sprint.sh work --model opus     # pin the model for this run
 
-Inside an AI session, work prints prompts for its agent, which
-hands each task to a fresh subagent; `SPRINTBIAS_MODE=exec ./sprint.sh work …`
-runs the CLI in config instead. `-g`/`-c` and the model order are in `help
-config`.
+Inside an AI session, work prints prompts for its agent, which hands each
+task to a fresh subagent. Each prompt ends with the command that runs it as
+its own process, `SPRINTBIAS_MODE=exec ./sprint.sh work …`:
+start that in the background, then watch `./sprint.sh status` → **Running now**
+and the logs in docs/tmp/ (log-work-<task>-*.json). `-g`/`-c` and the model
+order are in `help config`.

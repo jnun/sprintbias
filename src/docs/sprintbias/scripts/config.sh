@@ -182,6 +182,15 @@ cmd_set() {
 }
 
 # ── Interactive walk: provider + default model ───────────────────────
+# walk_model_value CHOICE ID… -> the MODEL_DEFAULT the walk saves for list choice CHOICE
+# (1-based over ID…): empty for [1], the tier default, so no pin is stored.
+walk_model_value() {
+  local n="$1"; shift
+  [ "$n" -eq 1 ] && return 0
+  local -a ids=("$@")
+  printf '%s' "${ids[$((n - 1))]}"
+}
+
 cmd_walk() {
   if [ ! -t 0 ]; then
     echo -e "${YELLOW}The config walk needs a terminal.${NC}" >&2
@@ -227,7 +236,7 @@ cmd_walk() {
     echo "  [4] claude-haiku-4-5    fastest, cheapest"
   else
     model_ids=(grok-4.5 grok-4)
-    echo "  [1] grok-4.5          strong default for Grok Build"
+    echo "  [1] grok-4.5          strong default for Grok Build (tier default)"
     echo "  [2] grok-4            prior generation"
     echo -e "  ${DIM}(run \`grok models\` for the authoritative live list)${NC}"
   fi
@@ -253,7 +262,7 @@ cmd_walk() {
       echo -e "${RED}Unrecognized choice '$model_ans'.${NC}" >&2; exit 1 ;;
     *)
       if [ "$model_ans" -ge 1 ] && [ "$model_ans" -le "${#model_ids[@]}" ]; then
-        new_model="${model_ids[$((model_ans - 1))]}"
+        new_model="$(walk_model_value "$model_ans" "${model_ids[@]}")"
       elif [ "$model_ans" -eq "$custom_num" ]; then
         printf 'Custom model id: '
         read -r new_model || new_model=""

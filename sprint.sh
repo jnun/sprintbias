@@ -207,7 +207,7 @@ registry_summary() {
 # help <words>: exact name, then the words joined (new idea → newidea), then a
 # keyword match over the registry. One hit prints its page; several print a
 # short list (exit 0); none prints one line and the pointer (exit 1). Sets
-# HELP_RESULT to page, list or miss for the terminal prompt.
+# HELP_RESULT to page, list or miss for the terminal menu.
 HELP_RESULT=""
 help_resolve() {
     local helpdir="$PROJECT_ROOT/docs/sprintbias/help" joined matches m
@@ -243,31 +243,62 @@ help_resolve() {
     echo "Run ./sprint.sh help <command> for one."
 }
 
-# A person at a terminal gets the live prompt after the list. Agents, pipes and
+# A person at a terminal gets the menu (help_menu). Agents, pipes and
 # CI get the static list only. SPRINTBIAS_HELP_TTY=1/0 forces it for tests.
 help_is_terminal() {
     case "${SPRINTBIAS_HELP_TTY:-}" in 1) return 0 ;; 0) return 1 ;; esac
     [ -t 0 ] && [ -t 1 ]
 }
 
-# Bare help at a terminal: ask, resolve the answer, and offer the read-only AI
-# (scripts/help-ask.sh) when the words found no single command.
-help_prompt() {
-    local answer="" reply=""
+# The main commands, in the order a newcomer uses them: one place, so the menu
+# and any later front page read the same set. Each entry is "usage|line".
+HELP_MAIN=(
+    'start|Say what you want; get an outline and a plan'
+    'chat <id>|Talk a task through with an AI until it is ready'
+    'work|Build everything ready, up to your sign-off'
+    'ship|Sign off: close review/ to done/'
+    'status|See where work stands and the next step'
+)
+
+# Bare help at a terminal: the main commands, then one question with three
+# choices. 1 prints the full list, 2 resolves words like help <words> (and
+# offers the read-only AI, scripts/help-ask.sh, when no single page matched),
+# 3 plays learn. Enter, end of input or any other answer ends quietly.
+help_menu() {
+    local entry answer="" reply=""
     local -a words=()
-    printf 'What command would you like to understand better? (Enter to skip) '
+    echo -e "${CYAN}SprintBias: the main commands, in the order you use them${NC}"
+    for entry in "${HELP_MAIN[@]}"; do
+        printf "  %-12s %s\n" "${entry%%|*}" "${entry#*|}"
+    done
+    echo ""
+    echo "What would you like?"
+    echo "  1  List all commands and their use"
+    echo "  2  Search for a command (e.g. work, chat)"
+    echo "  3  Walk me through the whole process"
+    printf 'Choose 1, 2 or 3 (Enter to quit): '
     IFS= read -r answer || true
-    read -r -a words <<<"$answer" || true
-    [ ${#words[@]} -gt 0 ] || return 0
-    echo ""
-    help_resolve "${words[@]}" || true
-    [ "$HELP_RESULT" = page ] && return 0
-    echo ""
-    printf 'Ask the AI instead? [y/N] '
-    IFS= read -r reply || true
-    case "$reply" in
-        y|Y|yes|Yes|YES) run_script "help-ask.sh" "$answer" ;;
+    case "${answer//[[:space:]]/}" in
+        1) echo ""; show_help ;;
+        2)
+            printf 'Command or plain words: '
+            answer=""
+            IFS= read -r answer || true
+            read -r -a words <<<"$answer" || true
+            [ ${#words[@]} -gt 0 ] || return 0
+            echo ""
+            help_resolve "${words[@]}" || true
+            [ "$HELP_RESULT" = page ] && return 0
+            echo ""
+            printf 'Ask the AI instead? [y/N] '
+            IFS= read -r reply || true
+            case "$reply" in
+                y|Y|yes|Yes|YES) run_script "help-ask.sh" "$answer" ;;
+            esac
+            ;;
+        3) echo ""; cmd_learn ;;
     esac
+    return 0
 }
 
 show_command_help() {
@@ -357,6 +388,28 @@ cmd_status() {
     local last_run
     last_run=$( cd "$root" && source docs/sprintbias/lib.sh && sprintbias_cost_last ) || last_run=""
     [ -n "$last_run" ] && echo -e "${BLUE}Last run:${NC} $last_run"
+    # A queue work or full ship run that owns this checkout now (docs/tmp/run.lock).
+    # Tasks in doing/ a live work run (R) or crew session (C) holds; single work <id> runs
+    # take no lock, and only work-run holds count as a run on the Running now line.
+    local holder h_pid h_kind h_start h_scope _held _live _live_ids
+    _held=$( cd "$root" && source docs/sprintbias/lib.sh && {
+        sprintbias_run_holder | sed 's/^/L /'
+        for task in docs/tasks/doing/[0-9]*-?*.md; do
+            [ -f "$task" ] || continue
+            if sprintbias_run_live "${task##*/}"; then echo "R ${task##*/}"
+            elif sprintbias_task_held_live "$task"; then echo "C ${task##*/}"; fi
+        done; } ) || true
+    holder=$(printf '%s\n' "$_held" | sed -n 's/^L //p')
+    _live=$(printf '%s\n' "$_held" | sed -n 's/^[RC] //p')
+    _live_ids=$(printf '%s\n' "$_held" | sed -n 's/^R \([0-9][0-9]*\).*/#\1/p' | paste -sd' ' - || true)
+    if [ -n "$holder" ]; then
+        read -r h_pid h_kind h_start h_scope <<< "$holder"
+        echo -e "${BLUE}Running now:${NC} ${h_kind}${h_scope:+ $h_scope} since ${h_start} (pid ${h_pid}; stop it: kill ${h_pid})${_live_ids:+ · on $_live_ids}"
+    elif [ -n "$_live_ids" ]; then
+        echo -e "${BLUE}Running now:${NC} work on $_live_ids"
+    else
+        echo -e "${BLUE}Running now:${NC} no work or ship run"
+    fi
     echo ""
 
     # Only <id>-<slug>.md files are tasks: a README.md or notes in a task
@@ -411,15 +464,18 @@ cmd_status() {
 
     if [ "$n_doing" -gt 0 ]; then
         echo ""
-        echo -e "${YELLOW}In progress:${NC}  a run is working these"
+        echo -e "${YELLOW}In progress:${NC}  claimed by a run"
         for task in "$tasks"/doing/[0-9]*-?*.md; do
             [ -f "$task" ] || continue
             [[ "${task##*/}" =~ ^[0-9]+-.+\.md$ ]] || continue  # lib.sh sprintbias_is_task_name
             # A person-only task is listed under Yours above; no run resumes it.
             case "$person_files" in *"/doing/${task##*/}"*) continue ;; esac
-            echo "  $(basename "$task" .md)"
+            if printf '%s\n' "$_live" | grep -qxF "${task##*/}"; then
+                echo "  $(basename "$task" .md)  (running now)"
+            else
+                echo "  $(basename "$task" .md)  (no live run → ./sprint.sh work $(basename "$task" | grep -oE "^[0-9]+") --force)"
+            fi
         done
-        echo "  If a run stopped, resume its task: ./sprint.sh work <id> --force"
     fi
 
     local n_tested=0
@@ -733,6 +789,15 @@ if [ -n "$CMD" ] && [ "$CMD" != "help" ] && [ "$CMD" != "--help" ] && [ "$CMD" !
     done
 fi
 
+# work, plan start and ship export the command as typed (run flags kept), so
+# each emit banner can name the same step as its own run; others clear it.
+unset _SPRINTBIAS_TYPED
+case "$CMD ${2:-}" in
+    "work "*|"ship "*|"plan start")
+        _SPRINTBIAS_TYPED="${_SPRINTBIAS_RUN_FLAGS:+$_SPRINTBIAS_RUN_FLAGS }$(printf '%q ' "$@")"
+        export _SPRINTBIAS_TYPED="${_SPRINTBIAS_TYPED% }" ;;
+esac
+
 # Main
 case "$CMD" in
     start)         shift; cmd_start "$@" ;;
@@ -772,8 +837,7 @@ case "$CMD" in
         if [ $# -gt 0 ]; then
             help_resolve "$@"
         else
-            show_help
-            if help_is_terminal; then help_prompt; fi
+            if help_is_terminal; then help_menu; else show_help; fi
         fi
         ;;
     "") show_help ;;

@@ -208,6 +208,10 @@ EOF
       printf '  #%-5s %-8s  %-10s  %s\n' "$1" "$2" "$3" "yours to do — named below"
     elif [ "$4" = "human" ]; then
       printf '  #%-5s %-8s  %-10s  %s\n' "$1" "$2" "$3" "human test — yours to run"
+    elif [ "$4" = "landed" ]; then
+      printf '  #%-5s %-8s  %-10s  %s\n' "$1" "$2" "$3" "in review"
+    elif [ "$4" = "unproven" ]; then
+      printf '  #%-5s %-8s  %-10s  %s\n' "$1" "$2" "$3" "$SPRINTBIAS_UNPROVEN_LABEL"
     else
       printf '  #%-5s %-8s  %-10s  %s\n' "$1" "$2" "$3" "${4/-/ }"
     fi

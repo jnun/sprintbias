@@ -123,23 +123,23 @@ if [ "$BREAK_FLAG" -eq 1 ]; then
   fi
 
   if [ "$(sprintbias_ai_mode)" = "emit" ]; then
-    _list=""; _nest=""; for _p in "${_files[@]}"; do _list="$_list
+    _list=""; for _p in "${_files[@]}"; do _list="$_list
 - $_p"; done
     if sprintbias_orchestration_capable; then
       _how="For each task below, launch $(sprintbias_subagent_own_fresh polish) whose entire
-instruction is the breaker rule, with <task file> set to that task:"
-      _nest="$(sprintbias_subagent_no_nest)
-"
+instruction is the breaker rule, with <task file> set to that task:
+---
+$(sprintbias_subagent_no_nest)"
     else
       _how="Work the tasks below one at a time; reset your focus before each and
-follow the breaker rule, with <task file> set to that task:"
+follow the breaker rule, with <task file> set to that task:
+---"
     fi
     sprintbias_run -p "You are running the SprintBias breaker on work in review: ${#_files[@]} task(s).
 $(sprintbias_orient)
 
 $_how
----
-${_nest}$(sprintbias_break_rule "<task file>")
+$(sprintbias_break_rule "<task file>")
 ---
 Tasks:$_list
 

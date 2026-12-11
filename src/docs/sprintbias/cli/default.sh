@@ -3,7 +3,10 @@
 #
 # Fallback profile used when SPRINTBIAS_CLI is set to an unsupported provider
 # or when no provider-specific profile exists.  Passes only the prompt via
-# -p and any extra arguments.  All richer flags (model, tools, budget, turn
+# -p and any extra arguments.  A generic CLI has no portable system-prompt
+# flag, so --append-system-prompt rides in the turn itself: the -p value is
+# the system prompt, a blank line, then the turn (the order
+# sprintbias_emit_prompt prints).  All richer flags (model, tools, budget, turn
 # and output-format caps) are dropped — but no longer silently: the first
 # time a run actually supplies one, a one-line warning naming the dropped
 # capabilities is printed to stderr (once per shell session).
@@ -11,7 +14,7 @@
 # Loaded by sprintbias_load_profile (lib.sh) when no matching profile is found.
 
 sprintbias_provider_exec() {
-  local prompt=""
+  local prompt="" system_prompt=""
   local -a extra_args=()
   local -a dropped=()
 
@@ -25,8 +28,8 @@ sprintbias_provider_exec() {
       --budget)              [ -n "$2" ] && dropped+=("budget caps");       shift 2 ;;
       --max-turns)           [ -n "$2" ] && dropped+=("turn caps");         shift 2 ;;
       --output-format)       [ -n "$2" ] && dropped+=("JSON output");       shift 2 ;;
-      --permissions|--name|--append-system-prompt)
-                             shift 2 ;;
+      --append-system-prompt) system_prompt="$2"; shift 2 ;;
+      --permissions|--name)  shift 2 ;;
       --skip-permissions)    shift ;;
       --)                    shift; extra_args+=("$@"); break ;;
       *)                     extra_args+=("$1"); shift ;;
@@ -40,6 +43,18 @@ sprintbias_provider_exec() {
     printf 'SprintBias: %s has no profile — %s unsupported, running without them.\n' \
       "$SPRINTBIAS_CLI" "$list" >&2
     _SPRINTBIAS_DROP_WARNED=1
+  fi
+
+  # The system prompt leads the turn, so the opening turn stays its own
+  # paragraph at the end; alone, it becomes the whole turn.
+  if [ -n "$system_prompt" ]; then
+    if [ -n "$prompt" ]; then
+      prompt="$system_prompt
+
+$prompt"
+    else
+      prompt="$system_prompt"
+    fi
   fi
 
   local -a cmd=("$SPRINTBIAS_CLI")

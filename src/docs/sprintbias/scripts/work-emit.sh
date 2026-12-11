@@ -16,8 +16,9 @@ _WORKER_GOAL="Land each task ## Completed → review/. Workers decide, record an
 _orient="$(sprintbias_orient session)"
 _parallel="$(sprintbias_parallel_rule)"
 _proof="$(sprintbias_proof_rule)"
-# Fast mode rides with the proof rule so every worker prompt carries it.
-_fast="$(sprintbias_fast_rules)"
+# Fast mode rides with the proof rule so every worker prompt carries it, in the
+# worker wording: a spawned worker builds a missing piece itself.
+_fast="$(sprintbias_fast_rules worker)"
 [ -n "$_fast" ] && _proof="${_proof}
 
 ${_fast}"
@@ -146,10 +147,10 @@ Use each task's numeric id for <id>."
 # One prompt for both tiers: an orchestrator hands each task to a fresh
 # subagent; without a subagent tool the agent works them one at a time.
 if sprintbias_orchestration_capable; then
-  _how="Execute each task in $(sprintbias_subagent_own_fresh work) so each task has its own
+  _how="Execute each task in its own fresh subagent so each task has its own
 context. Dispatch them $_jobs_hint. You are the orchestrator — the subagents
 do the work, you move the files."
-  _do="2. Launch a subagent whose entire instruction is:
+  _do="2. Launch $(sprintbias_subagent_own_fresh work) whose entire instruction is:
      \"Execute ONE task. Read the task file at docs/tasks/doing/<name> and do the work.
 $(sprintbias_subagent_no_nest)
 $_TASK_RULES

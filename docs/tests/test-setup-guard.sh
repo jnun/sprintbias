@@ -22,6 +22,8 @@
 #      names commit-and-push as the next step (task 813).
 #   8. The installed callers pin the release tag when GitHub has it, and @main
 #      with one line when it does not; a stub git answers ls-remote (task 825).
+#   9. A fresh install prints no pruning and leaves no .gitkeep in
+#      docs/sprintbias/; an upgrade removes the old ai/ and scripts/ ones (task 734).
 #
 # Every setup.sh run targets a mktemp folder. No AI.
 
@@ -390,6 +392,20 @@ GUIDE="$(cat "$ROOT/docs/guides/github-projects-setup.md")"
 has "the setup guide names commit and push" "$GUIDE" 'commit and push `.github/`, so'
 has "the guide turns sync off through Keep GitHub Issues sync?" "$GUIDE" '**Keep GitHub Issues sync?**'
 has "the guide turns sync off by deleting the workflow" "$GUIDE" 'delete `.github/workflows/sync-tasks-to-issues.yml`'
+
+echo ""
+echo "=== a fresh install prunes nothing and leaves no .gitkeep in docs/sprintbias/ (task 734) ==="
+FI="$TMP/fresh-install"; mkdir -p "$FI"
+rc=0; out="$(cd "$FI" && bash "$SETUP_SH" . </dev/null 2>&1)" || rc=$?
+check "a fresh install exits 0" "$rc" "0"
+check "a fresh install prints no Removed retired or Pruned line" "$(printf '%s\n' "$out" | grep -cE 'Removed retired|Pruned' || true)" "0"
+check "a fresh install leaves no .gitkeep under docs/sprintbias/" "$(find "$FI/docs/sprintbias" -name .gitkeep | wc -l | tr -d ' ')" "0"
+: > "$FI/docs/sprintbias/scripts/.gitkeep"; mkdir -p "$FI/docs/sprintbias/ai"; : > "$FI/docs/sprintbias/ai/.gitkeep"
+rc=0; out="$(cd "$FI" && bash "$SETUP_SH" . </dev/null 2>&1)" || rc=$?
+check "an upgrade over stray .gitkeep files exits 0" "$rc" "0"
+check "an upgrade removes docs/sprintbias/ai/.gitkeep" "$([ -e "$FI/docs/sprintbias/ai/.gitkeep" ] && echo there || echo gone)" "gone"
+check "an upgrade removes docs/sprintbias/scripts/.gitkeep" "$([ -e "$FI/docs/sprintbias/scripts/.gitkeep" ] && echo there || echo gone)" "gone"
+has   "the upgrade names the removed file" "$out" "Removed retired docs/sprintbias/scripts/.gitkeep"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

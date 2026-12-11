@@ -61,7 +61,7 @@ keep	Housekeeping			Integrity, config, sync
 
 **`chat` shapes. `plan` acts. `work` does.**
 
-- A plan is scaffolded by `newplan` (optional members: ids, ranges, `parent:N`, `from:N`, `backlog`). Work filed while reviewing plan N carries `**From plan**: N` (`newtask --from-plan N`); `plan done N` prints `newplan "…" from:N` to group it.
+- A plan is scaffolded by `newplan` (optional members: ids, ranges, `parent:N`, `from:N`, `backlog`). Work filed while reviewing plan N carries `**From plan**: N` (`newtask --from-plan N`); `plan done N` prints `newplan "…" from:N` to group it. A fix task filed by hand uses `newtask "<the defect>" --fixes N`: it writes `**Fixes**: #N` and `**Found by**: agent` inside an agent session (`sprintbias_in_agent_session`), else `person`.
   When members are pre-bound, fast-lane next step is `plan start` → `work`
   without full `chat plan` ceremony. Otherwise author with **`chat plan`**, then
   decisive plan verbs: `plan think` (optional critique), `plan start` (gate +
@@ -84,7 +84,9 @@ Only target names. No archaeology in this table.
 is ids only, and a non-number in it prints the ids-only usage line; a word-first
 form keeps its own arguments. Each command orders the ids by its own job:
 `chat` talks them through in the order given, `ship` signs them off one at a
-time in **Depends on** order, and `work` runs them through the queue scheduler.
+time in **Depends on** order, and `work` resolves them in **Depends on** order,
+claims each task as it moves it into doing/ (another run leaves it alone until
+this run ends), then runs them through the queue scheduler.
 
 ### Create — `new*`
 
@@ -279,15 +281,15 @@ command-local, not these.
 hides it). Forms:
 
 Form				Does
-help				Static list; at a terminal it ends with the prompt `What command would you like to understand better? (Enter to skip)`
+help				Static list; at a terminal a menu instead: the main commands (`HELP_MAIN`: start, chat <id>, work, ship, status), then `1` list all commands, `2` search for a command, `3` walk me through (`learn`); Enter, end of input or any other answer exits 0
 help <command>		That command's page (same as `<command> --help`)
 help <plain words>	Resolve with no AI: exact name → words joined (`new idea` → `newidea`) → keyword match over registry names + summaries. One hit → its page; several → short list, exit 0; none → one line + pointer, exit 1
 
-At the terminal prompt, an answer that finds no single command offers
+After menu choice `2`, words that find no single command offer
 `Ask the AI instead? [y/N]`; yes runs `scripts/help-ask.sh` — a read-only session
 (read tools, plan permission mode, fast mode held off) guided by
 `ai/help-ask.md`, honoring `-c` / `-g`. Off a terminal (agents, pipes, CI) bare
-`help` prints the list and never prompts. Locked by `test-help-resolve.sh`.
+`help` prints the list and never shows the menu. Locked by `test-help-resolve.sh`.
 
 ### Per-command flag — `--help`
 

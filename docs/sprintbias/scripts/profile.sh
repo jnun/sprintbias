@@ -72,6 +72,35 @@ sprintbias_rule_coverage() {
         END { if (n) printf "▸ Rules: %d · %d checked · %d attacked · %d judged\n", n, c["checked"], c["attacked"], c["judged"] }'
 }
 
+# sprintbias_stale_standards — one line for each adopted guide whose standard
+# moved on: each `From: <path>, Updated <YYYY-MM-DD>` line in docs/guides/*.md
+# (bullet optional) against that standard's own `Updated: <YYYY-MM-DD>` line.
+# ISO dates compare as text. A From: line naming a standard that no longer
+# ships prints one line; an unreadable date is skipped. Run from the project root.
+sprintbias_stale_standards() {
+    local g line path gd sd
+    # Markdown dressing around the line (quote, bullet, backticks, emphasis,
+    # a closing period) and either case of Updated read the same.
+    local re='^[[:space:]>]*([-*+][[:space:]]+)?[`*_]*From:[[:space:]]+`?([^`,[:space:]]+)`?,[[:space:]]*[Uu]pdated:?[[:space:]]+([0-9]{4}-[0-9]{2}-[0-9]{2})[.`*_[:space:]]*$'
+    for g in docs/guides/*.md; do
+        [ -f "$g" ] || continue
+        while IFS= read -r line || [ -n "$line" ]; do
+            line="${line%$'\r'}"
+            [[ "$line" =~ $re ]] || continue
+            path="${BASH_REMATCH[2]}"; gd="${BASH_REMATCH[3]}"
+            if [ ! -f "$path" ]; then
+                echo "▸ Standard gone: $g names $path, which no longer ships"
+                continue
+            fi
+            sd="$(awk '{ sub(/\r$/, "") } /^Updated:[ \t]*/ { sub(/^Updated:[ \t]*/, ""); sub(/[ \t]+$/, ""); print; exit }' "$path")"
+            [[ "$sd" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || continue
+            [[ "$sd" > "$gd" ]] || continue
+            echo "▸ Standard updated: $g copied $path from $gd; it is now $sd — review the changed rules"
+        done < "$g"
+    done
+    return 0
+}
+
 # sprintbias_baseline_offer — the profile prompt's one-time offer of the
 # baseline task: printed only when the map has no ## Policy section yet (or no
 # map exists) and no task with the baseline title is in any docs/tasks/ folder.
@@ -135,13 +164,16 @@ fi
 
 if [ "${1:-}" = "check" ]; then
   cd "$PROJECT_ROOT"
-  # The rule coverage line is information: it never changes the exit code.
+  # The rule coverage and stale-standard lines are information about the
+  # guides: they never change the exit code.
   if sprintbias_profile_check; then
     echo -e "${GREEN}✓ Project map is current ($PROFILE_REL)${NC}"
     sprintbias_rule_coverage || true
+    sprintbias_stale_standards || true
     exit 0
   fi
   sprintbias_rule_coverage || true
+  sprintbias_stale_standards || true
   exit 1
 fi
 
@@ -182,6 +214,26 @@ fi
 # The write rule: the map only, plus the build guide a NEW PROJECT records.
 _WRITE_RULE="- You may only write to $PROFILE_REL. Do not modify any other files."
 
+# The standards offer: present only when the library ships in this install
+# (an older install without it keeps the plain profile). Stacks and the Adopt
+# routine live once in _index.md; the prompt points at them.
+_STANDARDS_INDEX="docs/sprintbias/standards/_index.md"
+_STANDARDS_OFFER=""
+_ADOPT_RULE=""
+if [ -f "$PROJECT_ROOT/$_STANDARDS_INDEX" ]; then
+  _STANDARDS_OFFER="
+
+STANDARDS: once the stack is known, match it to a row of the ## Stacks table in
+\`$_STANDARDS_INDEX\`. In your one round of questions, offer each layer on that
+row that $PROFILE_REL ## Sources of truth does not name yet: adopt it, point at
+the team's own document for it, or later. For an adopted layer, follow ## Adopt
+in that file. For the team's own document, add its pointer line as ## Adopt
+says and copy nothing. Later records nothing; the next refresh offers it again."
+  _ADOPT_RULE="
+- Beyond that rule, create \`docs/guides/<layer>.md\` for each layer the person
+  adopted, only when that file is absent."
+fi
+
 if [ -n "$_HAS_TEXT" ] && [ -z "$_OWN_TEXT" ]; then
   echo "▸ Updating existing profile: $PROFILE_REL"
   # Text above the map's title (or the whole file's top, with no title) that is
@@ -192,12 +244,28 @@ if [ -n "$_HAS_TEXT" ] && [ -z "$_OWN_TEXT" ]; then
        /[^[:space:]]/ { found = 1; exit } END { exit !found }' "$PROFILE_FILE" \
     && _KEEP_OWN="
 The text above the map in $PROFILE_REL is the person's own: keep it as written."
+  _stale="$(cd "$PROJECT_ROOT" && sprintbias_stale_standards)"
   _drift="$(cd "$PROJECT_ROOT" && sprintbias_profile_check || true)"
+  if [ -n "$_drift" ] && [ -n "$_stale" ]; then _drift="$_drift
+$_stale"; else _drift="$_drift$_stale"; fi
   _drift_block=""
   [ -n "$_drift" ] && _drift_block="
 
 The no-AI check already found:
 $_drift"
+  # A standard that moved on: the session offers its changed rules, and may
+  # edit the adopted guide the line names.
+  _REVIEW_STANDARDS=""
+  if grep -q '^▸ Standard updated:' <<<"$_stale"; then
+    _REVIEW_STANDARDS="
+
+For each \"Standard updated\" line, show the person what changed in that standard
+since the guide's date and offer to merge the new rules into the guide or keep
+it as written; either way, set its From: line's date to the standard's."
+    _ADOPT_RULE="$_ADOPT_RULE
+- Beyond that rule, edit an adopted guide a \"Standard updated\" line names,
+  as the person chooses."
+  fi
   MODE_INSTRUCTION="An existing project map is at: $PROFILE_REL — read it first.$_drift_block
 
 Then re-scan the project the same way you would for a first-time create:
@@ -213,7 +281,7 @@ Call out concrete signals, e.g.:
 
 Walk fields that still match briefly (\"Language still looks like Go — OK?\").
 Spend the conversation on detected drift and gaps you could not auto-fill.
-Keep it conversational. Update the file in place when done.$_KEEP_OWN"
+Keep it conversational. Update the file in place when done.$_KEEP_OWN$_REVIEW_STANDARDS$_STANDARDS_OFFER"
 else
   echo "▸ Creating project profile: $PROFILE_REL"
   _WRITE_RULE="- You may only write to $PROFILE_REL, and in a NEW PROJECT to \`docs/guides/build.md\`
@@ -245,7 +313,7 @@ stack on the **Language:** and **Framework:** lines, and ## Policy with
 Put a path in backticks only once it exists; name a planned folder in plain
 words (\"app code will live in src/\"), so profile check stays green. Leave out
 a field they want to decide later. Tell them to run ./sprint.sh profile again
-once code exists."
+once code exists.$_STANDARDS_OFFER"
 fi
 
 APPEND_PROMPT="You are helping a developer build the project map: the one place every AI
@@ -263,7 +331,7 @@ HOW TO CONDUCT THE SESSION:
 
 $(sprintbias_map_format "$_CHECKED_LINE")
 - Write every backticked path in full from the project root (\`docs/sprintbias/ai/\`, not \`ai/\`): profile check tests each one from the root.
-$_WRITE_RULE${_BASELINE_OFFER:+
+$_WRITE_RULE$_ADOPT_RULE${_BASELINE_OFFER:+
 $_BASELINE_OFFER}
 - After writing the file, tell the user it's done: every AI command now orients from it, and \`./sprint.sh profile check\` (run automatically by work and plan start) flags when it drifts. Then name the next step: \`./sprint.sh start \"what you want\"\` to say what to build next."
 

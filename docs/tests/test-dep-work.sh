@@ -259,29 +259,13 @@ rm -f docs/tmp/run-work-20260801-000000.jsonl "$BOARD/fake-work.sh"
 # the pipeline themselves.
 echo "work in emit mode says so on its first line"
 out="$(SPRINTBIAS_MODE=emit SPRINTBIAS_CLI=bash bash "$WORK" 9006 2>&1 || true)"
-assert_eq "emit: the first line names the mode and the exec command with the run's args" \
-    "▸ Emit mode: the prompts below are for the agent running this session. To run the pipeline yourself: SPRINTBIAS_MODE=exec ./sprint.sh work 9006" \
+assert_eq "emit: the first line names the mode (each banner names the exec command; test-work-pipeline.sh)" \
+    "▸ Emit mode: the prompts below are for the agent running this session." \
     "$(head -1 <<<"$out")"
 out="$(env -u SPRINTBIAS_MODE -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID -u CURSOR_TRACE_ID -u CURSOR_SESSION_ID \
     -u GROK_AGENT -u AI_AGENT -u SPRINTBIAS_IN_AGENT SPRINTBIAS_CLI=no-such-cli-777 bash "$WORK" 9006 2>&1 || true)"
 assert_eq "no CLI on PATH: the first line names the CLI and ./sprint.sh config" \
     "▸ Emit mode: no AI CLI found (no-such-cli-777 is not on PATH), so the prompts below are for an agent to run. To run the pipeline yourself, install no-such-cli-777 or pick another CLI: ./sprint.sh config" \
-    "$(head -1 <<<"$out")"
-# guards: `./sprint.sh -g work N` in an agent session; the hint without -g would run the configured CLI, not Grok.
-out="$(SPRINTBIAS_MODE=emit SPRINTBIAS_CLI=bash _SPRINTBIAS_RUN_FLAGS="-g --fast" bash "$WORK" 9006 2>&1 || true)"
-assert_eq "emit: the exec command keeps the run's global flags (-g, --fast)" \
-    "▸ Emit mode: the prompts below are for the agent running this session. To run the pipeline yourself: SPRINTBIAS_MODE=exec ./sprint.sh -g --fast work 9006" \
-    "$(head -1 <<<"$out")"
-# guards: `./sprint.sh work 9006 --safe --model opus` in an agent session; pipeline.sh
-# keeps --safe/--hours/--model, and a hint without --safe would let polish change code.
-PIPE="$REPO/docs/sprintbias/scripts/pipeline.sh"
-out="$(SPRINTBIAS_MODE=emit SPRINTBIAS_CLI=bash bash "$PIPE" 9006 --safe --hours 2 --model opus 2>&1 || true)"
-assert_eq "emit via ./sprint.sh work: the exec command keeps --safe, --hours and --model as typed" \
-    "▸ Emit mode: the prompts below are for the agent running this session. To run the pipeline yourself: SPRINTBIAS_MODE=exec ./sprint.sh work 9006 --safe --hours 2 --model opus" \
-    "$(head -1 <<<"$out")"
-out="$(SPRINTBIAS_MODE=emit SPRINTBIAS_CLI=bash bash "$PIPE" 2>&1 || true)"
-assert_eq "emit via a bare ./sprint.sh work: the exec command is the bare command" \
-    "▸ Emit mode: the prompts below are for the agent running this session. To run the pipeline yourself: SPRINTBIAS_MODE=exec ./sprint.sh work" \
     "$(head -1 <<<"$out")"
 out="$(SPRINTBIAS_MODE=emit SPRINTBIAS_CLI=bash bash "$WORK" 9006 --dry-run 2>&1 || true)"
 assert_eq "--dry-run prints no emit line" "0" "$(grep -c 'Emit mode' <<<"$out" || true)"

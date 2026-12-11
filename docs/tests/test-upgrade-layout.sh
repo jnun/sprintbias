@@ -100,7 +100,7 @@ check "personal settings moved" 'grep -qx "FAST=on" "$P/docs/sprintbias.local.co
 check "state counters carried, raised to the hand-made 9" 'grep -qx "TASK_ID=9" "$P/docs/sprintbias.state" && grep -qx "BUG_ID=1" "$P/docs/sprintbias.state"'
 check "state names the new version" 'grep -qx "VERSION=$(cat "$NEW/src/VERSION")" "$P/docs/sprintbias.state"'
 check "personal file is gitignored" '(cd "$P" && git check-ignore -q docs/sprintbias.local.conf)'
-check "docs/sprintbias/ is exactly the framework" 'diff -r -x .gitkeep "$NEW/src/docs/sprintbias" "$P/docs/sprintbias" >/dev/null'
+check "docs/sprintbias/ is exactly the framework" 'diff -r "$NEW/src/docs/sprintbias" "$P/docs/sprintbias" >/dev/null'
 id="$(cd "$P" && ./sprint.sh newtask "After update" 2>&1 | sed -n 's|.*docs/tasks/backlog/\([0-9]*\)-.*|\1|p' | head -1)"
 check "next task id skips the hand-made 9 (got $id)" '[ "$id" = 10 ]'
 
@@ -132,7 +132,7 @@ rc=0; bash "$NEW/setup.sh" "$F" </dev/null >/dev/null 2>&1 || rc=$?
 check "fresh install exits 0" '[ "$rc" = 0 ]'
 check "fresh install writes the state and team files" '[ -f "$F/docs/sprintbias.state" ] && [ -f "$F/docs/sprintbias.conf" ]'
 check "fresh install's team file opens with its header" 'head -n 1 "$F/docs/sprintbias.conf" | grep -q "^# SprintBias settings for this project"'
-check "fresh install puts nothing project-owned in docs/sprintbias/" 'diff -r -x .gitkeep "$NEW/src/docs/sprintbias" "$F/docs/sprintbias" >/dev/null'
+check "fresh install puts nothing project-owned in docs/sprintbias/" 'diff -r "$NEW/src/docs/sprintbias" "$F/docs/sprintbias" >/dev/null'
 
 echo "=== 5. missing state heals; a stray personal file moves itself ==="
 rm -f "$F/docs/sprintbias.state"

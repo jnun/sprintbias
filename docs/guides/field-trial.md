@@ -13,8 +13,9 @@ does, at a cost per defect worth paying.
 work); each becomes a fix task with `**Fixes**: #N` and `**Found by**:
 person`. Caught defects are what the agents found: each task's `**Breaker**:
 N cases tried · N fixed · N filed · $cost` line and its `### Edges found`
-list, plus the fix tasks polish and work file, which carry `**Found by**:
-agent`. A fix task with no **Found by** line predates the field and counts
+list, plus the fix tasks polish and work file and the ones an agent files by
+hand with `./sprint.sh newtask "<the defect>" --fixes N`, which carry
+`**Found by**: agent`. A fix task with no **Found by** line predates the field and counts
 as escaped. Read all of it from the task files, with no AI:
 
 ```bash

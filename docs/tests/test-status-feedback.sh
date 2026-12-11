@@ -80,7 +80,7 @@ has   "folder meaning: review"           "$out" "built, waiting for sign-off"
 has   "folder meaning: next"             "$out" "ready to work"
 has   "folder meaning: next counts held" "$out" "ready to work (1 held on your decision)"
 has   "held names its decision's accept" "$out" "./sprint.sh ship --accept 6"
-has   "in progress names the resume"     "$out" "./sprint.sh work <id> --force"
+has   "in progress names the resume"     "$out" "2-t  (no live run → ./sprint.sh work 2 --force)"
 has   "Tests set names ship <id>"     "$out" "Tests set → ./sprint.sh ship 3"
 has   "no Tests names ship --accept"  "$out" "no Tests: your sign-off → ./sprint.sh ship --accept 4"
 has   "human test is yours to run"       "$out" "5-t  (human test: run its checks"
@@ -395,6 +395,86 @@ has   "the newest run_cost, with its date" "$out" \
     "Last run: 2026-11-21 · 1h 17m wall · 26m AI in 9 sessions · 2 reruns · 1 repair round · 4m waiting (3m shared files, 1m dependencies)"
 lacks "an older run_cost is not shown" "$out" "2026-11-19"
 has   "status still ends with Next" "$out" "Next: ./sprint.sh"
+
+# ── status: what runs now (a background run in this checkout) ─────────
+echo "status: Running now names a live run and each doing/ task's state"
+B="$(board rn)"
+task "$B" doing 61
+out="$(status "$B")"
+has   "no run: says so" "$out" "Running now: no work or ship run"
+has   "an unheld doing/ task: no live run, resume command" "$out" "61-t  (no live run → ./sprint.sh work 61 --force)"
+mkdir -p "$TMP/bin"; printf 'sleep 30\n' > "$TMP/bin/work.sh"
+bash "$TMP/bin/work.sh" & RP=$!
+echo "$RP work 09:15:00 plan 7" > "$B/docs/tmp/run.lock" 2>/dev/null || { mkdir -p "$B/docs/tmp"; echo "$RP work 09:15:00 plan 7" > "$B/docs/tmp/run.lock"; }
+printf '%s\n' "{\"ts\":\"2099-01-01T00:00:00Z\",\"event\":\"run\",\"pid\":\"$RP\"}" \
+    '{"ts":"2099-01-01T00:00:01Z","event":"task_started","task":"61-t.md"}' > "$B/docs/tmp/run-work-20990101-000000-$RP.jsonl"
+out="$(status "$B")"
+has   "a live queue run: kind, scope, start, pid and its tasks" "$out" "Running now: work plan 7 since 09:15:00 (pid $RP; stop it: kill $RP) · on #61"
+has   "a held doing/ task reads running now" "$out" "61-t  (running now)"
+rm -f "$B/docs/tmp/run.lock"
+has   "a single-task run (no lock) still shows" "$(status "$B")" "Running now: work on #61"
+kill "$RP" 2>/dev/null || true; wait "$RP" 2>/dev/null || true
+lacks "a dead run reads as no run" "$(status "$B")" "(running now)"
+
+# ── breaker (#834): the lock's forms, stale holders and neighbors ─────
+echo "status: Running now reads every lock form; the refusal names the plan"
+B="$(board rn2)"; mkdir -p "$B/docs/tmp"
+task "$B" doing 71; task "$B" doing 72
+lock() { (unset SPRINTBIAS_RUN_LOCK; cd "$B" && source docs/sprintbias/lib.sh && sprintbias_run_lock "$@" 2>&1); }
+bash "$TMP/bin/work.sh" & RP=$!
+# again and after: a three-field lock an earlier version wrote still reads.
+echo "$RP work 09:00:00" > "$B/docs/tmp/run.lock"
+out="$(status "$B")"
+has   "old three-field lock: kind and start, no scope" "$out" "Running now: work since 09:00:00 (pid $RP; stop it: kill $RP)"
+has   "old three-field lock: the refusal reads as before" "$(lock work)" "A work run (pid $RP, started 09:00:00) is live"
+# the plan scope: a refused second run names the live run's plan.
+echo "$RP work 09:00:00 plan 7" > "$B/docs/tmp/run.lock"
+has   "the refusal names the live run's plan" "$(lock work)" "A work plan 7 run (pid $RP, started 09:00:00) is live"
+# an unheld doing/ task beside a live queue run that holds another.
+printf '%s\n' "{\"ts\":\"2099-01-01T00:00:00Z\",\"event\":\"run\",\"pid\":\"$RP\"}" \
+    '{"ts":"2099-01-01T00:00:01Z","event":"task_started","task":"71-t.md"}' > "$B/docs/tmp/run-work-20990101-000000-$RP.jsonl"
+out="$(status "$B")"
+has   "many: the held task reads running now" "$out" "71-t  (running now)"
+has   "many: the other doing/ task names its resume" "$out" "72-t  (no live run → ./sprint.sh work 72 --force)"
+has   "many: Running now lists only the held task" "$out" "kill $RP) · on #71"
+# round trip: status from a subfolder reads the same lock.
+has   "status from a subfolder shows the run" "$(cd "$B/docs" && bash ../sprint.sh status </dev/null 2>&1)" "Running now: work plan 7 since 09:00:00"
+# a ship plan run under the shipped script path.
+mkdir -p "$TMP/sb/docs/sprintbias/scripts"; printf 'sleep 30\n' > "$TMP/sb/docs/sprintbias/scripts/ship.sh"
+bash "$TMP/sb/docs/sprintbias/scripts/ship.sh" & SP=$!
+echo "$SP ship 10:00:00 plan 3" > "$B/docs/tmp/run.lock"
+has   "a live ship plan run shows its plan" "$(status "$B")" "Running now: ship plan 3 since 10:00:00 (pid $SP"
+kill "$SP" 2>/dev/null || true; wait "$SP" 2>/dev/null || true
+has   "a dead holder's lock reads as no run" "$(status "$B")" "Running now: work on #71"
+# a reused pid: a live process that is no run reads stale.
+sleep 30 & ZP=$!
+echo "$ZP work 09:00:00 plan 7" > "$B/docs/tmp/run.lock"
+lacks "a reused pid (not a run) is no holder" "$(status "$B")" "pid $ZP"
+kill "$ZP" 2>/dev/null || true; wait "$ZP" 2>/dev/null || true
+# malformed: an empty lock reads free, with no error.
+: > "$B/docs/tmp/run.lock"
+out="$(status "$B")"
+has   "an empty lock reads as free" "$out" "Running now: work on #71"
+lacks "an empty lock prints no error" "$out" "No such"
+kill "$RP" 2>/dev/null || true; wait "$RP" 2>/dev/null || true
+# the lock a run writes: scope as a fourth field, none without a plan.
+(unset SPRINTBIAS_RUN_LOCK; cd "$B" && rm -f docs/tmp/run.lock && source docs/sprintbias/lib.sh && sprintbias_run_lock work "plan 7")
+has   "a plan run writes its scope in the lock" "$(cat "$B/docs/tmp/run.lock")" " work "
+has   "a plan run's lock ends in plan N" "$(cat "$B/docs/tmp/run.lock")" " plan 7"
+(unset SPRINTBIAS_RUN_LOCK; cd "$B" && rm -f docs/tmp/run.lock && source docs/sprintbias/lib.sh && sprintbias_run_lock work)
+if [ "$(awk '{print NF}' "$B/docs/tmp/run.lock")" = 3 ] && ! grep -q ' $' "$B/docs/tmp/run.lock"; then
+    ok "a queue run without a plan writes three fields, no trailing space"
+else bad "a queue run without a plan writes three fields: $(cat "$B/docs/tmp/run.lock")"; fi
+rm -f "$B/docs/tmp/run.lock" "$B"/docs/tmp/run-work-*.jsonl
+# neighbor: a live crew session holds its doing/ task, and no work run exists.
+CD="$TMP/claude"; mkdir -p "$CD/sessions"
+printf '# Task 73: t\n\n**Depends on**: none\n**Crew**: ana\n' > "$B/docs/tasks/doing/73-t.md"
+sleep 30 & CP=$!
+printf '{"pid":%s,"name":"ana","cwd":"%s"}\n' "$CP" "$(cd "$B" && pwd -P)" > "$CD/sessions/ana.json"
+out="$( (cd "$B" && CLAUDE_CONFIG_DIR="$CD" bash sprint.sh status </dev/null 2>&1) || true)"
+has   "a crew-held task reads running now" "$out" "73-t  (running now)"
+has   "a crew session is no work or ship run" "$out" "Running now: no work or ship run"
+kill "$CP" 2>/dev/null || true; wait "$CP" 2>/dev/null || true
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

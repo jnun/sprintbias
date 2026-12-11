@@ -194,7 +194,7 @@ if sprintbias_fast_on; then
 FAST MODE — build and start from here
 You build and start this plan too.
 - You may run './sprint.sh work plan $PLAN_ID' once the person confirms the plan.
-- When a missing piece turns up, build it: file it with newtask, then do the work yourself or hand it to a subagent (Agent tool). Land it in review/ with a proof line under ## Completed — **Proof**: YYYY-MM-DD · <test commands> · pass."
+- When a missing piece turns up, build it: file it with newtask, then do the work yourself or hand it to a subagent (Agent tool) whose instruction opens with: '$(sprintbias_subagent_no_nest)'. Land it in review/ with a proof line under ## Completed — **Proof**: YYYY-MM-DD · <test commands> · pass."
 else
   APPEND_PROMPT="$APPEND_PROMPT
 - Building code and starting agents (plan start, work, subagents) is fast mode's job; here, file the task and name the next command for the user."

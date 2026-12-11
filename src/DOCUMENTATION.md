@@ -25,8 +25,9 @@ reads `review/`, ship `ship` → `done/`.
 3. **The AI runs the pipeline:** `chat` defines work; `work` builds, tests and
    polishes it, fixing what it finds. You sign off.
 
-One command drives it: `./sprint.sh` (`help` lists the commands, `status`
-shows where work stands); `GETSTARTED.md` covers installing and updating.
+One command drives it: `./sprint.sh` (`help` shows the main commands and
+offers to list them all, search, or walk you through; `status` shows where work
+stands); `GETSTARTED.md` covers installing and updating.
 
 **Words used here:**
 
@@ -42,8 +43,9 @@ shows where work stands); `GETSTARTED.md` covers installing and updating.
 - **person-only task**: an `**Owner**: human` task with no `## Results` section (a store listing, an approval); agents leave it where it sits and the person closes it with `./sprint.sh ship --accept <id>`; it holds a dependent only with `**Safety hold**: <why>`.
 - **plan states**: each plan reads in folder words from its members: backlog, next, doing (paused when no live run holds a member), review, done. A plan in `backlog/` waits for `work plan N`. A plan that needs you keeps its word, its note names the cause (`next (held on #N: <question>)`, a failed run, a stalled claim), and `plan check` exits 3.
 - **the next/ walk**: bare `chat`, a sweep of `next/` after a dependency check.
+- **Consequence**: a call that changes words people read, a stored or public name, or what a person can do; the record names what changes, what it replaces and why.
 - **card verdicts**: on a `chat <folder>` card, RELEVANT is still a real need; OUTDATED is done already, not real, or replaced by other work; STALE is still right but low priority.
-- **crew**: named AI sessions, one file each in `docs/crew/`; a member's *May touch* is its **lane**, the **lead** (`**Lead**: yes`) holds a plan and routes its tasks, and **emit** is sprint.sh handing its prompt to the agent already running it.
+- **crew**: named AI sessions, one file each in `docs/crew/`; a member's *May touch* is its **lane**, the **lead** (`**Lead**: yes`) holds a plan and routes its tasks, **emit** is sprint.sh handing its prompt to the agent already running it, and **exec** is sprint.sh running the AI CLI itself.
 
 ## Rules for AI agents
 
@@ -174,7 +176,7 @@ then `./sprint.sh ship --accept <N>`.
 ./sprint.sh start               # newcomers: idea → first plan
 ./sprint.sh newidea "..."       # idea (no name = AI Q&A)
 ./sprint.sh newfeature "..."    # feature (no name = AI Q&A)
-./sprint.sh newtask "..."       # task
+./sprint.sh newtask "..."       # task; --fixes N files a fix for task N
 ./sprint.sh newplan "Name" [ids]# plan; from:N gathers plan N's follow-ups, backlog the whole backlog
 ./sprint.sh newbug "..."        # bug report
 
@@ -196,7 +198,7 @@ then `./sprint.sh ship --accept <N>`.
 ./sprint.sh proof <id> ["cmd"]   # run tests, write its Proof
 
 # look — read-only
-./sprint.sh status              # where work stands, last run's cost, Next:
+./sprint.sh status              # where work stands, what runs now, Next:
 ./sprint.sh status <id>         # one task: folder, deps, proof, checks, why it waits
 ./sprint.sh search <keyword>    # search tasks
 ./sprint.sh history [record]    # finished work, newest first (--since <date>); record: write it down
@@ -242,9 +244,8 @@ Your CLI, provider, models and fast mode live in `docs/sprintbias.conf`
 ./sprint.sh -g work             # one run on Grok (-c / --claude for Claude Code)
 ```
 
-Set `TEST_SUITE` to your full test command (`TEST_SUITE=npm test`) for polish.
-`config set` writes yours; `help config` says which wins. `BUDGET_WORK` caps
-spending (Claude Code only); empty means no cap.
+Polish runs `TEST_SUITE`, your full suite (`TEST_SUITE=npm test`).
+`BUDGET_WORK` caps spending (Claude Code only); empty means no cap.
 
 ### Fast mode
 
@@ -265,13 +266,15 @@ environments. Its **`## Policy`** lines (**Build:**, **Test:**, **Audit:**) name
 its rule docs, which win over the defaults in `docs/sprintbias/guides/`. Only a
 person changes a rule: a correction settled in chat becomes a line there.
 `Check:` lines name fast commands that `work` runs as each task lands and `ship`
-runs before Tests. `profile` refreshes the map. A new project's
-stack goes in its **Build:** guide.
+runs before Tests. `profile` refreshes the map; a new project's stack goes in
+its **Build:** guide.
 
 **Standards are a loop.** Every design call follows a written rule in
-`docs/guides/` or `docs/designs/`: follow it, improve it when unclear, or write
-one from the closest example. **Known edges** in the map come from `ship --reject` (`help ship`);
-test the ones your change touches.
+`docs/guides/` or `docs/designs/`: follow it, improve it, or write one from
+the closest example and `docs/sprintbias/standards/`. `profile` offers your
+layers; ask any agent to adopt one, or
+`./sprint.sh chat` → "audit us against our standards".
+**Known edges** come from `ship --reject`; test those you touch.
 
 **Docs stay in step.** Work that changes what a source of truth describes
 updates it in the same task; governing sources (security policy, decisions,

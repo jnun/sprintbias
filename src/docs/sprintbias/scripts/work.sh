@@ -13,8 +13,6 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/work-lib.sh"
 # ── Argument parsing ────────────────────────────────────────────────
 # One plan-target reader (lib.sh): plan N / plan:N is a plan; a bare number is
 # a task. A bare N with no task but a plan N stops with "Did you mean".
-# The run's arguments as typed (from pipeline.sh when it ran first), for the emit line.
-_RUN_ARGS="${_SPRINTBIAS_WORK_ARGS-$*}"; unset _SPRINTBIAS_WORK_ARGS
 sprintbias_plan_args --bare "$@"
 set -- ${SPRINTBIAS_ARGS[@]+"${SPRINTBIAS_ARGS[@]}"}
 MAX_TASKS=999 PARALLEL=0 MAX_JOBS=2 NO_BREAK=0 FORCE=0 DRY_RUN=0 _NO_LIMITS=0 _STEADY=0
@@ -252,16 +250,15 @@ unset _NO_LIMITS
 
 # ── Preflight ───────────────────────────────────────────────────────
 AI_MODE="$(sprintbias_ai_mode)"
-# Emit mode says so first, with the way to run the pipeline yourself; a dry
-# run prints no prompts, so it gets no line.
+# Emit mode says so first (each prompt's banner closes with the exec command);
+# a dry run prints no prompts, so it gets no line.
 if [ "$AI_MODE" = emit ] && [ "$DRY_RUN" -eq 0 ]; then
   if command -v "$SPRINTBIAS_CLI" >/dev/null 2>&1; then
-    echo "▸ Emit mode: the prompts below are for the agent running this session. To run the pipeline yourself: SPRINTBIAS_MODE=exec ./sprint.sh${_SPRINTBIAS_RUN_FLAGS:+ $_SPRINTBIAS_RUN_FLAGS} work${_RUN_ARGS:+ $_RUN_ARGS}"
+    echo "▸ Emit mode: the prompts below are for the agent running this session."
   else
     echo "▸ Emit mode: no AI CLI found ($SPRINTBIAS_CLI is not on PATH), so the prompts below are for an agent to run. To run the pipeline yourself, install $SPRINTBIAS_CLI or pick another CLI: ./sprint.sh config"
   fi
 fi
-unset _RUN_ARGS _SPRINTBIAS_RUN_FLAGS
 
 mkdir -p "$LOG_DIR"
 
@@ -357,7 +354,29 @@ _outcome_brief() {
 _NAMED_FILES=() _NAMED_LEFT=0
 _NAMED_NOTES=()   # "id<US>why" for an id this run leaves where it is
 
+# _journal_open -> open this run's journal once (later calls keep it): one
+# JSONL record of the run; "run" (this pid), each task_claimed/task_started
+# and "run_end" (written on any exit) let sprintbias_run_live tell a live
+# doing/ task from an abandoned one. Writing it never fails a run.
+RUN_JOURNAL=""
+_journal_open() {
+  [ -z "$RUN_JOURNAL" ] || return 0
+  RUN_JOURNAL="${_SPRINTBIAS_RUN_JOURNAL:-$LOG_DIR/run-work-$(date +%Y%m%d-%H%M%S)-$$.jsonl}"
+  unset _SPRINTBIAS_RUN_JOURNAL
+  case "$RUN_JOURNAL" in /*) ;; *) RUN_JOURNAL="$PWD/$RUN_JOURNAL" ;; esac
+  if { mkdir -p "$LOG_DIR" && : > "$RUN_JOURNAL"; } 2>/dev/null; then _SB_JOURNAL="$RUN_JOURNAL"
+  else _SB_JOURNAL="-"; fi
+  sprintbias_journal run pid "$$"
+  trap 'sprintbias_journal run_end' EXIT
+}
+
 if [ ${#TASK_IDS[@]} -gt 0 ]; then
+  # A prerequisite named in the list resolves before its dependent, so the
+  # typed order never changes the result (ship reads a list the same way).
+  [ ${#TASK_IDS[@]} -eq 1 ] || { sprintbias_ids_by_deps "${TASK_IDS[@]}"; TASK_IDS=("${_sb_ids[@]}"); }
+  # Exec claims each task as it moves into doing/, before any readiness
+  # check, so no other run takes it meanwhile; emit's run ends at its prompt.
+  [ "$DRY_RUN" -eq 1 ] || [ "$AI_MODE" = emit ] || _journal_open
   for _nid in "${TASK_IDS[@]}"; do
     [ ${#TASK_IDS[@]} -eq 1 ] || echo "▸ #$_nid"
     _named_resolve "$_nid"
@@ -390,7 +409,7 @@ fi
 
 # One queue run owns the checkout. A preview moves nothing, and a single
 # task (work <id>) steps around tasks other runs hold, so neither locks.
-[ "$DRY_RUN" -eq 1 ] || [ "$_SINGLE" -eq 1 ] || sprintbias_run_lock work
+[ "$DRY_RUN" -eq 1 ] || [ "$_SINGLE" -eq 1 ] || sprintbias_run_lock work "${PLAN_ID:+plan $PLAN_ID}"
 
 # Doc follow-ups recorded by earlier runs (including emit runs, where the
 # agent routed the files) become backlog work before this run starts.
@@ -888,8 +907,8 @@ _PREREQ_ADVICE=()
 _PREREQ_BROKEN=()
 _PREREQ_FOLDED=()
 _seen_resume=" "
-for _f in ${_DOING_RESUME[@]+"${_DOING_RESUME[@]}"}; do
-  _seen_resume="$_seen_resume$(task_id "$_f") "
+for _f in ${_DOING_RESUME[@]+"${_DOING_RESUME[@]}"} ${TASK_FILES[@]+"${TASK_FILES[@]}"}; do
+  [[ "$_f" == "$WORKING_DIR"/* ]] && _seen_resume="$_seen_resume$(task_id "$_f") "
 done
 _seen_advice=" "
 _seen_broken=" "
@@ -959,7 +978,7 @@ _collect_prereqs_from() {
         [ -n "$path" ] || continue
         name="${path##*/}"
         # A live run owns it; its dependents wait for that run to land it.
-        sprintbias_run_live "$name" && continue
+        sprintbias_run_live "$name" "$$" && continue
         # So does the crew member it is routed to.
         _routed_to "$path" >/dev/null && continue
         if _done_in_doing "$path"; then
@@ -1274,17 +1293,11 @@ if [ "$AI_MODE" = "emit" ]; then
 fi
 
 # ── Run journal (exec only) ──────────────────────────────────────────
-# One JSONL record of the queue; "run" (this pid) and "run_end" let sprintbias_run_live tell
-# a live doing/ task from an abandoned one. Writing it never fails a run.
-RUN_JOURNAL="${_SPRINTBIAS_RUN_JOURNAL:-$LOG_DIR/run-work-$(date +%Y%m%d-%H%M%S)-$$.jsonl}"
-unset _SPRINTBIAS_RUN_JOURNAL
-case "$RUN_JOURNAL" in /*) ;; *) RUN_JOURNAL="$PWD/$RUN_JOURNAL" ;; esac
+# A named run opened it before its first move (_journal_open); this keeps
+# what it wrote and exports it to the sessions.
+_journal_open
 _IN_PIPELINE="${_SPRINTBIAS_PIPELINE:-}"; unset _SPRINTBIAS_PIPELINE
-if { : > "$RUN_JOURNAL"; } 2>/dev/null; then
-  _SB_JOURNAL="$RUN_JOURNAL"; export SPRINTBIAS_RUN_JOURNAL="$RUN_JOURNAL"
-else
-  _SB_JOURNAL="-"; unset SPRINTBIAS_RUN_JOURNAL
-fi
+[ "$_SB_JOURNAL" = "-" ] || export SPRINTBIAS_RUN_JOURNAL="$RUN_JOURNAL"
 
 # Open the journal with the plan for this run (basenames, in launch order).
 _journal_plan=""

@@ -143,6 +143,13 @@ check "models (grok-build, grok fails): aliases" '[ "$RC" = 0 ] && [[ "$OUT" == 
 echo "walk, help, unknown"
 sb config
 check "bare config needs a terminal: exit 1" '[ "$RC" = 1 ] && [[ "$OUT" == *"needs a terminal"* && "$OUT" == *"config set"* ]]'
+# Guards: the walk's "(tier default)" choice stores no pin, so a one-run
+# -c/-g switch never warns about a model the person did not choose.
+eval "$(sed -n '/^walk_model_value() {/,/^}/p' "$ROOT/docs/sprintbias/scripts/config.sh")"
+check "walk choice [1] (claude tier default) saves MODEL_DEFAULT empty" '[ -z "$(walk_model_value 1 opus claude-opus-5-5 claude-sonnet-5-5)" ]'
+check "walk choice [1] (grok tier default) saves MODEL_DEFAULT empty"   '[ -z "$(walk_model_value 1 grok-4.5 grok-4)" ]'
+check "walk choice [3] saves its id"                                    '[ "$(walk_model_value 3 opus claude-opus-5-5 claude-sonnet-5-5)" = claude-sonnet-5-5 ]'
+check "the walk saves through walk_model_value"                         'grep -q "new_model=\"\$(walk_model_value" "$ROOT/docs/sprintbias/scripts/config.sh"'
 sb config --help
 check "--help lists show / set / models"     '[ "$RC" = 0 ] && [[ "$OUT" == *"config show"* && "$OUT" == *"config set"* && "$OUT" == *"config models"* ]]'
 sb config bogus

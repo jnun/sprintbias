@@ -886,6 +886,133 @@ echo "more" >> "$TMPDIR/README.md"
 output=$(bash "$TMPDIR/docs/sprintbias/scripts/profile.sh" check 2>&1 || true)
 assert_contains "A change to a listed source reads stale" "$output" "may be out of date"
 
+# Task 829: profile offers the matching standards, from _index.md ## Stacks.
+echo "Test 18: every layer the Stacks table names has a folder"
+_idx="$SPRINTBIAS_SRC/standards/_index.md"
+_layers=$(awk '/^## /{on=($0=="## Stacks")} on && /\t/ && !/^Stack\t/' "$_idx" \
+    | awk -F'\t+' '{print $2}' | tr ',' '\n' | tr -d ' ' | sort -u)
+assert_contains "Stacks: FastAPI API row" "$(grep '^FastAPI API' "$_idx")" "fastapi"
+assert_contains "Stacks: Next.js web row" "$(grep '^Next.js web' "$_idx")" "nextjs"
+assert_contains "Stacks: native clients row" "$(grep '^API with native iOS and Android clients' "$_idx")" "ios, android"
+for _l in $_layers; do
+    if [ -d "$SPRINTBIAS_SRC/standards/$_l" ]; then echo "  PASS: layer $_l has a folder"; PASS=$((PASS + 1))
+    else echo "  FAIL: layer $_l named in ## Stacks has no folder"; FAIL=$((FAIL + 1)); fi
+done
+[ -n "$_layers" ] || { echo "  FAIL: ## Stacks names no layers"; FAIL=$((FAIL + 1)); }
+assert_contains "Adopt routine: From line per file" "$(cat "$_idx")" 'From: docs/sprintbias/standards/<layer>/<file>.md, Updated <date>'
+assert_contains "Adopt routine: existing guide is skipped" "$(cat "$_idx")" "When it exists, the layer is already adopted: leave it as written and stop."
+assert_contains "Adopt routine: records a Sources of truth line" "$(cat "$_idx")" "Add one line under ## Sources of truth in \`docs/project.md\`"
+
+echo "Test 19: the prompt offers standards in create and update mode"
+setup
+mkdir -p "$TMPDIR/docs/sprintbias/standards"
+cp "$_idx" "$TMPDIR/docs/sprintbias/standards/_index.md"
+_render
+assert_contains "Create: runs as create" "$output" "Creating project profile"
+assert_contains "Create: points at ## Stacks" "$prompt" 'match it to a row of the ## Stacks table in
+`docs/sprintbias/standards/_index.md`'
+assert_contains "Create: adopt, own document, or later" "$prompt" "adopt it, point at
+the team's own document for it, or later."
+assert_contains "Create: one round" "$prompt" "In your one round of questions, offer each layer"
+assert_contains "Create: follows ## Adopt" "$prompt" "follow ## Adopt"
+assert_contains "Create: write rule widens to absent adopted guides" "$prompt" 'Beyond that rule, create `docs/guides/<layer>.md` for each layer the person
+  adopted, only when that file is absent.'
+assert_not_contains "Create: no stray backslash" "$prompt" '\`'
+printf '# Project Profile\n**Language:** Go\n\n**Checked:** 2026-09-29\n' > "$TMPDIR/docs/project.md"
+_render
+assert_contains "Update: runs as update" "$output" "Updating existing profile"
+assert_contains "Update: points at ## Stacks" "$prompt" "## Stacks table in"
+assert_contains "Update: re-offers layers the map does not name" "$prompt" "does not name yet"
+assert_contains "Update: map-only rule stays" "$prompt" "You may only write to docs/project.md. Do not modify any other files."
+assert_contains "Update: write rule widens to absent adopted guides" "$prompt" 'create `docs/guides/<layer>.md` for each layer the person'
+
+echo "Test 20: without the library, no offer and the plain write rule"
+setup
+_render
+assert_not_contains "Create: no standards offer" "$prompt" "STANDARDS:"
+assert_not_contains "Create: no adopt write rule" "$prompt" "docs/guides/<layer>.md"
+printf '# Project Profile\n**Language:** Go\n\n**Checked:** 2026-09-29\n' > "$TMPDIR/docs/project.md"
+_render
+assert_not_contains "Update: no standards offer" "$prompt" "STANDARDS:"
+assert_contains "Update: plain write rule" "$prompt" "You may only write to docs/project.md. Do not modify any other files."
+assert_not_contains "Update: no adopt write rule" "$prompt" "docs/guides/<layer>.md"
+
+# Task 830: profile check names each adopted guide whose standard moved on.
+# Fixture standards and guides live in the temp project, so the shipped
+# standards' dates never matter here.
+echo "Test 21: an adopted guide older than its standard"
+setup
+_S="$TMPDIR/docs/sprintbias/standards"; _G="$TMPDIR/docs/guides"
+mkdir -p "$_S/auth" "$_S/db" "$_S/api" "$_S/ui" "$_G" "$TMPDIR/src"
+printf '# Auth\n\nWho.\n\nUpdated: 2026-12-10\n\n## Rules\n' > "$_S/auth/README.md"
+printf '# Db\n\nData.\n\nUpdated: 2026-11-01\n' > "$_S/db/README.md"
+printf '# Api\r\n\r\nUpdated: 2026-12-01\r\n' > "$_S/api/README.md"
+printf '# Ui\n\nUpdated: someday\n' > "$_S/ui/README.md"
+printf '# Auth\nFrom: docs/sprintbias/standards/auth/README.md, Updated 2026-11-01\n\n## Rules\n' > "$_G/auth.md"
+printf '# Db\n- From: docs/sprintbias/standards/db/README.md, Updated 2026-11-01\n' > "$_G/db.md"
+printf '# Gone\nFrom: docs/sprintbias/standards/gone/README.md, Updated 2026-11-01\n' > "$_G/gone.md"
+printf '# Team\n\n- Use tabs.\n' > "$_G/team.md"
+printf '# Bad\nFrom: docs/sprintbias/standards/auth/README.md, Updated last week\n' > "$_G/bad.md"
+printf '# Api\r\nFrom: docs/sprintbias/standards/api/README.md, Updated 2026-11-15\r\n' > "$_G/api.md"
+printf '# Ui\nFrom: docs/sprintbias/standards/ui/README.md, Updated 2026-11-15\n' > "$_G/ui.md"
+cat > "$TMPDIR/docs/project.md" << 'EOF2'
+# Project Profile
+**Language:** Bash
+
+## Code
+**Structure:** `src/` app code
+
+**Checked:** 2026-09-29
+EOF2
+( cd "$TMPDIR" && source docs/sprintbias/lib.sh && sprintbias_map_stamp ) >/dev/null 2>&1 || true
+rc=0
+output=$(cd "$TMPDIR" && NO_COLOR=1 bash docs/sprintbias/scripts/profile.sh check 2>&1) || rc=$?
+assert_exit_code "Stale standard: a current map still exits 0" "0" "$rc"
+assert_contains "Stale standard: map reported current" "$output" "Project map is current"
+assert_contains "Newer standard: names guide and standard" "$output" "▸ Standard updated: docs/guides/auth.md copied docs/sprintbias/standards/auth/README.md from 2026-11-01; it is now 2026-12-10"
+assert_not_contains "Equal standard: no line" "$output" "docs/guides/db.md"
+assert_contains "Missing standard: one line says so" "$output" "▸ Standard gone: docs/guides/gone.md names docs/sprintbias/standards/gone/README.md, which no longer ships"
+assert_not_contains "No From: line: the team's guide is left alone" "$output" "team.md"
+assert_not_contains "Malformed guide date: skipped" "$output" "docs/guides/bad.md"
+assert_not_contains "Malformed standard date: skipped" "$output" "docs/guides/ui.md"
+assert_contains "CRLF: dates read clean" "$output" "docs/guides/api.md copied docs/sprintbias/standards/api/README.md from 2026-11-15; it is now 2026-12-01 —"
+_n=$(grep -c '^▸ Standard' <<<"$output" || true)
+assert_exit_code "One line per stale or gone From: line (auth, gone, api)" "3" "$_n"
+# Polish: an agent copies ## Adopt's backticked From: form as written, or
+# dresses it as markdown; each still reads, and prose that merely mentions
+# a From: never does.
+mkdir -p "$TMPDIR/dressed"; mv "$_G"/*.md "$TMPDIR/dressed/"
+_F='docs/sprintbias/standards/auth/README.md'
+printf '# A\n`From: %s, Updated 2026-11-01`\n' "$_F" > "$_G/tick.md"
+printf '# A\n> From: %s, Updated 2026-11-01\n' "$_F" > "$_G/quote.md"
+printf '# A\n*From: %s, Updated 2026-11-01*\n' "$_F" > "$_G/em.md"
+printf '# A\nFrom: %s, updated 2026-11-01.\n' "$_F" > "$_G/lower.md"
+printf '# A\nCopied From: %s, Updated 2026-11-01\n' "$_F" > "$_G/prose.md"
+output=$(cd "$TMPDIR" && NO_COLOR=1 bash docs/sprintbias/scripts/profile.sh check 2>&1 || true)
+for _d in tick quote em lower; do
+    assert_contains "Dressed From: ($_d) reads as stale" "$output" "▸ Standard updated: docs/guides/$_d.md copied"
+done
+assert_not_contains "Prose that mentions From: is no From: line" "$output" "docs/guides/prose.md"
+rm -f "$_G"/*.md; mv "$TMPDIR/dressed/"*.md "$_G/"
+rm -f "$TMPDIR/docs/project.md"
+rc=0
+output=$(cd "$TMPDIR" && NO_COLOR=1 bash docs/sprintbias/scripts/profile.sh check 2>&1) || rc=$?
+assert_exit_code "Stale standard: a failing map still exits 1" "1" "$rc"
+assert_contains "Failing map: stale lines still print" "$output" "▸ Standard updated: docs/guides/auth.md"
+
+echo "Test 22: a refresh offers the changed rules"
+printf '# Project Profile\n**Language:** Go\n\n**Checked:** 2026-09-29\n' > "$TMPDIR/docs/project.md"
+_render
+assert_contains "Refresh: drift block carries the stale line" "$prompt" "The no-AI check already found:"
+assert_contains "Refresh: stale line in the prompt" "$prompt" "▸ Standard updated: docs/guides/auth.md copied docs/sprintbias/standards/auth/README.md from 2026-11-01; it is now 2026-12-10"
+assert_contains "Refresh: gone line in the prompt" "$prompt" "▸ Standard gone: docs/guides/gone.md"
+assert_contains "Refresh: offers merge or keep" "$prompt" "offer to merge the new rules into the guide or keep"
+assert_contains "Refresh: may edit the named guide" "$prompt" 'edit an adopted guide a "Standard updated" line names'
+rm -f "$_G"/*.md
+_render
+assert_not_contains "Refresh: nothing stale, no merge offer" "$prompt" "offer to merge the new rules"
+assert_not_contains "Refresh: nothing stale, no guide edits" "$prompt" "edit an adopted guide"
+
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] && exit 0 || exit 1

@@ -11,7 +11,7 @@ map's **Test:** line, adds to these and wins where they differ.
 - Each test sets up what it needs (its own data, folders and stubs) and runs the same without the local .env, live keys, network or clock.
 - Each test case names, in one line, the real failure or user scenario it guards (a `- fail:` line, a breaker case, a bug report, or a step a person takes), never a guess about what might break.
 - Log a failing test under ## Test log, explain it and fix it before the task lands.
-- A check only a person can make goes under ## Signoff (human) and joins the plan's human test.
+- A check only a person can make goes under ## Signoff (human) and moves into the plan's human test.
 
 ## Rule format
 
@@ -32,7 +32,7 @@ with neither is judged by the reviewer. Rules in a fenced block are examples.
 
 - Build the smallest testable outcome first, then grow it.
 - Audit a failing test before the code: one that leans on the local .env, keys, network or clock is wrong; make it set up what it needs, or skip without it, and record why.
-- Fix each known bug in any code the change reaches, this task's or not, as deep as a solid result needs; a step only a crew lane's owner runs goes to that owner. Never park a known failure.
+- Fix each known bug in any code the change reaches, this task's or not, as deep as a solid result needs; a step only a crew lane's owner runs goes to that owner.
 - Re-run until green. Only a failure still unexplained lands without **Proof**.
 
 ## Edge cases

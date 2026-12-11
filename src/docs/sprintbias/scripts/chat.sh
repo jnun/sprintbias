@@ -225,8 +225,12 @@ fi
 # The next dependency is defined in a fresh context, handed off through its
 # file: emit mode on orchestration-capable tiers spawns a subagent; otherwise
 # the person runs the command in a new window.
-if [ "$(sprintbias_ai_mode)" = "emit" ] && sprintbias_orchestration_capable; then
-  _CONTINUE_INSTR="$(sprintbias_subagent_spawn_phrase "<next-id>" chain) with this instruction: '$(sprintbias_subagent_no_nest) Run ./sprint.sh chat <next-id>, carry it toward READY, then report its open questions with Suggestions and the next id it names.' Launch each reported id the same way, and tell the person."
+# A spawned chain worker (SPRINTBIAS_WORKER=1, set by that spawn instruction)
+# reports the next id back instead: nesting depth is one.
+if sprintbias_is_worker; then
+  _CONTINUE_INSTR="Stop here and report the next id back to the session that spawned you; it launches the next link."
+elif [ "$(sprintbias_ai_mode)" = "emit" ] && sprintbias_orchestration_capable; then
+  _CONTINUE_INSTR="$(sprintbias_subagent_spawn_phrase "<next-id>" chain), instructed: '$(sprintbias_subagent_no_nest) Run SPRINTBIAS_WORKER=1 ./sprint.sh chat <next-id>, carry it toward READY, then report its open questions with Suggestions and the next id it names.' Launch each reported id the same way, and tell the person."
 else
   _CONTINUE_INSTR="Name the next task and the command for a fresh window: ./sprint.sh chat <next-id>"
 fi

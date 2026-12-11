@@ -129,7 +129,8 @@ has "test.md: a test per Done when case" "$TG" "Prove each Done when case with a
 has "test.md: a known bug is fixed now" "$TG" "Fix each known bug in any code the change reaches"
 has "test.md: as deep as needed"   "$TG" "as deep as a solid result"
 has "proof rule: lists Edges found"   "$R" "### Edges found"
-has "test.md: never park a failure" "$TG" "Never park a known failure"
+lacks "test.md: the fix line ends on its path" "$TG" "Never park"
+has "test.md: a person check moves into the human test" "$TG" "moves into the plan's human test"
 setup
 run_exec >/dev/null
 P="$(prompts | awk '/^=====$/{exit} {print}')"

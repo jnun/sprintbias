@@ -4,6 +4,7 @@ Usage:
   ./sprint.sh newtask "Add login endpoint"
   ./sprint.sh newtask "Add login endpoint" user-auth
   ./sprint.sh newtask "Rework the login copy" --from-plan 24
+  ./sprint.sh newtask "Login rejects a valid email" --fixes 42
 
 Pass an optional feature name as the second argument to set the task's
 **Feature** field to /docs/features/<name>.md.
@@ -14,20 +15,15 @@ It stays out of plan N; once plan N is done, `./sprint.sh newplan "…" from:N`
 groups every such follow-up into the next plan. chat plan, plan think, and
 polish set it for you.
 
-Tasks get an auto-assigned ID and the task template. The file is created
-ready to edit — fill in **Problem** (high-level
-what is wrong), **Done when (automated)** (what done looks like, with the
-test or command that proves it) and **Signoff (human)** (what a person checks)
-yourself, or
-run `./sprint.sh chat <id>` to develop them conversationally. Notes and
-References are optional hints and paths; how to implement is the developer's
-call.
+--fixes N (or #N) files a fix for existing task N: it sets **Fixes**: #N and
+**Found by** (`agent` inside an AI agent session, else `person`).
 
-The header stamps **Plan** (which `docs/plans/N-…` this belongs to),
-**Depends on** (prerequisite task IDs), **Dependents** (the reverse edge —
-task IDs that wait on this one), and **Tests** (suite scripts that prove
-Done when (automated) for `ship`), all defaulting to `none`.
+Tasks get an auto-assigned ID and the task template. Fill in **Problem**
+(what is wrong), **Done when (automated)** (each check with the test that
+proves it) and **Signoff (human)** (what a person checks) yourself, or run
+`./sprint.sh chat <id>`. Notes and References are optional hints.
 
-**Dependents** is the reverse of **Depends on**: graph metadata; the folder is the status.
-**Tests** is what `ship` runs to close (`docs/tests/*.sh` only); guides to
-read while building go under `## References`.
+The header stamps **Plan** (its `docs/plans/N-…`), **Depends on**
+(prerequisite task IDs), **Dependents** (task IDs that wait on this one) and
+**Tests** (the `docs/tests/*.sh` scripts `ship` runs to close), all `none` by
+default; guides to read while building go under `## References`.

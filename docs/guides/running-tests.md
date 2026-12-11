@@ -104,7 +104,11 @@ Rule		Do
 Shell		Bash 3.2 safe; run touched scripts under /bin/bash on macOS
 Counters	PASS and FAIL, final line Results: N passed, M failed, exit 1 on any fail
 Sandbox		A mktemp -d project with a trap cleanup; never the live board
-AI			A stub CLI on PATH or emit mode; no network in tiers 0-2
+AI			A stub CLI on PATH or emit mode; no network in tiers 0-2; a faked AI step prints its result with stub_result from docs/tests/lib-work-stub.sh (test-ai-stub.sh guards it)
+Terminal	Drive a pseudo-terminal only through docs/tests/lib-pty.sh: pty_run, then pty_tally before Results
+Env		Unset inherited SPRINTBIAS_* at the start
+Processes	Scope process checks to the script's own pids or a unique mark
+Waits		Wait on a condition with a deadline, not a fixed sleep
 Coverage	The header comment says what the script covers
 Timing		Assert event order (sequence numbers, a log's line order, or a marker the slow side writes only when it finishes), not elapsed seconds; speed is a count of work done; a duration the code promises (a timeout, a wake before a poll) is checked against a margin a loaded machine still meets
 
@@ -186,8 +190,14 @@ Paste this when asked to "test everything".
 [ ] 6. Run each changed command here: ./sprint.sh help <cmd>, ./sprint.sh <cmd>
 [ ] 7. Setup, provider or ship path touched: ask the maintainer to run
        ./release.sh and the fresh-install check
-[ ] 8. Report the tiers run, failures, and what was skipped and why
+[ ] 8. Before a release: oldest standard Updated: date over 90 days old
+       runs the standards refresh first
+[ ] 9. Report the tiers run, failures, and what was skipped and why
 ```
+
+Step 8's oldest date comes from
+`grep -rh '^Updated:' docs/sprintbias/standards | sort | head -1 | cut -d' ' -f2`; the routine is
+[standards-refresh.md](./standards-refresh.md).
 
 Inside an agent session, run commands in emit mode so no nested CLI starts.
 A one-run provider flip is `./sprint.sh -g …` or `-c …`. Moving this repo's

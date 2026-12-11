@@ -17,6 +17,9 @@
 #      routes it (REVIEW writes its ## Completed).
 #   7. (#783) A stale project map warns once per run, before the first stage;
 #      work count N and plan start N alone warn once each; a current map, never.
+#   8. (#836) Each emit banner of work, plan start and ship plan:N ends with the
+#      exec command as typed (no CLI: the config line); an exec run inside an
+#      agent session runs to the end and frees the run lock.
 #
 # Discovered by run-all.sh (test-*.sh). Dev-only (does not ship).
 
@@ -184,6 +187,52 @@ hasnt "a current map: bare work prints no map line" "$out" "Project map"
 hasnt "…work count 1 none" "$(run work count 1)" "Project map"
 board; map 3
 hasnt "…plan start 2 none" "$(run plan start 2)" "Project map"
+
+echo "Test: a queue run holds the run lock through polish, then frees it"
+board
+printf 'TEST_SUITE=cat docs/tmp/run.lock >> %s/lock-seen; bash t/bug.sh\n' "$TMP" >> "$B/docs/sprintbias.conf"
+out="$(run work plan:1)"
+has "polish ran" "$out" "Polish plan 1:"
+has "the suite under polish saw the run's lock, with its plan" "$(cat "$TMP/lock-seen" 2>/dev/null)" " work "
+has "…naming plan 1" "$(cat "$TMP/lock-seen" 2>/dev/null)" "plan 1"
+[ ! -f "$B/docs/tmp/run.lock" ] && ok "the finished run frees the lock" || bad "the finished run frees the lock"
+
+echo "Test 8: (#836) each emit banner names the command that runs the step as its own process"
+# emit ARG… -> ./sprint.sh ARG… in emit mode; a grok stub on PATH serves -g.
+mkdir -p "$TMP/bin"; ln -sf "$STUB" "$TMP/bin/grok"
+emit() { (cd "$B" && PATH="$TMP/bin:$PATH" SPRINTBIAS_MODE=emit SPRINTBIAS_CLI="$STUB" bash sprint.sh "$@" </dev/null 2>&1) || true; }
+# banners LABEL OUT LINE -> OUT has banners, and the line after each closing rule is LINE
+banners() {
+  local n m
+  n="$(grep -c '^── SprintBias: run the following in this session' <<<"$2" || true)"
+  m="$(awk -v want="$3" 'p { if ($0 == want) c++; p=0 } /^─+$/ { p=1 } END { print c+0 }' <<<"$2")"
+  [ "$n" -gt 0 ] && [ "$n" = "$m" ] && ok "$1 ($n banner(s))" || bad "$1 ($n banner(s), $m ending with: $3)"
+}
+X="▸ Or run it as its own process and watch ./sprint.sh status: SPRINTBIAS_MODE=exec ./sprint.sh"
+# guards: an agent in a session runs work/plan start and needs the real-run command, flags and args kept.
+board
+banners "work: every banner ends with the exec command, flags and args kept" \
+  "$(emit -g --fast work 101 --safe --hours 2 --model opus)" "$X -g --fast work 101 --safe --hours 2 --model opus"
+board
+banners "plan start: every banner ends with the exec command" "$(emit plan start 2)" "$X plan start 2"
+board
+run work plan:1 --no-break >/dev/null; rm -f "$B/docs/tmp/polish-plan-1.pass"
+banners "ship plan:N: every polish banner ends with the exec command" "$(emit ship plan:1)" "$X ship plan:1"
+# guards: no CLI installed, so the exec command would fail; the banner sends the person to config.
+board
+banners "no CLI on PATH: each banner ends with the config line" \
+  "$( (cd "$B" && SPRINTBIAS_MODE=emit SPRINTBIAS_CLI=no-such-cli-777 bash sprint.sh work 101 </dev/null 2>&1) || true)" \
+  "▸ No AI CLI found (no-such-cli-777 is not on PATH): install the CLI or pick another: ./sprint.sh config"
+# guards: the exec line belongs to work, plan start and ship; plan think and other commands keep their banner.
+board
+hasnt "plan think: no exec line" "$(emit plan think 2)" "SPRINTBIAS_MODE=exec"
+# guards: the agent then runs the exec command from inside its own session.
+echo "Test 8b: an exec run inside an agent session runs to the end and frees the lock"
+board
+out="$(CLAUDECODE=1 SPRINTBIAS_IN_AGENT=1 run work plan:1 --no-break)"
+hasnt "the run prints no emit banner" "$out" "SprintBias: run the following"
+eq  "its stub sessions ran: both members landed in review/" "$(ls "$B/docs/tasks/review" | tr '\n' ' ')" "101-thing-101.md 102-thing-102.md "
+[ ! -f "$B/docs/tmp/run.lock" ] && ok "the finished run frees the lock" || bad "the finished run frees the lock"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

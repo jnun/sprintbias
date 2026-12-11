@@ -2,6 +2,7 @@
 === Project Status ===
 
 Mode:   fast: off  (switch with ./sprint.sh config set FAST on|off)
+Running now: no work or ship run
 
 Tasks:  (a task's folder is its state)
   Backlog:  5     waiting to be planned
@@ -15,11 +16,10 @@ Yours (only you can do these):  done it? close it
   131-member  (backlog/)
     ./sprint.sh ship --accept 131
 
-In progress:  a run is working these
-  100-member
-  110-member
-  40-member
-  If a run stopped, resume its task: ./sprint.sh work <id> --force
+In progress:  claimed by a run
+  100-member  (no live run → ./sprint.sh work 100 --force)
+  110-member  (no live run → ./sprint.sh work 110 --force)
+  40-member  (running now)
 
 Waiting for sign-off (review/):  built; sign off what you agree with
   140-member  (no Tests: your sign-off → ./sprint.sh ship --accept 140)
@@ -166,7 +166,7 @@ Next: ./sprint.sh work plan 4
   Shape:       2 members · critical path 1 task · widest 2 at once
 
   Member Folder    Definition  Standing
-  #50    review    defined     landed
+  #50    review    defined     in review
   #51    next      defined     open
 
   Why it is not in review:
@@ -187,7 +187,7 @@ Next: ./sprint.sh work plan 5
   Shape:       2 members · critical path 1 task · widest 2 at once
 
   Member Folder    Definition  Standing
-  #60    review    defined     landed
+  #60    review    defined     in review
   #61    next      defined     open
 
   Why it is not in review:
@@ -234,8 +234,8 @@ Next: ./sprint.sh work 71
   Shape:       2 members · critical path 1 task · widest 2 at once
 
   Member Folder    Definition  Standing
-  #80    review    defined     landed
-  #81    review    defined     landed
+  #80    review    defined     in review
+  #81    review    defined     in review
 
 Plan 8 reads review: every member in review. To close it:
   1. Approve:  ./sprint.sh ship plan:8
@@ -351,7 +351,7 @@ Next: ./sprint.sh ship --accept 131
   Shape:       2 members · critical path 1 task · widest 1 at once · missing 1
 
   Member Folder    Definition  Standing
-  #140   review    defined     landed
+  #140   review    defined     in review
   #141   missing   no task file found
 
   ⚠ 1 member(s) have no task file — listed in the plan but not on disk.
@@ -374,7 +374,7 @@ Next: ./sprint.sh chat plan 14
   Shape:       1 member · critical path 1 task · widest 1 at once
 
   Member Folder    Definition  Standing
-  #150   review    defined     unproven
+  #150   review    defined     in review, unproven
 
   ⚠ in review, unproven (review/, no **Proof**: line): #150
     Add the proof line under ## Completed once the targeted tests pass.

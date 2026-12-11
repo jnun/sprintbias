@@ -8,18 +8,20 @@ lists under it name a command per item:
 - **Yours** — person work (`**Owner**: human`), a decision task among it:
   write the answer under its `## Decision`, then
   `./sprint.sh ship --accept <id>`.
-- **In progress** — a run has it; if that run stopped,
-  `./sprint.sh work <id> --force` resumes it.
+- **In progress** — each `doing/` task reads `running now`, or `no live run`
+  with the `./sprint.sh work <id> --force` that resumes it.
 - **Waiting for sign-off** — `review/` is built work. Tests
   set → `./sprint.sh ship <id>` runs them and closes it green. No Tests →
   your sign-off, `./sprint.sh ship --accept <id>`. A human test is yours to
   run; write what you saw under its `## Results`.
 
-Plans print one line each, as bare `./sprint.sh plan check` does:
-`plan N  <word>  <title>  (note)`, in the folder words; a plan that needs you
-keeps its word and the note names the first cause (`next (held on #N:
-<question>)`). `./sprint.sh plan check <id>` is the drill-down: each cause,
-each member, and its command.
+**Running now**, under **Last run**, names the `work` or `ship` run that owns
+this checkout: its plan, start time, pid (`kill <pid>` stops it) and tasks.
+Check it before you start a run.
+
+Plans print one line each, as bare `./sprint.sh plan check` does; a plan that
+needs you keeps its folder word and the note names the first cause.
+`./sprint.sh plan check <id>` drills down to each cause, member and command.
 
 It ends like every command: one plain result line, then
 `Next: ./sprint.sh …`, the single best step for the whole project (ready work
@@ -47,8 +49,7 @@ Read-only, no AI. Why one task sits where it does:
 It ends with one result line and `Next: ./sprint.sh …`: `chat <id>` for an
 undefined task, `status <dep>` while it waits on another task, `work <id>`
 for ready or stuck work, `ship <id>` for work in review with Tests,
-`ship --accept <id>` for your sign-off. A task in no plan gets the task
-form (`work <id>`) wherever a plan command would go.
+`ship --accept <id>` for your sign-off.
 
 A bare number always means a task. `007` and `#7` read as 7. An unknown id
 prints `No task N.` and exits 1; when a plan has that id, the line

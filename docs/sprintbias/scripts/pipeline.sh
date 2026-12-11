@@ -22,7 +22,6 @@ source "$SCRIPT_DIR/gate-lib.sh"
 source "$SCRIPT_DIR/polish-lib.sh"
 
 # ── Arguments ───────────────────────────────────────────────────────
-_RAW_ARGS="$*"  # as typed, for work.sh's emit line (--model, --safe, --hours stop here)
 sprintbias_plan_args --bare --cmd work "$@"
 set -- ${SPRINTBIAS_ARGS[@]+"${SPRINTBIAS_ARGS[@]}"}
 HOURS=0; SAFE=0; DIRECT=0; NOBREAK=0; SCOPE_PLAN=""; SCOPE_TASK=""
@@ -52,7 +51,7 @@ done
 # work.sh checks the flags once, with its own messages, before any stage runs.
 _SPRINTBIAS_ARGS_ONLY=1 bash "$SCRIPT_DIR/work.sh" ${ALL[@]+"${ALL[@]}"} < /dev/null > /dev/null || exit 1
 if [ "$DIRECT" -eq 1 ] || [ "$(sprintbias_ai_mode)" = emit ]; then
-  _SPRINTBIAS_WORK_ARGS="$_RAW_ARGS" exec bash "$SCRIPT_DIR/work.sh" ${ALL[@]+"${ALL[@]}"}
+  exec bash "$SCRIPT_DIR/work.sh" ${ALL[@]+"${ALL[@]}"}
 fi
 
 NEXT_DIR="docs/tasks/next"; DOING_DIR="docs/tasks/doing"
@@ -68,6 +67,13 @@ JOURNALS=("$_SB_JOURNAL")
 export SPRINTBIAS_POLISH_FILED_LIST="docs/tmp/work-filed-$$.list"
 : > "$SPRINTBIAS_POLISH_FILED_LIST"
 trap 'rm -f "$SPRINTBIAS_POLISH_FILED_LIST"' EXIT
+# A queue run owns the checkout from its first round through polish, so status
+# shows it and a second run stops; each round's work.sh runs under this lock.
+if [ -z "$SCOPE_TASK" ]; then
+  sprintbias_run_lock work "${SCOPE_PLAN:+plan $SCOPE_PLAN}"
+  trap 'rm -f "$SPRINTBIAS_POLISH_FILED_LIST"
+    [ "$(cut -d" " -f1 docs/tmp/run.lock 2>/dev/null)" = "$$" ] && rm -f docs/tmp/run.lock || true' EXIT
+fi
 
 # ── Scope ───────────────────────────────────────────────────────────
 # _in_scope NAME -> 0 when the task file NAME belongs to this run's scope.

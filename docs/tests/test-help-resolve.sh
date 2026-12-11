@@ -3,8 +3,9 @@
 # shellcheck disable=SC2016
 # Test: conversational help — `./sprint.sh help <plain words>` resolves words to
 # one command (exact → joined → registry keywords), a candidate list (exit 0) or
-# a miss (exit 1); bare help stays the static list off a terminal and ends with
-# the live prompt on one (SPRINTBIAS_HELP_TTY=1 simulates it); a miss offers the
+# a miss (exit 1); bare help stays the static list off a terminal and opens the
+# menu on one (SPRINTBIAS_HELP_TTY=1 simulates it): the main commands, then
+# 1 list, 2 search, 3 walk through (learn, stubbed); a search miss offers the
 # read-only AI (scripts/help-ask.sh, stubbed here — no real AI runs).
 # Runs on a temp board that mirrors an install.
 
@@ -32,11 +33,11 @@ export NO_COLOR=1
 
 sb() { (cd "$B" && ./sprint.sh "$@" 2>&1) || true; }
 rc() { (cd "$B" && ./sprint.sh "$@" >/dev/null 2>&1); echo $?; }
-# tty_help INPUT — bare help on a simulated terminal, INPUT typed at the prompts.
+# tty_help INPUT — bare help on a simulated terminal, INPUT typed at the menu.
 tty_help() { (cd "$B" && printf '%b' "$1" | SPRINTBIAS_HELP_TTY=1 ./sprint.sh help 2>&1) || true; }
 tty_rc() { (cd "$B" && printf '%b' "$1" | SPRINTBIAS_HELP_TTY=1 ./sprint.sh help >/dev/null 2>&1); echo $?; }
 
-PROMPT="What command would you like to understand better? (Enter to skip)"
+PROMPT="Choose 1, 2 or 3 (Enter to quit):"
 
 echo "Syntax"
 check "sprint.sh parses"   'bash -n "$ROOT/sprint.sh"'
@@ -50,6 +51,7 @@ check "work --help matches help work"      '[ "$(sb work --help)" = "$out" ]'
 out="$(sb help </dev/null)"
 check "bare help off a terminal → list"    '[[ "$out" == *"Create:"* && "$out" == *"help <command>"* ]]'
 check "bare help off a terminal → no prompt" '[[ "$out" != *"$PROMPT"* ]]'
+check "bare help off a terminal → no menu"  '[[ "$out" != *"Walk me through"* ]]'
 check "bare help </dev/null exits 0"       '[ "$(cd "$B" && ./sprint.sh help </dev/null >/dev/null 2>&1; echo $?)" = 0 ]'
 check "SPRINTBIAS_HELP_TTY=0 never prompts" '[[ "$(cd "$B" && echo work | SPRINTBIAS_HELP_TTY=0 ./sprint.sh help 2>&1)" != *"$PROMPT"* ]]'
 
@@ -75,33 +77,55 @@ check "miss exits 1"                       '[ "$(rc help xyzzy)" = 1 ]'
 check "filler only is a miss"              '[ "$(rc help what is it)" = 1 ]'
 check "no path escape via help words"      '[ "$(rc help ../help/work)" = 1 ]'
 
-# ── Terminal prompt ──────────────────────────────────────────────────
-echo "Terminal"
-# Stub the AI fallback: record its arguments instead of starting a session.
-ASKLOG="$TMP/ask.log"
-cat > "$B/docs/sprintbias/scripts/help-ask.sh" <<EOF
-#!/usr/bin/env bash
-printf '%s\n' "\$*" > "$ASKLOG"
-EOF
-chmod +x "$B/docs/sprintbias/scripts/help-ask.sh"
+# ── Terminal menu ────────────────────────────────────────────────────
+echo "Terminal menu"
+# Stub the AI fallback and learn: record their arguments instead of running.
+ASKLOG="$TMP/ask.log"; LEARNLOG="$TMP/learn.log"
+for pair in "help-ask.sh:$ASKLOG" "learn.sh:$LEARNLOG"; do
+    printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" > "%s"\necho LEARN-DEMO-STARTED\n' "${pair#*:}" > "$B/docs/sprintbias/scripts/${pair%%:*}"
+    chmod +x "$B/docs/sprintbias/scripts/${pair%%:*}"
+done
 
-out="$(tty_help 'new idea\n')"
-check "terminal list ends with the prompt" '[[ "$out" == *"Create:"*"$PROMPT"* ]]'
-check "answer resolves to the page"        '[[ "$out" == *"./sprint.sh newidea"* ]]'
-check "a page offers no AI"                '[[ "$out" != *"Ask the AI instead?"* ]]'
-check "Enter alone exits 0"                '[ "$(tty_rc "\\n")" = 0 ]'
-check "end of input exits 0"               '[ "$(tty_rc "")" = 0 ]'
+out="$(tty_help '\n')"
+check "screen: main commands in newcomer order" 'grep -A5 "main commands" <<<"$out" | awk "{print \$1}" | tail -5 | tr "\n" " " | grep -qx "start chat work ship status "'
+check "screen: chat line names <id>"       'grep -q "^  chat <id> " <<<"$out"'
+check "screen: choice 1 list"              '[[ "$out" == *"1  List all commands and their use"* ]]'
+check "screen: choice 2 search"            '[[ "$out" == *"2  Search for a command (e.g. work, chat)"* ]]'
+check "screen: choice 3 walk through"      '[[ "$out" == *"3  Walk me through the whole process"* ]]'
+check "screen: ends with the one question" '[[ "$out" == *"$PROMPT " ]]'
+check "screen: 16 lines or fewer"          '[ "$(wc -l <<<"$out" | tr -d " ")" -le 16 ]'
+check "screen: no list dump"               '[[ "$out" != *"Create:"* ]]'
+check "Enter exits 0 quietly"              '[ "$(tty_rc "\\n")" = 0 ] && [ "$(tty_help "\\n")" = "$out" ]'
+check "end of input exits 0 quietly"       '[ "$(tty_rc "")" = 0 ] && [ "$(tty_help "")" = "$out" ]'
+check "unknown answer exits 0 quietly"     '[ "$(tty_rc "9\\n")" = 0 ] && [ "$(tty_help "9\\n")" = "$out" ]'
+
+out="$(tty_help '1\n')"
+check "1 → the full command list"          '[[ "$out" == *"$PROMPT"*"Create:"*"help <command>"* ]]'
+check "1 exits 0"                          '[ "$(tty_rc "1\\n")" = 0 ]'
+
+out="$(tty_help '2\nwork\n')"
+check "2 work → the work page"             '[[ "$out" == *"Command or plain words:"*"./sprint.sh work"* ]]'
+check "2 page offers no AI"                '[[ "$out" != *"Ask the AI instead?"* ]]'
+out="$(tty_help '2\nnew idea\n')"
+check "2 new idea → newidea page"          '[[ "$out" == *"./sprint.sh newidea"* ]]'
+check "2 then Enter exits 0"               '[ "$(tty_rc "2\\n\\n")" = 0 ]'
 rm -f "$ASKLOG"
-out="$(tty_help 'how do I undo a commit\nn\n')"
-check "miss offers the AI"                 '[[ "$out" == *"No command matches"*"Ask the AI instead? [y/N]"* ]]'
+out="$(tty_help '2\nhow do I undo a commit\nn\n')"
+check "2 miss offers the AI"               '[[ "$out" == *"No command matches"*"Ask the AI instead? [y/N]"* ]]'
 check "no → no AI"                         '[ ! -f "$ASKLOG" ]'
-check "no exits 0"                         '[ "$(tty_rc "xyzzy\\nn\\n")" = 0 ]'
-check "Enter at y/N → no AI"               'tty_rc "xyzzy\\n\\n" >/dev/null; [ ! -f "$ASKLOG" ]'
-out="$(tty_help 'how do I undo a commit\ny\n')"
+check "miss then no exits 0"               '[ "$(tty_rc "2\\nxyzzy\\nn\\n")" = 0 ]'
+check "Enter at y/N → no AI"               'tty_rc "2\\nxyzzy\\n\\n" >/dev/null; [ ! -f "$ASKLOG" ]'
+out="$(tty_help '2\nhow do I undo a commit\ny\n')"
 check "yes opens the AI with the question" '[ "$(cat "$ASKLOG" 2>/dev/null)" = "how do I undo a commit" ]'
 rm -f "$ASKLOG"
-out="$(tty_help 'review\ny\n')"
+out="$(tty_help '2\nreview\ny\n')"
 check "candidate list offers the AI too"   '[[ "$out" == *"Commands that match"*"Ask the AI instead?"* ]] && [ -f "$ASKLOG" ]'
+
+rm -f "$LEARNLOG"
+out="$(tty_help '3\n')"
+check "3 → learn starts"                   '[[ "$out" == *"LEARN-DEMO-STARTED"* ]] && [ -f "$LEARNLOG" ]'
+check "3 exits 0"                          '[ "$(tty_rc "3\\n")" = 0 ]'
+cp "$ROOT/docs/sprintbias/scripts/learn.sh" "$B/docs/sprintbias/scripts/learn.sh"
 
 # ── AI fallback session (stubbed CLI) ────────────────────────────────
 echo "AI fallback"

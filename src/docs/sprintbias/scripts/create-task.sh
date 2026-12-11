@@ -7,12 +7,17 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib.sh"
 # --from-plan N records which plan's work this task came out of (a rework,
 # delta, deferred item, or enhancement filed while working plan N), so
 # `newplan "…" from:N` can group the follow-ups once the plan is done.
+# --fixes N links a fix task to the task it fixes and records who found the
+# defect (**Found by**: agent inside an agent session, else person).
 FROM_PLAN=""
+FIXES=""
 _pos=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --from-plan)   FROM_PLAN="${2:-}"; shift 2 || shift ;;
     --from-plan=*) FROM_PLAN="${1#--from-plan=}"; shift ;;
+    --fixes)       FIXES="${2-}"; [ -n "$FIXES" ] || FIXES="(empty)"; shift 2 || shift ;;
+    --fixes=*)     FIXES="${1#--fixes=}"; [ -n "$FIXES" ] || FIXES="(empty)"; shift ;;
     *)             _pos+=("$1"); shift ;;
   esac
 done
@@ -20,6 +25,19 @@ set -- ${_pos[@]+"${_pos[@]}"}
 if [ -n "$FROM_PLAN" ] && ! [[ "$FROM_PLAN" =~ ^[0-9]+$ ]]; then
   echo -e "${RED}ERROR: --from-plan needs a plan id (a number), got '$FROM_PLAN'.${NC}"
   exit 1
+fi
+if [ -n "$FIXES" ]; then
+  FIXES="${FIXES#\#}"
+  if ! [[ "$FIXES" =~ ^[0-9]+$ ]]; then
+    echo -e "${RED}ERROR: --fixes needs a task id (N or #N), got '$FIXES'.${NC}"
+    exit 1
+  fi
+  FIXES=$((10#$FIXES))
+  sprintbias_task_path "$FIXES" >/dev/null 2>&1 || {
+    echo -e "${RED}ERROR: --fixes $FIXES: no task #$FIXES found.${NC}"
+    exit 1
+  }
+  if sprintbias_in_agent_session; then FOUND_BY="agent"; else FOUND_BY="person"; fi
 fi
 
 # Get the task description from the command line argument
@@ -31,6 +49,7 @@ if [ -z "$DESCRIPTION" ]; then
   echo "  $0 \"Fix login bug\""
   echo "  $0 \"Add user authentication\" user-auth"
   echo "  $0 \"Rework the login copy\" --from-plan 24"
+  echo "  $0 \"Login rejects a valid email\" --fixes 42"
   exit 1
 fi
 
@@ -96,6 +115,11 @@ if [ -n "$FROM_PLAN" ]; then
 **From plan**: $FROM_PLAN
 " "docs/tasks/backlog/$FILENAME"
     fi
+fi
+
+if [ -n "$FIXES" ]; then
+    _sprintbias_write_field "docs/tasks/backlog/$FILENAME" "Fixes" "#$FIXES" || true
+    _sprintbias_write_field "docs/tasks/backlog/$FILENAME" "Found by" "$FOUND_BY" || true
 fi
 
 # Record the id in the project state file.

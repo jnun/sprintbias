@@ -76,6 +76,10 @@
 #      once; a non-number or plan N after an id prints its usage line; the
 #      dry run previews each id, then the launch order; pipeline.sh names
 #      every id in its header, re-runs only ids short of review/, and tallies.
+#  21. (#806) A named run claims each task as it moves it into doing/: a
+#      second work run during a slow readiness check leaves the claimed task
+#      to it; a named run killed mid-resolve leaves its task resumable; ids
+#      run in Depends on order, so `work 13 12` and `work 12 13` agree.
 #  16. (#776) A worker that prints its success result and stays up is stopped;
 #      its task lands, and a task sharing its Touching file starts in the freed
 #      slot while the other slot is still busy.
@@ -954,6 +958,64 @@ s20() {
     check "a long id and its wrapped twin stay two ids" \
         '[[ "$out" == *"▸ #18446744073709552471"* && "$out" == *"▸ #855"* ]]'
 }
+# ── 21. A named run claims its tasks; ids run in Depends on order (#806) ──
+# hold ID -> a stub hook that holds task ID's readiness check until $B/release.
+hold() { printf '%s\n' "if [ \"\$step\" = gate ] && [ \"\${g##*/}\" = $1-thing-$1.md ]; then" \
+    "  _stub_log \"gate-hold $1 \$(date +%s)\"" \
+    "  for _ in \$(seq 1 600); do [ -f \"$B/release\" ] && break; sleep 0.1; done" \
+    "fi" > "$TMP/hold-$1.sh"; printf '%s' "$TMP/hold-$1.sh"; }
+# until_event EVENT ID -> wait (30 s at most) for the stub to log it.
+until_event() { for _ in $(seq 1 300); do [ -n "$(at "$1" "$2")" ] && return 0; sleep 0.1; done; return 1; }
+s21() {
+    echo "A named run claims each task before a slow readiness check"
+    # fail: work 861 862 moved 861 into doing/, then a second run resumed it
+    # while 862's readiness check ran (no claim until launch).
+    rm -f "$B"/docs/tasks/*/*.md "$B/release"; : > "$STUB_EVENTS"
+    task 861; task 862; task 863
+    mv "$B/docs/tasks/next/861-thing-861.md" "$B/docs/tasks/review/"
+    mv "$B/docs/tasks/next/862-thing-862.md" "$B/docs/tasks/backlog/"
+    STUB_HOOK="$(hold 862)" work 861 862 --no-break > "$TMP/s21a.out" &
+    bg=$!
+    until_event gate-hold 862 || true
+    out="$(work 861)"
+    check "a named id another run claimed reads as in flight" '[[ "$out" == *"861 is in flight"* ]]'
+    out="$(work --no-break)"
+    check "a queue run leaves the claimed doing/ task to its run" \
+        '[[ "$out" == *"#861 is in flight in another work run"* ]] && [ -f "$B/docs/tasks/review/863-thing-863.md" ]'
+    touch "$B/release"; wait "$bg" || true
+    check "the claiming run works its task once" \
+        '[ "$(grep -c "^work-start 861 " "$STUB_EVENTS")" -eq 1 ] && [ -f "$B/docs/tasks/review/861-thing-861.md" ]'
+
+    # fail: a claim outlived its run and held the task forever.
+    rm -f "$B"/docs/tasks/*/*.md "$B/release"; : > "$STUB_EVENTS"
+    task 871; task 872
+    mv "$B/docs/tasks/next/871-thing-871.md" "$B/docs/tasks/review/"
+    mv "$B/docs/tasks/next/872-thing-872.md" "$B/docs/tasks/backlog/"
+    (cd "$B" && STUB_HOOK="$(hold 872)" SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$STUB" SPRINTBIAS_ATTEMPT_TIMEOUT=0 \
+        SPRINTBIAS_RETRIES=0 SPRINTBIAS_PROGRESS_SECS=0 \
+        exec bash docs/sprintbias/scripts/work.sh 871 872 --no-break </dev/null >/dev/null 2>&1) &
+    bg=$!
+    until_event gate-hold 872 || true
+    kill -9 "$bg" 2>/dev/null || true; wait "$bg" 2>/dev/null || true
+    touch "$B/release"
+    check "the killed run left its task in doing/" '[ -f "$B/docs/tasks/doing/871-thing-871.md" ]'
+    out="$(work 871 --no-break)"
+    check "the next run resumes a task its dead run claimed" \
+        '[[ "$out" == *"its last run is over — resuming"* ]] && [ -f "$B/docs/tasks/review/871-thing-871.md" ]'
+
+    # fail: work 883 882 held 883 (882 unproven in review/) while work 882 883 ran both.
+    for order in "883 882" "882 883"; do
+        rm -f "$B"/docs/tasks/*/*.md; : > "$STUB_EVENTS"
+        task 882; task 883 882
+        mv "$B/docs/tasks/next/882-thing-882.md" "$B/docs/tasks/review/"
+        # shellcheck disable=SC2086
+        out="$(work $order --jobs 2 --no-break)"
+        check "work $order: both land in review/" \
+            '[ -f "$B/docs/tasks/review/882-thing-882.md" ] && [ -f "$B/docs/tasks/review/883-thing-883.md" ]'
+        check "work $order: the prerequisite runs first, once" \
+            '[ "$(grep -c "^work-start 882 " "$STUB_EVENTS")" -eq 1 ] && [ "$(at work-start 883)" -ge "$(at work-end 882)" ]'
+    done
+}
 # ── Runner: each group on its own board, all at once ──────────────────
 # Groups are balanced so none runs much past the others. Sections 9-14 set
 # STUB_PAUSE=0: workers there end at once unless a case sets its own pause,
@@ -978,6 +1040,7 @@ GROUPS_RUN=(
     "plan s15"
     "plan s15b"
     "plan s20"
+    "plan s21"
 )
 n=0
 for g in "${GROUPS_RUN[@]}"; do

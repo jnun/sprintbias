@@ -311,7 +311,7 @@ A bug report is its own kind of file, apart from tasks: it lives flat in $BUGS_D
 Bug reports, in order:
 $_file_list
 
-For every report: read it, check the current code quickly, pick a lane, and act on it right away. Sort reports in parallel with subagents when you can.
+For every report: read it, check the current code quickly, pick a lane, and act on it right away. Sort reports in parallel with subagents when you can; each subagent's instruction opens with: '$(sprintbias_subagent_no_nest)'
 $_BUG_LANES
 - FIXED: delete the report. One line: the report and the evidence.
 - TASK: ./sprint.sh newtask \"Fix: <the bug's short description>\", fill it from the report by the task rules below, with > **Origin:** bug #<id> — <title> (converted from docs/bugs/; report deleted), the severity and the Standard (as **Standard:** <it>, unless none) in ## Notes, then delete the report. One line: the report and the new task.

@@ -12,7 +12,7 @@
 start         | create   | [file or folder…]   | Start here: say what you want, get an outline and a plan
 newidea       | create   | [name]              | Create an idea (no name = AI Q&A)
 newfeature    | create   | [name]              | Create a feature (no name = AI Q&A)
-newtask       | create   | <description> [feature] [--from-plan N] | Create a task in backlog/, optionally linked to a feature
+newtask       | create   | <description> [feature] [--from-plan N] [--fixes N] | Create a task in backlog/, optionally linked to a feature
 newplan       | create   | <name> [ids / parent:N / from:N / backlog] | Create a plan from task ids, a parent, follow-ups or backlog
 newbug        | create   | <description>       | Report a bug to the inbox
 
