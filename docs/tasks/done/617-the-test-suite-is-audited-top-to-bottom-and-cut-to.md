@@ -218,4 +218,5 @@ Deleted from `docs/tests/`: test-plan41-checks-consequence.sh, test-create-task.
 
 
 
-**Polished**: 2026-12-05 · 4 fixed · 0 filed
+
+**Polished**: 2026-12-10 · 6 fixed · 0 filed

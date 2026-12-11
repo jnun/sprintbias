@@ -116,7 +116,7 @@ printf '# Task 15: x\n\n**Owner**: agent\n' > "$B/docs/tasks/next/15-other.md"
 printf '# Task 16: Human test for plan 7\n\n**Owner**: human\n**Plan**: 7\n\n## Signoff (human)\n\n- [ ] look\n\n## Results\n' > "$B/docs/tasks/review/16-ht.md"
 person 17 ' human' backlog
 printf '# Plan 7: P\n\n**Status:** STARTED\n\n## Member tasks\n\n- #17 — listing\n- #14 — agent\n- #16 — Human test for plan 7\n' > "$B/docs/plans/7-p.md"
-lib() { (cd "$B" && source docs/sprintbias/lib.sh && "$@") 2>&1 || true; }
+lib() { (cd "$B" && source docs/sprintbias/lib.sh && source docs/sprintbias/scripts/signoff-lib.sh && "$@") 2>&1 || true; }
 yn()  { if (cd "$B" && source docs/sprintbias/lib.sh && "$@") >/dev/null 2>&1; then echo y; else echo n; fi; }
 for id in 11 12 13; do
     is "Owner human form #$id is person work" "$(yn sprintbias_is_person_task docs/tasks/next/$id-person.md)" "y"

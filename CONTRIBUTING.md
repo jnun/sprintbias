@@ -78,14 +78,16 @@ source; `src/` holds no copy.
 4. **Log user-facing changes**: one plain-language bullet under `## Unreleased`
    in `CHANGELOG.md` (`### Added`, `### Changed`, or `### Fixed`). Internal
    refactors need none.
-5. **Ship** (maintainer): `./release.sh`, then check a fresh install. A broken
-   install blocks the release.
+5. **Ship** (maintainer): `./release.sh`. It runs two gates, and either one
+   failing stops the release before the version bump:
+   - **Suite gate**, before the mirror: a green `bash docs/tests/run-all.sh`
+     on these exact files leaves `docs/tmp/run-all.pass`, which counts as
+     green; without a current one, `release.sh` runs the suite itself.
+   - **Install gate**, after the mirror: `setup.sh` installs the new `src/`
+     into a temp folder, then `./sprint.sh status` and `./sprint.sh --version`
+     run there.
 
-   ```bash
-   mkdir -p /tmp/test-sprint && ./setup.sh /tmp/test-sprint
-   (cd /tmp/test-sprint && ./sprint.sh status)
-   rm -rf /tmp/test-sprint
-   ```
+   `./release.sh --dry-run` reports both gates and runs neither.
 
 6. **Commit, tag and push** (maintainer). `release.sh` prints the commit
    message, `git tag v<VERSION>` and `git push origin main v<VERSION>`.

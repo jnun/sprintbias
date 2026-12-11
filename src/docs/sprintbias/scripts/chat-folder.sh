@@ -27,7 +27,7 @@ set -euo pipefail
 # Dependency resolution is INTRINSIC to chat and runs on every file the sweep
 # analyzes, exactly as it does for `chat <id>`: whenever a
 # swept next/ task's `Depends on` points into backlog/, the sweep defines
-# that dependency (via the shared sprintbias_next_dep_resolution helper and
+# that dependency (via its _next_dep_resolution block and
 # chat's own fresh-context chain) so the dependent task can actually be worked.
 # The folder argument only selects WHICH files are swept.  See: help chat
 
@@ -391,10 +391,31 @@ if [ "$STAGE" = "next" ]; then
   echo ""
 fi
 
-# ── Shared dependency-resolution block ────────────
-# Written once in lib.sh so `chat <id>` and this folder sweep (the sprint
-# preflight walk included) resolve a next/ task waiting on backlog/ identically.
-NEXT_DEP_RESOLUTION="$(sprintbias_next_dep_resolution)"
+# ── Dependency-resolution block: a dependent in next/ waiting on a task in backlog/ ──
+# The prompt for walking one next/→backlog/ edge (define it, or move the dependent back).
+_next_dep_resolution() {
+    local path_a
+    if sprintbias_is_worker; then
+        path_a="Resolve nothing inline: report the most-upstream dependency still in backlog/ back to the session that spawned you; it launches the next link."
+    elif [ "$(sprintbias_ai_mode)" = "emit" ] && sprintbias_orchestration_capable; then
+        path_a="Hand it to a fresh context; resolve nothing inline. $(sprintbias_subagent_spawn_phrase "the most-upstream dependency still in backlog/ (the one whose own **Depends on** has no backlog deps left; lowest id breaks ties)" chain). Its whole instruction: '$(sprintbias_subagent_no_nest) Run SPRINTBIAS_WORKER=1 ./sprint.sh chat <dep-id> and carry that task as far toward READY as you can: read any *Context from chat* note in its file, refine it, decide each open question by the finishing rule, write the pick into the body as - Decided: X, because Y, and report those calls back and the next id it names.' Tell the user in one line which task the fresh agent picked up. Launch each reported id the same way."
+    else
+        path_a="Hand it off; resolve nothing inline. Give the user the command to run in a fresh window:  ./sprint.sh chat <dep-id>  (the most-upstream dependency still in backlog/). Each session stays small that way."
+    fi
+    printf '%s' "─── DEPENDENT ON HOLD: <D> in next/ depends on <B> in backlog/ ───
+<D> is dependent (waiting on its prerequisite); <B> is not in next/ yet. work holds <D> in next/ until every **Depends on** prerequisite is in review (review/ with a **Proof**: line) or is in done/. Close the loop: pick the path best practice supports (A when the dependency is real and still needed, B when <D> should leave next/), say which and why in one line, and act; the user can redirect with one keystroke.
+
+PATH A — define <B> (the dependency is real and still needed):
+${path_a}
+chat <B> enters next/ through the shared gate (bash docs/sprintbias/scripts/gate-to-next.sh <B-file>): READY goes to next/ and releases <D>.
+
+PATH B — move <D> back to backlog/ (pull it out of next/), inline:
+  git mv docs/tasks/next/<D-file> docs/tasks/backlog/<D-file> || mv docs/tasks/next/<D-file> docs/tasks/backlog/<D-file>
+Other next/ tasks that depend on <B> are already separate findings in this list (same id <B>); name them and offer A or B for each. Say 'next/ no longer holds work waiting on <B>' only when none remain.
+
+DROP THE EDGE — only for a stale or spurious dependency, and only after a quick read-only audit: read what <D>'s Problem and Done when need from <B>, and check whether that need is already met elsewhere or gone. Only then remove <B> from <D>'s **Depends on** line. A need that still stands is a real dependency: take A or B."
+}
+NEXT_DEP_RESOLUTION="$(_next_dep_resolution)"
 
 # ── The card: one shape for exec and emit (doc-style.md → Terminal Cards) ──
 # Created and its age are shell facts (read_created); the model judges the rest.

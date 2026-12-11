@@ -6,6 +6,8 @@
 #       lane (audit, breaker, the suite failures it owns), the suite again.
 #       Bare: every plan whose members all landed, and the landed tasks in no
 #       plan that polish has not seen. --safe reports and files, changes no code.
+#       Inside a work run (pipeline.sh) the lanes run with no suite; the run
+#       then runs the suite once for every scope (sprintbias_polish_finish).
 #
 #   polish --break <id|task.md|plan:N>
 #       The breaker alone on landed work (review/ or done/).
@@ -18,6 +20,13 @@ set -euo pipefail
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib.sh"
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/polish-lib.sh"
+
+# Inside a work run (pipeline.sh): the suite waits for the run's end, listed in
+# the run's file, and bare polish takes only the tasks this run built. Read
+# once and kept out of the environment the lanes inherit.
+SB_POLISH_DEFER="${_SPRINTBIAS_POLISH_DEFER_SUITE:-}"
+_BUILT="${_SPRINTBIAS_POLISH_BUILT:-}"
+unset _SPRINTBIAS_POLISH_DEFER_SUITE _SPRINTBIAS_POLISH_BUILT
 
 # ── Mode selection ───────────────────────────────────────────────────
 BREAK_FLAG=0
@@ -215,12 +224,20 @@ fi
       _pass "plan ${_target#plan:}" "$_pf" ${_files[@]+"${_files[@]}"}
       ;;
     "")
-      # Every plan that reads review and is not polished on this code.
+      # Every plan that reads review and is not polished on this code (in a
+      # work run: only plans with a member this run built).
       while IFS= read -r _pf; do
         [ -n "$_pf" ] && [ "$(sprintbias_plan_state "$_pf")" = review ] || continue
-        sprintbias_polish_fresh "$(sprintbias_polish_key "$_pf")" && continue
         _files=()
         while IFS= read -r _p; do [ -n "$_p" ] && _files+=("$_p"); done < <(sprintbias_polish_members "$_pf")
+        if [ -n "$_BUILT" ]; then
+          _hit=0; for _p in ${_files[@]+"${_files[@]}"}; do case "$_BUILT" in *" ${_p##*/} "*) _hit=1 ;; esac; done
+          [ "$_hit" -eq 1 ] || continue
+        fi
+        if sprintbias_polish_fresh "$(sprintbias_polish_key "$_pf")"; then
+          echo "▸ Polish plan $(sprintbias_plan_file_id "$_pf"): skipped, its green suite stamp matches these files"
+          continue
+        fi
         [ ${#_files[@]} -gt 0 ] && _pass "plan $(sprintbias_plan_file_id "$_pf")" "$_pf" "${_files[@]}"
       done < <(sprintbias_plan_files 2>/dev/null)
       # Landed tasks in no open plan that polish has not seen.
@@ -230,7 +247,8 @@ fi
         sprintbias_in_open_plan "$_p" && continue
         sprintbias_is_human_task "$_p" && continue
         sprintbias_has_proof "$_p" || continue
-        grep -q '^\*\*Polished\*\*:' "$_p" && continue
+        if [ -n "$_BUILT" ]; then case "$_BUILT" in *" ${_p##*/} "*) ;; *) continue ;; esac
+        else grep -q '^\*\*Polished\*\*:' "$_p" && continue; fi
         _files+=("$_p")
       done
       [ ${#_files[@]} -gt 0 ] && _pass "the tasks in no plan" "" "${_files[@]}"
@@ -245,7 +263,9 @@ fi
       _pass "task #$(task_id "$_p")" "" "$_p"
       ;;
   esac
-  if [ "$_scopes" -eq 0 ]; then
+  if [ -n "$SB_POLISH_DEFER" ]; then
+    :   # the work run prints the suite and the next command
+  elif [ "$_scopes" -eq 0 ]; then
     echo "▸ Nothing to polish: no plan reads review unpolished, and no task in review in no plan is new."
     echo "next: ./sprint.sh status"
   elif [ "$_rc" -eq 0 ]; then

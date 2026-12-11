@@ -121,7 +121,7 @@ seam, `sprintbias_subagent_type_for <role>`. Every role resolves to
 | `work` | `work-emit.sh` | `general-purpose` | implements product code — full toolset |
 | `gate` | `gate-lib.sh` (`sprintbias_subagent_parallel_dispatch`) | `general-purpose` | must Edit/Write the task file **and** `git mv` it (shell); no restricted mode grants both (read-write = edits, no shell; execute = shell, no edits), so `explore` / `read-write` / `execute` all break the contract |
 | `polish` | `polish.sh` (`polish --break` fan-out) | `general-purpose` | runs the breaker: fixes code and tests and runs `./sprint.sh proof`, so it needs edits and shell |
-| `chain` | `chat.sh`, `sprintbias_next_dep_resolution` | `general-purpose` | hands a task toward READY in a fresh context — defines/edits task files |
+| `chain` | `chat.sh`, `chat-folder.sh` `_next_dep_resolution` | `general-purpose` | hands a task toward READY in a fresh context — defines/edits task files |
 
 A future specialization is a one-line change in `sprintbias_subagent_type_for`, not
 edits across the call sites.
@@ -142,7 +142,7 @@ Shared helper: `sprintbias_orchestration_capable` is true for `claude-code` and
 - `work.sh`, `gate-lib.sh`, `plan-start.sh` parallel gate (`sprintbias_gate_parallel`)
 - `polish.sh` multi-task breaker (`polish --break`)
 - `chat.sh` continue-the-chain
-- `chat-folder.sh` via `sprintbias_next_dep_resolution` Path A
+- `chat-folder.sh` via `_next_dep_resolution` Path A
 
 ## Models
 

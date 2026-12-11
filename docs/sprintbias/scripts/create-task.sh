@@ -3,6 +3,7 @@
 set -euo pipefail
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib.sh"
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/baseline-lib.sh"
 
 # --from-plan N records which plan's work this task came out of (a rework,
 # delta, deferred item, or enhancement filed while working plan N), so
@@ -51,6 +52,13 @@ if [ -z "$DESCRIPTION" ]; then
   echo "  $0 \"Rework the login copy\" --from-plan 24"
   echo "  $0 \"Login rejects a valid email\" --fixes 42"
   exit 1
+fi
+
+# The baseline title as audit.md quotes it (closing period, any case or
+# spacing) files under the one exact title the body and profile's offer key on.
+_bt="$(printf '%s' "$DESCRIPTION" | tr -s '[:space:]' ' ' | sed 's/^ //; s/[ .]*$//' | tr '[:upper:]' '[:lower:]')"
+if [ "$_bt" = "$(printf '%s' "$SPRINTBIAS_BASELINE_TITLE" | tr '[:upper:]' '[:lower:]')" ]; then
+  DESCRIPTION="$SPRINTBIAS_BASELINE_TITLE"
 fi
 
 # Optional feature name
@@ -115,6 +123,12 @@ if [ -n "$FROM_PLAN" ]; then
 **From plan**: $FROM_PLAN
 " "docs/tasks/backlog/$FILENAME"
     fi
+fi
+
+# The baseline audit task is filed with its body written (baseline-lib.sh),
+# from whichever offer runs this newtask (chat or profile).
+if [ "$DESCRIPTION" = "$SPRINTBIAS_BASELINE_TITLE" ]; then
+    sprintbias_baseline_fill "docs/tasks/backlog/$FILENAME"
 fi
 
 if [ -n "$FIXES" ]; then

@@ -368,6 +368,9 @@ sprintbias_provider_exec() {
     cmd+=(--model "$model")
     [ -n "$max_turns" ]        && cmd+=(--max-turns "$max_turns")
     [ -n "$tools" ]            && cmd+=(--allowedTools "$tools")
+    # --allowedTools only pre-approves; a headless run removes the
+    # session-scheduling tools, which do nothing in -p and spend turns waiting.
+    cmd+=(--disallowedTools "ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger")
     [ -n "$effective_format" ] && cmd+=(--output-format "$effective_format")
     [ -n "$budget" ]           && cmd+=(--max-budget-usd "$budget")
     [ -n "$name" ]             && cmd+=(--name "$name")
@@ -418,9 +421,12 @@ sprintbias_provider_exec() {
     # and $errtext receives the authoritative error text for classification (empty
     # unless the result truly errored). Everything downstream keys off these two,
     # never the raw $out stream — see the parser's header for why.
+    # A clean exit whose log holds no "is_error": true anywhere cannot hold an errored
+    # result, so the parser starts only for a failed exit or a possible error.
     : > "$errtext"
     local result_errored=1
-    if python3 -c "$_SPRINTBIAS_RESULT_PICK_PY
+    if { [ "$rc" -ne 0 ] || grep -qE '"is_error": *true' "$out" 2>/dev/null; } \
+      && python3 -c "$_SPRINTBIAS_RESULT_PICK_PY
 $_SPRINTBIAS_RESULT_PARSE_PY" "$out" > "$errtext" 2>/dev/null; then
       result_errored=0
     fi
@@ -605,17 +611,13 @@ sprintbias_provider_interactive() {
 }
 
 # The Claude result reader, kept in a variable and run with `python3 -c` after
-# lib.sh's _SPRINTBIAS_RESULT_PICK_PY (the shared last-result pick). It reads
-# the result event once and writes four NUL-delimited fields on stdout — outcome, turns, cost,
-# and the final message (multiline, so NUL is the only safe separator), which
-# sprintbias_session_result reads the JSON result from. Kept out of a here-doc-in-process-substitution because that
+# lib.sh's _SPRINTBIAS_RESULT_PICK_PY (the shared last-result pick and emit). It reads
+# the result event once and emits outcome, turns, cost and the final message with its
+# fenced JSON result, so one python3 start reads the whole session result.
+# Kept out of a here-doc-in-process-substitution because that
 # nesting mis-parses under set -e. No single quotes in this code.
 _SPRINTBIAS_INTERPRET_PY="$(cat <<'PYEOF'
 import json, sys
-
-def emit(outcome, turns="", cost="", text=""):
-    sys.stdout.write("\0".join([outcome, str(turns), str(cost), text]) + "\0")
-    sys.exit(0)
 
 raw = open(sys.argv[1], encoding="utf-8", errors="replace").read()
 d, stream = last_result(raw)
@@ -656,12 +658,6 @@ profile_interpret_run() {
     SPRINTBIAS_RUN_OUTCOME="no_start"
     return 0
   fi
-  {
-    IFS= read -r -d '' SPRINTBIAS_RUN_OUTCOME
-    IFS= read -r -d '' SPRINTBIAS_RUN_TURNS
-    IFS= read -r -d '' SPRINTBIAS_RUN_COST
-    IFS= read -r -d '' SPRINTBIAS_RUN_VERDICT_TEXT
-  } < <(python3 -c "$_SPRINTBIAS_RESULT_PICK_PY
-$_SPRINTBIAS_INTERPRET_PY" "$log")
+  _sprintbias_read_run "$_SPRINTBIAS_INTERPRET_PY" "$log"
   return 0
 }

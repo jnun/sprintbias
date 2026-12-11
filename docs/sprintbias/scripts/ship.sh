@@ -458,7 +458,7 @@ if [ "$DRY_RUN" -eq 0 ] && { [ -n "$PLAN_ID" ] || [ -z "$ONLY_ID" ]; }; then
   trap '[ "$(cut -d" " -f1 docs/tmp/run.lock 2>/dev/null)" = "$$" ] && rm -f docs/tmp/run.lock || true' EXIT
 fi
 
-# Doc follow-ups recorded in finished work become one backlog task before
+# Doc follow-ups recorded in finished work file into one backlog task per document before
 # anything closes (a preview files nothing).
 [ "$DRY_RUN" -eq 1 ] || sprintbias_file_doc_followups
 
@@ -685,7 +685,7 @@ promote_checks() {
     echo "  ✗ Checks failing — nothing moved; every task stays in review/:"
     printf '%s' "$SPRINTBIAS_CHECKS_REPORT" | sed 's/^/    /'
     echo ""
-    echo "  Fix the code (the Fix check: task, or ./sprint.sh work), then: ./sprint.sh ship"
+    echo "  Fix the code (the Fix check: task, or ./sprint.sh work), then: ./sprint.sh ship${PLAN_ID:+ plan:$PLAN_ID}"
     exit 1
   fi
   echo "  ✓ Checks: $SPRINTBIAS_CHECKS_N passed"
@@ -865,8 +865,8 @@ EOF
   # The plan closes on code polish proved: a fresh green stamp skips the
   # pass; a missing or stale one runs it here (polish plan:N's own pass).
   if sprintbias_polish_fresh "plan-$PLAN_ID"; then
-    read -r _ _at < "docs/tmp/polish-plan-$PLAN_ID.pass" || true
-    echo "  ✓ Polished $_at: suite green, nothing left to fix."
+    read -r _ _at < "docs/tmp/polish-plan-$PLAN_ID.pass" || true; _at="${_at% nosuite}"
+    echo "  ✓ Polished $_at: $(sprintbias_polish_suite_note "plan-$PLAN_ID"), nothing left to fix."
   elif [ "$DRY_RUN" -eq 1 ]; then
     echo "  (dry-run) Not polished on this code yet: ship polishes first (the suite and a fixing pass), then asks to close."
     echo "  (dry-run) Nothing ran and nothing moved. Sign off:  ./sprint.sh ship plan:$PLAN_ID"
@@ -901,7 +901,7 @@ EOF
       exit 1
     fi
     rm -f "$POLISH_FILED"
-    echo "  ✓ Polished: suite green, nothing left to fix."
+    echo "  ✓ Polished: $(sprintbias_polish_suite_note "plan-$PLAN_ID"), nothing left to fix."
   fi
   if [ "$DRY_RUN" -eq 1 ]; then
     echo "  (dry-run) Nothing moved. Sign off:  ./sprint.sh ship plan:$PLAN_ID"

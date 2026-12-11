@@ -67,6 +67,21 @@ $prompt"
   "${cmd[@]}"
 }
 
+# The read of a plain log, run with `python3 -c` after _SPRINTBIAS_RESULT_PICK_PY with LOG RC:
+# error for a non-zero RC, else finished; the final message is the text of the last result
+# object it prints, else the whole log. No single quotes in this code.
+_SPRINTBIAS_DEFAULT_READ_PY="$(cat <<'PYEOF'
+import sys
+raw = open(sys.argv[1], errors="replace").read()
+t = raw
+for d in [last_result(raw)[0]] + [last_result(l)[0] for l in raw.splitlines()]:
+    if isinstance(d, dict) and isinstance(d.get("result") or d.get("text"), str):
+        t = d.get("result") or d.get("text")
+rc = sys.argv[2] if len(sys.argv) > 2 else ""
+emit("error" if rc not in ("", "0") else "finished", "", "", t.rstrip("\n"))
+PYEOF
+)"
+
 # profile_interpret_run LOG [rc] — the no-result-object reading of a run.
 # Called by sprintbias_interpret_run (lib.sh). The default profile drops
 # --output-format entirely, so the log is plain provider stdout with no result
@@ -89,21 +104,15 @@ profile_interpret_run() {
     SPRINTBIAS_RUN_OUTCOME="no_start"
     return 0
   fi
+  # A CLI that does print a result object: its message is the final text.
+  _sprintbias_read_run "$_SPRINTBIAS_DEFAULT_READ_PY" "$log" "$rc" 2>/dev/null
+  [ -n "$SPRINTBIAS_RUN_OUTCOME" ] && return 0
+  SPRINTBIAS_RUN_VERDICT_TEXT="$(cat "$log")"
   if [ -n "$rc" ] && [ "$rc" != "0" ]; then
     SPRINTBIAS_RUN_OUTCOME="error"
   else
     SPRINTBIAS_RUN_OUTCOME="finished"
   fi
-  # A CLI that does print a result object: its message is the final text.
-  SPRINTBIAS_RUN_VERDICT_TEXT="$(python3 -c "$_SPRINTBIAS_RESULT_PICK_PY
-import sys
-raw = open(sys.argv[1], errors=\"replace\").read()
-t = raw
-for d in [last_result(raw)[0]] + [last_result(l)[0] for l in raw.splitlines()]:
-    if isinstance(d, dict) and isinstance(d.get(\"result\") or d.get(\"text\"), str):
-        t = d.get(\"result\") or d.get(\"text\")
-print(t)" "$log" 2>/dev/null)" \
-    || SPRINTBIAS_RUN_VERDICT_TEXT="$(cat "$log")"
   return 0
 }
 

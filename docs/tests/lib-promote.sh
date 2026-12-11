@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# lib-promote.sh — shared setup for the promote tests (test-promote.sh,
-# test-promote-break.sh): counters, a throwaway board, task and plan fixtures,
-# and the asserts. Source it after set -euo pipefail. Dev-only (does not ship).
+# lib-promote.sh — shared setup for the promote tests (test-promote*.sh):
+# counters, a throwaway board, task and plan fixtures, and the asserts.
+# Source it after set -euo pipefail. Dev-only (does not ship).
 # shellcheck disable=SC2034  # PASS, FAIL and the fixture paths are read by the caller
 
 PASS=0

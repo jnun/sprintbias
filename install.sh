@@ -8,6 +8,7 @@
 #   curl -fsSL .../install.sh | bash -s -- .
 #   SPRINT_REF=v0.0.58 curl -fsSL .../install.sh | bash
 #   ./install.sh /path/to/project
+#   curl -fsSL .../install.sh | bash -s -- --force .   # update over a live run
 #
 # Fetches the SprintBias source tree, then runs setup.sh into the target.
 
@@ -25,7 +26,13 @@ fi
 main() {
 set -euo pipefail
 
-TARGET="${1:-.}"
+# --force (anywhere) goes to setup.sh: update even while a run is live.
+FORCE=()
+TARGET=
+for a in "$@"; do
+    case "$a" in --force) FORCE=(--force) ;; *) [ -n "$TARGET" ] || TARGET="$a" ;; esac
+done
+TARGET="${TARGET:-.}"
 REPO="${SPRINT_REPO:-jnun/sprintbias}"
 REF="${SPRINT_REF:-main}"
 BASE="https://github.com/${REPO}"
@@ -77,6 +84,8 @@ if [ -z "$SRC" ] || [ ! -f "$SRC/setup.sh" ]; then
     exit 1
 fi
 
+# setup.sh names this command, not ./setup.sh, when a live run stops the update.
+export SPRINTBIAS_SETUP_CMD="curl -fsSL https://raw.githubusercontent.com/${REPO}/${REF}/install.sh | bash -s --"
 echo "→ Running setup into $(cd "$TARGET" && pwd)…"
 echo ""
 # Hand setup.sh the terminal's own device (/dev/ttys003, /dev/pts/0). On macOS
@@ -85,9 +94,9 @@ echo ""
 TTY_DEV="/dev/$(ps -o tty= -p $$ 2>/dev/null | tr -d ' ')"
 case "$TTY_DEV" in /dev/|/dev/\?*) TTY_DEV=/dev/tty ;; esac
 if [ -p /dev/stdin ] && { : < "$TTY_DEV"; } 2>/dev/null; then
-    bash "$SRC/setup.sh" "$TARGET" < "$TTY_DEV"
+    bash "$SRC/setup.sh" ${FORCE[@]+"${FORCE[@]}"} "$TARGET" < "$TTY_DEV"
 else
-    bash "$SRC/setup.sh" "$TARGET"
+    bash "$SRC/setup.sh" ${FORCE[@]+"${FORCE[@]}"} "$TARGET"
 fi
 }
 

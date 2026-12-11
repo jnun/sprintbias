@@ -152,6 +152,8 @@ None — task is fully defined.
 Tests run: `bash docs/tests/test-work-pipeline.sh` (84 pass, new Test 6), `bash docs/tests/test-status-feedback.sh` (136), `bash docs/tests/test-run-journal.sh` (76); neighbors `test-agents.sh`, `test-dep-work.sh` (111), `test-work-resume.sh` (140), `test-work-landing.sh` (197), `test-polish-routing.sh`, `test-live-progress.sh`, `test-session-handoff.sh`, `test-grok-provider.sh`, `test-lib-unused.sh`, `test-policy.sh`, `test-no-stale-refs.sh`, `test-manual-lean.sh` (66); `./sprint.sh validate --docs` and `--commands` clean.
 
 ### Decided
+- Decided: fixed the cost line's waiting split floored each part alone, so a real run's status read "12m waiting (3m shared files, 8m dependencies)"; it now splits on whole minutes so the parts add up,, because a person reads the parts as the total
+- Decided: the cost line splits waiting on whole minutes (`sprintbias_cost_line`), because flooring each part alone printed `12m waiting (3m shared files, 8m dependencies)` in a real run; tested in `bash docs/tests/test-work-cost.sh`.
 - Decided: the reader is `sprintbias_run_cost` in `lib.sh`, written in awk, not python3, because `status` calls it through `sprintbias_cost_last` and python3 is only needed for `agents`, the demos and `status --edges`; `sprintbias_cost_line` formats the line, and `sprintbias_cost_report` reads, journals `run_cost` and prints, for `work.sh` and `pipeline.sh` alike.
 - Decided: the pipeline keeps its own journal, `run-work-<time>-pipeline<pid>.jsonl`, beside each round's, and exports it as `SPRINTBIAS_RUN_JOURNAL` so plan start (gate) and polish sessions land in it; the cost sums that journal and every round's (the `JOURNALS` list), because plan start runs before a round's file exists and `work.sh` truncates its own file when it opens it.
 - Decided: a session with no `session_ended` counts to its journal's `run_end`, else to the time the cost is read; a wait with no `task_started` ends the same way, because that is the run's end for the file it sits in.
@@ -197,4 +199,5 @@ Tests run: `bash docs/tests/test-work-pipeline.sh` (84 pass, new Test 6), `bash 
 
 
 
-**Polished**: 2026-12-05 · 4 fixed · 0 filed
+
+**Polished**: 2026-12-10 · 6 fixed · 0 filed

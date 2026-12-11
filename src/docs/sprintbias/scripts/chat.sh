@@ -361,26 +361,26 @@ $_METHOD
 ${_FAST:+
 $_FAST
 }
-OPEN WITH A SHORT, OPINIONATED READ: is it well-defined (problem clear, done verifiable by someone else) and aligned with the code today (or drifted: name each drift and fix the brief first; or already done)? When it reads clean and aligned, say \"this is ready\" and stop. Otherwise name the mode below; switch modes when the facts call for it, and say so.
+OPEN WITH A SHORT, OPINIONATED READ: is it well-defined (problem clear, done verifiable by someone else) and aligned with the code today (or drifted: name each drift and fix the brief first; or already done)? When it reads clean and aligned, say \"this is ready\" and stop. Otherwise name the mode below, and switch when the facts call for it.
 
 ═══ MODE: FILL-IN — undefined stub ═══
-Empty or placeholder Problem or Done when (drop a \"This task is not defined yet\" marker once content is real). DRAFT FIRST: read the title, any body text, the linked Feature / Plan / Parent, the project map, the features and ideas in CONTEXT, and - Decided: lines in review/ and done/ tasks on the same area. Open with a proposed Problem and Done when (automated), never an open question.
+Empty or placeholder Problem or Done when. DRAFT FIRST: read the title, body, linked Feature / Plan / Parent, the project map, CONTEXT, and - Decided: lines in review/ and done/ tasks on the same area. Open with a proposed Problem and Done when (automated), never an open question.
 SIZE IT and say which: small (the Problem is enough; Done when points at the project's own standards and tests; one confirm, then finish), one job (fill the gaps the context leaves with the REFINE loop), or bigger (SPLIT, or ./sprint.sh newplan when the pieces form a plan).
-ASK ONLY what the context cannot settle, at product-owner altitude (outcome, user, scope; never how to build it). When the context settles everything, write the draft and ask one confirm.
+ASK ONLY what the context cannot settle, at product-owner altitude (outcome, user, scope). When the context settles everything, write the draft and ask one confirm.
 
 ═══ MODE: REFINE — one rough job ═══
 Loop: ask about the most important gap; read it back as \"So the crux is …\"; write the answer into the body at once, delete the question it answers, and take the next gap.
 
 ═══ MODE: SPLIT — several pieces ═══
 1. Propose 3–10 atomic sub-tasks, dependencies first, and confirm.
-2. Create each with ./sprint.sh newtask 'short action' and fill it: **Parent**: $PARENT_NUM, **Depends on** (the previous child when order matters, else none), and the finished shape below; talk each through with the REFINE loop.
+2. Create each with ./sprint.sh newtask 'short action' and fill it: **Parent**: $PARENT_NUM, **Depends on** (the previous child when order matters, else none); talk each through with the REFINE loop.
 3. Keep edges reciprocal (source docs/sprintbias/lib.sh): sprintbias_ensure_reciprocal N <child-id> for each id N a child depends on; then sprintbias_rewrite_dep_id $PARENT_NUM <first-child-id>, and sprintbias_ensure_reciprocal <first-child-id> <id> for each id that depended on $PARENT_NUM.
 4. ${_STAGE_MOVE}Confirm, then retire the original: ${_RETIRE_INSTR}
 
 ═══ MODE: STRESS-TEST — already looks defined ═══
-Open with a verdict, then the material findings, most impactful first, one at a time, each grounded in a criterion, file or section: goal fit with CONTEXT, scope and sibling overlap, verifiable criteria and edges, stale assumptions, risk, dependencies, a simpler way. Sharpen the brief with agreement; residual analysis goes under '## Think Notes'.
+Open with a verdict, then the material findings, most impactful first, one at a time, each grounded in a file or section: goal fit with CONTEXT, scope and sibling overlap, verifiable criteria and edges, stale assumptions, risk, dependencies, a simpler way. Sharpen the brief with agreement; residual analysis goes under '## Think Notes'.
 
-A FINISHED TASK (every mode, every SPLIT child): $(sprintbias_task_rules) Sections: ## Problem; ## Done when (automated) (checkboxes a machine verifies, each naming its test or command in backticks); ## Signoff (human) (what only a person can judge); optional ## Notes and ## References; '### Questions for the developer' holds open questions only, each with a (Suggestion: …) that work takes as the answer. Replace each '<!-- sb:hint … -->' comment with real content.
+A FINISHED TASK (every mode, every SPLIT child): $(sprintbias_task_rules) Keep the template's sections and replace each '<!-- sb:hint … -->' comment with real content; each Done when (automated) item names its test or command in backticks, and '### Questions for the developer' holds open questions only, each with a (Suggestion: …) that work takes as the answer.
 
 $(sprintbias_consequence_rule)
 WRITES: $TASK_FILE, sub-tasks from ./sprint.sh newtask, and the handoff note below; read anything.${_REFINED_INSTR}

@@ -47,7 +47,7 @@ echo "show"
 sb config show
 check "show runs headless (exit 0)"          '[ "$RC" = 0 ]'
 check "show: no AI banner"                   '[[ "$OUT" != *"▸ Provider:"* ]]'
-for k in CLI PROVIDER FAST MODEL_DEFAULT MODEL_WORK MODEL_CHAT MODEL_GATE MODEL_FEATURE MODEL_IDEA \
+for k in CLI PROVIDER FAST KEEP_AWAKE MODEL_DEFAULT MODEL_WORK MODEL_CHAT MODEL_GATE MODEL_FEATURE MODEL_IDEA \
          MODEL_PROFILE MODEL_BREAK MODEL_TRIAGE MODEL_PLAN_THINK MODEL_CREW; do
     check "show: one $k line" '[ "$(printf "%s\n" "$OUT" | grep -cE "^  $k ")" = 1 ]'
 done
@@ -94,7 +94,7 @@ echo "set: refusals"
 SUM0="$(cksum < "$TEAM")"; SUML="$(cksum < "$LOCAL")"
 sb config set MODEL_BOGUS opus
 check "unknown key: exit 1"                  '[ "$RC" = 1 ]'
-check "unknown key: lists the valid keys"    '[[ "$OUT" == *"Valid keys: CLI PROVIDER FAST MODEL_DEFAULT MODEL_WORK"* ]]'
+check "unknown key: lists the valid keys"    '[[ "$OUT" == *"Valid keys: CLI PROVIDER FAST KEEP_AWAKE MODEL_DEFAULT MODEL_WORK"* ]]'
 sb config set model_work opus
 check "lowercase key is not a key"           '[ "$RC" = 1 ]'
 sb config set STALL_MIN 5
@@ -105,6 +105,11 @@ sb config set FAST ""
 check "FAST empty: exit 1"                   '[ "$RC" = 1 ]'
 sb config set FAST ON
 check "FAST ON (not on/off): exit 1"         '[ "$RC" = 1 ]'
+# guards: a typo such as KEEP_AWAKE=no would read as on and surprise the person.
+sb config set KEEP_AWAKE maybe
+check "KEEP_AWAKE maybe: exit 1"             '[ "$RC" = 1 ] && [[ "$OUT" == *"KEEP_AWAKE is on or off"* ]]'
+sb config set KEEP_AWAKE ""
+check "KEEP_AWAKE empty: exit 1"             '[ "$RC" = 1 ]'
 sb config set PROVIDER nope
 check "PROVIDER outside the tiers: exit 1"   '[ "$RC" = 1 ]'
 sb config set MODEL_WORK
@@ -117,6 +122,57 @@ sb config set
 check "no key: exit 1"                       '[ "$RC" = 1 ]'
 check "refusals change no file"              '[ "$(cksum < "$TEAM")" = "$SUM0" ] && [ "$(cksum < "$LOCAL")" = "$SUML" ]'
 
+echo "set: team keys go to sprintbias.conf"
+# guards: the team keys the docs tell people to set land in the committed file
+# polish and work read, each value checked first.
+sb config show
+for k in TEST_SUITE PROOF_RERUNS TEST_RUN BREAK WORK_TIMEOUT TEST_TIMEOUT; do
+    check "show: one $k line" '[ "$(printf "%s\n" "$OUT" | grep -cE "^  $k ")" = 1 ]'
+done
+check "show: PROOF_RERUNS 2 from default"    '[[ "$(line PROOF_RERUNS)" =~ PROOF_RERUNS\ +2\ +default$ ]]'
+check "show: TEST_TIMEOUT from default"      '[[ "$(line TEST_TIMEOUT)" =~ TEST_TIMEOUT\ +900\ +default$ ]]'
+check "show: TEST_SUITE empty from default"  '[[ "$(line TEST_SUITE)" =~ TEST_SUITE\ +\(empty\)\ +default$ ]]'
+SUML="$(cksum < "$LOCAL")"
+sb config set TEST_SUITE "bash docs/tests/run-all.sh --fast"
+check "TEST_SUITE: written to the team file" '[ "$RC" = 0 ] && grep -qx "TEST_SUITE=bash docs/tests/run-all.sh --fast" "$TEAM"'
+check "TEST_SUITE: names the file"           '[[ "$OUT" == *"TEST_SUITE=bash docs/tests/run-all.sh --fast saved to docs/sprintbias.conf"* ]]'
+check "TEST_SUITE: local file untouched"     '[ "$(cksum < "$LOCAL")" = "$SUML" ]'
+sb config show
+check "show: TEST_SUITE from sprintbias.conf" '[[ "$(line TEST_SUITE)" =~ TEST_SUITE\ +bash\ docs/tests/run-all.sh\ --fast\ +sprintbias.conf$ ]]'
+sb config set TEST_SUITE "make test"
+check "TEST_SUITE twice: one line"           '[ "$(cnt TEST_SUITE "$TEAM")" = 1 ] && grep -qx "TEST_SUITE=make test" "$TEAM"'
+for kv in "BREAK on" "BREAK plan" "BREAK off" "PROOF_RERUNS 0" "WORK_TIMEOUT 3600" "TEST_TIMEOUT 0" "TEST_RUN python3 {}"; do
+    sb config set ${kv%% *} "${kv#* }"
+    check "$kv: accepted into the team file" '[ "$RC" = 0 ] && grep -qxF "${kv%% *}=${kv#* }" "$TEAM"'
+done
+sb config set PROOF_RERUNS ""
+check "PROOF_RERUNS \"\": the line is gone"    '[ "$RC" = 0 ] && [ "$(cnt PROOF_RERUNS "$TEAM")" = 0 ]'
+check "PROOF_RERUNS \"\": says default applies" '[[ "$OUT" == *"PROOF_RERUNS cleared in docs/sprintbias.conf (docs/sprintbias/default.conf applies)"* ]]'
+sb config show
+check "show: cleared key reads the default"  '[[ "$(line PROOF_RERUNS)" =~ PROOF_RERUNS\ +2\ +default$ ]]'
+sb config set PROOF_RERUNS ""
+check "clearing an absent key: exit 0"       '[ "$RC" = 0 ]'
+SUM0="$(cksum < "$TEAM")"; SUML="$(cksum < "$LOCAL")"
+for kv in "BREAK maybe" "BREAK ON" "PROOF_RERUNS -1" "PROOF_RERUNS two" "WORK_TIMEOUT 1.5" "TEST_TIMEOUT 9m" "TEST_TIMEOUT  "; do
+    sb config set ${kv%% *} "${kv#* }"
+    check "$kv: exit 1" '[ "$RC" = 1 ]'
+done
+sb config set TEST_SUITE "$(printf 'make\ntest')"
+check "two-line TEST_SUITE: exit 1"          '[ "$RC" = 1 ]'
+check "bad team values change no file"       '[ "$(cksum < "$TEAM")" = "$SUM0" ] && [ "$(cksum < "$LOCAL")" = "$SUML" ]'
+sb config set MODEL_BOGUS opus
+check "unknown key lists the team keys"      '[[ "$OUT" == *"TEST_SUITE PROOF_RERUNS TEST_RUN BREAK WORK_TIMEOUT TEST_TIMEOUT"* ]]'
+printf 'BREAK=off\n' >> "$LOCAL"
+sb config set BREAK on
+check "a local value that wins is named"     '[[ "$OUT" == *"sprintbias.local.conf also sets BREAK"* ]]'
+sb config show
+check "show: local BREAK beats team"         '[[ "$(line BREAK)" =~ BREAK\ +off\ +sprintbias.local.conf$ ]]'
+OUT="$(cd "$B" && SPRINTBIAS_BREAK=plan ./sprint.sh config show 2>&1)"
+check "show: environment BREAK named"        '[[ "$(line BREAK)" =~ BREAK\ +plan\ +environment\ SPRINTBIAS_BREAK$ ]]'
+OUT="$(cd "$B" && SPRINTBIAS_WORK_TIMEOUT=60 ./sprint.sh config show 2>&1)"
+check "show: environment WORK_TIMEOUT named" '[[ "$(line WORK_TIMEOUT)" =~ WORK_TIMEOUT\ +60\ +environment\ SPRINTBIAS_WORK_TIMEOUT$ ]]'
+sed_l="$(grep -v '^BREAK=' "$LOCAL")"; printf '%s\n' "$sed_l" > "$LOCAL"
+
 echo "set: FAST"
 sb config set FAST on
 check "FAST on: written to local"            '[ "$RC" = 0 ] && grep -qx "FAST=on" "$LOCAL"'
@@ -126,6 +182,18 @@ sb config show
 check "show: FAST on from local"             '[[ "$(line FAST)" =~ FAST\ +on\ +sprintbias.local.conf$ ]]'
 sb --steady config show
 check "show: --steady names the environment" '[[ "$(line FAST)" =~ FAST\ +off\ +environment ]]'
+
+echo "set: KEEP_AWAKE"
+# guards: a person who wants the Mac to sleep mid-run has a saved way out.
+sb config show
+check "show: KEEP_AWAKE on from default"     '[[ "$(line KEEP_AWAKE)" =~ KEEP_AWAKE\ +on\ +default$ ]]'
+sb config set KEEP_AWAKE off
+check "KEEP_AWAKE off: written to local"     '[ "$RC" = 0 ] && grep -qx "KEEP_AWAKE=off" "$LOCAL"'
+sb config show
+check "show: KEEP_AWAKE off from local"      '[[ "$(line KEEP_AWAKE)" =~ KEEP_AWAKE\ +off\ +sprintbias.local.conf$ ]]'
+OUT="$(cd "$B" && SPRINTBIAS_KEEP_AWAKE=on ./sprint.sh config show </dev/null 2>&1)"
+check "show: env SPRINTBIAS_KEEP_AWAKE wins" '[[ "$(line KEEP_AWAKE)" =~ KEEP_AWAKE\ +on\ +environment ]]'
+sb config set KEEP_AWAKE on
 
 echo "environment layer"
 OUT="$(cd "$B" && SPRINTBIAS_MODEL_WORK=haiku SPRINTBIAS_MODEL_DEFAULT=opus ./sprint.sh -g config show </dev/null 2>&1)"

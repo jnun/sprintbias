@@ -259,6 +259,38 @@ output=$(cd "$TMPDIR" && PATH=/nonexistent /bin/sh ./sprint.sh status 2>&1) || r
 assert_exit_code "no bash on PATH: exits 1" "1" "$rc"
 assert_contains "no bash on PATH: says how to run it" "$output" "Run it as:  ./sprint.sh"
 
+# Test 19: version and --version print the installed release; with no VERSION=
+# line (or no state file) they print "unknown" and exit 0, and status drops it.
+echo "Test 19: version prints the installed release"
+setup
+for how in version --version "-c --version"; do
+    rc=0
+    output=$(bash "$TMPDIR/sprint.sh" $how 2>&1) || rc=$?
+    assert_exit_code "$how exits 0" "0" "$rc"
+    assert_contains "$how prints the version" "$output" "SprintBias 2.2.0"
+done
+# Guards: --version with --help opens the version page, not "Unknown command".
+rc=0
+output=$(bash "$TMPDIR/sprint.sh" --version --help 2>&1) || rc=$?
+assert_exit_code "--version --help exits 0" "0" "$rc"
+assert_contains "--version --help shows the version page" "$output" "./sprint.sh version"
+output=$(NO_COLOR=1 bash "$TMPDIR/sprint.sh" status 2>&1)
+assert_contains "status header names the version" "$output" "=== Project Status === (SprintBias 2.2.0)"
+sed -i.bak '/^VERSION=/d' "$TMPDIR/docs/sprintbias.state" && rm -f "$TMPDIR/docs/sprintbias.state.bak"
+for state in "no VERSION= line" "no state file"; do
+    [ "$state" = "no state file" ] && rm -f "$TMPDIR/docs/sprintbias.state"
+    rc=0
+    output=$(bash "$TMPDIR/sprint.sh" version 2>&1) || rc=$?
+    assert_exit_code "$state: version exits 0" "0" "$rc"
+    assert_contains "$state: prints unknown" "$output" "SprintBias unknown"
+    output=$(NO_COLOR=1 bash "$TMPDIR/sprint.sh" status 2>&1)
+    if grep -qx "=== Project Status ===" <<<"$output"; then
+        echo "  PASS: $state: status header drops the version"; PASS=$((PASS + 1))
+    else
+        echo "  FAIL: $state: status header drops the version"; FAIL=$((FAIL + 1))
+    fi
+done
+
 # --- Summary ---
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

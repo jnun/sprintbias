@@ -46,6 +46,11 @@ API with native iOS and Android clients	_cross-cutting, fastapi, db, auth, permi
 A team that keeps its own document for a layer records a pointer instead and
 copies nothing: **<Layer>:** `<their path>` — the team's own standard.
 
+A layer the person defers or skips gets a line too, so the gap stays visible
+and the next refresh offers it again: **<Layer>:** later — not adopted yet.
+
+Each layer on the stack's row has one line, in one of these three forms.
+
 ## Layers
 
 Files are .md in the layer folder. Work that crosses layers reads each one it touches.

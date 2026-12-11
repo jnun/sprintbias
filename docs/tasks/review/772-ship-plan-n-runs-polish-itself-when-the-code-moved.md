@@ -85,8 +85,11 @@ Tests run: `bash docs/tests/test-promote.sh` (241 pass), `bash docs/tests/test-d
 New tests guard: Test 14 (missing and stale stamp polish then reach the close question; the y closes), Test 14b (red polish moves nothing, exits 1, names the filed fix task and `./sprint.sh work`, writes no stamp), Test 14c (fresh stamp runs no polish and no suite; `--dry-run` on a stale or missing stamp runs nothing and says ship polishes first). Polish lanes run on the shared stub (`lib-work-stub.sh --stub`).
 
 ### Decided
+- Decided: fixed a failing Check on ship plan:N now names ./sprint.sh ship plan:N as the re-run, because bare ship leaves a started plan's members waiting, so the person never reaches sign-off
+- Decided: fixed help/ship.md ## Plan sign-off now names the outside-prerequisite hold and the Checks that run before polish because the numbered steps read as ship's order and left out two gates that stop the plan before polish (its test still fails: bash docs/tests/test-promote.sh), because the numbered steps read as ship's order and Tests 14d/14e in test-promote.sh asserted lines the page had lost; bash docs/tests/test-promote.sh passes 297/0
 - Decided: fixed DOCUMENTATION.md, help/polish.md, the help/ship.md intro and the CHANGELOG bullet said ship plan:N polishes only when the code moved since the last green polish; each now also covers a plan with no green pass yet (missing stamp), because ship.sh polishes on a missing stamp too, the plan-36 case (only polish ended red) the task exists for
 - Decided: fixed the DOCUMENTATION.md main path said ship "polishes first when the code moved since" with no reference point; it now says since that pass, because the person needs to know which change triggers the polish
+- Decided: fixed help/ship.md back under its 1100-word cap (1122 → 1095) by cutting the duplicate `ship 293 294` usage line, the re-run clause the Checks step repeated from ship's own output, and tightening the --dry-run and exit lines, because test-policy.sh caps each help page and the plan-52 polish additions pushed it over; bash docs/tests/run-all.sh passes 75/75
 - Decided: fixed the crew lead's plan-close prompt said ship plan:N "files a fix task per failure"; it now says ship runs polish, which fixes what it can and files the rest, because ship now polishes in place rather than filing per failure
 - Decided: fixed help/polish.md said any later code change "asks for polish again"; it now says ship plan:N runs the pass itself on a stale stamp, because the old line sent the person back to a manual polish run, the exact step task 772 removes
 - Consequence: `ship plan:N` runs polish itself when the code moved, was "Nothing moved. Run: ./sprint.sh polish plan:N", because sign-off should be one command and the person already asked to ship.
@@ -101,6 +104,9 @@ New tests guard: Test 14 (missing and stale stamp polish then reach the close qu
 - Decided: fixed the `DOCUMENTATION.md` main-path line to say ship polishes again when the code moved since that pass, because "moved since" named no point in time.
 - Decided: fixed DOCUMENTATION.md at 2503 words (cap 2500) by tightening the main-path sentence to "`ship plan:N`, your sign-off, re-polishes first if the code moved since that pass", because test-manual-lean.sh caps the manual at 2,500 words and the reference point "since that pass" had to stay
 - Decided: fixed the manual, `help polish`, the `help ship` intro and the CHANGELOG bullet, which said ship polishes only when the code moved since the last green polish; they now also cover a plan with no green pass yet (missing stamp), because a plan whose only polish ended red (plan 36) is exactly the case ship now polishes; Test 14d in test-promote.sh guards each.
+- Decided: fixed help/ship.md ## Plan sign-off, which skipped the outside-prerequisite hold and the Checks that run before polish; step 2 now names both, because the numbered steps read as ship's order and a Checks failure stops the plan before polish spends any AI; Test 14e in test-promote.sh guards it
+- Decided: fixed a failing Check on `ship plan:N` naming `./sprint.sh ship` as the re-run; it now names `./sprint.sh ship plan:N`, because bare ship leaves a started plan's members waiting and the person would not reach sign-off; Test 14e guards it
+- Decided: fixed help/ship.md ## Plan sign-off step 2 to say a failing Check exits 1 before any polish and names `./sprint.sh ship plan:N`, and the intro to say `--dry-run` names when ship polishes first, because the numbered steps read as ship's order and the dry-run line had dropped out; Tests 14d and 14e in test-promote.sh guard both
 
 ### Assumptions
 - A plan's polish pass with no landed non-human members returns green without a stamp, and ship goes on to the close question; the plan-state gate makes this rare.
@@ -125,4 +131,5 @@ New tests guard: Test 14 (missing and stale stamp polish then reach the close qu
 **Breaker**: 10 cases tried · polish
 
 
-**Polished**: 2026-12-05 · 4 fixed · 0 filed
+
+**Polished**: 2026-12-10 · 5 fixed · 0 filed

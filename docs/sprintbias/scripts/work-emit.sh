@@ -139,8 +139,8 @@ and each new problem a worker filed to backlog/:
       #<id> <title>
 
 When any task recorded '### Doc follow-ups', end with:
-▸ Doc follow-ups recorded (<N>) — filed into one backlog task on the next
-  ./sprint.sh work or ship.
+▸ Doc follow-ups recorded (<N>) — filed into one backlog task per document
+  on the next ./sprint.sh work or ship.
 
 Use each task's numeric id for <id>."
 

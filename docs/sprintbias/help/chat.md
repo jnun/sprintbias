@@ -18,26 +18,22 @@ hints and file paths; the code is left to the worker.
 It checks the task against the current code, asks one question at a time
 with a suggested answer and its trade-offs, and edits the file right away:
 the answer becomes instruction and the question is deleted. A task with no
-reasonable reading yet goes back to backlog/. A dependency that needs work
-gets the next `chat <id>`, seeded with a short "Context from chat" note.
+reasonable reading yet goes back to backlog/.
 
-**chat <id> <id> …** talks several tasks through, one after another, each
-in a fresh session. After each one (`/quit`) it shows `[2/3]` and the next
-id: Enter goes on, `q` stops. It ends with the ids done and a copyable
+**chat <id> <id> …** talks several tasks through, each in a fresh session.
+After each `/quit` it shows `[2/3]`: Enter goes on, `q` stops and prints a
 `./sprint.sh chat …` line for the rest.
 
 **Decisions come one at a time.** With two or more calls for you, the AI
-writes them as a checklist in `docs/tmp/<subject>_discuss.md` and takes each
-unchecked line in turn: ask (numbered options, a suggested pick), work it
-through, update the files, check it off. Clear-cut calls it settles itself.
-Leave early and the next `chat` on that task or plan picks up where it
-stopped.
+lists them in `docs/tmp/<subject>_discuss.md` and takes each in turn: ask
+(numbered options, a suggested pick), update the files, check it off. It
+settles clear-cut calls itself. The next `chat` on that task or plan picks
+up where you left.
 
-**chat** (or `chat sprint`) walks `next/`. A shell preflight (no AI) finds
-broken dependency edges, a `next/` task that depends on one in `backlog/`,
-a `next/` task without `Status: READY`, open questions, orphaned parents and
-cycles. One conversation then takes each finding, most-blocking first, and
-offers the fix: repair an edge, move a file, stamp a marker, or `chat <id>`.
+**chat** (or `chat sprint`) walks `next/`. A shell preflight finds broken
+dependency edges, a `next/` task that depends on one in `backlog/` or lacks
+`Status: READY`, open questions, orphaned parents and cycles. One
+conversation takes each finding, most-blocking first, and offers the fix.
 An empty `next/` points to `plan`.
 
 **chat next** or **chat backlog** sweeps that folder one task at a time,
@@ -54,10 +50,8 @@ verdict first. Each task gets a card from a fast model:
 
 Alignment (1-10) and **OUTDATED** (done already, not a real problem, or
 superseded) are judged against the code, `docs/project.md`, and the
-`- Decided:` lines of finished tasks that touch the same files. The marked
-key follows the verdict: COMPLETE suggests [w], OUTDATED [k], NEEDS UPDATE
-[d], WORKABLE [w]. **UNDEFINED** means *this* task cannot start: it is too
-thin to act on yet, and [d] defines it.
+`- Decided:` lines of finished tasks on the same files. **UNDEFINED** means
+*this* task cannot start: it is too thin to act on yet, and [d] defines it.
 
   - [w] work it    — from `next/`: start it. From `backlog/`: the readiness
                      check (READY → `next/`, COMPLETE → `review/`)
@@ -65,40 +59,37 @@ thin to act on yet, and [d] defines it.
                      the sweep
   - [p] add to plan — pick an open plan, or `n` for a new one
   - [k] kill it    — delete after confirming
-  - [s] skip · [q] quit (Ctrl-D ends the sweep the same way)
+  - [s] skip · [q] quit (Ctrl-D too)
 
 The summary names each plan the sweep touched and its next command
-(`work plan N` or `plan think N`). The sweep files tasks into plans and
-leaves starting them to you.
+(`work plan N` or `plan think N`).
 
-**chat plan [id]** writes a plan file in `docs/plans/` (a plan id; bare
-picks one; scaffold first with `newplan`): the Goal, ordered member ids and
-notes on what can run at once. Around it, the session creates missing tasks
-with `newtask`, edits members and other plans' tasks, wires **Depends on** /
-**Dependents** on both sides (noting `Touched by plan N`), and moves vetted
-tasks between `backlog/` and `next/`. In fast mode it can also run
-`work plan N` and build a missing piece itself or with a subagent,
-landing it in `review/` with a proof line.
+**chat plan [id]** writes a plan file in `docs/plans/` (bare picks one;
+scaffold first with `newplan`): the Goal, ordered member ids and what can
+run at once. The session creates missing tasks with `newtask`, edits
+members, wires **Depends on** / **Dependents** on both sides, and moves
+vetted tasks between `backlog/` and `next/`. In fast mode it can also run
+`work plan N` and build a missing piece, landing it in `review/` with a
+proof line.
 
 When `plan think` left calls for you (`docs/tmp/plan-<id>_discuss.md`),
-`chat plan <id>` takes that checklist first, plan lines then each task's.
-A member taken out is raised by its verdict: DONE ALREADY (close, trim to
-the gap, or delete), NOT REAL (delete or keep with your context), OFF GOAL
-(delete or put off in backlog/). Then `work plan <id>` commits and works them.
+`chat plan <id>` takes that checklist first. A member taken out is raised
+by its verdict: DONE ALREADY, NOT REAL or OFF GOAL, with delete, trim or
+keep as the choices.
 
 **chat bugs** sorts the bug inbox (`docs/bugs/`) into backlog tasks and asks
-you nothing. Each report gets a verdict from a fast model, several at once,
-naming the **Standard** the fix follows:
+you nothing. A fast model gives each report a verdict, naming the
+**Standard** the fix follows:
 
-  - FIXED  — the code does it already, or a task covers it: the report is
-             deleted and the summary shows the evidence
+  - FIXED  — the code or a task covers it already; the summary shows the
+             evidence
   - TASK   — a clear defect: a fix task lands in `backlog/`
-  - DECIDE — a call for you: the same task, carrying the question and its
+  - DECIDE — the same task, carrying your question and its
              `(Suggestion: …)`; `work` takes the suggestion if it gets
              there first
 
-Handled reports are deleted, so one run empties the inbox. The summary ends
-with one `./sprint.sh chat <id>` line per new task.
+Each handled report is deleted, so one run empties the inbox. The summary
+ends with one `./sprint.sh chat <id>` line per new task.
 
 Where it runs:
   - Inside an agent session (Claude Code, Grok Build, Cursor): your agent

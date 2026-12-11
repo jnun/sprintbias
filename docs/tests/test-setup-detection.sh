@@ -969,6 +969,27 @@ read -r _p _f < "$_counts" || { _p=0; _f=0; }; rm -f "$_counts"
 PASS=$((PASS + ${_p:-0})); FAIL=$((FAIL + ${_f:-0}))
 [ "$_rc" -ne 0 ] && [ "${_f:-0}" -eq 0 ] && { echo "  FAIL: section exited $_rc"; FAIL=$((FAIL + 1)); }
 
+echo "A fresh install's docs/sprintbias.conf carries a commented TEST_SUITE example"
+# guards: a new conf teaches the TEST_SUITE form polish needs; an existing conf
+# is never rewritten.
+_tc="$(sed -n '/^# >>> SprintBias team conf >>>/,/^# <<< SprintBias team conf <<</p' "$SETUP_SH")"
+if [ -n "$_tc" ]; then echo "  PASS: setup.sh carries the team conf block"; PASS=$((PASS + 1))
+else echo "  FAIL: setup.sh carries the team conf block"; FAIL=$((FAIL + 1)); fi
+_tcd="$(mktemp -d)"; mkdir -p "$_tcd/fresh/docs" "$_tcd/kept/docs"
+printf 'BREAK=off\n' > "$_tcd/kept/docs/sprintbias.conf"
+(cd "$_tcd/fresh" && eval "$_tc" && new_team_conf)
+(cd "$_tcd/kept" && eval "$_tc" && new_team_conf)
+if grep -qE '^# TEST_SUITE=[^[:space:]].*polish' "$_tcd/fresh/docs/sprintbias.conf"; then
+    echo "  PASS: fresh conf: commented TEST_SUITE line with an example"; PASS=$((PASS + 1))
+else echo "  FAIL: fresh conf: commented TEST_SUITE line with an example"; FAIL=$((FAIL + 1)); fi
+if ! grep -q '^TEST_SUITE=' "$_tcd/fresh/docs/sprintbias.conf"; then
+    echo "  PASS: fresh conf: TEST_SUITE stays unset"; PASS=$((PASS + 1))
+else echo "  FAIL: fresh conf: TEST_SUITE stays unset"; FAIL=$((FAIL + 1)); fi
+if [ "$(cat "$_tcd/kept/docs/sprintbias.conf")" = "BREAK=off" ]; then
+    echo "  PASS: existing conf stays as it was"; PASS=$((PASS + 1))
+else echo "  FAIL: existing conf stays as it was"; FAIL=$((FAIL + 1)); fi
+rm -rf "$_tcd"
+
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] && exit 0 || exit 1

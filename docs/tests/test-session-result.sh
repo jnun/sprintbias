@@ -138,6 +138,26 @@ has "worker: stamped incomplete after one resume" "$(cat "$B/docs/tasks/doing/5-
 has "worker: the resume prompt asks for the JSON result" "$(cat "$TMP/prompt")" "ended without ## Completed or its JSON result"
 rm -f "$B/docs/tasks/doing/5-w.md"
 
+echo "=== one python3 start reads a session result (#882) ==="
+# Guards the read cost: the profile's read and the verdict pick share one python3
+# start, and a second process reading the same log loads the saved read.
+mkdir -p "$TMP/shim"
+printf '#!/bin/sh\necho x >> "%s/py-count"\nexec "%s" "$@"\n' "$TMP" "$(command -v python3)" > "$TMP/shim/python3"
+chmod +x "$TMP/shim/python3"
+python3 -c 'import json,sys; print(json.dumps({"type":"result","subtype":"success","result":sys.argv[1]}))' "$J" > "$TMP/one.log"
+pick() { (cd "$ROOT" && PATH="$TMP/shim:$PATH" SPRINTBIAS_CLI=claude bash -c '
+    source docs/sprintbias/lib.sh
+    sprintbias_interpret_run "$1"; sprintbias_session_result "$2" note
+    printf "%s|%s|%s\n" "$SPRINTBIAS_RUN_OUTCOME" "$SPRINTBIAS_RESULT_VERDICT" "$SPRINTBIAS_RESULT_SUMMARY"' _ "$TMP/one.log" "$1"); }
+: > "$TMP/py-count"
+eq  "first read: outcome and verdict" "$(pick 'PASS|FAIL')" "finished|PASS|All good."
+eq  "…in one python3 start" "$(grep -c . "$TMP/py-count")" "1"
+eq  "another process reads the saved read, its own words" "$(pick 'FAIL')" "finished||"
+eq  "…and starts no python3" "$(grep -c . "$TMP/py-count")" "1"
+printf '%s\n' '{"type":"result","subtype":"error_max_turns","is_error":true,"result":"x"}' >> "$TMP/one.log"
+eq  "a log that grew is read again" "$(pick 'PASS|FAIL')" "max_turns||"
+eq  "…with one more start" "$(grep -c . "$TMP/py-count")" "2"
+
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

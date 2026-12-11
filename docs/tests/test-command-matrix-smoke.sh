@@ -313,7 +313,8 @@ expect_ai "polish <task> (the pass)"   polish docs/tasks/review/61-review-beta.m
 echo "Look family — read-only, no AI banner:"
 expect_noai "status"          status
 expect_noai "search <kw>"     search smoke
-expect_noai "learn (catalog)" learn
+# --fast skips the demo's pauses; the flag and banner checks read the same.
+expect_noai "learn (catalog)" learn --fast
 
 # ── keep — housekeeping ──
 echo "Keep family:"

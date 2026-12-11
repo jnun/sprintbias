@@ -20,7 +20,7 @@ trap 'rm -rf "$ROOT_TMP"' EXIT
 setup() {
     TMPDIR=$(mktemp -d "$ROOT_TMP/p.XXXXXX")
     mkdir -p "$TMPDIR/docs/sprintbias/scripts" "$TMPDIR/docs/$2"
-    cp "$SPRINTBIAS_SRC/scripts/create-$1.sh" "$TMPDIR/docs/sprintbias/scripts/"
+    cp "$SPRINTBIAS_SRC/scripts/create-$1.sh" "$SPRINTBIAS_SRC/scripts/baseline-lib.sh" "$TMPDIR/docs/sprintbias/scripts/"
     # The script sources lib.sh (which loads a cli/ provider profile) and reads
     # its template at runtime — provide all three or it aborts.
     cp "$SPRINTBIAS_SRC/lib.sh" "$TMPDIR/docs/sprintbias/lib.sh"
@@ -180,7 +180,7 @@ assert_absent "Prompt does not say remove all blank checkboxes" "$prompt" "the b
 assert_contains "Template hint gives the feature argument" "$content" 'newtask "Description" <this-file-name>'
 assert_contains "Protocol hint gives the feature argument" "$protocol" 'newtask "Description" <feature-name>'
 # Follow the hint as written: the task's Feature line must name the file newfeature made.
-cp "$SPRINTBIAS_SRC/scripts/create-task.sh" "$TMPDIR/docs/sprintbias/scripts/"
+cp "$SPRINTBIAS_SRC/scripts/create-task.sh" "$SPRINTBIAS_SRC/scripts/baseline-lib.sh" "$TMPDIR/docs/sprintbias/scripts/"
 mkdir -p "$TMPDIR/docs/tasks/backlog"
 cp "$DOCS_SRC/tasks/.TEMPLATE-task.md" "$TMPDIR/docs/tasks/"
 mk task "Admin signs in" user-authentication >/dev/null 2>&1

@@ -141,4 +141,5 @@ New tests guard: test-crew.sh Test 6f — a lead past its mark, in a plain termi
 **Breaker**: 16 cases tried · polish
 
 
-**Polished**: 2026-12-05 · 4 fixed · 0 filed
+
+**Polished**: 2026-12-10 · 5 fixed · 0 filed

@@ -259,10 +259,6 @@ sprintbias_provider_interactive() {
 _SPRINTBIAS_GROK_INTERPRET_PY="$(cat <<'PYEOF'
 import json, sys
 
-def emit(outcome, turns="", cost="", text=""):
-    sys.stdout.write("\0".join([outcome, str(turns), str(cost), text]) + "\0")
-    sys.exit(0)
-
 raw = open(sys.argv[1], encoding="utf-8", errors="replace").read()
 d, stream = last_result(raw)
 if d is None:
@@ -311,12 +307,6 @@ profile_interpret_run() {
     SPRINTBIAS_RUN_OUTCOME="no_start"
     return 0
   fi
-  {
-    IFS= read -r -d '' SPRINTBIAS_RUN_OUTCOME
-    IFS= read -r -d '' SPRINTBIAS_RUN_TURNS
-    IFS= read -r -d '' SPRINTBIAS_RUN_COST
-    IFS= read -r -d '' SPRINTBIAS_RUN_VERDICT_TEXT
-  } < <(python3 -c "$_SPRINTBIAS_RESULT_PICK_PY
-$_SPRINTBIAS_GROK_INTERPRET_PY" "$log")
+  _sprintbias_read_run "$_SPRINTBIAS_GROK_INTERPRET_PY" "$log"
   return 0
 }

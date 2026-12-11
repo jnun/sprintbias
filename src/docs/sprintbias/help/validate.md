@@ -14,24 +14,18 @@ Default path (no flags) checks what the runtime needs:
     none/n/a/-; bare IDs with no file are treated as archived/gone)
   - **Plan** reverse-index matches plan-file membership (plan file is authority;
     primary = lowest plan id when multi-plan; `done/` skipped)
-  - **Tests** scripts are close-path-sound (report only): every script the
-    field names exists and lives under a test root (`docs/tests/`, plus config
-    `TEST_ROOTS`) — a typo, missing or out-of-root script is named with its
-    task id, and prose that names no script is reported once per task
+  - **Tests** scripts exist and live under a test root (`docs/tests/`, plus
+    config `TEST_ROOTS`); a typo, missing or out-of-root script is named with
+    its task id, prose that names no script once per task. Report only: the
+    exit code stays as it is
 
-A `done/` task gets only the ID checks.
+A `done/` task gets only the ID checks. **Dependents** is the reverse of
+**Depends on**: graph metadata, while the folder stays the status. `Depends
+on` gates `work`; **Tests** gates `ship` (`help ship`). Template sections and
+dependency cycles are outside validate.
 
-**Dependents** is the reverse of **Depends on**: if A depends on B, then B
-lists A under **Dependents**. It is graph metadata; the folder stays the status.
-
-`Depends on` gates `work`; **Tests** gates `ship` (`help ship`). A broken
-**Tests** path is reported here with its task id and leaves the exit code as
-it is. Validate checks IDs and links; template sections and dependency cycles
-are outside it.
-
-An old `docs/tasks/blocked/` folder (task states are five: backlog, next,
-doing, review, done) gets a warning; --fix moves its files to backlog/ and
-removes the folder.
+An old `docs/tasks/blocked/` folder gets a warning; --fix moves its files to
+backlog/ and removes the folder.
 
 --fix renumbers duplicate task IDs. The older task keeps the ID (later
 lifecycle folder, then earlier **Created**, then lower path); each other copy
@@ -43,12 +37,11 @@ of N is listed and stays as written, for a person or `chat` to decide. A
 doing/ copy a live run holds waits: re-run validate --fix after the run ends.
 A run cut short finishes on the next `--fix`; a second changes nothing.
 
---fix also rewrites three safe classes: a mismatched or missing `# Task N:`
-title line (to match the filename ID), a drifted **Plan** field (to the
-primary plan that lists the task, or `none`), and a review/ task's structure:
-a second `## Completed` merges into the first, and a `##` section caught
-inside `## Completed` moves after it, every line kept, one `Repaired:` line
-each. Plain validate reports the structure issue; a doing/ task is left to its
-worker. Other Depends on / Dependents values and sections stay as written.
+--fix also rewrites a mismatched or missing `# Task N:` title line (to the
+filename ID), a drifted **Plan** field (to the primary plan, or `none`), and
+a review/ task's structure: a second `## Completed` merges into the first,
+and a `##` section caught inside `## Completed` moves after it, every line
+kept, one `Repaired:` line each. Plain validate reports the structure issue;
+a doing/ task is left to its worker.
 
-An option it does not know stops validate with exit 1 and the usage line.
+An unknown option stops validate with exit 1 and the usage line.

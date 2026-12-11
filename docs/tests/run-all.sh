@@ -14,10 +14,14 @@
 #   bash docs/tests/run-all.sh --live       # print pointer to dual-provider guide
 #
 # Each script is capped at RUN_ALL_TIMEOUT seconds (default 400; 0 = no cap).
+# Each script that runs longer than RUN_ALL_BUDGET seconds (default 60; 0 =
+# off) gets a "slow:" line after the totals; it warns and leaves the exit code.
 # At most RUN_ALL_HEAVY_JOBS (default 3) scripts on the heavy list run at once;
 # light scripts fill the other job slots.
 # The summary leads with each failing script: its cause (its first FAIL line
 # and detail, its last output lines, or the time-out) and its rerun command.
+# A green run (unit or --emit) writes docs/tmp/run-all.pass, the stamp
+# ./release.sh reads; any other run removes it, and --list leaves it alone.
 # Exit 0 only if every selected script exits 0; 2 on a bad option.
 
 set -euo pipefail
@@ -27,6 +31,7 @@ TESTS="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
 
 CAP_DEFAULT=400
+BUDGET_DEFAULT=60
 USAGE="Usage: run-all.sh [--unit|--emit|--live] [-j N] [--slowest] [--fail-fast] [--list] [--help]"
 
 # Scripts that cannot share the machine run alone, one at a time, after the
@@ -39,15 +44,10 @@ RUN_ALONE='
 # most RUN_ALL_HEAVY_JOBS (default 3) of them run at once, and light scripts
 # fill the other slots. One per line: the file name, then the reason.
 RUN_ALL_HEAVY='
-test-work-landing.sh   drives work.sh landings with real sleeps
-test-work-pipeline.sh  drives the work.sh pipeline with real sleeps
-test-work-resume.sh    drives work.sh resume runs with real sleeps (75 s alone)
-test-work-parallel.sh  drives parallel work.sh runs with real sleeps
-test-human-test.sh     drives work.sh to the human test with real sleeps
-test-chat.sh           drives work.sh from chat with real sleeps
-test-proof.sh          drives work.sh proof runs with real sleeps
-test-dep-work.sh       drives dependent work.sh runs with real sleeps
-test-work-cost.sh      drives work.sh cost runs with real sleeps
+test-work-parallel.sh      runs ten work.sh pools at once inside the script
+test-work-parallel-plan.sh runs nine work.sh pools at once inside the script
+test-work-plan-close.sh    drives work.sh plan close (suite, polish) with real sleeps
+test-work-resume.sh        drives work.sh resume runs with real sleeps
 '
 HEAVY_DEFAULT=3
 
@@ -70,7 +70,7 @@ while [ $# -gt 0 ]; do
     -j)      [ $# -ge 2 ] || bad_jobs; jobs="$2"; shift ;;
     -j*)     jobs="${1#-j}" ;;
     -h|--help)
-      sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -143,6 +143,19 @@ if [ "$LIST_ONLY" -eq 1 ]; then
   exit 0
 fi
 
+# The release stamp: a green full run writes docs/tmp/run-all.pass holding the
+# release fingerprint taken as the run starts (sb_release_fingerprint), so a
+# file edited mid-run leaves a stale stamp; release.sh reads it. Any other end
+# (red, --fail-fast stop, Ctrl-C) leaves none.
+STAMP="$ROOT/docs/tmp/run-all.pass"
+rm -f "$STAMP"
+RELEASE_FP=""
+if [ -f "$TESTS/lib-release-src.sh" ]; then
+  # shellcheck source=lib-release-src.sh
+  source "$TESTS/lib-release-src.sh"
+  RELEASE_FP="$(sb_release_fingerprint "$ROOT" || true)"
+fi
+
 # Order: the parallel batch in discovery order, then the run-alone scripts.
 alone_names=" $(printf '%s\n' "$RUN_ALONE" | awk 'NF {print $1}' | tr '\n' ' ')"
 batch=(); alone=()
@@ -192,6 +205,8 @@ clean_env=(env)
 while IFS= read -r v; do clean_env+=(-u "$v"); done < <(compgen -e | grep '^SPRINTBIAS_' || true)
 cap="${RUN_ALL_TIMEOUT:-$CAP_DEFAULT}"
 case "$cap" in ''|*[!0-9]*) echo "RUN_ALL_TIMEOUT must be whole seconds (got: $cap)" >&2; exit 2 ;; esac
+budget="${RUN_ALL_BUDGET:-$BUDGET_DEFAULT}"
+case "$budget" in ''|*[!0-9]*) echo "RUN_ALL_BUDGET must be whole seconds (got: $budget)" >&2; exit 2 ;; esac
 BUF="$(mktemp -d "${TMPDIR:-/tmp}/run-all.XXXXXX")"
 
 # run_slot I SCRIPT — run one script under its cap; its output goes to the
@@ -363,6 +378,7 @@ while [ "$printed" -lt "$total" ]; do
   done
   [ "$changed" -eq 1 ] || sleep 0.1
 done
+RUN_TIMES="$TIMES"   # this run's own times, for the slow lines
 # A --fail-fast stop keeps the last run's times for the scripts it did not
 # finish, so the next run still starts the slowest first.
 if [ -n "$STOPPED" ] && [ -f "$TIMES_FILE" ]; then
@@ -418,6 +434,11 @@ if [ "${#FLAKY_NAMES[@]}" -gt 0 ]; then
   echo "  Flaky (failed beside the others, passed alone):"
   for n in "${FLAKY_NAMES[@]}"; do echo "    - $n"; done
 fi
+# Each script over the time budget, slowest first: a warning, not a failure.
+if [ "$budget" != 0 ]; then
+  printf '%s' "$RUN_TIMES" | awk -v b="$budget" 'NF && $1 > b' | sort -rn -k1,1 \
+    | awk -v b="$budget" '{printf "  slow: %s %ss (budget %ss)\n", $2, $1, b}'
+fi
 if [ "$SLOWEST" -eq 1 ]; then
   echo "  Slowest:"
   printf '%s' "$TIMES" | sort -rn -k1,1 | head -10 | awk '{printf "    %4ss  %s\n", $1, $2}'
@@ -427,4 +448,7 @@ if [ "$FAIL_S" -gt 0 ]; then
   exit 1
 fi
 echo "  All selected scripts green."
+if [ -n "$RELEASE_FP" ]; then
+  mkdir -p "$ROOT/docs/tmp" && printf '%s\n' "$RELEASE_FP" > "$STAMP" 2>/dev/null || true
+fi
 exit 0

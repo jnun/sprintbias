@@ -5,10 +5,11 @@
 {
 set -euo pipefail
 
-source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib.sh"
+_sb_here="${BASH_SOURCE[0]%/*}"; [ "$_sb_here" != "${BASH_SOURCE[0]}" ] || _sb_here=.
+source "$_sb_here/../lib.sh"
 # The shared gate (gate-lib.sh, also run by `plan start`); work N screens a task through it.
-source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/gate-lib.sh"
-source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/work-lib.sh"
+source "$_SPRINTBIAS_LIB_DIR/scripts/gate-lib.sh"
+source "$_SPRINTBIAS_LIB_DIR/scripts/work-lib.sh"
 
 # ── Argument parsing ────────────────────────────────────────────────
 # One plan-target reader (lib.sh): plan N / plan:N is a plan; a bare number is
@@ -174,19 +175,16 @@ sprintbias_scrub_template_scaffold() {
 
 # The write side of build.md ## Docs in step: the governing list and the Doc
 # follow-ups format, for work (exec + emit). sprintbias_file_doc_followups
-# collects follow-ups into one backlog task, so no gap is lost in done/.
+# files follow-ups into one backlog task per document, so no gap is lost in done/.
 sprintbias_doc_sync_rule() {
-    local ph d list="\`docs/sprintbias/guides/build.md\`, \`test.md\`, \`audit.md\`"
+    local ph _sb_pdoc text list="\`docs/sprintbias/guides/build.md\`, \`test.md\`, \`audit.md\`"
     for ph in build test audit; do
-        d="$(sprintbias_policy_doc "$ph")" && list="$list, $d"
+        _sprintbias_policy_doc_v "$ph" && list="$list, $_sb_pdoc"
     done
     [ -f "$SPRINTBIAS_PROJECT_MAP" ] || printf '%s\n' "build.md ## Docs in step says which sources you update and which go under ### Doc follow-ups."
-    cat <<'EOF'
-Governing sources, the instruction files (CLAUDE.md, AGENTS.md) and the
-policy docs:
-EOF
-    printf '%s\n' "$list"
-    cat <<'EOF'
+    printf '%s\n' "Governing sources, the instruction files (CLAUDE.md, AGENTS.md) and the" "policy docs:" "$list"
+    # read, not cat: the text prints with no process.
+    IFS= read -r -d '' text <<'EOF' || true
 stay as written, each rule and its Check: line; a change one needs is a Doc
 follow-up, because only a person changes a rule. The format:
 
@@ -196,32 +194,7 @@ follow-up, because only a person changes a rule. The format:
 A standard you wrote or improved under **Standards:** is part of this task.
 Leave it out when there is none.
 EOF
-}
-
-# _pulse_read LOG OFFSET OFFFILE — the whole lines LOG gained since byte OFFSET,
-# on stdout; the offset past the last goes to OFFFILE. A half-written last line
-# waits; a log shorter than OFFSET (rewritten by a retry) is read from 0.
-_pulse_read() {
-    python3 - "$1" "$2" "$3" <<'PY' 2>/dev/null || true
-import os, sys
-path, off, out = sys.argv[1], int(sys.argv[2] or 0), sys.argv[3]
-size = os.path.getsize(path) if os.path.isfile(path) else off
-off, data = (0 if size < off else off), b""
-if size > off:
-    with open(path, "rb") as f:
-        f.seek(off); data = f.read(size - off)
-cut = data.rfind(b"\n") + 1
-open(out, "w").write(str(off + cut)); sys.stdout.buffer.write(data[:cut])
-PY
-}
-
-# _pulse_cut — each stdin line cut to 100 characters (97 and "..."), counting
-# characters, not bytes, so an em dash survives a C locale.
-_pulse_cut() {
-  [ "${_pulse_py:-0}" -eq 1 ] || { cat; return 0; }
-  python3 -c 'import sys
-for l in sys.stdin.buffer.read().decode("utf-8", "replace").splitlines():
-    sys.stdout.buffer.write(((l[:97] + "...") if len(l) > 100 else l).encode("utf-8") + b"\n")' 2>/dev/null || true
+    printf '%s' "$text"
 }
 
 # Record a basename that moved to review/ this run.
@@ -412,7 +385,7 @@ fi
 [ "$DRY_RUN" -eq 1 ] || [ "$_SINGLE" -eq 1 ] || sprintbias_run_lock work "${PLAN_ID:+plan $PLAN_ID}"
 
 # Doc follow-ups recorded by earlier runs (including emit runs, where the
-# agent routed the files) become backlog work before this run starts.
+# agent routed the files) file into one backlog task per document before this run starts.
 [ "$DRY_RUN" -eq 1 ] || sprintbias_file_doc_followups
 
 if [ "$_SINGLE" -eq 0 ]; then
@@ -453,18 +426,27 @@ fi
 # `_queue_files person` lists it for the end of the run. A task routed to a
 # crew member stays in next/ for that member; `_queue_files routed` lists it.
 _queue_files() {
-  local f kind
-  ls -1 "$NEXT_DIR"/*.md 2>/dev/null | sed 's|.*/||' | sort -t- -k1,1n \
-    | while IFS= read -r f; do
-        sprintbias_is_task_name "$f" || continue
-        if [ -n "$PLAN_ID" ]; then
-          case "$_PLAN_MEMBERS" in *" ${f%%-*} "*) ;; *) continue ;; esac
-        fi
-        kind=agent
-        if sprintbias_is_human_task "$NEXT_DIR/$f"; then kind=person
-        elif _routed_to "$NEXT_DIR/$f" >/dev/null; then kind=routed; fi
-        [ "$kind" = "${1:-agent}" ] && printf '%s\n' "$NEXT_DIR/$f"
-      done
+  local f kind i nl=$'\n' _sb_tid
+  local -a by_id=()
+  # Id order read in the shell: names group by numeric id, glob order within one.
+  for f in "$NEXT_DIR"/*.md; do
+    f="${f##*/}"
+    sprintbias_is_task_name "$f" || continue
+    sprintbias_id "${f%%-*}"; i="$_sb_tid"
+    by_id[$i]="${by_id[$i]:-}$f$nl"
+  done
+  for i in ${by_id[@]+"${!by_id[@]}"}; do
+    while IFS= read -r f; do
+      [ -n "$f" ] || continue
+      if [ -n "$PLAN_ID" ]; then
+        case "$_PLAN_MEMBERS" in *" ${f%%-*} "*) ;; *) continue ;; esac
+      fi
+      kind=agent
+      if sprintbias_is_human_task "$NEXT_DIR/$f"; then kind=person
+      elif _routed_to "$NEXT_DIR/$f" >/dev/null; then kind=routed; fi
+      [ "$kind" = "${1:-agent}" ] && printf '%s\n' "$NEXT_DIR/$f"
+    done <<< "${by_id[$i]}"
+  done
   return 0
 }
 
@@ -1084,6 +1066,39 @@ if [ "$COUNT" -gt "$MAX_TASKS" ]; then
   COUNT=$MAX_TASKS
 fi
 
+# _task_secs -> the median seconds a worker spent on one task in past run journals; nothing when none.
+_task_secs() {
+  awk '/"event":"session_ended"/ && /"step":"worker"/ && match($0, /"seconds":"[0-9]+"/) {
+         s = substr($0, RSTART + 11, RLENGTH - 12) + 0
+         if (s > 0 && match($0, /"task":"[^"]+"/)) t[FILENAME substr($0, RSTART, RLENGTH)] += s }
+       END { for (k in t) print t[k] }' "$LOG_DIR"/run-work-*.jsonl 2>/dev/null \
+    | sort -n | awk '{ a[NR] = $1 } END { if (NR) print a[int((NR + 1) / 2)] }' || true
+}
+
+# _dur SECONDS -> "~25m", or "~5.5h" from 90 minutes on.
+_dur() { awk -v s="$1" 'BEGIN { m = int((s + 59) / 60); if (m < 90) printf "~%dm", m; else printf "~%.1fh", m / 60 }'; }
+
+# A plan run names its whole set before any task launches: the plan's own
+# members, then prerequisites under their own plan, and a rough time from past runs.
+if [ -n "$PLAN_ID" ] && [ "$_SINGLE" -eq 0 ] && [ ${#TASK_FILES[@]} -gt 0 ]; then
+  _own=""; _order=""; _other=""
+  for _f in "${TASK_FILES[@]}"; do
+    _id="$(task_id "$_f")"; _pw="$(sprintbias_plan_word "$_id")"
+    if [ "$_pw" = "plan $PLAN_ID" ]; then _own="${_own:+$_own, }#$_id"; continue; fi
+    case $'\n'"$_order" in *$'\n'"$_pw"$'\n'*) ;; *) _order="$_order$_pw"$'\n' ;; esac
+    _other="$_other$_pw|#$_id"$'\n'
+  done
+  _line="plan $PLAN_ID: ${_own:-none}"; _sep=" · prerequisites from other plans: "
+  while IFS= read -r _pw; do
+    [ -n "$_pw" ] || continue
+    _line="$_line$_sep$_pw: $(printf '%s' "$_other" | awk -F'|' -v p="$_pw" '$1 == p { printf "%s%s", (n++ ? ", " : ""), $2 }')"; _sep=" · "
+  done <<< "$_order"
+  _secs="$(_task_secs)"
+  [ -z "$_secs" ] || _line="$_line · rough time $(_dur $((_secs * ${#TASK_FILES[@]}))) one at a time (past runs: $(_dur "$_secs") a task)"
+  echo "▸ This run builds ${#TASK_FILES[@]} task(s): $_line"
+  unset _own _order _other _f _id _pw _line _sep _secs
+fi
+
 _resume_n=$(( ${#_PREREQ_RESUME[@]} + ${#_DOING_RESUME[@]} ))
 if [ "$_resume_n" -gt 0 ]; then
   echo "▸ up to $COUNT task(s) queued ($((COUNT > _resume_n ? COUNT - _resume_n : 0)) from $NEXT_DIR, $_resume_n resumed from $WORKING_DIR)"
@@ -1124,17 +1139,16 @@ INCOMPLETE=0
 HARD_FAIL=0
 TOTAL_START=$SECONDS
 # Quality chain lives in polish.sh (audit lanes and the breaker).
-PROOF_SCRIPT="$(dirname "${BASH_SOURCE[0]}")/proof.sh"
+PROOF_SCRIPT="$_sb_here/proof.sh"
 
 # The command that closes a review/ task: ship runs its Tests, --accept
 # closes one whose Tests is none.
 _close_cmd() {
-  local id tests
-  id=$(basename "$1" | grep -oE '^[0-9]+' || true)
-  id="${id:-$(basename "$1")}"
-  tests="$(sprintbias_task_tests "$1")"
-  if grep -q '^check' <<<"$(sprintbias_tests_entries "$tests")"; then printf './sprint.sh ship %s' "$id"
-  else printf './sprint.sh ship --accept %s' "$id"; fi
+  local id b="${1##*/}" _sb_tests
+  id="${b%%[!0-9]*}"; id="${id:-$b}"
+  sprintbias_tests_get "$1"
+  case "$(sprintbias_tests_entries "$_sb_tests")" in check*|*$'\n'check*) printf './sprint.sh ship %s' "$id" ;;
+  *) printf './sprint.sh ship --accept %s' "$id" ;; esac
 }
 
 # Every call made for the person in FILE, one "- " line each: Grounding
@@ -1342,7 +1356,7 @@ $nudge"
   local handoff
   handoff="$(sprintbias_handoff_steps work "${where:-$WORKING_DIR/$name}" "./sprint.sh work $(task_id "$name")")"
   local rc=0
-  sprintbias_run_bounded "$SPRINTBIAS_WORK_TIMEOUT" "$(sprintbias_run_mark)" \
+  sprintbias_run_bounded "$SPRINTBIAS_WORK_TIMEOUT" - \
     _run_cli "$prompt" "$handoff" "$display" "$log" || rc=$?
   if [ "$rc" -eq 124 ] && [ "$SPRINTBIAS_WORK_TIMEOUT" -gt 0 ]; then
     echo "  ⚠ #$(task_id "$name") timed out (WORK_TIMEOUT ${SPRINTBIAS_WORK_TIMEOUT}s) and was stopped (log: $log)"
@@ -1372,14 +1386,13 @@ _run_cli() {
   fi
 }
 
-# The run's outcome from LOG (sprintbias_interpret_run): finished | max_turns
-# | budget | no_start | error. A non-zero exit never reads as finished.
+# _run_outcome RC LOG -> sets _OC to the run's outcome from LOG (sprintbias_interpret_run):
+# finished | max_turns | budget | no_start | error. A non-zero exit never reads as finished.
+# It runs in this shell, so the read serves the session result that follows.
 _run_outcome() {
-  local rc="$1" log="$2" oc
-  sprintbias_interpret_run "$log" "$rc" >/dev/null 2>&1 || true
-  oc="${SPRINTBIAS_RUN_OUTCOME:-error}"
-  [ "$rc" -ne 0 ] && [ "$oc" = "finished" ] && oc="error"
-  printf '%s' "$oc"
+  sprintbias_interpret_run "$2" "$1" >/dev/null 2>&1 || true
+  _OC="${SPRINTBIAS_RUN_OUTCOME:-error}"
+  [ "$1" -eq 0 ] || [ "$_OC" != finished ] || _OC=error
 }
 
 # True when the worker's ## Outcome reads **Result**: decision (or an older `blocked`).
@@ -1397,7 +1410,12 @@ the rules above say; only a decision the person alone can make gets ## Outcome
 # _result_of NAME -> NAME's last worker verdict this run (_take_result): REVIEW,
 # DECISION, none; empty (an early end, a batch member) routes by its file.
 _result_file() { printf '%s/.result-%s-%s' "$LOG_DIR" "${1%.md}" "$$"; }
-_result_of() { cat "$(_result_file "$1")" 2>/dev/null || true; }
+_result_of() {
+  local f="$LOG_DIR/.result-${1%.md}-$$" l
+  [ -f "$f" ] || return 0
+  while IFS= read -r l || [ -n "$l" ]; do printf '%s\n' "$l"; done < "$f" 2>/dev/null
+  return 0
+}
 
 # _take_result NAME RC LOG — read NAME's solo session result in LOG with the
 # shared reader, note it, and write the Markdown it implies when missing:
@@ -1406,8 +1424,8 @@ _take_result() {
   local name="$1" note cur v
   note="$(_result_file "$name")"; rm -f "$note"
   cur="$(_task_where "$name")"
-  [ "$(_run_outcome "$2" "$3")" = finished ] && [ -n "$cur" ] && [ "$cur" != "$NEXT_DIR/$name" ] || return 0
-  sprintbias_interpret_run "$3" >/dev/null 2>&1 || true
+  _run_outcome "$2" "$3"
+  [ "$_OC" = finished ] && [ -n "$cur" ] && [ "$cur" != "$NEXT_DIR/$name" ] || return 0
   sprintbias_session_result 'REVIEW|DECISION'
   v="${SPRINTBIAS_RESULT_VERDICT:-none}"; printf '%s\n' "$v" > "$note"
   [ "$v" = none ] && sprintbias_journal result_missing task "$name" folder "$(basename "$(dirname "$cur")")"
@@ -1439,7 +1457,7 @@ _work_task() {
 # batch's one result cannot route a member; its file does).
 _member_needs_resume() {
   [ -f "$WORKING_DIR/$1" ] && ! grep -q '^## Completed' "$WORKING_DIR/$1" \
-    && ! _worker_decision "$WORKING_DIR/$1" && [ "$(_run_outcome "$2" "$3")" = finished ]
+    && ! _worker_decision "$WORKING_DIR/$1" && _run_outcome "$2" "$3" && [ "$_OC" = finished ]
 }
 
 # _work_batch DISPLAY LOG NAME... — one NAME is _work_task; more (a batch, in
@@ -1455,7 +1473,7 @@ _work_batch() {
   for n; do paths+=("$WORKING_DIR/$n"); done
   local SPRINTBIAS_SESSION_STEP=worker SPRINTBIAS_SESSION_TASK="$1" SPRINTBIAS_SESSION_LOG="$log"
   local _SPRINTBIAS_HEARTBEAT_ON=1 SPRINTBIAS_END_AT_RESULT="$log"
-  sprintbias_run_bounded "$SPRINTBIAS_WORK_TIMEOUT" "$(sprintbias_run_mark)" _run_cli \
+  sprintbias_run_bounded "$SPRINTBIAS_WORK_TIMEOUT" - _run_cli \
     "$(_batch_prompt "${paths[@]}")" "$(sprintbias_handoff_steps batch "${paths[*]}" "./sprint.sh work")" \
     "$display" "$log" || rc=$?
   for n; do
@@ -1473,8 +1491,9 @@ _work_batch() {
     _batch_result "$n" "$rc" "$log" keep
     _run_completed "$n" || continue
     p="$LOG_DIR/.post-land-${n%.md}-$$.out"
-    if [ "${_LIVE:-0}" -eq 1 ]; then _post_land "$n" "$(_run_outcome "$_BRC" "$_BLOG")" "$_BLOG" || true
-    else _post_land "$n" "$(_run_outcome "$_BRC" "$_BLOG")" "$_BLOG" > "$p" 2>&1 || true; fi
+    _run_outcome "$_BRC" "$_BLOG"
+    if [ "${_LIVE:-0}" -eq 1 ]; then _post_land "$n" "$_OC" "$_BLOG" || true
+    else _post_land "$n" "$_OC" "$_BLOG" > "$p" 2>&1 || true; fi
   done
   return "$rc"
 }
@@ -1499,17 +1518,28 @@ _step() {
     _step_line "·" "$label" skipped "$why"
     return 0
   fi
-  log="$(sprintbias_log_path "$(printf '%s' "$label" | tr '[:upper:]' '[:lower:]')" "$name")"
+  local _sb_lower
+  _sprintbias_lower "$label"
+  log="$(sprintbias_log_path "$_sb_lower" "$name")"
   out="$log.result"
-  local SPRINTBIAS_SESSION_STEP SPRINTBIAS_SESSION_TASK="$name" SPRINTBIAS_SESSION_LOG="$log"
-  SPRINTBIAS_SESSION_STEP="$(printf '%s' "$label" | tr '[:upper:]' '[:lower:]')"
+  local SPRINTBIAS_SESSION_STEP="$_sb_lower" SPRINTBIAS_SESSION_TASK="$name" SPRINTBIAS_SESSION_LOG="$log"
   secs="${SPRINTBIAS_BREAK_TIMEOUT:-2400}"; limit="$secs"
   # The breaker bounds itself at the same limit and writes its not-run line
   # then; the margin lets it.
   [ "$label" = Breaker ] && [ "$limit" -gt 0 ] && limit=$((limit + 30))
   echo "  ▸ $label: running (log: $log)"
   sprintbias_run_bounded "$limit" - "$fn" "$name" "$log" > "$out" 2>> "$log" || rc=$?
-  detail="$(grep -v '^[[:space:]]*$' "$out" 2>/dev/null | tail -n 1 | sed 's/^[[:space:]]*//' || true)"
+  # The step's non-blank lines, read in the shell: the last is its detail, the rest its notes.
+  local l; local -a notes=()
+  if [ -f "$out" ]; then
+    while IFS= read -r l || [ -n "$l" ]; do
+      case "$l" in *[![:space:]]*) notes+=("${l#"${l%%[![:space:]]*}"}") ;; esac
+    done < "$out"
+  fi
+  detail=""
+  if [ ${#notes[@]} -gt 0 ]; then
+    detail="${notes[${#notes[@]}-1]}"; unset "notes[${#notes[@]}-1]"
+  fi
   case "$rc" in
     0) _STEP_RESULT=pass; _step_line "✓" "$label" pass "${detail:-done}" ;;
     1) _STEP_RESULT=findings; _step_line "⚠" "$label" findings "${detail:-see $log}" ;;
@@ -1518,7 +1548,7 @@ _step() {
     *) _step_line "·" "$label" skipped "did not finish (exit $rc; log: $log)" ;;
   esac
   # A step's notes (every line before its last) follow its result line.
-  grep -v '^[[:space:]]*$' "$out" 2>/dev/null | sed '$d' | sed 's/^[[:space:]]*/    /' || true
+  for l in ${notes[@]+"${notes[@]}"}; do printf '    %s\n' "$l"; done
   rm -f "$out"
   return 0
 }
@@ -1632,9 +1662,10 @@ _land_check_fail() {
     else
       body="$(awk -v k="$k" '/^- / { i++ } i == k' "$st.report")"
       held="$(sprintbias_meta_value "$file" Held)"
-      if SPRINTBIAS_FIX_FOUND_BY=agent sprintbias_file_fix_task "$(task_id "$name")" "$body" "$title" > /dev/null 2>&1 \
+      if SPRINTBIAS_FIX_FOUND_BY=agent sprintbias_file_fix_task "$(task_id "$name")" "$body" "$title" > /dev/null 2> "$st.err" \
          && [ -n "$SPRINTBIAS_FIX_ID" ]; then
         n="$SPRINTBIAS_FIX_ID"
+        grep '^  + #' "$st.err" | sed 's/^/  /' || true
         # The fix task carries the failure; dependents are not held by it.
         _sprintbias_write_field "$file" Held "${held:-none}" || true
         echo "    Checks: filed fix task #$n → $SPRINTBIAS_FIX_TASK"
@@ -1645,7 +1676,7 @@ _land_check_fail() {
     fi
     case ", $nums, " in *", #$n, "*) ;; *) nums="${nums:+$nums, }#$n" ;; esac
   done < "$st"
-  rm -f "$st" "$st.report"
+  rm -f "$st" "$st.report" "$st.err"
   [ -n "$nums" ] || return 0
   # One line: a re-landed task's earlier **Checks:** line (and the blank after
   # it) gives way to this one. CRLF headings match.
@@ -1733,7 +1764,7 @@ _take_follow_ons() {
       sprintbias_id "$m" || true
       case "$_PLAN_MEMBERS" in *" $_sb_tid "*|*" $m "*) ;; *)
         pf="$(sprintbias_find_plan "$PLAN_ID" 2>/dev/null)" \
-          && sprintbias_plan_add_member "$pf" "$m" >/dev/null 2>&1 || true
+          && sprintbias_plan_add_member "$pf" "$m" "follow-on of #$id" || true
         _PLAN_MEMBERS="$_PLAN_MEMBERS$m "
         _STALL_SCOPE="${_STALL_SCOPE:- }$m " ;;
       esac
@@ -1743,7 +1774,7 @@ _take_follow_ons() {
       sprintbias_journal follow_on task "$n" parent "$id" joined yes
     else
       where="waits in next/ for the next ./sprint.sh work"
-      [ -n "$PLAN_ID" ] && where="plan ${plan:-none}, not this run's: $where"
+      [ -n "$PLAN_ID" ] && where="plan ${plan:-none}, not this run's: left out of plan $PLAN_ID, $where"
       echo "  ↳ #$id continued as #$m ($where)"
       sprintbias_journal follow_on task "$n" parent "$id" joined no
     fi
@@ -1978,8 +2009,10 @@ BATCH_MAX=4
 # runs alone), runnable now, with a **Touching:** line.
 _batchable() {
   [ -f "$1" ] && [ "${1%/*}" != "$WORKING_DIR" ] || return 1
-  [ "$(sprintbias_meta_value "$1" Size | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')" = small ] \
-    && _is_runnable "$1" && [ -n "$(_declared_files "$1")" ]
+  local _sb_meta _sb_meta_found
+  sprintbias_meta_get "$1" Size
+  case "${_sb_meta//[[:space:]]/}" in [Ss][Mm][Aa][Ll][Ll]) ;; *) return 1 ;; esac
+  _is_runnable "$1" && [ -n "$(_declared_files "$1")" ]
 }
 # _batch_from IDX OPEN_FN -> _BATCH: up to BATCH_MAX-1 later indexes, free to
 # start (OPEN_FN J) and _batchable, sharing a file with _batchable task IDX.
@@ -2208,7 +2241,6 @@ _free_slot() {
 _PROGRESS_SECS="${SPRINTBIAS_PROGRESS_SECS:-60}"; [ "$_LIVE" -eq 0 ] || _PROGRESS_SECS=0
 _next_progress=$((SECONDS + _PROGRESS_SECS))
 _QUIET_SECS=$((_PROGRESS_SECS * 5))
-_PULSE_OFF="$LOG_DIR/.work-pulse-$$"
 _pulse_py=0; command -v python3 >/dev/null 2>&1 && _pulse_py=1
 OFFS=(); SAID_AT=(); SHOWN_AT=(); LAND_SAID=()
 
@@ -2337,7 +2369,7 @@ _try_launch() {
     local -a mem=("$idx" ${_BATCH[@]+"${_BATCH[@]}"}) names=()
     local bkey="" k slot mark log=""
     [ ${#mem[@]} -gt 1 ] && bkey="$(_batch_key "${mem[@]}")"
-    slot="$(_free_slot)"; mark="$(sprintbias_run_mark)"
+    slot="$(_free_slot)"; sprintbias_run_mark; mark="$_sb_mark"
     for k in "${mem[@]}"; do
       name="$(_ensure_in_doing "${TASK_FILES[$k]}")"; names+=("$name")
       TASK_FILES[$k]="$WORKING_DIR/$name"
@@ -2359,6 +2391,25 @@ _try_launch() {
     for k in "${mem[@]}"; do PIDS[$k]=$!; STATE[$k]=1; done
   done
 }
+# _task_time IDX [LEAD] -> "5m, 4m AI · at +5h 27m": entry IDX's own time
+# since its last launch (STARTS), the AI seconds its sessions ended since
+# its last task_started (LEAD: a batch's session, journaled under its first
+# task), and the run's clock, labelled.
+_task_time() {
+  local n="${TASK_FILES[$1]##*/}" ai=""
+  if [ -n "$RUN_JOURNAL" ] && [ "$_SB_JOURNAL" != "-" ]; then
+    ai="$(awk -v a="\"task\":\"$n\"" -v b="\"task\":\"${2:-$n}\"" '
+      index($0, "\"event\":\"task_started\"") && index($0, a) { s = 0 }
+      index($0, "\"event\":\"session_ended\"") && (index($0, a) || index($0, b)) &&
+        match($0, /"seconds":"[0-9]+"/) { s += substr($0, RSTART + 11, RLENGTH - 12) }
+      END { print s + 0 }' "$RUN_JOURNAL" 2>/dev/null)" || ai=""
+  fi
+  local _sb_ct own
+  _sprintbias_ct $((SECONDS - STARTS[$1])); own="$_sb_ct"
+  if [ -n "$ai" ]; then _sprintbias_ct "$ai"; ai=", $_sb_ct AI"; fi
+  _sprintbias_ct $((SECONDS - TOTAL_START))
+  printf '%s%s · at +%s' "$own" "$ai" "$_sb_ct"
+}
 # A pending entry free to join a batch now (_batch_from).
 _pool_open() {
   [ "${STATE[$1]}" -eq 0 ] && ! _waits_on_post_land "${TASK_FILES[$1]}" && ! _overlaps_running "$1" >/dev/null
@@ -2375,9 +2426,9 @@ _pool_batch_done() {
     [ "${BATCHOF[$k]}" = "$b" ] && [ "${STATE[$k]}" -eq 1 ] || continue
     n="${TASK_FILES[$k]##*/}"; STATE[$k]=2; MARKS[$k]=""
     _batch_result "$n" "$rc" "${LOGS[$k]}"; RCS[$k]=$_BRC; LOGS[$k]="$_BLOG"
-    OUTCOMES[$k]="$(_run_outcome "$_BRC" "$_BLOG")"
+    _run_outcome "$_BRC" "$_BLOG"; OUTCOMES[$k]="$_OC"
     echo "$_RULE"
-    echo "▸ Finished $n ($((SECONDS - TOTAL_START))s, one session)"
+    echo "▸ Finished $n ($(_task_time "$k" "${TASK_FILES[$b]##*/}"), one session)"
     _run_completed "$n" && { _take_follow_ons "$n"; for sf in ${_JOIN[@]+"${_JOIN[@]}"}; do _pool_add "$sf"; done; }
     f="$LOG_DIR/.post-land-${n%.md}-$$.out"
     [ -f "$f" ] && cat "$f"; rm -f "$f"
@@ -2410,10 +2461,9 @@ while [ "$RUNNING" -gt 0 ] || [ "$_HELD_OUT" -eq 1 ]; do
       # Whatever the worker started in the background stops with it.
       sprintbias_kill_marked "${MARKS[$i]:-}"; MARKS[$i]=""
       _name="${TASK_FILES[$i]##*/}"
-      OUTCOMES[$i]="$(_run_outcome "$_rc" "${LOGS[$i]}")"; RCS[$i]=$_rc
-      _elapsed=$((SECONDS - TOTAL_START))
+      _run_outcome "$_rc" "${LOGS[$i]}"; OUTCOMES[$i]="$_OC"; RCS[$i]=$_rc
       echo "$_RULE"
-      echo "▸ Finished $_name (${_elapsed}s)"
+      echo "▸ Finished $_name ($(_task_time "$i"))"
       _progressed=1
       # A split task's follow-on joins the pool as a pending entry; it
       # depends on this task, so it launches once this one lands.
@@ -2424,7 +2474,7 @@ while [ "$RUNNING" -gt 0 ] || [ "$_HELD_OUT" -eq 1 ]; do
         # a slow suite never stalls other launches; the parent lands the
         # task when it exits, below.
         [ "$_LIVE" -eq 1 ] || POST_OUT[$i]="$LOG_DIR/.post-land-${_name%.md}-$$.out"
-        MARKS[$i]="$(sprintbias_run_mark)"
+        sprintbias_run_mark; MARKS[$i]="$_sb_mark"
         ( trap 'echo >&9' EXIT; [ "$_LIVE" -eq 1 ] || { export SPRINTBIAS_SLOT="${SLOTS[$i]}"; exec > "${POST_OUT[$i]}" 2>&1; }
           sprintbias_mark_env "${MARKS[$i]}"; _post_land "$_name" "${OUTCOMES[$i]}" "${LOGS[$i]}" 9>&- ) &
         PIDS[$i]=$!
@@ -2445,9 +2495,8 @@ while [ "$RUNNING" -gt 0 ] || [ "$_HELD_OUT" -eq 1 ]; do
       _name="${TASK_FILES[$i]##*/}"
       STATE[$i]=2
       RUNNING=$((RUNNING - 1))
-      _elapsed=$((SECONDS - TOTAL_START))
       echo "$_RULE"
-      echo "▸ Landing steps done: $_name (${_elapsed}s)"
+      echo "▸ Landing steps done: $_name ($(_task_time "$i"))"
       [ -f "${POST_OUT[$i]}" ] && cat "${POST_OUT[$i]}"
       rm -f "${POST_OUT[$i]}"; POST_OUT[$i]=""
       _land_completed "$_name" "${OUTCOMES[$i]}" "${RCS[$i]}" "${LOGS[$i]}" || true
@@ -2470,36 +2519,34 @@ while [ "$RUNNING" -gt 0 ] || [ "$_HELD_OUT" -eq 1 ]; do
       # A batch shares one session and log: its first task speaks for it.
       [ "${BATCHOF[$i]}" -lt 0 ] || [ "${BATCHOF[$i]}" -eq "$i" ] || continue
       _new=""
+      _tid="$(task_id "${TASK_FILES[$i]}")"
       if [ "${STATE[$i]}" -eq 3 ]; then
-        [ "${LAND_SAID[$i]}" -eq 1 ] || { _new="landing"; LAND_SAID[$i]=1; }
+        [ "${LAND_SAID[$i]}" -eq 1 ] || { _new="    #$_tid landing"; LAND_SAID[$i]=1; }
       elif [ "$_pulse_py" -eq 1 ]; then
-        rm -f "$_PULSE_OFF"
-        _new="$(_pulse_read "${LOGS[$i]}" "${OFFS[$i]}" "$_PULSE_OFF" \
-          | sprintbias_stream_filter | sed 's/^ *//' | grep -v '^$' | tail -n 3 || true)"
-        OFFS[$i]="$(cat "$_PULSE_OFF" 2>/dev/null || echo "${OFFS[$i]}")"
+        # One python3 start reads, words and cuts this session's new lines.
+        _new="$(sprintbias_stream_filter "${LOGS[$i]}" "${OFFS[$i]}" "    #$_tid " 2>/dev/null || true)"
+        _l="${_new%%$'\n'*}"
+        case "$_l" in ''|*[!0-9]*) _new="" ;; *) OFFS[$i]="$_l"
+          if [ "$_new" = "$_l" ]; then _new=""; else _new="${_new#*$'\n'}"; fi ;; esac
       fi
       if [ -n "$_new" ]; then
         SAID_AT[$i]=$SECONDS; SHOWN_AT[$i]=$SECONDS
       elif [ $((SECONDS - SHOWN_AT[i])) -ge "$_QUIET_SECS" ]; then
         _q=$((SECONDS - SAID_AT[i]))
         if [ "$_q" -ge 60 ]; then _q="$((_q / 60))m"; else _q="${_q}s"; fi
-        _new="working (quiet $_q)"; SHOWN_AT[$i]=$SECONDS
+        _new="    #$_tid working (quiet $_q)"; SHOWN_AT[$i]=$SECONDS
       fi
-      _tid="$(task_id "${TASK_FILES[$i]}")"
-      while IFS= read -r _l; do
-        [ -n "$_l" ] && _pulse="$_pulse    #$_tid $_l"$'\n'
-      done <<< "$_new"
+      [ -z "$_new" ] || _pulse="$_pulse$_new"$'\n'
     done
     if [ -n "$_pulse" ]; then
-      _el=$((SECONDS - TOTAL_START))
-      printf '  · %dm%02ds\n' $((_el / 60)) $((_el % 60))
-      printf '%s' "$_pulse" | _pulse_cut
+      printf '  · at +%s\n' "$(sprintbias_cost_time $((SECONDS - TOTAL_START)))"
+      printf '%s' "$_pulse"
     fi
     _next_progress=$((SECONDS + _PROGRESS_SECS))
   fi
   [ "$RUNNING" -gt 0 ] || [ "$_HELD_OUT" -eq 1 ] && _wait_wake 3
 done
-exec 9>&-; rm -f "$_WAKE" "$_PULSE_OFF"
+exec 9>&-; rm -f "$_WAKE"
 
 # Report anything never launched (dependency-held, or cap reached).
 _undone=()

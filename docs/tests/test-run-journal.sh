@@ -281,6 +281,13 @@ for key in wall_s ai_s sessions reruns repairs wait_files_s wait_deps_s; do
 done
 check "the event list names task_waiting's reasons" 'grep -q "files" <<<"$section" && grep -q "deps" <<<"$section"'
 check "the event list names the resume and repair steps" 'grep -q "resume" <<<"$section" && grep -q "repair" <<<"$section"'
+# Polish (#686, #694): every key a call writes is named too, not only the event.
+keys="$(grep -rhE 'sprintbias_journal [a-z_]+ ' "$ROOT/docs/sprintbias" | grep -vE '^[[:space:]]*#' \
+    | grep -oE '(^|[ {:+])(task|mode|reason|batch|dest|outcome|rc|note|decision|folder|proof|log|parent|joined|age|question|pid|count|parallel|jobs|plan) ' \
+    | tr -d ' {:+' | sort -u)"
+for key in $keys; do
+    check "the event list names the key $key" 'grep -qw "$key" <<<"$section"'
+done
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

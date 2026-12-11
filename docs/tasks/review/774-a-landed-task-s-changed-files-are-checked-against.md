@@ -116,4 +116,5 @@ Tests run: `bash docs/tests/test-work-landing.sh` (237 passed), `bash docs/tests
 **Breaker**: 16 cases tried · polish
 
 
-**Polished**: 2026-12-05 · 4 fixed · 0 filed
+
+**Polished**: 2026-12-10 · 5 fixed · 0 filed

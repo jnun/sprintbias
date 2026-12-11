@@ -83,7 +83,10 @@ rc=0; out="$(bash "$NEW/setup.sh" "$P" </dev/null 2>&1)" || rc=$?
 check "update exits 0" '[ "$rc" = 0 ]'
 [ "$rc" = 0 ] || printf '%s\n' "$out" | tail -15
 after="$(values "$P")"
-check "every setting reads the same after" '[ "$before" = "$after" ]'
+# Each setting the person had keeps its value; keys new in this release may appear.
+lost="$(printf '%s\n' "$before" | grep -vxF -f <(printf '%s\n' "$after") || true)"
+check "every setting reads the same after" '[ -n "$before" ] && [ -z "$lost" ]'
+[ -z "$lost" ] || printf '%s\n' "$lost" | sed 's/^/    changed or dropped: /'
 [ "$before" = "$after" ] || diff <(printf '%s\n' "$before") <(printf '%s\n' "$after") || true
 check "the old files are gone" '[ ! -e "$P/docs/sprintbias/config" ] && [ ! -e "$P/docs/sprintbias/config.local" ] && [ ! -e "$P/docs/sprintbias/DOC_STATE.md" ]'
 check "team pin kept in sprintbias.conf" 'grep -qx "MODEL_WORK=opus" "$P/docs/sprintbias.conf"'

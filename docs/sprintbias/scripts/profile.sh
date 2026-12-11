@@ -15,6 +15,7 @@ set -euo pipefail
 # ── Config ───────────────────────────────────────────────────────────
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib.sh"
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/baseline-lib.sh"
 
 # sprintbias_policy_rules — one line per rule in the project's own policy docs
 # (the map's ## Policy lines; an old **Invariants:** map reads as Build):
@@ -102,11 +103,16 @@ sprintbias_stale_standards() {
 }
 
 # sprintbias_baseline_offer — the profile prompt's one-time offer of the
-# baseline task: printed only when the map has no ## Policy section yet (or no
-# map exists) and no task with the baseline title is in any docs/tasks/ folder.
+# baseline audit task (newtask files it filled in, baseline-lib.sh): printed
+# when the map has no ## Policy section yet (or no map exists) or records an
+# adopted or pointed layer, and no task with the baseline title is in any
+# docs/tasks/ folder.
 sprintbias_baseline_offer() {
     local map="$SPRINTBIAS_PROJECT_MAP"
-    if [ -f "$map" ] && grep -qE '^## Policy[[:space:]]*$' "$map"; then return 0; fi
+    if [ -f "$map" ] && grep -qE '^## Policy[[:space:]]*$' "$map" \
+       && ! sprintbias_standards_layers "$map" | grep -qE '^(adopted|own)'; then
+        return 0
+    fi
     # Each file's own first line (awk FNR; sed's 1s reads one title for all
     # files). The one glob matches files only, so awk never meets a bare pattern.
     if awk 'FNR == 1 { sub(/\r$/, ""); if (sub(/^# Task [0-9]+: /, "")) print }' \
@@ -114,9 +120,11 @@ sprintbias_baseline_offer() {
         return 0
     fi
     cat <<OFFER
-- If the map you write gains a ## Policy section, end by offering this once:
-  ./sprint.sh newtask "$SPRINTBIAS_BASELINE_TITLE" — it checks the code that
-  already exists against the new rules and files each finding as a fix task.
+- If the map you write has a ## Policy section or an adopted or pointed layer,
+  end by offering the baseline audit once. It checks the code that already
+  exists against the rules and standards and files each finding as a fix task.
+  When the person agrees, run ./sprint.sh newtask "$SPRINTBIAS_BASELINE_TITLE";
+  it files the task filled in from the map you wrote.
 OFFER
 }
 
@@ -225,10 +233,13 @@ if [ -f "$PROJECT_ROOT/$_STANDARDS_INDEX" ]; then
 
 STANDARDS: once the stack is known, match it to a row of the ## Stacks table in
 \`$_STANDARDS_INDEX\`. In your one round of questions, offer each layer on that
-row that $PROFILE_REL ## Sources of truth does not name yet: adopt it, point at
-the team's own document for it, or later. For an adopted layer, follow ## Adopt
-in that file. For the team's own document, add its pointer line as ## Adopt
-says and copy nothing. Later records nothing; the next refresh offers it again."
+row that $PROFILE_REL ## Sources of truth does not name yet or marks later:
+adopt it, point at the team's own document for it, or later. Write one
+## Sources of truth line for every layer on the stack's row, each in its
+## Adopt form: adopted, the team's own, or later. For an adopted layer,
+follow ## Adopt in that file. For the team's own document, add its pointer line
+and copy nothing. A layer the person skips is written as later. A refresh
+re-offers each layer that is missing or later."
   _ADOPT_RULE="
 - Beyond that rule, create \`docs/guides/<layer>.md\` for each layer the person
   adopted, only when that file is absent."
@@ -316,6 +327,19 @@ a field they want to decide later. Tell them to run ./sprint.sh profile again
 once code exists.$_STANDARDS_OFFER"
 fi
 
+# TEST_SUITE: the full suite polish runs once per plan. The session writes it
+# with the one config call the write rule allows, once the person confirms the
+# command; a value already set is kept, and the session names any difference.
+_SUITE_NOW="$(cd "$PROJECT_ROOT" && sprintbias_cfg TEST_SUITE)"
+if [ -n "$_SUITE_NOW" ]; then
+  _SUITE_RULE="- TEST_SUITE (the full test command polish runs) is set to \`$_SUITE_NOW\`. Keep it.
+  When the person confirms a full test command that differs, name the difference in one line."
+else
+  _SUITE_RULE="- TEST_SUITE (the full test command polish runs) is unset. Once the person
+  confirms the full test command, run \`./sprint.sh config set TEST_SUITE \"<command>\"\`
+  (the one write outside the map you may make) and say so in one line."
+fi
+
 APPEND_PROMPT="You are helping a developer build the project map: the one place every AI
 session reads to know where this project's knowledge lives. Agents jump
 straight to the paths it names instead of searching, so accuracy matters more
@@ -331,7 +355,8 @@ HOW TO CONDUCT THE SESSION:
 
 $(sprintbias_map_format "$_CHECKED_LINE")
 - Write every backticked path in full from the project root (\`docs/sprintbias/ai/\`, not \`ai/\`): profile check tests each one from the root.
-$_WRITE_RULE$_ADOPT_RULE${_BASELINE_OFFER:+
+$_WRITE_RULE$_ADOPT_RULE
+$_SUITE_RULE${_BASELINE_OFFER:+
 $_BASELINE_OFFER}
 - After writing the file, tell the user it's done: every AI command now orients from it, and \`./sprint.sh profile check\` (run automatically by work and plan start) flags when it drifts. Then name the next step: \`./sprint.sh start \"what you want\"\` to say what to build next."
 

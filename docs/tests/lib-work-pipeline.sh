@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Shared setup for test-work-pipeline.sh and test-work-cost.sh: counters and
-# asserts, a scrubbed env, the shared stub CLI, and board /
-# mk / run (a throwaway board per section). Source it after set -euo pipefail.
-# Dev-only (does not ship).
+# Shared setup for test-work-pipeline*.sh, test-work-plan-close*.sh and
+# test-work-cost*.sh: counters and asserts, a scrubbed env, the shared stub
+# CLI, board / mk / run (a throwaway board per section), and the cost readers
+# (cost / costline / jsessions / runcost / rcval). Source it after
+# set -euo pipefail. Dev-only (does not ship).
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PASS=0; FAIL=0
@@ -55,3 +56,9 @@ run() {
     bash sprint.sh "$@" </dev/null 2>&1) || true
 }
 tasks_now() { ls "$B"/docs/tasks/*/ 2>/dev/null | grep -c '^[0-9].*\.md$' || true; }
+# cost END JOURNAL... -> the reader's numbers; costline WALL NUMBERS -> the line body.
+cost() { bash -c 'source "$1/docs/sprintbias/lib.sh"; shift; sprintbias_run_cost "$@"' _ "$ROOT" "$@" 2>/dev/null; }
+costline() { bash -c 'source "$1/docs/sprintbias/lib.sh"; shift; sprintbias_cost_line "$@"' _ "$ROOT" "$@" 2>/dev/null; }
+jsessions() { cat "$B"/docs/tmp/run-*.jsonl 2>/dev/null | grep -c '"event":"session_started"' || true; }
+runcost() { grep -h '"event":"run_cost"' "$B"/docs/tmp/run-*.jsonl 2>/dev/null || true; }
+rcval() { runcost | tail -n 1 | sed -n "s/.*\"$1\":\"\([0-9]*\)\".*/\1/p"; }

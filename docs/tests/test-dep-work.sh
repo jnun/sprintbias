@@ -19,58 +19,21 @@
 #      incomplete twice stays in doing/ and the run goes on; a second crash stops it.
 #
 # Discovered by run-all.sh (test-*.sh). Pure shell.
+#
+# Launch order is test-dep-work-order.sh (work runs) and test-dep-work-rank.sh
+# (_rank_tasks and the pulled prerequisites); all share lib-dep-work.sh.
 
-set -euo pipefail
-. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh" --stub  # the shared AI stub: stub_result, STUB_LIB
+# shellcheck source=lib-dep-work.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-dep-work.sh"  # loads the shared AI stub, lib-work-stub.sh
 
-PASS=0
-FAIL=0
-REPO="$(cd "$(dirname "$0")/../.." && pwd)"
-SEED="$REPO/docs/tests/fixtures/dep-glitch-matrix/seed.sh"
-WORK="$REPO/docs/sprintbias/scripts/work.sh"
-
-export SPRINTBIAS_TODAY=2026-08-01
-
-BOARD=$(mktemp -d)
-trap 'rm -rf "$BOARD"' EXIT
-bash "$SEED" "$BOARD" >/dev/null 2>&1
-# shellcheck source=/dev/null
-source "$REPO/docs/sprintbias/lib.sh"
-eval "$(sed -n '/^sprintbias_held_fixes() {/,/^}/p' "$REPO/docs/sprintbias/scripts/ship.sh")"
-
-# Pull one function verbatim from a script: its `name() {` line to the first
-# column-0 `}`. Keeps the assert bound to the real source instead of a paste —
-# if work.sh's body drifts, this test re-reads the new one on every run.
-extract_fn() {  # NAME FILE
-    awk -v fn="$1" '
-        $0 ~ "^"fn"\\(\\) \\{" { grab = 1 }
-        grab { print }
-        grab && /^\}/ { exit }
-    ' "$2"
-}
+seed_board
 for fn in _strip_section _strip_outcome _stamp_outcome _outcome_brief _format_dep _needs_clause _unproven_note; do
     eval "$(extract_fn "$fn" "$WORK")"
 done
+# _format_dep asks _routed_to (work-lib.sh) whether a crew member holds the task.
+eval "$(extract_fn _routed_to "$REPO/docs/sprintbias/scripts/work-lib.sh")"
 
 cd "$BOARD"
-
-assert_contains() {
-    local desc="$1" haystack="$2" needle="$3"
-    if grep -qF "$needle" <<<"$haystack"; then
-        echo "  PASS: $desc"; PASS=$((PASS + 1))
-    else
-        echo "  FAIL: $desc (expected to contain '$needle'; got '$haystack')"; FAIL=$((FAIL + 1))
-    fi
-}
-
-assert_eq() {
-    local desc="$1" expected="$2" actual="$3"
-    if [ "$expected" = "$actual" ]; then
-        echo "  PASS: $desc"; PASS=$((PASS + 1))
-    else
-        echo "  FAIL: $desc (expected '$expected', got '$actual')"; FAIL=$((FAIL + 1))
-    fi
-}
 
 echo "=== dep-graph ==="
 
@@ -307,8 +270,6 @@ assert_eq "…and the note prints once" "1" "$(printf '%s\n' "$out" | grep -c 'N
 # finishes a task only when STUB_<id>=done; silent ends clean without
 # ## Completed; crash exits 3. work (pipeline.sh) looks again after each round.
 echo "work holds a task that stops short twice in one run"
-LOOPBOX=$(mktemp -d)
-trap 'rm -rf "$BOARD" "$LOOPBOX"' EXIT
 loop_setup() {
     rm -rf "$LOOPBOX"; mkdir -p "$LOOPBOX"
     mkdir -p "$LOOPBOX"/docs/tasks/{next,doing,review,backlog,done} "$LOOPBOX/docs/tmp" "$LOOPBOX/docs/plans"
@@ -362,196 +323,6 @@ out="$(STUB_100=crash run_loopbox)"
 assert_contains "a second crash stops the run" "$out" "stopped: the AI CLI crashed twice"
 assert_contains "…naming the command to carry on" "$(printf '%s\n' "$out" | tail -1)" "Next: ./sprint.sh work"
 assert_eq "failed task stays in doing/" "1" "$(ls "$LOOPBOX"/docs/tasks/doing/100-*.md 2>/dev/null | wc -l | tr -d ' ')"
-
-# ── Launch order: longest chain first (task 589) ──────────────────────
-# Its own sandbox and stub: the stub appends each worked id to stub-calls, so
-# the file is the launch order. task ID [DEPENDS] [TOUCHING].
-echo "work launches the ready task with the longest chain behind it first"
-ORDERBOX=$(mktemp -d)
-trap 'rm -rf "$BOARD" "$LOOPBOX" "$ORDERBOX"' EXIT
-order_setup() {
-    rm -rf "$ORDERBOX"; mkdir -p "$ORDERBOX"/docs/tasks/{next,doing,review,backlog,done} "$ORDERBOX/docs/tmp"
-    cp -R "$REPO/docs/sprintbias" "$ORDERBOX/docs/sprintbias"
-    rm -f "$ORDERBOX/docs/sprintbias.local.conf" "$ORDERBOX/docs/project.md"
-    cat > "$ORDERBOX/stub-cli" <<'STUBEOF'
-#!/usr/bin/env bash
-prompt=""
-while [ $# -gt 0 ]; do case "$1" in -p) prompt="$2"; shift 2 ;; *) shift ;; esac; done
-f="$(grep -oE 'docs/tasks/doing/[0-9]+-item\.md' <<<"$prompt" | head -1)"
-id="$(basename "$f")"; id="${id%%-*}"
-echo "$id" >> docs/tmp/stub-calls
-printf '\n## Completed\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n' >> "$f"
-. "$STUB_LIB" --stub; stub_end REVIEW
-STUBEOF
-    chmod +x "$ORDERBOX/stub-cli"
-}
-otask() {
-    {
-        printf '# Task %s: Item %s\n\n**Depends on**: %s\n\nDo the thing.\n\n## Grounding\n\n' "$1" "$1" "${2:-none}"
-        [ -n "${3:-}" ] && printf '**Touching:** %s\n\n' "$3"
-        printf '## Questions\n\n**Status: READY**\n'
-    } > "$ORDERBOX/docs/tasks/next/$1-item.md"
-}
-run_order() {
-    (cd "$ORDERBOX" && SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$ORDERBOX/stub-cli" NO_COLOR=1 \
-        SPRINTBIAS_PROGRESS_SECS=0 SPRINTBIAS_RETRIES=0 SPRINTBIAS_ATTEMPT_TIMEOUT=0 \
-        env -u SPRINTBIAS_FAST bash docs/sprintbias/scripts/work.sh --no-break "$@" </dev/null 2>&1) || true
-}
-order_of() { tr '\n' ' ' < "$ORDERBOX/docs/tmp/stub-calls" | sed 's/ *$//'; }
-chain_queue() { order_setup; otask 10; otask 11; otask 12; otask 13 12; otask 14 13; }
-
-chain_queue; run_order --steady >/dev/null
-assert_eq "sequential (--steady): 12 (two waiting behind it) first, then 13 (one), then lowest ID" \
-    "12 13 10 11 14" "$(order_of)"
-chain_queue; run_order --jobs 1 >/dev/null
-assert_eq "--jobs 1 pool: the same order" "12 13 10 11 14" "$(order_of)"
-
-order_setup; otask 10; otask 11; otask 12
-run_order --steady >/dev/null
-assert_eq "no edges, no Touching: lowest ID first, as before" "10 11 12" "$(order_of)"
-order_setup; otask 10; otask 11; otask 12
-run_order --jobs 1 >/dev/null
-assert_eq "no edges at --jobs 1: lowest ID first" "10 11 12" "$(order_of)"
-
-order_setup; otask 10; otask 11 none "a.sh, b.sh"; otask 12 none "c.sh"
-run_order --steady >/dev/null
-assert_eq "equal chains: more Touching paths first, then lowest ID" "11 12 10" "$(order_of)"
-
-# Cycle and out-of-run ids, straight through _rank_tasks (sourced by name).
-SPRINTBIAS_SHARED_SET=1 SPRINTBIAS_SHARED_FILES=CHANGELOG.md
-eval "$(extract_fn _declared_files "$WORK")"
-eval "$(extract_fn _rank_tasks "$WORK")"
-eval "$(extract_fn _chain_of "$WORK")"
-order_setup
-otask 20 21; otask 21 20; otask 22 20; otask 23 9999; otask 24 "23, 7777"; otask 25
-cd "$ORDERBOX"
-WORKING_DIR=docs/tasks/doing
-TASK_FILES=(docs/tasks/next/2*-item.md)
-_rank_tasks
-assert_eq "cycle partners count no chain; out-of-run ids count nothing" \
-    "20:1 21:1 22:0 23:1 24:0 25:0" \
-    "$(for n in 20 21 22 23 24 25; do printf '%s:%s ' "$n" "$(_chain_of "$n")"; done | sed 's/ *$//')"
-assert_eq "…and the order is chain, then id" \
-    "20 21 23 22 24 25" "$(for f in "${TASK_FILES[@]}"; do basename "$f" | cut -d- -f1; done | tr '\n' ' ' | sed 's/ *$//')"
-TASK_FILES=(docs/tasks/doing/50-item.md docs/tasks/next/20-item.md docs/tasks/next/22-item.md)
-_rank_tasks
-assert_eq "a doing/ resume stays first" "docs/tasks/doing/50-item.md" "${TASK_FILES[0]}"
-
-cd "$BOARD"; order_setup; cd "$ORDERBOX"
-for n in $(seq 100 123); do
-    if [ "$n" -eq 100 ]; then otask "$n"; else otask "$n" "$((n - 1))" "f$n.sh, g$n.sh"; fi
-done
-# Speed counts work, not seconds: every external command _rank_tasks starts goes
-# through a PATH shim that logs it. One pass reads each task a fixed number of
-# times, so the count stays linear (10 per task); a process per pair is ~552+.
-SHIM="$ORDERBOX/.shim"; mkdir -p "$SHIM"
-for c in awk sed grep tr sort cut head tail wc cat ls basename dirname find date mktemp uniq tee xargs env python3 perl git stat readlink; do
-    real="$(command -v "$c")" || continue
-    printf '#!/bin/sh\necho %s >> "%s/.calls"\nexec "%s" "$@"\n' "$c" "$ORDERBOX" "$real" > "$SHIM/$c"; chmod +x "$SHIM/$c"
-done
-rank_calls() {  # -> external commands one _rank_tasks run starts
-    : > "$ORDERBOX/.calls"
-    PATH="$SHIM:$PATH" _rank_tasks
-    wc -l < "$ORDERBOX/.calls" | tr -d ' '
-}
-TASK_FILES=(docs/tasks/next/1*-item.md)
-calls="$(rank_calls)"; echo "  (rank_tasks commands: $calls)"
-assert_eq "a 24-task chain ranks in at most 10 commands per task (240)" "yes" \
-    "$([ "$calls" -le 240 ] && echo yes || echo "no ($calls)")"
-TASK_FILES=(docs/tasks/next/1*-item.md)
-_rank_tasks
-assert_eq "…with the chain head first, carrying all 23 behind it" "100:23" \
-    "$(basename "${TASK_FILES[0]}" | cut -d- -f1):$(_chain_of 100)"
-# fail: under bash 3.2 each sprintbias_tests_use leaked one fd per task pair, so past
-# ~11 tasks every **Depends on** read came back empty and the chain count was cut short.
-assert_eq "…and ranking leaks no file descriptors" "$(ls /dev/fd | wc -l)" \
-    "$(_rank_tasks; ls /dev/fd | wc -l)"
-# fail: with a **Tests** script on every task, each pair re-read Tests and took ~7 s.
-# A path with a folder reads as a check script, so each task's script is searched.
-mkdir -p tests
-for n in $(seq 100 123); do
-    printf '**Tests**: tests/t%s.sh\n' "$n" >> "docs/tasks/next/$n-item.md"; echo "covers f$n.sh" > "tests/t$n.sh"
-done
-TASK_FILES=(docs/tasks/next/1*-item.md)
-calls="$(rank_calls)"; echo "  (rank_tasks commands: $calls)"
-assert_eq "…and with a Tests script on each, still at most 240" "yes" \
-    "$([ "$calls" -le 240 ] && echo yes || echo "no ($calls)")"
-TASK_FILES=(docs/tasks/next/1*-item.md)
-_rank_tasks
-assert_eq "…and still carries all 23 behind the head" "100:23" \
-    "$(basename "${TASK_FILES[0]}" | cut -d- -f1):$(_chain_of 100)"
-# The one-pass "used" key keeps the pair rules: a **Uses:** path overlaps through
-# ./, // and a partial path; a Tests script names a file as a whole word only.
-order_setup; cd "$ORDERBOX"; mkdir -p tests
-utask() { printf '# Task %s: Item %s\n\n**Depends on**: none\n%s\n## Grounding\n\n**Touching:** %s\n%s\n' "$1" "$1" "$4" "$2" "$3" > "docs/tasks/next/$1-item.md"; }
-utask 60 "a/x.sh" "" ""
-utask 61 "q1.sh" "**Uses:** x.sh" ""
-utask 62 "q2.sh" "" "**Tests**: tests/t62.sh"; echo "runs x.sh" > tests/t62.sh
-utask 63 "y.sh, zz.sh" "" "**Tests**: tests/t63.sh"; echo "my_y.sh" > tests/t63.sh
-utask 64 "./b//c.sh" "" ""
-utask 65 "q5.sh" "**Uses:** b/c.sh" "**Tests**: tests/t65.sh"; echo "zz.sh-x" > tests/t65.sh
-TASK_FILES=(docs/tasks/next/6*-item.md)
-_rank_tasks
-assert_eq "used by more tasks first: Uses and Tests words count, my_y.sh is not y.sh" \
-    "60 63 64 61 62 65" "$(for f in "${TASK_FILES[@]}"; do basename "$f" | cut -d- -f1; done | tr '\n' ' ' | sed 's/ *$//')"
-cd "$BOARD"
-
-# Breaker (589): the size key reads **Touching:** the way the shared-file rule
-# does (_declared_files), so every form an agent writes counts the same.
-order_ids() { for f in "${TASK_FILES[@]}"; do basename "$f" | cut -d- -f1; done | tr '\n' ' ' | sed 's/ *$//'; }
-order_setup; cd "$ORDERBOX"
-otask 30 none "a.sh"
-printf '# Task 31: Item 31\n\n**Depends on**: none\n\n## Grounding\n\n**Touching:**\n- b.sh\n- c.sh\n\n## Questions\n\n**Status: READY**\n' \
-    > docs/tasks/next/31-item.md
-otask 32 none "none"
-otask 33 none "help/ (work, plan, promote, chat)"
-printf '# Task 34: Item 34\n\n**Depends on**: none\n\n## Grounding\n\n- **Touching:** d.sh, e.sh, f.sh\n\n## Questions\n\n**Status: READY**\n' \
-    > docs/tasks/next/34-item.md
-otask 35 none "docs/{g.sh,h.sh,i.sh,j.sh}"
-TASK_FILES=(docs/tasks/next/3*-item.md)
-_rank_tasks
-assert_eq "Touching as the shared-file rule reads it: braces, bullet label, list; none and notes count no paths" \
-    "35 34 31 30 33 32" "$(order_ids)"
-_rank_tasks
-assert_eq "…and ranking again gives the same order" "35 34 31 30 33 32" "$(order_ids)"
-
-# Depends on as people write it: #id, a leading zero, a trailing note.
-order_setup; cd "$ORDERBOX"
-otask 40; otask 41; otask 42; otask 43 "#42"; otask 44 "042 (needs the api)"; otask 45 "#43, 41"
-TASK_FILES=(docs/tasks/next/4*-item.md)
-_rank_tasks
-assert_eq "#id, 042 and a noted id all count as edges" "42:3 43:1 41:1" \
-    "$(printf '42:%s 43:%s 41:%s' "$(_chain_of 42)" "$(_chain_of 43)" "$(_chain_of 41)")"
-assert_eq "…order: 42, then 41 and 43 (chain 1, lowest id), then the rest" "42 41 43 40 44 45" "$(order_ids)"
-cd "$BOARD"
-
-# After an earlier run: the chain head already done/, the next link leads.
-chain_queue; mv "$ORDERBOX"/docs/tasks/next/12-item.md "$ORDERBOX"/docs/tasks/done/
-run_order --steady >/dev/null
-assert_eq "12 done by an earlier run: 13 (one behind it) leads" "13 10 11 14" "$(order_of)"
-# work N: its chain runs first in chain order.
-chain_queue; run_order 14 >/dev/null
-assert_eq "work 14 runs 12, 13, then 14" "12 13 14" "$(order_of)"
-
-# BREAK=plan end to end (task 587, 668): a plan chain runs no breaker and no
-# audit, and the dependent launches on the poll its prerequisite lands.
-echo "BREAK=plan: a plan member lands on proof and its dependent launches at once"
-order_setup; otask 20; otask 21 20
-mkdir -p "$ORDERBOX/docs/plans"
-printf '# Plan 7: probe\n\n## Member tasks\n\n- #20\n- #21\n' > "$ORDERBOX/docs/plans/7-probe.md"
-for n in 20 21; do
-    f="$ORDERBOX/docs/tasks/next/$n-item.md"
-    awk 'NR == 2 { print ""; print "**Plan**: 7" } { print }' "$f" > "$f.t" && mv "$f.t" "$f"
-done
-out="$( (cd "$ORDERBOX" && SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$ORDERBOX/stub-cli" NO_COLOR=1 \
-    SPRINTBIAS_PROGRESS_SECS=0 SPRINTBIAS_RETRIES=0 SPRINTBIAS_ATTEMPT_TIMEOUT=0 \
-    env -u SPRINTBIAS_FAST -u SPRINTBIAS_BREAK bash docs/sprintbias/scripts/work.sh --jobs 2 </dev/null 2>&1) || true)"
-lno() { printf '%s\n' "$out" | grep -nF -- "$1" | head -1 | cut -d: -f1; }
-assert_eq "no breaker runs on either plan member" "0" "$(printf '%s\n' "$out" | grep -c 'Breaker: running' || true)"
-assert_eq "no AI audit on a plan member" "0" "$(printf '%s\n' "$out" | grep -c 'Audit: running\|Read-only audit' || true)"
-assert_eq "20 lands, then 21 launches" "yes" \
-    "$([ -n "$(lno 'Launched 2/2: 21-item.md')" ] && [ "$(lno 'Complete → docs/tasks/review/20-item.md')" -lt "$(lno 'Launched 2/2: 21-item.md')" ] && echo yes || echo no)"
-assert_eq "both land in review/" "2" "$(ls "$ORDERBOX/docs/tasks/review" | grep -c '^2[01]-item' || true)"
 
 # ══════════════════════════════════════════════════════════════════════
 # Test: dependency-graph helpers (task 332 / plan 15, theme B).

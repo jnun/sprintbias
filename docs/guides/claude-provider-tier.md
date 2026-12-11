@@ -93,7 +93,7 @@ from a thin driver session. Unrelated tasks do not share a prompt window.
 | `plan start` (many) | Same parallel gate (`sprintbias_gate_parallel`) for the members | Per-file gate via `sprintbias_run` |
 | `polish --break` (many) | One breaker subagent per task | One headless breaker per task in parallel lanes (`--jobs N`, 4 in fast mode, else 2) |
 | `chat` chain | After READY, spawn a NEW subagent for `./sprint.sh chat <next-id>` | Print the next chat command; the person continues |
-| `chat next` dependency | Fresh Task subagent for the most-upstream backlog dependency (`sprintbias_next_dep_resolution`) | Command to run in a fresh window |
+| `chat next` dependency | Fresh Task subagent for the most-upstream backlog dependency (`_next_dep_resolution` in `chat-folder.sh`) | Command to run in a fresh window |
 | `plan think` | Prompt runs in this session | Product Owner and Chief Platform Architect passes via `sprintbias_run` |
 
 Every fan-out worker's instruction (work, breaker, gate, `polish --break`)
@@ -127,7 +127,7 @@ handoff.
 | `plan-start.sh` | Multi-member emit gate |
 | `polish.sh` | Parallel breaker fan-out in emit |
 | `chat.sh` | Continue-the-chain subagent wording |
-| `chat-folder.sh` | `sprintbias_next_dep_resolution` subagent path |
+| `chat-folder.sh` | `_next_dep_resolution` subagent path |
 | `lib.sh` | Breaker `--budget`; `sprintbias_handoff_counted`; `sprintbias_tier_model` opus default |
 
 ## User path (Claude)

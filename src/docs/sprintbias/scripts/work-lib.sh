@@ -8,8 +8,8 @@
 # _routed_to FILE -> the crew member its **Crew** names: the lead routed it to
 # that member, so work leaves it. Fails for an empty or none **Crew**.
 _routed_to() {
-  local crew
-  crew="$(sprintbias_meta_value "$1" Crew | tr -d '[:space:]')"
+  local crew _sb_meta _sb_meta_found
+  sprintbias_meta_get "$1" Crew; crew="${_sb_meta//[[:space:]]/}"
   case "$crew" in ""|[Nn]one) return 1 ;; esac
   printf '%s' "$crew"
 }
@@ -58,12 +58,12 @@ _report_human_review() {
   # Calls that change the product for people come first: the landed tasks'
   # Consequence lines and their plans'.
   local -a cfiles=()
-  local pid pf
+  local pid pf _sb_meta _sb_meta_found _sb_tests
   for name in "${TO_REVIEW[@]}"; do
     path="$REVIEW_DIR/$name"
     [ -f "$path" ] || continue
     cfiles+=("$path")
-    pid="$(sprintbias_meta_value "$path" Plan | tr -d '`*#[:space:]')"
+    sprintbias_meta_get "$path" Plan; pid="${_sb_meta//[\`*#[:space:]]/}"
     case "$pid" in ''|none) continue ;; esac
     pf="$(sprintbias_find_plan "$pid" 2>/dev/null)" || continue
     case " ${cfiles[*]} " in *" $pf "*) ;; *) cfiles+=("$pf") ;; esac
@@ -78,9 +78,9 @@ _report_human_review() {
   for name in "${TO_REVIEW[@]}"; do
     path="$REVIEW_DIR/$name"
     [ -f "$path" ] || continue
-    id=$(printf '%s' "$name" | grep -oE '^[0-9]+' || true)
-    tests="$(sprintbias_task_tests "$path")"
-    [ "$(printf '%s' "$tests" | tr '[:upper:]' '[:lower:]')" = "none" ] && tests=""
+    id="${name%%[!0-9]*}"
+    sprintbias_tests_get "$path"; tests="$_sb_tests"
+    case "$tests" in [Nn][Oo][Nn][Ee]) tests="" ;; esac
     step=1
     echo ""
     echo "  #${id:-?}  $(task_title "$path")"

@@ -48,6 +48,10 @@
 #   SPRINTBIAS_GATE_ERROR    raw failure cause when VERDICT=FAILED (may be empty),
 #                          else empty. Callers apply their own default text.
 
+# Fix tasks and the plan's human test.
+_sb_gate_dir="${BASH_SOURCE[0]%/*}"; [ "$_sb_gate_dir" != "${BASH_SOURCE[0]}" ] || _sb_gate_dir=.
+source "$_sb_gate_dir/signoff-lib.sh"
+
 SPRINTBIAS_GATE_REVIEW_DIR="docs/tasks/review"
 
 # Sprint context — an index of every OTHER task queued in next/ and waiting in
@@ -189,7 +193,7 @@ Fill the brief first (before stamping READY):
 - Template blanks with a clear title, Notes, References or code: write a
   concise Problem and a testable Done when (automated) from them.
 - A Done when line that lists cases names a check per case, drawn from
-  test.md ## Edge cases. A gap you find in another code path: ./sprint.sh newtask
+  test.md ## Edge cases and sized by test.md ## Proving work. A gap you find in another code path: ./sprint.sh newtask
   "<the failing case>".
 - Notes may hold short hints and the calls you made. Leave ## Completed /
   ### Files changed for after work.
@@ -564,6 +568,31 @@ _backlog_keep() {
     && mv "$SPRINTBIAS_BACKLOG_SUMS.$$" "$SPRINTBIAS_BACKLOG_SUMS"
 }
 
+# sprintbias_plan_word ID -> "plan P" for the plan that lists task ID (else its **Plan**), or "no plan".
+sprintbias_plan_word() {
+  local p path
+  p="$(sprintbias_primary_plan_of "$1")"
+  if [ -z "$p" ] && path="$(sprintbias_task_path "$1" 2>/dev/null)"; then
+    p="$(sprintbias_meta_value "$path" Plan | tr -dc '0-9')"
+  fi
+  if [ -n "$p" ]; then printf 'plan %s' "$p"; else printf 'no plan'; fi
+}
+
+# _needed_by ID "IDS" FILE... -> "#A, #B": the FILEs and the pulled backlog/ IDS that wait on ID.
+_needed_by() {
+  local id="$1" ids=" $2 " f out="" d
+  shift 2
+  for f in "$@" docs/tasks/backlog/*.md; do
+    [ -f "$f" ] || continue
+    case "$f" in docs/tasks/backlog/*) case "$ids" in *" $(task_id "$f") "*) ;; *) continue ;; esac ;; esac
+    for d in $(sprintbias_unmet_deps "$f"); do
+      [ "$d" = "$id" ] || continue
+      case "$out, " in *"#$(task_id "$f"), "*) ;; *) out="${out:+$out, }#$(task_id "$f")" ;; esac
+    done
+  done
+  printf '%s' "${out:-?}"
+}
+
 # sprintbias_pull_backlog_prereqs FILE... — gate each of them once; READY paths (now in
 # next/) go in SPRINTBIAS_PULLED. A check that kept one in backlog/ (BACKLOG, NOSTAMP)
 # records its file's cksum, so it is not paid for again until the file changes.
@@ -582,9 +611,10 @@ sprintbias_pull_backlog_prereqs() {
   [ "$#" -gt 0 ] || return 0
   ids="$(sprintbias_backlog_prereqs "$@")"
   [ -n "$ids" ] || return 0
-  echo "▸ Queued work depends on backlog/ task(s) ${ids// /, } — gating them first."
+  echo "▸ Queued work depends on backlog/ task(s) ${ids// /, } — gating them first:"
   for id in $ids; do
     p="$(sprintbias_task_path "$id")"; name="${p##*/}"
+    echo "  #$id ($(sprintbias_plan_word "$id")), needed by $(_needed_by "$id" "$ids" "$@")"
     sprintbias_promote_to_sprint "$p" work || true
     echo "  $(sprintbias_promote_summary "$name" | head -1)"
     case "${SPRINTBIAS_GATE_VERDICT:-}" in
@@ -954,7 +984,7 @@ sprintbias_human_close() {
 # $1 = role for the Grok subagent_type; default gate — its only current caller.
 sprintbias_subagent_parallel_dispatch() {
     local role="${1:-gate}"
-    case "$(sprintbias_ai_tier)" in
+    _sprintbias_tier; case "$_sb_tier" in
         grok-build)
             printf 'Dispatch ONE subagent per task file below, ALL IN PARALLEL (issue every spawn_subagent call in a single message; subagent_type: %s).' "$(sprintbias_subagent_type_for "$role")"
             ;;

@@ -47,8 +47,13 @@ See docs/sprintbias/guides/doc-style.md
 
 ## Polish
 
-Polished 2026-12-05, one fixing run per area.
+Polished 2026-12-10, one fixing run per area.
 
-- docs: 3 fixed · 0 filed
-- docs: 1 fixed · 0 filed
+- docs: 2 fixed · 0 filed
+- docs: 2 fixed · 0 filed
 - suite: green
+
+## Completed
+
+### Decided
+- Decided: fixed help/ship.md is 1116 words (cap 1100), so help/*.md + _registry is 11002 (cap 11000), from an uncommitted help/ship.md edit outside plan 52 (1094 words at HEAD), because the new step-2 prerequisite-hold wording pushed it over the cap; bash docs/tests/test-policy.sh passes 272/0

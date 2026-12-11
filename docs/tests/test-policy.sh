@@ -49,6 +49,7 @@ has "build.md: the requirement names its owner" "$BUILD" "Question the requireme
 # a layer named under Sources of truth is the rule; a layer left out grounds
 # in the shipped standard, named on the task's **Standards:** line.
 has "build.md: a mapped layer is the rule" "$BUILD" "A layer the map names under ## Sources of truth (an adopted guide or the team's own document) is the rule for that layer."
+has "build.md: Touching lists new tasks with no folder path (#857)" "$BUILD" "new tasks are listed as \`new tasks via ./sprint.sh newtask\`, with no folder path"
 has "build.md: an unmapped layer names its standard" "$BUILD" "or the map leaves the layer out: name docs/sprintbias/standards/<layer>/ on the **Standards:** line"
 GL="$(cat "$SB/scripts/gate-lib.sh")"
 GR="$(sed -n '/^sprintbias_grounding_rule() {/,/^}/p' "$SB/scripts/gate-lib.sh")"
@@ -56,6 +57,7 @@ has "the gate's grounding rule points at build.md ## Grounding" "$GR" "## Ground
 has "…in build.md" "$GR" "build.md"
 if grep -qF "docs/sprintbias/standards/<layer>/" <<<"$GL"; then bad "gate-lib.sh holds no copy of the layer rule"; else ok "gate-lib.sh holds no copy of the layer rule"; fi
 has "test.md says how work is proven" "$TEST" "How work is proven."
+has "test.md: wait on a long command inside the session" "$TEST" "Wait on a long command inside the session: run it in the foreground with a long enough timeout, or start it in the background and check its output in a short loop."
 for item in "migrations" "Configuration and secrets" "values never appear" "Existing users" "Person steps" "moves into the plan's human test"; do
     has "audit.md checks: $item" "$AUDIT" "$item"
 done
@@ -274,8 +276,27 @@ has "test.md: each test case names what it guards" "$TEST" "Each test case names
 has "test.md: a step a person takes counts" "$TEST" "or a step a person takes), never a guess about what might break"
 eq "test.md holds the naming rule once" "$(count "$TEST" "user scenario it guards")" "1"
 has "proof rule points at test.md ## Proving work" "$(lib sprintbias_proof_rule)" "Name what each new test guards (test.md ## Proving work)"
-has "polish lane rule points at test.md ## Proving work" \
-    "$(lib "sprintbias_polish_rule 'plan 1' docs/x R.txt 0 1 '' T.md U.md" | tr '\n' ' ')" "Name what each guards   (test.md ## Proving work)"
+# Task 859: tests stay few and fast. The speed and safety rules live once in
+# test.md ## Proving work; polish and the breaker try attacks by running and add
+# a test only to lock in a fixed defect; worker and readiness point at the section.
+has "test.md: fewest, fastest checks" "$TEST" "with the fewest, fastest checks that answer it"
+has "test.md: a new test runs in seconds on one function or command" "$TEST" "A new test runs in seconds and drives one function or command"
+has "test.md: a whole run only when the outcome is the whole run" "$TEST" "a whole run only when the outcome is the whole run"
+has "test.md: a check fails when its behavior breaks" "$TEST" "Each check fails when the behavior it proves breaks; a fast check that cannot fail proves nothing"
+eq "test.md holds the speed rule once" "$(count "$TEST" "fewest, fastest checks")" "1"
+for f in lib.sh scripts/gate-lib.sh; do
+    eq "$f: no prompt copies the speed rule" "$(grep -cF "fewest, fastest checks" "$SB/$f" || true)" "0"
+done
+PL="$(lib "sprintbias_polish_rule 'plan 1' docs/x R.txt 0 1 '' T.md U.md" | tr '\n' ' ' | tr -s ' ')"
+has "polish lane: tries attacks by running the changed code" "$PL" "by running the changed code"
+has "polish lane: adds a test only to lock in a fixed defect, in seconds" "$PL" "Add a test only to lock in a real defect you fixed, sized to run in seconds"
+has "polish lane rule points at test.md ## Proving work" "$PL" "name what it guards (test.md ## Proving work)"
+lacks "polish lane: no tests designed to fail" "$PL" "designed to fail"
+has "breaker: adds a test only to lock in a fixed defect" "$(lib 'sprintbias_break_rule T.md' | tr '\n' ' ' | tr -s ' ')" "Add a test only to lock in a real defect you fixed"
+eq "proof rule points at ## Proving work once" "$(count "$(lib sprintbias_proof_rule)" "## Proving work")" "1"
+RC="$(cd "$LP" && bash -c 'source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/gate-lib.sh
+    SPRINTBIAS_GATE_ORIENT=""; SPRINTBIAS_GATE_SPRINT_BLOCK=""; sprintbias_gate_contract T.md' 2>/dev/null | tr '\n' ' ' | tr -s ' ')"
+eq "readiness prompt points at ## Proving work once" "$(count "$RC" "test.md ## Proving work")" "1"
 expect "breaker rule" "$(lib 'sprintbias_break_rule T.md')" 0 1 1
 expect "polish lane rule" "$(lib "sprintbias_polish_rule 'plan 1' docs/x R.txt 0 1 '' T.md U.md")" 0 1 1
 GC="$(cd "$LP" && bash -c 'source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/gate-lib.sh
@@ -379,6 +400,7 @@ mkdir -p "$BP/docs/tasks"/{backlog,next,doing,review,done,blocked} "$BP/docs/spr
 cp -R "$SB/scripts" "$SB/cli" "$BP/docs/sprintbias/"; cp "$SB/lib.sh" "$BP/docs/sprintbias/lib.sh"
 prof() { (cd "$BP" && SPRINTBIAS_MODE=emit bash docs/sprintbias/scripts/profile.sh 2>&1) || true; }
 OFFER='./sprint.sh newtask "Audit the code against our policy docs"'
+OFFER_TITLE="Audit the code against our policy docs"
 out="$(prof)"
 eq "no map yet: the profile prompt offers the baseline once" "$(count "$out" "$OFFER")" "1"
 printf '# Project Profile\n**Language:** Bash\n\n**Checked:** 2026-01-01\n' > "$BP/docs/project.md"
@@ -387,6 +409,41 @@ eq "map without ## Policy: offer in the profile prompt" "$(count "$out" "$OFFER"
 eq "same prompt built twice: same offer" "$(count "$(prof)" "$OFFER")" "1"
 printf '# Project Profile\r\n\r\n## Policy\r\n**Build:** `CLAUDE.md`\r\n\r\n**Checked:** 2026-01-01\r\n' > "$BP/docs/project.md"
 lacks "map with ## Policy (CRLF): no offer" "$(prof)" "$OFFER"
+# Task 856: a recorded adopted or pointed layer brings the offer back, filled in.
+printf '# Project Profile\n\n## Sources of truth\n**Auth:** `docs/guides/auth.md` — adopted from the auth standard.\n\n## Policy\n**Build:** `CLAUDE.md`\n\n**Checked:** 2026-01-01\n' > "$BP/docs/project.md"
+out="$(prof)"
+eq "map with ## Policy and an adopted layer: offer once" "$(count "$out" "$OFFER")" "1"
+lacks "the offer carries no body (newtask writes it)" "$out" 'Adopted layers:'
+# Task 866: newtask files the baseline body from the map, for chat and profile alike.
+cp "$ROOT/docs/tasks/.TEMPLATE-task.md" "$BP/docs/tasks/"
+nt() { (cd "$BP" && NO_COLOR=1 /bin/bash docs/sprintbias/scripts/create-task.sh "$1" >/dev/null 2>&1) || true
+       f="$(ls "$BP"/docs/tasks/backlog/*-"$2".md 2>/dev/null | head -1)"; [ -n "$f" ] && cat "$f"; rm -f "$f"; }
+t="$(nt "$OFFER_TITLE" audit-the-code-against-our-policy-docs)"
+has "baseline newtask: Problem names the adopted layer" "$t" 'Adopted layers: Auth (`docs/guides/auth.md`).'
+has "baseline newtask: Done when names ## Baseline" "$t" '`docs/sprintbias/guides/audit.md` ## Baseline'
+has "baseline newtask: Done when names ## Standards" "$t" '`docs/sprintbias/guides/audit.md` ## Standards routine'
+has "baseline newtask: dated report" "$t" '`docs/history/<YYYY-MM-DD>-standards-audit.md`'
+has "baseline newtask: profile check" "$t" '`./sprint.sh profile check`'
+printf '%s\n' "$t" > "$BP/docs/tasks/backlog/90-baseline.md"
+rc=0; (cd "$BP" && source docs/sprintbias/lib.sh && source docs/sprintbias/scripts/gate-lib.sh \
+    && sprintbias_done_when_testable docs/tasks/backlog/90-baseline.md) >/dev/null 2>&1 || rc=$?
+eq "baseline newtask passes sprintbias_done_when_testable" "$rc" "0"
+rm -f "$BP/docs/tasks/backlog/90-baseline.md"
+# Polish (plan 65): audit.md quotes the title with its closing period; that form
+# (and any case or spacing) filed the empty stub instead of the filled task.
+t="$(nt " audit the code  against our policy docs. " audit-the-code-against-our-policy-docs)"
+has "baseline title as audit.md quotes it: body filled" "$t" 'Adopted layers: Auth (`docs/guides/auth.md`).'
+eq "baseline title as audit.md quotes it: one exact title" "$(sed -n '1s/^# Task [0-9]*: //p' <<<"$t")" "$OFFER_TITLE"
+t="$(nt "Audit the code against our policy docs, again" audit-the-code-against-our-policy-docs-again)"
+has "other title: plain template" "$t" "<!-- sb:hint  2-5 plain sentences at user-story height. -->"
+lacks "other title: no baseline body" "$t" "Adopted layers:"
+mv "$BP/docs/project.md" "$BP/docs/project.md.off"
+t="$(nt "$OFFER_TITLE" audit-the-code-against-our-policy-docs)"
+has "no map: adopted reads none" "$t" "Adopted layers: none."
+has "no map: pointed reads none" "$t" "Layers pointed at the team's own document: none."
+mv "$BP/docs/project.md.off" "$BP/docs/project.md"
+printf '# Project Profile\n\n## Sources of truth\n**Auth:** later — not adopted yet\n\n## Policy\n**Build:** `CLAUDE.md`\n\n**Checked:** 2026-01-01\n' > "$BP/docs/project.md"
+lacks "map with ## Policy and only a later layer: no offer" "$(prof)" "$OFFER"
 printf '# Project Profile\n**Language:** Bash\n\n**Checked:** 2026-01-01\n' > "$BP/docs/project.md"
 printf '# Task 7: Audit the code against our policy docs\n' > "$BP/docs/tasks/backlog/7-audit-the-code.md"
 lacks "baseline task in backlog/: no offer" "$(prof)" "$OFFER"
@@ -549,7 +606,7 @@ eq "setup.sh _model_keys = DEFAULT + resolved roles" "$keys" "$resolved"
 # help/config.md's role list and config.sh's Keys: usage.
 help_roles="$(awk '/MODEL_<ROLE> .*roles:/,/^$/' "$SB/help/config.md" | sed 's/.*roles://' \
     | tr ' ' '\n' | grep -E '^[A-Z_]+$' | sort -u | tr '\n' ' ')"
-usage_roles="$(awk '/^Keys:/,/^$/' "$SB/scripts/config.sh" | tr ' ' '\n' | grep -E '^MODEL_' \
+usage_roles="$(awk '/^Personal keys/,/^Team keys/' "$SB/scripts/config.sh" | tr ' ' '\n' | grep -E '^MODEL_' \
     | sed 's/^MODEL_//' | grep -vx DEFAULT | sort -u | tr '\n' ' ')"
 eq "help/config.md roles = resolved roles" "$help_roles" "$resolved"
 eq "config.sh usage roles = resolved roles" "$usage_roles" "$resolved"

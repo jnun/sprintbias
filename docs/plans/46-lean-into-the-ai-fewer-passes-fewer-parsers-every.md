@@ -81,7 +81,13 @@ See docs/sprintbias/guides/doc-style.md
 
 ## Polish
 
-Polished 2026-12-05, one fixing run per area.
+Polished 2026-12-10, one fixing run per area.
 
-- lane 1: 3 fixed · 0 filed
+- lane 1: 5 fixed · 0 filed
 - suite: green
+
+## Completed
+
+### Decided
+- Decided: fixed DOCUMENTATION.md was 2558 words; trimmed wordy phrases to exactly 2500 and kept every phrase a test pins, because the manual's word budget is a hard cap
+- Decided: fixed test-finish-rule.sh and test-proof.sh expected the old build.md and help/work.md wording that commit 5592bf8 rewrote (standards line, the six steps now in parentheses across a line break); the checks now read the current wording with help/work.md joined onto one line, because the docs changed on purpose and the tests went stale

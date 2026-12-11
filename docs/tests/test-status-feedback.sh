@@ -378,6 +378,14 @@ has   "plan member: names the human test" "$(st1 41)" "Signoff:     2 for you, i
 has   "the human test itself: no pointer" "$(st1 42)" "Signoff:     1 for you: #41: The page reads well"
 unset CLAUDE_CONFIG_DIR
 
+# ── status: the header names the installed version (task 851) ───────
+echo "status: the header names the installed version"
+B="$(board ver)"
+has   "no state file: the bare header" "$(status "$B")" "=== Project Status ==="
+lacks "no state file: no version" "$(status "$B")" "(SprintBias"
+printf 'TASK_ID=1\nVERSION=0.0.169\n' > "$B/docs/sprintbias.state"
+has   "the header names the version" "$(status "$B")" "=== Project Status === (SprintBias 0.0.169)"
+
 # ── status: the last run's cost (task 683) ───────────────────────────
 echo "status: Last run shows the newest run_cost"
 B="$(board lr)"

@@ -494,7 +494,7 @@ lacks "task-creation leaves the layout to the human test builder" "$(cat "$SRC/a
 has "task-creation puts go-live steps in the person-only task" "$(tr '\n' ' ' < "$SRC/ai/task-creation.md")" "nothing in a person-only task joins the human test"
 has "manual glossary says walkthrough" "$(grep -A1 -F '**human test**' "$REPO/DOCUMENTATION.md")" "walkthrough"
 # guards: help/plan.md named only `plan check N` as the refresh that moves a later check,
-# while plan start and work plan N move it too (lib.sh sprintbias_plan_ensure_human_test).
+# while plan start and work plan N move it too (signoff-lib.sh sprintbias_plan_ensure_human_test).
 _plan_help="$(tr '\n' ' ' < "$SRC/help/plan.md")"
 has "help plan names every refresh that moves a later check" "$_plan_help" "moves on the next \`plan start\`, \`work plan N\` or \`plan check N\`"
 

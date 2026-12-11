@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # lib-plan-lifecycle.sh — shared setup for the plan tests (test-plan-lifecycle.sh,
-# test-plan-board.sh): counters, a throwaway board, plan and task fixtures,
+# test-plan-lifecycle-states.sh, test-plan-board.sh, test-plan-board-golden.sh,
+# test-plan-board-index.sh): counters, a throwaway board, plan and task fixtures,
 # the plan check and status views, and the asserts. Source it after
 # set -euo pipefail. Dev-only (does not ship).
 # shellcheck disable=SC2034  # PASS, FAIL and the fixture paths are read by the caller

@@ -31,6 +31,7 @@ status        | look     | <id>                | One task: where it is, what it 
 search        | look     | <keyword>           | Search tasks by keyword
 history       | look     | [--since <date>] / record | Finished work, newest first; release notes; record planless work
 learn         | look     |                     | Watch a 20-second demo of the flow; writes nothing
+version       | look     |                     | Print the installed SprintBias version
 
 profile       | keep     |                     | Create or update the project map (interactive)
 profile       | keep     | show                | Print the project map

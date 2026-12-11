@@ -8,12 +8,12 @@
 **Patterns:** shared helpers in `docs/sprintbias/lib.sh`; the files are the source of truth: folder = status, moved and deleted through git when present (`git mv || mv`, `git rm || rm`), staging and commits left to the person; commands defined once in `docs/sprintbias/help/_registry`
 
 ## Code
-**Structure:** `docs/sprintbias/` live framework (scripts/, ai/ prompts, help/, cli/, guides/, learning/ demo, shell/ AI status line) · `sprint.sh` launcher · `src/` ship mirror filled by `release.sh` · `setup.sh` / `install.sh` installer · `docs/tests/` suite · `docs/guides/` maintainer guides · `docs/tasks/`, `docs/plans/`, `docs/bugs/`, `docs/ideas/`, `docs/features/`, `docs/crew/`, `docs/history/` our own work (never ships)
-**New code goes:** command scripts in `docs/sprintbias/scripts/`, helpers in `docs/sprintbias/lib.sh`, prompts in `docs/sprintbias/ai/`, help in `docs/sprintbias/help/`, tests as test-*.sh in `docs/tests/`; edit `src/` only for the AI pointer files
+**Structure:** `docs/sprintbias/` live framework (scripts/, ai/ prompts, help/, cli/, guides/, standards/ library, learning/ demo, shell/ AI status line) · `sprint.sh` launcher · `src/` ship mirror filled by `release.sh` · `setup.sh` / `install.sh` installer · `docs/tests/` suite · `docs/guides/` maintainer guides · `docs/tasks/`, `docs/plans/`, `docs/bugs/`, `docs/ideas/`, `docs/features/`, `docs/crew/`, `docs/history/` our own work (never ships)
+**New code goes:** command scripts in `docs/sprintbias/scripts/`, helpers in `docs/sprintbias/lib.sh` or a topic `*-lib.sh` in `docs/sprintbias/scripts/` that every caller sources, prompts in `docs/sprintbias/ai/`, help in `docs/sprintbias/help/`, tests as test-*.sh in `docs/tests/`; edit `src/` only for the AI pointer files
 
 ## Commands
 **Run:** `./sprint.sh status`
-**Test:** `bash docs/tests/run-all.sh` — the full suite (tier 1; `--emit` adds the smoke tier 2); set the same command as TEST_SUITE in `docs/sprintbias.conf` (currently in our `docs/sprintbias.local.conf`)
+**Test:** `bash docs/tests/run-all.sh` — the full suite (tier 1; `--emit` adds the smoke tier 2); the same command is TEST_SUITE in `docs/sprintbias.conf`
 **Lint:** `./sprint.sh validate && bash docs/tests/test-commands.sh` (tier 0; `bash docs/tests/test-docs.sh` for help flags)
 **Build:** `./release.sh` fills `src/` (`./release.sh --dry-run` previews)
 
@@ -23,6 +23,7 @@
 **Tests:** `docs/guides/running-tests.md` — tiers 0–3 test ladder and unit-script contract; tier 3 live smoke: `docs/tests/smoke-live-dual-provider.sh`
 **Commands:** `docs/sprintbias/help/_registry` — command catalog; surfaces cross-checked in `docs/guides/command-matrix.md`
 **Providers:** `docs/guides/provider-reality.md` — Claude/Grok behavior and proven unknowns
+**Standards:** `docs/guides/standards-refresh.md` — how the maintainer keeps `docs/sprintbias/standards/` current
 **Instructions:** `CLAUDE.md` — agent instructions the project owns
 
 ## Policy
@@ -34,14 +35,14 @@
 **CI:** `.github/workflows/` — task↔issue and label↔status sync only; no test CI
 **Deploy:** `./release.sh` → `src/`, then a fresh-install check — human-owned (maintainer), as are commit, push and `./sprint.sh sync`
 
-**Checked:** 2026-12-10 @ 625010050
+**Checked:** 2026-12-11 @ 3485446636
 
 ## Known edges
 
 - Bash 3.2: a `case` pattern or an apostrophe in a heredoc inside `$(…)`/`<(…)` breaks the parse; `wait -n` is missing; `\~` in a replacement keeps the backslash; `read -t` fired inside a trap abandons it. Build rows and fixtures outside command substitution and run touched scripts under `/bin/bash`. (#562, #589, #632, #640, #700, #733)
 - Signals: a `&` job of a non-interactive shell starts with SIGINT ignored and keeps it through `exec` and `script(1)`, so Ctrl-C cases fail there; run in the foreground or through `pty_run`/run-all's shim. A lost terminal sends HUP twice; cleanup traps must not re-enter and must remove their temp files. (#627, #628, #632, #640, #648, #649, #654)
 - Environment: an exported `SPRINTBIAS_*` (`SPRINTBIAS_FAST=on`, `SPRINTBIAS_CLI`) changes work, loop and crew paths; tests unset inherited `SPRINTBIAS_*`, and the repo config pins `PROVIDER`, so a Grok case sets `SPRINTBIAS_PROVIDER=grok-build`. (#516, #584, #586, #589)
-- Platform: macOS SIP hides `/bin` and `/usr/bin` programs' environment from `ps -E` (tests probe and skip); Debian's C locale matches bytes, so a class of multibyte marks needs an alternation. (#629, #639)
+- Platform: macOS SIP hides `/bin` and `/usr/bin` programs' environment from `ps -E` (tests probe and skip), so a worker leftover that is an Apple binary (`/bin/sleep`, `/bin/bash run-all.sh`) is reached only through the tool-shell group record; Debian's C locale matches bytes, so a class of multibyte marks needs an alternation. (#629, #639)
 - Test harness: a test that evals a lib.sh function loads lib.sh first (`set -u`); backticks inside a double-quoted needle run as a command; `grep -qF "- x"` needs `--` on BSD grep; a script saved while it runs breaks the run that reads it. (#481, #554, #628, #666)
 - Timing and load: `test-work-landing.sh` runs near its 100 s bound; `test-live-progress.sh` and `test-chat.sh` "quit: no prefetch" flake under load from other live sessions in the checkout and pass alone. (#481, #633, #656)
 - Fences (`test-proof.sh`): plain, indented, tilde and info-string fences; a two-backtick run is text; a closer matches its opener; a real fence hides proof, and the task index and `status <id>` count the same. (#554)

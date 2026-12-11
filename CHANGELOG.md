@@ -9,6 +9,51 @@ renames that section to the new version and date on each bump.
 
 ## Unreleased
 
+## 0.0.170 — 2026-12-11
+
+### Added
+
+- A `work` or `ship` run now keeps the Mac awake (caffeinate) until it ends, so an idle timer no longer freezes it halfway; a closed lid or battery power can still sleep. `./sprint.sh config set KEEP_AWAKE off` turns it off.
+- `./sprint.sh config set` now takes the team keys TEST_SUITE, PROOF_RERUNS, TEST_RUN, BREAK, WORK_TIMEOUT and TEST_TIMEOUT, checks each value, and writes them to `docs/sprintbias.conf`; `""` clears one back to its default, and `config show` lists them. `profile` sets TEST_SUITE once you confirm the full test command, and a fresh install's `docs/sprintbias.conf` carries a commented TEST_SUITE example.
+- `./sprint.sh version` (or `--version`) prints the installed SprintBias release, and the `status` header names it, so checking the version before an update or in a bug report takes one command.
+
+### Changed
+
+- Polish copies the project's code for its revert snapshot in one pass, and `setup.sh` starts fewer processes per installed file, so both run faster on large projects.
+- Work runs start fewer processes, so each step is faster: a one-task run starts about half as many as before.
+- Each AI session's result is now read once (one python3 start, shared by every step that reads it), `work`'s progress lines read each session's log in one start, and the cleanup after each step reads the process list once, so `work` uses less CPU per task.
+- Doc follow-ups now file into one backlog task per document ("Bring `docs/guides/auth.md` in step with finished work"), 15 items each, so each one fits a single work session; items naming no path share one general task. The next `work` or `ship` splits an existing oversized or mixed follow-up task in `backlog/` by document, and drops items whose file is gone or whose task is already in review or done, naming each one it drops.
+- `./sprint.sh work plan N` names everything it will build before any task launches, grouped by each task's own plan (`plan 10: #140 · prerequisites from other plans: plan 3: #25, #167`), with a rough time when past runs give one. A backlog prerequisite it pulls in is named with its plan and the task that needs it (`#25 (plan 3), needed by #140`); it runs in the run and stays in its own plan. Each fix, decision or follow-on a run adds to a plan prints one line as it joins (`+ #57 joins plan 10 (fix for #12)`), its member line in the plan file ends with that reason, the sign-off list names every task added, and `plan check N` shows planned and added members apart.
+- The manual and help pages are shorter: each detail lives once, on the help page that owns it, so an agent loads less to find the same answer.
+- Profile writes a ## Sources of truth line for every standards layer on your stack, including `**<Layer>:** later — not adopted yet` for one you defer or skip, and a refresh offers missing and later layers again. Its one-time audit offer now also covers adopted layers and layers pointed at your own documents, and files the "Audit the code against our policy docs" task already filled in.
+- Polish reads any test suite by its exit code (pytest, jest, go test or your own script) and sends a failure to the fixing run whose files the output names, including go's `file_test.go:12:` lines and package paths; `help polish` now documents the optional suite summary that names each failing script.
+- `./sprint.sh work` shows each task's own time on its `▸ Finished` and `▸ Landing steps done` lines, with its AI time beside it (`(5m, 4m AI · at +5h 27m)`); the run's clock appears only labelled `at +…`, there and on the progress pulse. A task resumed or relaunched in the run shows its last attempt's time.
+
+- `./sprint.sh work` runs your full suite once per run, after every polish area of every plan has finished, instead of before and after each plan. Polish takes only plans and tasks the run built: a plan already green on unchanged files is skipped with one line, and a run that built nothing polishes nothing. A red suite sends only its failing scripts to repair and reruns just those, then the suite once more. A plan still reads green, and `ship plan:N` still closes it, only on a full suite that passed on the files as they are now. `./sprint.sh polish` run by hand keeps its suite before and after.
+
+- A hung test no longer holds a run for an hour: each `./sprint.sh proof` command and polish's full suite stop after `TEST_TIMEOUT` seconds (new team setting in `default.conf`, default 900, `0` = no limit). The hang is killed with everything it started, never rerun, logged as `test hung: <cmd> (<N>m)`, and filed as a flaky-test bug; polish reads the suite red with that cause.
+
+- Polish with `TEST_SUITE` empty now runs the **Test:** command under `## Commands` in `docs/project.md` as the full suite and says so (`Suite: <cmd> (from docs/project.md; set TEST_SUITE to keep it)`). With no suite anywhere it says `Suite: none — no full suite ran`, and the task's **Polished** line, the plan's `## Polish`, `work`'s sign-off list and `ship plan:N` read `no full suite ran` where they read `suite green`; the plan still closes.
+
+- Tests stay few and fast: the test guide asks for the fewest, fastest checks that prove each Done when line (a new test runs in seconds), each one able to fail when its behavior breaks. Polish and the breaker try each attack by running the changed code and add a test only to lock in a defect they fixed, so the suite stops growing every pass.
+
+### Fixed
+
+- `./sprint.sh profile check` no longer reads the map as out of date after ordinary code edits: paths in the stack header (Tests, Style, Patterns) and code folders named again under Environments count as code, so only sources of truth, Policy docs, manifests and CI config are watched.
+- A polish fix that still fails after its repair rounds now undoes only its own lane's change, so another lane's good fix to the same file stays; when that cannot apply cleanly, polish keeps the file, says why, and files the failure naming both lanes.
+- The baseline audit offered in a chat conversation now files the task filled in, the same as `profile`: `./sprint.sh newtask "Audit the code against our policy docs"` writes its Problem from the layers the project map records and its Done when from the audit routines.
+- `profile check` again flags a dead path written just before a closing bracket, as in `[see docs/x.md]`.
+- Updating SprintBias while a `work` or `ship` run is live no longer breaks the run: `setup.sh` waits for it with one line naming the run, `setup.sh --force` (also through `install.sh`) goes ahead, and every framework file now lands whole by rename, so a running script keeps reading its old copy. Installed files keep their read permissions.
+- `./sprint.sh profile check` no longer flags another repo's paths or globs as dead pointers: write `repo:path` (`api:docs/guides/auth.md`) or put a `Paths are relative to <name>` line in a file's first 10 lines, and globs such as `ios/.env.*` stay silent.
+
+- `SPRINTBIAS_MODE=exec` alone now runs every AI command headless from inside an agent session: the AI CLI starts as a fresh session, without the agent's session markers (`CLAUDECODE` and the rest), so the `env -u …` prefix is no longer needed.
+
+- Headless workers on Claude Code no longer spend turns on wake-ups, schedules or monitors that never fire in a background run: those tools are removed from every headless session, and the test guide says how to wait on a long command (a long foreground timeout, or a background run checked in a short loop).
+
+- When a policy Check fails during `./sprint.sh ship plan:N`, the next command it names is now `./sprint.sh ship plan:N`, not bare `ship`. `help ship` now lists the plan's full order: the live-run and outside-prerequisite holds, then the Checks, then polish.
+
+- `./sprint.sh work --jobs N` now runs tasks that file follow-up tasks side by side: a task folder such as `docs/tasks/backlog/` and the ID-counter state files no longer hold tasks apart, and a task file is matched by its id in any folder, so only the task that edits another task's file waits for that task's run.
+
 ## 0.0.169 — 2026-12-10
 
 ### Added
@@ -29,6 +74,7 @@ renames that section to the new version and date on each bump.
 - Agents grounding a task now follow the standards choice in your project map: a layer named under ## Sources of truth (an adopted guide or your team's own document) is the rule, and a layer the map leaves out is grounded in the shipped standard, named on the task's **Standards:** line, with the project rule written from it.
 
 ### Fixed
+- The `work` cost line's waiting split now adds up to its total (it read `12m waiting (3m shared files, 8m dependencies)`).
 
 - A first `setup.sh` install no longer reports removing `docs/sprintbias/ai/.gitkeep` it had just made, and installs leave no `.gitkeep` inside `docs/sprintbias/`; an upgrade removes the old `ai/` and `scripts/` ones.
 - With `SPRINTBIAS_CLI` set to a CLI that has no SprintBias profile, `chat`, `chat plan`, `newidea`, `newfeature` and `start` now hand that CLI the session's full instructions (modes, rules and files to write) ahead of the opening turn, instead of the opening turn alone.

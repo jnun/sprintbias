@@ -33,9 +33,9 @@ done
 printf '%s\n' '"$mid" != *"\"type\":\"result\""*' | grep -qE "$pat" && bad "a reader's assert is not a writer" || ok "a reader's assert is not a writer"
 # Each test that fakes an AI step loads the shared stub.
 for t in test-checks test-consequences test-dep-work test-edge-cases test-fast test-files-only \
-         test-finish-rule test-live-progress test-next-action test-person-only test-plan-lifecycle \
-         test-policy test-polish-routing test-promote-break test-proof test-work-landing test-work-resume \
-         test-help-resolve test-run-journal test-session-handoff lib-work-pipeline; do
+         test-finish-rule lib-live-progress test-next-action test-person-only test-plan-lifecycle \
+         test-policy test-polish-routing test-polish-lanes test-promote-break test-proof test-proof-route lib-work-landing lib-work-resume \
+         test-help-resolve test-run-journal lib-session-handoff lib-work-pipeline; do
     grep -q 'lib-work-stub\.sh' "$T/$t.sh" && ok "$t loads the shared stub" || bad "$t loads the shared stub"
 done
 
@@ -82,6 +82,67 @@ eq "breaker: CLEAN with cases, fixed, filed" \
     "$(step $'You are the breaker\nTask file: docs/tasks/doing/5-thing.md' 'CLEAN|FIXED|FILED' cases fixed filed)" "CLEAN||1 0 0"
 eq "done check: DONE with unmet" "$(STUB_UNMET='#3' step 'Answer with "unmet" listing open items' 'DONE|OPEN' unmet)" "DONE||#3"
 cd "$ROOT"
+
+echo "=== exec: the child CLI starts as a fresh session (#852) ==="
+# Guards that SPRINTBIAS_MODE=exec is the one setting an agent needs: the
+# launch point strips every agent-session marker from the child CLI, the
+# calling shell keeps them, and the provider's globals reach the caller.
+MARKERS="CLAUDECODE CLAUDE_CODE_SESSION_ID CLAUDE_CODE_ENTRYPOINT CURSOR_TRACE_ID CURSOR_SESSION_ID GROK_AGENT AI_AGENT SPRINTBIAS_IN_AGENT"
+marked=(); for v in $MARKERS; do marked+=("$v=parent value"); done
+# leaked FILE -> the markers FILE (a recorded env) still holds
+leaked() { local v l=""; for v in $MARKERS; do grep -q "^$v=" "$1" 2>/dev/null && l="$l $v"; done; printf '%s' "${l# }"; }
+printf '#!/usr/bin/env bash\nenv > "%s"\n. "$STUB_LIB" --stub\nstub_result --error error_max_turns --set session_id=\\"s-1\\"\n' \
+    "$TMP/child.env" > "$TMP/envcli"
+chmod +x "$TMP/envcli"
+# launch FN -> "rc|stop|session|leaked|kept": FN run with every marker set
+launch() {
+    rm -f "$TMP/child.env"
+    env "${marked[@]}" SPRINTBIAS_MODE=exec SPRINTBIAS_CLI=claude SPRINTBIAS_STREAM=0 bash -c '
+        source "$0/docs/sprintbias/lib.sh"; SPRINTBIAS_CLI="$1"
+        sprintbias_interactive_ok() { return 0; }
+        rc=0; "$2" -p hi >/dev/null 2>&1 || rc=$?
+        kept=1; for v in $3; do [ "${!v:-}" = "parent value" ] || kept=0; done
+        sprintbias_in_agent_session && agent=1 || agent=0
+        printf "%s|%s|%s|%s|%s" "$rc" "$SPRINTBIAS_EXEC_STOP" "$SPRINTBIAS_EXEC_SESSION" "$kept" "$agent"' \
+        "$ROOT" "$TMP/envcli" "$1" "$MARKERS"
+}
+r="$(launch sprintbias_run)"
+[ -s "$TMP/child.env" ] && ok "sprintbias_run: the stub CLI ran" || bad "sprintbias_run: the stub CLI ran"
+eq "sprintbias_run: no marker reaches the child" "$(leaked "$TMP/child.env")" ""
+eq "sprintbias_run: rc, stop and session reach the caller; the caller keeps its markers" "$r" "1|max_turns|s-1|1|1"
+r="$(launch sprintbias_run_interactive)"
+[ -s "$TMP/child.env" ] && ok "sprintbias_run_interactive: the stub CLI ran" || bad "sprintbias_run_interactive: the stub CLI ran"
+eq "sprintbias_run_interactive: no marker reaches the child" "$(leaked "$TMP/child.env")" ""
+eq "sprintbias_run_interactive: rc returns; the caller keeps its markers" "${r%%|*}|${r#*|*|*|}" "0|1|1"
+
+echo "=== exec: ./sprint.sh work from an agent session (#852) ==="
+# Guards the real path: one READY task, the three Claude Code markers set, and
+# SPRINTBIAS_MODE=exec alone runs the CLI headless.
+W="$TMP/w"
+mkdir -p "$W/docs/sprintbias" "$W/docs/tasks"/{backlog,next,doing,review,done,blocked} "$W/docs/tmp"
+cp -R "$ROOT/docs/sprintbias/." "$W/docs/sprintbias/"; cp "$ROOT/sprint.sh" "$W/"
+rm -f "$W/docs/sprintbias.local.conf"; (cd "$W" && git init -q)
+printf '# Task 1: Thing\n\n## Done when (automated)\n\n- [ ] `true`\n\n## Questions\n\n**Status: READY**\n' > "$W/docs/tasks/next/1-thing.md"
+printf 'env > "%s"\n' "$TMP/work.env" > "$TMP/envhook"
+stub_cli "$TMP/wcli" "$TMP/envhook"
+out="$(cd "$W" && env -u CURSOR_TRACE_ID -u CURSOR_SESSION_ID -u GROK_AGENT -u AI_AGENT -u SPRINTBIAS_IN_AGENT \
+    CLAUDECODE=1 CLAUDE_CODE_SESSION_ID=s-0 CLAUDE_CODE_ENTRYPOINT=cli NO_COLOR=1 \
+    SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$TMP/wcli" SPRINTBIAS_ATTEMPT_TIMEOUT=0 SPRINTBIAS_RETRIES=0 \
+    SPRINTBIAS_PROGRESS_SECS=0 ./sprint.sh work </dev/null 2>&1 || true)"
+[ -s "$TMP/work.env" ] && ok "work: the stub CLI ran" || bad "work: the stub CLI ran (output: ${out:0:300})"
+case "$out" in *"Emit mode"*) bad "work: no emit banner" ;; *) ok "work: no emit banner" ;; esac
+eq "work: no marker reaches the CLI" "$(leaked "$TMP/work.env")" ""
+
+echo "=== the guard: every AI launch goes through the provider profiles ==="
+# A "$SPRINTBIAS_CLI" in command position outside docs/sprintbias/cli/ would
+# start a CLI with the parent's markers. `command -v` checks, messages and the grok
+# models listing (no AI session) are the allowed uses.
+launches="$(grep -rnE '(^|[;&|({]|then|do|else|&&|\|\|)[[:space:]]*"?\$\{?SPRINTBIAS_CLI\}?"?[[:space:]]' \
+    "$ROOT/docs/sprintbias/scripts" "$ROOT/docs/sprintbias/lib.sh" | grep -vE 'command -v|"\$SPRINTBIAS_CLI" models|^[^:]*:[0-9]+:[[:space:]]*(echo|printf) ' || true)"
+if [ -z "$launches" ]; then ok "no direct CLI launch in scripts/ or lib.sh"
+else bad "these lines launch the CLI outside _sprintbias_session:"; printf '%s\n' "$launches" | sed 's/^/      /'; fi
+printf '  "$SPRINTBIAS_CLI" -p hi\n' | grep -qE '(^|[;&|({]|then|do|else|&&|\|\|)[[:space:]]*"?\$\{?SPRINTBIAS_CLI\}?"?[[:space:]]' \
+    && ok "the guard catches a direct launch" || bad "the guard catches a direct launch"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

@@ -158,13 +158,20 @@ release.sh — DEV-ONLY release tool. Mirrors the live development tree (docs/) 
 the distributable src/, verifies the mirror, gates the distribution, and bumps
 the version. Run from the repository root.
 
+Two gates guard every real run (--no-bump too):
+  suite    before the mirror: a docs/tmp/run-all.pass stamp from a green
+           bash docs/tests/run-all.sh on these exact files counts as green;
+           otherwise release.sh runs the suite, and a red suite stops here
+  install  before the bump: setup.sh installs the new src/ into a temp folder,
+           then ./sprint.sh status and ./sprint.sh --version run there
+
 Usage: ./release.sh [major|minor|patch] [--dry-run] [--no-bump]
 
   patch         bump patch (X.Y.Z -> X.Y.Z+1) and mirror   [default]
   minor         bump minor (X.Y.Z -> X.Y+1.0) and mirror
   major         bump major (X.Y.Z -> X+1.0.0) and mirror
   --dry-run     show exactly what would change (incl. gate + version preview),
-                touch nothing
+                run neither the suite nor the install, touch nothing
   --no-bump     mirror only, leave src/VERSION unchanged
   -h, --help    show this help and exit
 
@@ -254,8 +261,67 @@ roll_changelog() {
     echo -e "  ${BLUE}▸ CHANGELOG:${NC} rolled ## Unreleased -> ## $new_ver — $date_str"
 }
 
+# ── Suite and install gates ──────────────────────────────────────────
+# A release ships only from a green full suite on the files it mirrors and a
+# working fresh install (0.0.169 shipped with four red suite scripts). There is
+# no bypass: the gates are the release.
+SUITE_STAMP="docs/tmp/run-all.pass"
+SUITE_LOG="docs/tmp/release-suite.log"
+
+# clean_env CMD… — run CMD with none of the caller's SPRINTBIAS_* settings, which
+# change command paths in an install.
+clean_env() {
+    local -a envs=(env)
+    local v
+    while IFS= read -r v; do envs+=(-u "$v"); done < <(compgen -e | grep '^SPRINTBIAS_' || true)
+    "${envs[@]}" "$@"
+}
+
+# suite_stamp_state — "green" when docs/tmp/run-all.pass holds the release
+# fingerprint of the files on disk now; otherwise why the suite must run.
+suite_stamp_state() {
+    local fp
+    fp="$(sb_release_fingerprint "$PWD" 2>/dev/null || true)"
+    if [ -z "$fp" ]; then echo "no git work tree to verify a stamp"
+    elif [ ! -f "$SUITE_STAMP" ]; then echo "no $SUITE_STAMP"
+    elif [ "$(cat "$SUITE_STAMP" 2>/dev/null)" = "$fp" ]; then echo "green"
+    else echo "$SUITE_STAMP is stale (files changed since the green run)"
+    fi
+}
+
+# install_gate — install src/ into a temp folder and run status and --version
+# there; on a failure print the step's output and return 1. The trap removes
+# the folder on every exit path.
+INSTALL_TMP=""
+install_gate() {
+    local out step
+    INSTALL_TMP="$(mktemp -d "${TMPDIR:-/tmp}/sprintbias-release.XXXXXX")"
+    trap 'rm -rf "$INSTALL_TMP"' EXIT
+    trap 'rm -rf "$INSTALL_TMP"; exit 130' INT
+    trap 'rm -rf "$INSTALL_TMP"; exit 143' TERM
+    for step in setup status version; do
+        case "$step" in
+            setup)   out="$(clean_env bash ./setup.sh "$INSTALL_TMP" </dev/null 2>&1)" ;;
+            status)  out="$(cd "$INSTALL_TMP" && clean_env bash ./sprint.sh status </dev/null 2>&1)" ;;
+            version) out="$(cd "$INSTALL_TMP" && clean_env bash ./sprint.sh --version </dev/null 2>&1)" ;;
+        esac || {
+            case "$step" in
+                setup)   echo -e "  ${RED}✗ ./setup.sh <temp folder> failed:${NC}" ;;
+                status)  echo -e "  ${RED}✗ ./sprint.sh status failed in the fresh install:${NC}" ;;
+                version) echo -e "  ${RED}✗ ./sprint.sh --version failed in the fresh install:${NC}" ;;
+            esac
+            printf '%s\n' "$out" | sed 's/^/    /'
+            rm -rf "$INSTALL_TMP"
+            return 1
+        }
+        [ "$step" = version ] && INSTALL_VERSION="$(printf '%s' "$out" | tail -1)"
+    done
+    rm -rf "$INSTALL_TMP"
+    return 0
+}
+
 # ── Preflight: must be the SprintBias dev root ─────────────────────────
-for required in "setup.sh" "src" "docs/sprintbias" "src/VERSION"; do
+for required in "setup.sh" "src" "docs/sprintbias" "src/VERSION" "docs/tests/run-all.sh" "docs/tests/lib-release-src.sh"; do
     if [ ! -e "$required" ]; then
         echo -e "${RED}✗ Not in the SprintBias dev root (missing: $required)${NC}" >&2
         echo "  Run ./release.sh from the repository root." >&2
@@ -270,6 +336,9 @@ if [ "$NO_BUMP" -eq 0 ] && ! bump_version "$(cat src/VERSION)" "$BUMP" >/dev/nul
     echo -e "${RED}✗ src/VERSION is not X.Y.Z: '$(cat src/VERSION)' — fix it or use --no-bump${NC}" >&2
     exit 1
 fi
+
+# shellcheck source=docs/tests/lib-release-src.sh
+source docs/tests/lib-release-src.sh
 
 echo -e "${BOLD}SprintBias — release${NC}"
 [ "$DRY_RUN" -eq 1 ] && echo -e "${YELLOW}(dry run — no files will change)${NC}"
@@ -345,6 +414,14 @@ if [ "$DRY_RUN" -eq 1 ]; then
         echo -e "${GREEN}▸ Release gates: clean (no legacy refs, no orphan framework dirs)${NC}"
     fi
     echo ""
+    suite_state="$(suite_stamp_state)"
+    if [ "$suite_state" = green ]; then
+        echo -e "${GREEN}▸ Suite gate: green — $SUITE_STAMP matches these files; the suite would not rerun${NC}"
+    else
+        echo -e "${YELLOW}▸ Suite gate: would run bash docs/tests/run-all.sh ($suite_state)${NC}"
+    fi
+    echo -e "${BLUE}▸ Install gate:${NC} would install src/ into a temp folder and run ./sprint.sh status and --version"
+    echo ""
     # Also preview the version bump so a dry run is a full preview.
     CUR="$(cat src/VERSION)"
     if [ "$NO_BUMP" -eq 0 ]; then
@@ -364,6 +441,31 @@ if [ "$DRY_RUN" -eq 1 ]; then
     echo -e "${YELLOW}Dry run complete. Re-run without --dry-run to apply.${NC}"
     exit 0
 fi
+
+# ── Suite gate: a green full suite on the files about to ship ────────
+# Before the mirror, so a red suite leaves src/ and src/VERSION as they were.
+echo -e "${BLUE}▸ Suite gate…${NC}"
+suite_state="$(suite_stamp_state)"
+if [ "$suite_state" = green ]; then
+    echo -e "  ${GREEN}✓ Full suite green on these files ($SUITE_STAMP)${NC}"
+else
+    echo "  Running bash docs/tests/run-all.sh ($suite_state); log: $SUITE_LOG"
+    mkdir -p "$(dirname "$SUITE_LOG")"
+    if ! bash docs/tests/run-all.sh </dev/null > "$SUITE_LOG" 2>&1; then
+        echo -e "  ${RED}✗ The full suite is red — refusing to ship.${NC}" >&2
+        failed="$(awk '/^  Failed:/ {on=1; next} on && /^    - / {sub(/^    - /, ""); print; next} on && /^  [^ ]/ {on=0}' "$SUITE_LOG")"
+        if [ -n "$failed" ]; then
+            echo "  Failing scripts:" >&2
+            printf '%s\n' "$failed" | sed 's/^/    - /' >&2
+        else
+            tail -15 "$SUITE_LOG" | sed 's/^/    /' >&2
+        fi
+        echo -e "${YELLOW}  (src/ and src/VERSION are unchanged. Full output: $SUITE_LOG)${NC}" >&2
+        exit 1
+    fi
+    echo -e "  ${GREEN}✓ Full suite green${NC}"
+fi
+echo ""
 
 # ── Step 2: mirror live -> src/ ──────────────────────────────────────
 echo -e "${BLUE}▸ Mirroring live tree into src/…${NC}"
@@ -471,6 +573,19 @@ if [ "$GATE_FAIL" -ne 0 ]; then
     exit 1
 fi
 echo -e "  ${GREEN}✓ No legacy references, no orphan framework dirs${NC}"
+echo ""
+
+# ── Install gate: the new src/ installs and runs ─────────────────────
+# After every distribution gate, before the bump: a broken install leaves the
+# version and CHANGELOG.md alone.
+echo -e "${BLUE}▸ Install gate (setup.sh into a temp folder)…${NC}"
+INSTALL_VERSION=""
+if ! install_gate; then
+    echo -e "${RED}✗ Install gate failed — refusing to ship. Fix the above, then re-run.${NC}" >&2
+    echo -e "${YELLOW}  (src/ was mirrored but the version was NOT bumped.)${NC}" >&2
+    exit 1
+fi
+echo -e "  ${GREEN}✓ Fresh install works: ./sprint.sh status and --version (${INSTALL_VERSION})${NC}"
 echo ""
 
 # ── Step 5: bump the version (only after every gate has passed) ──────

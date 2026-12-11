@@ -14,6 +14,9 @@
 # on a rerun is a flaky test: the line ends 'pass (flaky: F of M runs
 # failed)', ## Test log names the flake, and a flaky-test bug is filed (or the
 # open one for that command gains a note).
+# Each run stops after TEST_TIMEOUT s (default 900, 0 = none): a hang kills the
+# command's tree, never reruns, logs 'test hung: <cmd> (<N>m)', files or notes
+# its bug, and exits 124.
 # Proof lines are those the readers count (column-0, after ## Completed,
 # outside fences), so the writer never leaves one a reader would still count.
 #
@@ -111,7 +114,7 @@ write_proof() {
 if [ "$DRY" -eq 1 ]; then
   echo "Would run, from $PROJECT_ROOT:"
   for c in "${CMDS[@]}"; do echo "  $c"; done
-  echo "A failing command reruns up to $RERUNS more time(s) (PROOF_RERUNS)."
+  echo "A failing command reruns up to $RERUNS more time(s) (PROOF_RERUNS); each run stops after $(sprintbias_test_timeout)s (TEST_TIMEOUT, 0 = no limit)."
   echo "On a pass, would write to $FILE:"
   echo "  $LINE"
   exit 0
@@ -127,12 +130,20 @@ for c in "${CMDS[@]}"; do
   if [ "$SB_RC" -ne 0 ]; then
     write_proof clear
     TAIL="$(sprintbias_tail_block "$OUT")"
-    LOG="- $(date +%Y-%m-%d) · proof failed: $c1 · exit $SB_RC"
-    [ "$SB_RUNS" -gt 1 ] && LOG="$LOG · failed all $SB_RUNS runs"
+    if [ -n "$SB_HUNG" ]; then
+      # A hang never reruns: log it, file or note its bug, and fail.
+      LOG="- $(date +%Y-%m-%d) · $SB_HUNG · $SB_FAIL_RC"
+      sprintbias_flaky_bug "$c" "#$ID" "$TAIL"
+      [ -n "$SB_FLAKY_BUG" ] && LOG="$LOG · bug $SB_FLAKY_BUG"
+    else
+      LOG="- $(date +%Y-%m-%d) · proof failed: $c1 · exit $SB_RC"
+      [ "$SB_RUNS" -gt 1 ] && LOG="$LOG · failed all $SB_RUNS runs"
+    fi
     [ -n "$TAIL" ] && LOG="$LOG"$'\n\n'"$TAIL"
     sprintbias_add_test_log "$FILE" "$LOG"
     echo ""
-    echo "✗ Task $ID unproven: \`$c\` exited $SB_RC; its output tail is in $FILE ## Test log."
+    HOW="exited $SB_RC"; [ -n "$SB_HUNG" ] && HOW="hung and was stopped ($SB_FAIL_RC)"
+    echo "✗ Task $ID unproven: \`$c\` $HOW; its output tail is in $FILE ## Test log."
     exit "$SB_RC"
   fi
   RUNS=$((RUNS + SB_RUNS)) FAILS=$((FAILS + SB_FAILS))

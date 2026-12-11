@@ -6,7 +6,7 @@ wins where they differ. Write each answer in the task's ## Completed.
 
 ## Before review
 
-- The task's Done when is met by the change that landed, and its **Proof**: line passed.
+- The task's Done when is met by the change in review, and its **Proof**: line passed.
 - The change keeps the build and test rules, each `Check:` passes, and each `Break:` was tried.
 - Each Decided: line holds up against the project's goals and sources of truth.
 

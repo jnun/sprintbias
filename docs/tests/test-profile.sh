@@ -19,6 +19,7 @@ setup() {
     mkdir -p "$TMPDIR/docs/sprintbias/scripts"
     cp "$SCRIPT_UNDER_TEST" "$TMPDIR/docs/sprintbias/scripts/profile.sh"
     cp "$SPRINTBIAS_SRC/lib.sh" "$TMPDIR/docs/sprintbias/lib.sh"
+    cp "$SPRINTBIAS_SRC/scripts/result_pick.py" "$SPRINTBIAS_SRC/scripts/baseline-lib.sh" "$TMPDIR/docs/sprintbias/scripts/"
     cp -R "$SPRINTBIAS_SRC/cli" "$TMPDIR/docs/sprintbias/cli"
 }
 
@@ -279,6 +280,7 @@ cp "$SPRINTBIAS_SRC/scripts/create-task.sh" "$TMPDIR/docs/sprintbias/scripts/"
 mkdir -p "$TMPDIR/docs/tasks/"{backlog,next,doing,review,done,blocked}
 cp "$SPRINTBIAS_SRC/../tasks/.TEMPLATE-task.md" "$TMPDIR/docs/tasks/"
 printf 'TASK_ID=10\n' > "$TMPDIR/docs/sprintbias.state"
+touch "$TMPDIR/GLOSSARY.md"
 cat > "$TMPDIR/docs/tasks/review/7-add-plans.md" << 'EOF'
 # Task 7: Add plans
 
@@ -532,6 +534,33 @@ rm -rf "$_sib"
 # Breaker (#542): callers run under set -euo pipefail on /bin/bash.
 rc=0; (cd "$DP" && /bin/bash -c 'source docs/sprintbias/lib.sh >/dev/null 2>&1; set -euo pipefail; x="$(sprintbias_dead_pointers)"; [ -n "$x" ]') || rc=$?
 assert_exit_code "Breaker: scan survives set -euo pipefail" "0" "$rc"
+# Task 855: another repo's paths, and globs, are never checked; plain dead paths still are.
+mkdir -p "$DP/api" "$DP/ios"
+cat > "$DP/docs/crew/e.md" <<'EOF'
+api:docs/guides/auth.md and web:src/gone.ts
+ios/.env.* ios/.env.? docs/*.md. `ios/.env.*`, docs/{id}/gone.md
+**docs/bold-gone.md** docs/e-plain-gone.md
+Read [see docs/bracket-gone.md] first.
+EOF
+printf '# Register\n\nPaths are relative to the api repo.\ndocs/register-gone.md\n' > "$DP/docs/crew/f.md"
+{ printf '# Late\n'; for _i in 1 2 3 4 5 6 7 8 9 10; do echo .; done
+  printf 'Paths are relative to api.\ndocs/late-gone.md\n'; } > "$DP/docs/crew/g.md"
+printf '# Audit\nPATHS ARE RELATIVE TO API (mounted at ../api)\ndocs/audit-gone.md\n' > "$DP/docs/audit-x.md"
+printf '# M\n\n## Policy\n**Build:** `CLAUDE.md` (## Rules)\n**Test:** `docs/build.md`\n**Audit:** `docs/audit-x.md`\n\n**Checked:** 2026-01-01\n' > "$DP/docs/project.md"
+# The full list: the check line names only the first four.
+output=$(cd "$DP" && bash -c 'source docs/sprintbias/lib.sh >/dev/null 2>&1; sprintbias_dead_pointers' 2>&1)
+assert_not_contains "#855: repo:path is another repo's, even with a local api/" "$output" "auth.md"
+assert_not_contains "#855: repo:path with no local folder" "$output" "gone.ts"
+for _x in "ios/.env" "docs/*.md" "docs/{id}"; do
+    assert_not_contains "#855: a glob or placeholder stays silent: $_x" "$output" "$_x"
+done
+assert_contains "#855: a **bold** dead path still flags" "$output" "docs/bold-gone.md (docs/crew/e.md)"
+assert_contains "#855: a dead path before a closing ] still flags ([see docs/x.md])" "$output" "docs/bracket-gone.md (docs/crew/e.md)"
+assert_contains "#855: a plain dead path in the same file still flags" "$output" "docs/e-plain-gone.md (docs/crew/e.md)"
+assert_not_contains "#855: a 'Paths are relative to' crew file is skipped" "$output" "docs/register-gone.md"
+assert_not_contains "#855: the marker reads in any case, in a Policy doc" "$output" "docs/audit-gone.md"
+assert_contains "#855: a marker past line 10 skips nothing" "$output" "docs/late-gone.md (docs/crew/g.md)"
+assert_contains "#855: other files' dead paths still flag" "$output" "docs/at-gone.md (docs/crew/d.md)"
 rm -rf "$DP"
 # Task 450 (fixed by the #542 breaker): a map path with a #anchor names the file.
 DP=$(mktemp -d); mkdir -p "$DP/docs/sprintbias"; cp "$SPRINTBIAS_SRC/lib.sh" "$DP/docs/sprintbias/lib.sh"
@@ -578,6 +607,16 @@ _stamp "$DP"; echo '{}' > "$DP/web/package.json"; output=$(_dp)
 assert_contains "Task 747: a manifest in a listed code folder reads stale" "$output" "may be out of date"
 _stamp "$DP"; echo 'x' > "$DP/web/app.js"; output=$(_dp)
 assert_exit_code "Task 747: code under ## Code is not tracked" "" "$output"
+# Task 841: the stack header (above ## Code) names code too, and a code path named again
+# under ## Environments stays code; ## Sources of truth still tracks what it names.
+mkdir -p "$DP/tests" "$DP/dist"; echo 'a' > "$DP/tests/t.sh"; echo 'a' > "$DP/lib.sh"; echo 'a' > "$DP/dist/out.js"
+printf '# M\n\n**Tests:** `tests/`\n**Patterns:** helpers in `lib.sh`\n\n## Code\n**Structure:** `dist/` build\n\n## Sources of truth\n**Helpers:** `lib.sh`\n\n## Environments\n**Deploy:** fills `dist/`\n\n**Checked:** 2026-01-01\n' > "$DP/docs/project.md"
+_stamp "$DP"; echo 'b' >> "$DP/tests/t.sh"; echo 'b' >> "$DP/dist/out.js"; output=$(_dp)
+assert_exit_code "Task 841: stack-header and Environments code paths are not tracked" "" "$output"
+echo 'b' >> "$DP/lib.sh"; output=$(_dp)
+assert_contains "Task 841: a code path under ## Sources of truth is still tracked" "$output" "may be out of date"
+printf '# M\n\n## Code\n**Structure:** `web/` app\n\n## Sources of truth\n**Instructions:** `CLAUDE.md`\n\n**Checked:** 2026-01-01\n' > "$DP/docs/project.md"
+_stamp "$DP"
 mkdir -p "$DP/.github/workflows"; echo 'on: push' > "$DP/.github/workflows/ci.yml"; output=$(_dp)
 assert_contains "Task 747: a CI workflow reads stale" "$output" "may be out of date"
 # Polish: Finder or an editor touching the CI folder (unlisted) stays silent too.
@@ -759,6 +798,23 @@ assert_not_contains "Update rule names no guide" "$prompt" 'NEW PROJECT to `docs
 assert_not_contains "Update is not told about own text" "$prompt" "the person's own text"
 assert_not_contains "A plain map gets no keep-above note" "$prompt" "The text above the map"
 
+echo "Test 14b: profile writes TEST_SUITE once the person confirms it"
+# guards: the confirmed full test command reaches TEST_SUITE, so polish runs it;
+# a value already set is kept and compared, never overwritten.
+_conf_saved=""; [ -f "$TMPDIR/docs/sprintbias.conf" ] && _conf_saved="$(cat "$TMPDIR/docs/sprintbias.conf")"
+printf '# team\n' > "$TMPDIR/docs/sprintbias.conf"
+_render
+assert_contains "Unset: told to set it once confirmed" "$prompt" 'Once the person
+  confirms the full test command, run `./sprint.sh config set TEST_SUITE "<command>"`'
+assert_contains "Unset: says so in one line" "$prompt" "and say so in one line."
+assert_not_contains "Unset: no keep rule" "$prompt" "Keep it."
+printf 'TEST_SUITE=make check\n' > "$TMPDIR/docs/sprintbias.conf"
+_render
+assert_contains "Set: the value is in the prompt" "$prompt" 'TEST_SUITE (the full test command polish runs) is set to `make check`. Keep it.'
+assert_contains "Set: names any difference" "$prompt" "name the difference in one line"
+assert_not_contains "Set: no config set call" "$prompt" "config set TEST_SUITE"
+if [ -n "$_conf_saved" ]; then printf '%s\n' "$_conf_saved" > "$TMPDIR/docs/sprintbias.conf"; else rm -f "$TMPDIR/docs/sprintbias.conf"; fi
+
 echo "Test 15: a docs/project.md the person wrote keeps its text"
 printf '# Cake shop\n\nWe sell cakes to neighbours.\n' > "$TMPDIR/docs/project.md"
 _render
@@ -911,8 +967,13 @@ _render
 assert_contains "Create: runs as create" "$output" "Creating project profile"
 assert_contains "Create: points at ## Stacks" "$prompt" 'match it to a row of the ## Stacks table in
 `docs/sprintbias/standards/_index.md`'
-assert_contains "Create: adopt, own document, or later" "$prompt" "adopt it, point at
-the team's own document for it, or later."
+assert_contains "Create: adopt, own document, or later" "$prompt" "adopt it, point at the team's own document for it, or later."
+# Task 856: every layer on the row gets a line; skipped is later; refresh re-offers.
+assert_contains "Create: one line per layer on the row" "$prompt" "Write one
+## Sources of truth line for every layer on the stack's row"
+assert_contains "Create: skipped is written as later" "$prompt" "A layer the person skips is written as later."
+assert_contains "Create: refresh re-offers missing or later" "$prompt" "A refresh
+re-offers each layer that is missing or later."
 assert_contains "Create: one round" "$prompt" "In your one round of questions, offer each layer"
 assert_contains "Create: follows ## Adopt" "$prompt" "follow ## Adopt"
 assert_contains "Create: write rule widens to absent adopted guides" "$prompt" 'Beyond that rule, create `docs/guides/<layer>.md` for each layer the person
@@ -922,7 +983,9 @@ printf '# Project Profile\n**Language:** Go\n\n**Checked:** 2026-09-29\n' > "$TM
 _render
 assert_contains "Update: runs as update" "$output" "Updating existing profile"
 assert_contains "Update: points at ## Stacks" "$prompt" "## Stacks table in"
-assert_contains "Update: re-offers layers the map does not name" "$prompt" "does not name yet"
+assert_contains "Update: re-offers layers the map does not name" "$prompt" "does not name yet or marks later"
+assert_contains "Update: one line per layer on the row" "$prompt" "## Sources of truth line for every layer on the stack's row"
+assert_contains "Update: skipped is written as later" "$prompt" "A layer the person skips is written as later."
 assert_contains "Update: map-only rule stays" "$prompt" "You may only write to docs/project.md. Do not modify any other files."
 assert_contains "Update: write rule widens to absent adopted guides" "$prompt" 'create `docs/guides/<layer>.md` for each layer the person'
 
@@ -1012,6 +1075,101 @@ rm -f "$_G"/*.md
 _render
 assert_not_contains "Refresh: nothing stale, no merge offer" "$prompt" "offer to merge the new rules"
 assert_not_contains "Refresh: nothing stale, no guide edits" "$prompt" "edit an adopted guide"
+
+# Task 856: the later line, and the filled baseline audit task.
+echo "Test 23: ## Adopt gives the later form; profile check stays green on it"
+assert_contains "Adopt: later line form" "$(cat "$_idx")" "**<Layer>:** later — not adopted yet"
+assert_contains "Adopt: adopted form beside it" "$(cat "$_idx")" "— adopted from the <layer> standard."
+assert_contains "Adopt: team's own form beside it" "$(cat "$_idx")" "— the team's own standard."
+setup
+mkdir -p "$TMPDIR/docs/guides" "$TMPDIR/docs/tasks/backlog" "$TMPDIR/docs/tasks/done"
+printf '# Auth\n' > "$TMPDIR/docs/guides/auth.md"
+printf '# Db\n' > "$TMPDIR/docs/team-db.md"
+_layered_map() {
+cat > "$TMPDIR/docs/project.md" << 'EOF2'
+# Project Profile
+**Language:** Python
+
+## Sources of truth
+**Auth:** `docs/guides/auth.md` — adopted from the auth standard.
+**Db:** `docs/team-db.md` — the team's own standard.
+**Mobile:** later — not adopted yet
+
+## Policy
+**Build:** `docs/guides/auth.md`
+
+**Checked:** 2026-09-29
+EOF2
+( cd "$TMPDIR" && source docs/sprintbias/lib.sh && sprintbias_map_stamp ) >/dev/null 2>&1 || true
+}
+_layered_map
+rc=0
+output=$(cd "$TMPDIR" && NO_COLOR=1 bash docs/sprintbias/scripts/profile.sh check 2>&1) || rc=$?
+assert_exit_code "Later line: profile check exits 0" "0" "$rc"
+assert_contains "Later line: map reported current" "$output" "Project map is current"
+
+echo "Test 24: the audit offer covers adopted and pointed layers, once; newtask files it filled in"
+_OFFER='./sprint.sh newtask "Audit the code against our policy docs"'
+cp "$SPRINTBIAS_SRC/scripts/create-task.sh" "$TMPDIR/docs/sprintbias/scripts/"
+cp "$SPRINTBIAS_SRC/../tasks/.TEMPLATE-task.md" "$TMPDIR/docs/tasks/"
+# _newtask: run the offer's newtask in the fixture, print the file it creates
+# (removed after, so the next render still offers; _BASELINE_KEEP=1 keeps it).
+_newtask() {
+    local f
+    ( cd "$TMPDIR" && NO_COLOR=1 /bin/bash docs/sprintbias/scripts/create-task.sh "Audit the code against our policy docs" ) >/dev/null 2>&1 || true
+    for f in "$TMPDIR"/docs/tasks/backlog/*-audit-the-code-against-our-policy-docs.md; do
+        [ -f "$f" ] || continue
+        cat "$f"
+        [ -n "${_BASELINE_KEEP:-}" ] || rm -f "$f"
+    done
+}
+_render
+assert_contains "Policy + layers: offer prints" "$prompt" "$_OFFER"
+assert_contains "Offer: newtask files the task filled in" "$prompt" "it files the task filled in"
+assert_not_contains "The prompt carries no body" "$prompt" "Adopted layers:"
+assert_not_contains "The prompt carries no replace-the-body rule" "$prompt" "replace the new task file"
+assert_not_contains "No task-file write rule" "$prompt" "write the body of the one task file"
+_task="$(_newtask)"
+assert_contains "Task names adopted layers" "$_task" 'Adopted layers: Auth (`docs/guides/auth.md`).'
+assert_contains "Task names pointed layers" "$_task" 'Layers pointed at the team'"'"'s own document: Db (`docs/team-db.md`).'
+assert_not_contains "A later layer is not audited" "$_task" "Mobile (\`"
+printf '# Project Profile\n**Language:** Go\n\n## Sources of truth\n**Mobile:** later — not adopted yet\n\n## Policy\n**Build:** `docs/team-db.md`\n\n**Checked:** 2026-09-29\n' > "$TMPDIR/docs/project.md"
+_render
+assert_not_contains "Policy, no adopted or pointed layer: no offer" "$prompt" "$_OFFER"
+printf '# Project Profile\r\n**Language:** Go\r\n\r\n## Sources of truth\r\n**Db:** `docs/team-db.md` — the team'"'"'s own standard.\r\n\r\n## Policy\r\n**Build:** `docs/team-db.md`\r\n\r\n**Checked:** 2026-09-29\r\n' > "$TMPDIR/docs/project.md"
+_render
+assert_contains "CRLF map, pointed layer only: offer prints" "$prompt" "$_OFFER"
+_task="$(_newtask)"
+assert_contains "CRLF map: task names the pointed layer" "$_task" 'own document: Db (`docs/team-db.md`).'
+assert_contains "Pointed only: adopted reads none" "$_task" "Adopted layers: none."
+# An AI often writes the curly apostrophe (team’s); a C locale reads it byte by byte.
+printf '# P\n\n## Sources of truth\n**Db:** `docs/team-db.md` — the team\342\200\231s own standard.\n\n## Policy\n**Build:** `docs/team-db.md`\n' > "$TMPDIR/docs/project.md"
+_task="$(LC_ALL=C _newtask)"
+assert_contains "Curly team’s own line under LC_ALL=C: task names the layer" "$_task" 'own document: Db (`docs/team-db.md`).'
+_layered_map
+printf '# Task 7: Audit the code against our policy docs\n' > "$TMPDIR/docs/tasks/done/7-audit.md"
+_render
+assert_not_contains "Task exists in done/: no offer" "$prompt" "$_OFFER"
+rm -f "$TMPDIR/docs/tasks/done/7-audit.md"
+
+echo "Test 25: the filed task passes the readiness check's brief rule"
+_layered_map
+_BASELINE_KEEP=1 _newtask >/dev/null
+_file=$(ls "$TMPDIR"/docs/tasks/backlog/*-audit-the-code-against-our-policy-docs.md)
+_body="$(cat "$_file")"
+assert_contains "Body: Done when names the ## Baseline routine" "$_body" '`docs/sprintbias/guides/audit.md` ## Baseline'
+assert_contains "Body: Done when names the ## Standards routine" "$_body" '`docs/sprintbias/guides/audit.md` ## Standards routine'
+assert_contains "Body: report path" "$_body" '`docs/history/<YYYY-MM-DD>-standards-audit.md`'
+assert_contains "Body: backticked check" "$_body" '`./sprint.sh profile check`'
+assert_contains "Body: the project guide wins" "$_body" "the project's own guide wins"
+assert_contains "Template sections stay: Signoff" "$_body" "## Signoff (human)"
+assert_contains "Template sections stay: References" "$_body" "## References"
+assert_not_contains "Template's empty Done when items are gone" "$_body" "- [ ]
+- [ ]"
+rc=0
+( cd "$TMPDIR" && source "$SPRINTBIAS_SRC/lib.sh" && source "$SPRINTBIAS_SRC/scripts/gate-lib.sh" \
+    && sprintbias_done_when_testable "$_file" ) >/dev/null 2>&1 || rc=$?
+assert_exit_code "Body: Done when names a backticked test or command" "0" "$rc"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

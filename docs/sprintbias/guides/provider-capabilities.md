@@ -50,7 +50,11 @@ with a one-line warning as defense-in-depth for any caller that passes it.
 `lib.sh:sprintbias_ai_mode` (`CLAUDECODE`, `GROK_AGENT`, `CURSOR_TRACE_ID`, …).
 Claude Code, Grok Build, and Cursor set these; OpenAI/generic CLIs are
 detected only via the generic `AI_AGENT` / `SPRINTBIAS_IN_AGENT` fallbacks or
-an explicit `MODE=emit`.
+an explicit `MODE=emit`. `SPRINTBIAS_MODE=exec` (or config `MODE=exec`) is the
+one setting that runs every AI command headless from inside an agent session:
+the CLI starts as a fresh session, because the launch drops these markers (and
+`CLAUDE_CODE_ENTRYPOINT`) from its environment while the calling shell keeps
+them.
 
 ⁵ Cursor, OpenAI, Gemini and Mistral have no dedicated profile. Write one only
 after verifying its flags against a real install.

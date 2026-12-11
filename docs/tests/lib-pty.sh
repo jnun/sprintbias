@@ -30,7 +30,7 @@
 #       call it once, before the Results line.
 
 _PTY_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-for _pty_f in sprintbias_kill_tree sprintbias_run_mark _sprintbias_mark_since _sprintbias_young_procs _sprintbias_marked_pids; do
+for _pty_f in sprintbias_now _sprintbias_squeeze sprintbias_kill_tree sprintbias_run_mark _sprintbias_since _sprintbias_young_procs _sprintbias_marked_pids; do
     eval "$(sed -n "/^$_pty_f()/,/^}/p" "$_PTY_ROOT/docs/sprintbias/lib.sh")"
 done
 PTY_TIMEOUTS="$(mktemp "${TMPDIR:-/tmp}/pty-timeouts.XXXXXX")"
@@ -80,7 +80,7 @@ pty_run() {
     case "$limit" in ''|*[!0-9]*) limit=120 ;; esac
     out="$(mktemp "${TMPDIR:-/tmp}/pty-out.XXXXXX")"
     lease="$(mktemp "${TMPDIR:-/tmp}/pty-lease.XXXXXX")"
-    mark="$(sprintbias_run_mark)"
+    sprintbias_run_mark; mark="$_sb_mark"
     if [ -n "$typist" ]; then
         ( export "$mark=1"; ( (PTY_OUT="$out"; eval "$typist") | _pty_script "$cmd" ) ) >"$out" 2>&1 19<"$lease" &
     else

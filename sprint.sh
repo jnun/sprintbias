@@ -364,6 +364,22 @@ review_fields() {
         }' "$@" 2>/dev/null
 }
 
+# The installed release: the VERSION= line setup.sh writes to the state file
+# at every install and update; empty when there is none.
+installed_version() {
+    local v=""
+    [ -f "$PROJECT_ROOT/docs/sprintbias.state" ] &&
+        v="$(sed -n 's/^VERSION=//p' "$PROJECT_ROOT/docs/sprintbias.state" | head -1 | tr -d "\"' \r")"
+    printf '%s' "$v"
+}
+
+# version (and --version): one line for an update check or a bug report.
+cmd_version() {
+    local v
+    v="$(installed_version)"
+    echo "SprintBias ${v:-unknown}"
+}
+
 # status: what each folder holds, what each listed item means and the command
 # that moves it, then the closing pair every command ends with: one plain
 # result line, then `Next: ./sprint.sh …` (the single best next step).
@@ -376,7 +392,9 @@ cmd_status() {
     local root="$PROJECT_ROOT"
     local tasks="$root/docs/tasks"
 
-    echo -e "${CYAN}=== Project Status ===${NC}"
+    local version
+    version="$(installed_version)"
+    echo -e "${CYAN}=== Project Status ===${NC}${version:+ (SprintBias $version)}"
     echo ""
 
     local fast_state
@@ -745,7 +763,7 @@ while [ $# -gt 0 ]; do
             export SPRINTBIAS_FAST=off
             shift
             ;;
-        -h|--help)
+        -h|--help|--version)
             # Leave for the main dispatcher (help with or without a command).
             break
             ;;
@@ -763,6 +781,8 @@ done
 
 # Intercept --help/-h on any command: ./sprint.sh work --help → help work
 CMD="${1:-}"
+# --version is the flag spelling of version: one command, one help page.
+[ "$CMD" = --version ] && { shift; set -- version "$@"; CMD=version; }
 # Renamed for one release: print the new form, then run it as ship.
 [ "$CMD" = promote ] && { shift; { printf 'promote is now ship: ./sprint.sh ship'; [ $# -gt 0 ] && printf ' %q' "$@"; echo; } >&2; set -- ship "$@"; CMD=ship; }
 
@@ -822,6 +842,7 @@ case "$CMD" in
     sync)          shift; cmd_sync "$@" ;;
     validate)      shift; cmd_validate "$@" ;;
     cleanup)       shift; cmd_cleanup "$@" ;;
+    version)       shift; cmd_version "$@" ;;
     # Retired commands: name the replacement for old notes and habits.
     align)         echo "align is retired: use ./sprint.sh plan think" >&2; exit 1 ;;
     newtest)       echo "newtest is retired: use ./sprint.sh newtask" >&2; exit 1 ;;

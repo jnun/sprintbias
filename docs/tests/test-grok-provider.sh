@@ -381,7 +381,23 @@ _argv_claude=$(
 )
 assert_contains "claude keeps stream-json" "$_argv_claude" "--output-format stream-json"
 assert_contains "claude auto-adds --verbose for stream-json" "$_argv_claude" "--verbose"
-assert_contains "claude maps tools → allowedTools" "$_argv_claude" "--allowedTools"
+_deny='--disallowedTools ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger'
+assert_contains "claude maps tools → allowedTools" "$_argv_claude" "--allowedTools Read,Edit,Write,Bash,Grep,Glob,Agent"
+assert_contains "claude exec removes the session-scheduling tools" "$_argv_claude" "$_deny"
+# Guards #862: the denylist holds without a caller's --tools and with --skip-permissions.
+_argv_claude_skip=$(
+  PATH="$_fake_bin:$PATH" \
+  SPRINTBIAS_CLI=claude SPRINTBIAS_PROVIDER=claude-code SPRINTBIAS_MODE=exec \
+  GROK_AGENT= CLAUDECODE= \
+  bash -c '
+    source "'"$SPRINTBIAS"'/lib.sh"
+    sprintbias_run -p "hi" --model opus --skip-permissions 2>/dev/null
+  '
+)
+assert_contains "claude exec denylist without --tools" "$_argv_claude_skip" "$_deny"
+assert_contains "claude exec keeps --dangerously-skip-permissions" "$_argv_claude_skip" "--dangerously-skip-permissions"
+assert_not_contains "claude exec without --tools adds no allowedTools" "$_argv_claude_skip" "--allowedTools"
+assert_not_contains "grok line carries no --disallowedTools" "$_argv_work" "--disallowedTools"
 
 echo "Test 16: a config that still sets the retired MODEL_SPLIT / MODEL_DEPS reads clean"
 _t16="$(mktemp -d)"
@@ -421,6 +437,7 @@ _c17="$(env "${_t17_env[@]}" SPRINTBIAS_CLI=claude SPRINTBIAS_PROVIDER=claude-co
 ' 2>/dev/null)"
 assert_contains "claude exec on default install passes --model opus" "${_c17%%---*}" "--model opus"
 assert_contains "claude interactive on default install passes --model opus" "${_c17##*---}" "--model opus"
+assert_not_contains "claude interactive keeps the scheduling tools" "${_c17##*---}" "--disallowedTools"
 printf 'MODEL_DEFAULT=opus\n' > "$_t17/sprintbias.conf"
 _p17="$(env "${_t17_env[@]}" SPRINTBIAS_CLI=grok SPRINTBIAS_PROVIDER=grok-build bash -c '
   source "'"$SPRINTBIAS"'/lib.sh"

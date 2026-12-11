@@ -145,6 +145,17 @@ for helpfile in "$HELP_DIR"/*.md; do
     fi
 done
 
+# guards (task 854): polish's suite-summary format was undocumented, and teams
+# reverse-engineered the awk to write their own runner.
+POLISH_HELP="$(tr -s ' \n' '  ' < "$HELP_DIR/polish.md")"
+for want in "▸ Suite: 5 passed, 1 failed (of 6 scripts)" "Failed:" "Flaky (" "    - " "── tests/test-a.sh ──" \
+            "▸ script FAIL (test-a.sh) exit=1" "Any suite works as it is" "read by its exit code"; do
+    case "$want" in "    - ") grep -qF -- "$want" "$HELP_DIR/polish.md" ;; *) case "$POLISH_HELP" in *"$want"*) true ;; *) false ;; esac ;; esac \
+        || { echo -e "  ${RED}help polish${NC} is missing the suite format: $want"; DRIFT=$((DRIFT + 1)); }
+done
+grep -qF '`./sprint.sh help polish` shows the optional summary' "$PROJECT_ROOT/docs/sprintbias/guides/test.md" \
+    || { echo -e "  ${RED}guides/test.md${NC} does not point at help polish for the suite format"; DRIFT=$((DRIFT + 1)); }
+
 echo -e "${BLUE}Checked $CHECKED command(s) with a flag surface.${NC}"
 if [ "$DRIFT" -eq 0 ]; then
     echo -e "${GREEN}✓ No flag drift between scripts and help docs.${NC}"

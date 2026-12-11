@@ -42,7 +42,7 @@ Tier		Cost		What it proves								Command
 
 After a code change an agent runs tier 0 and the task's **Tests**; tier 1 runs
 at plan close (`ship plan:N` runs polish, whose suite is `TEST_SUITE` in
-`docs/sprintbias.local.conf`) and before a release. Before a plan closes, run 0 through 2, and tier 3 when the change touches providers, setup or the spine.
+`docs/sprintbias.conf`) and before a release. Before a plan closes, run 0 through 2, and tier 3 when the change touches providers, setup or the spine.
 
 ```bash
 ./sprint.sh validate              # task IDs, Depends on / Dependents tokens, duplicates
@@ -66,8 +66,17 @@ count, the CPU count by default, and `-j 1` runs one at a time. Each script's
 output is buffered and printed whole, in discovery order, with its time on its
 `script OK` / `script FAIL` line; totals, the failed list and the exit code are
 the same at any job count. The slowest scripts start first, by the last run's
-times in `docs/tmp/run-all-times`. `--slowest` adds the ten slowest after the
+times in `run-all-times` under `docs/tmp/`. `--slowest` adds the ten slowest after the
 totals; start there when the suite grows slow.
+
+Each script has a budget of 60 seconds in a full run at the default job
+count, the run that polish, plan close and release wait on. A script over it
+gets one line after the totals, `slow: <script> <N>s (budget 60s)`, slowest
+first; `RUN_ALL_BUDGET` sets the budget in whole seconds (`0` turns it off).
+The line is a warning and leaves the exit code; the cap stays the hard stop.
+Bring a slow script back under budget by waiting on events in place of fixed
+sleeps, building a board once and copying it per case, and removing a case
+another script already proves; every guard stays.
 
 Scripts that drive `work.sh` with real sleeps and many process starts slow
 each other down several times over when they run together, so they sit on the
@@ -134,17 +143,20 @@ docker run --rm -v "$PWD":/src:ro debian:bookworm-slim bash -c '
 ## Fresh Install
 
 `setup.sh` installs from `src/`, which only `./release.sh` fills. Running `release.sh`
-is the maintainer's step; an agent stops after tier 2 and reports. A broken
-install blocks the release.
+is the maintainer's step; an agent stops after tier 2 and reports.
+`release.sh` runs two gates, and either one failing stops the release before
+the version bump:
 
-```bash
-mkdir -p /tmp/test-sprint && ./setup.sh /tmp/test-sprint
-(cd /tmp/test-sprint && ./sprint.sh status)
-rm -rf /tmp/test-sprint
-```
+- **Suite gate**, before the mirror: a green full `bash docs/tests/run-all.sh`
+  (unit or `--emit`) writes `run-all.pass` under `docs/tmp/`, a fingerprint of the
+  files that ship and the tests; a stamp matching the files now counts as
+  green, and without one `release.sh` runs the suite itself. A red suite
+  names the failing scripts and leaves `src/` unchanged.
+- **Install gate**, after the mirror: `setup.sh` installs the new `src/` into
+  a temp folder, then `./sprint.sh status` and `./sprint.sh --version` run
+  there. A failure prints the install output.
 
-To test unshipped `docs/` work in an install, the maintainer runs
-`./release.sh --dry-run`, then `./release.sh`, then the commands above. Tier 3 is one
+`./release.sh --dry-run` reports both gates and runs neither. Tier 3 is one
 command, described in [dual-provider-smoke.md](./dual-provider-smoke.md); it
 needs real `claude` and `grok` on PATH, signed in.
 
@@ -189,7 +201,7 @@ Paste this when asked to "test everything".
 [ ] 5. Deps, work or graph touched: dep-glitch-matrix check-inventory.sh
 [ ] 6. Run each changed command here: ./sprint.sh help <cmd>, ./sprint.sh <cmd>
 [ ] 7. Setup, provider or ship path touched: ask the maintainer to run
-       ./release.sh and the fresh-install check
+       ./release.sh (it runs the suite and fresh-install gates)
 [ ] 8. Before a release: oldest standard Updated: date over 90 days old
        runs the standards refresh first
 [ ] 9. Report the tiers run, failures, and what was skipped and why

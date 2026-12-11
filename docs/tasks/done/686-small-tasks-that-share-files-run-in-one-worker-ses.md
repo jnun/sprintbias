@@ -136,6 +136,8 @@ Tests run: `bash docs/tests/test-work-parallel.sh` (173 pass, new sections 15 an
 Cost line on the stub plan of four small tasks on `src/same.sh` (`test-work-pipeline.sh` Test 7, `work plan 1 --no-break`): before, `AI in 4 sessions`; after, with `**Size**: small`, `AI in 1 session`.
 
 ### Decided
+- Decided: fixed the journal's event list in lib.sh (the documented schema the manual points to) left out task_started's batch key and routed's rc and decision keys; added them, plus a check that the list names every key the code writes,, because readers rely on the list
+- Decided: the journal's event list in lib.sh names `task_started`'s `batch` key (and `routed`'s `rc`, `decision`), because the list is the documented schema and left them out; `bash docs/tests/test-run-journal.sh` now checks every key the code writes.
 - Consequence: a task can carry `**Size**: small`, written by the gate, and small tasks that share a file are worked in one session, was none (one fresh session per task), because the gate already reads the task and the code, and a session's start-up re-reading of the map and guides is most of a small task's cost.
 - Decided: a batch member must still sit in next/, be runnable, and share a **Touching:** file with the batch's first task (not with any member), because a chain of overlaps would pull unrelated files into one session.
 - Decided: under `--jobs` a batch is one pool job holding one slot. Its members' landing steps run in that job, one after another, after the session, and the parent prints and routes each member in order. A batch of 4 would otherwise start 4 landing jobs and break the `--jobs` cap on concurrent AI runs.
@@ -182,4 +184,5 @@ Cost line on the stub plan of four small tasks on `src/same.sh` (`test-work-pipe
 
 
 
-**Polished**: 2026-12-05 · 4 fixed · 0 filed
+
+**Polished**: 2026-12-10 · 6 fixed · 0 filed

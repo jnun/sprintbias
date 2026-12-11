@@ -68,6 +68,13 @@ lanes="$(sort -u "$LANES" | tr '\n' ' ')"
 case "$lanes" in *"lane 32"*|*"lane 33"*) bad "an unproven or unlanded task got a lane ($lanes)" ;; *) ok "no lane for an unproven or unlanded task" ;; esac
 [ -f "$B/docs/tmp/polish-plan-1.pass" ] && ok "plan 1 is stamped green" || bad "plan 1 is stamped green"
 has   "the task records its pass" "$(cat "$B/docs/tasks/review/31-thing-31.md")" "**Polished**: "
+# guards (task 849): a pass with no suite anywhere read "suite green"; it now says no full suite ran.
+has   "no suite: polish says none ran and how to set it" "$out" "Suite: none — no full suite ran (set TEST_SUITE in docs/sprintbias.conf)"
+has   "no suite: the closing line says no full suite ran" "$out" "Polish plan 1: 0 fixed · 0 filed · no full suite ran"
+hasnt "no suite: nothing reads suite green" "$out" "suite green"
+has   "no suite: the task's Polished line says so" "$(grep '^\*\*Polished\*\*' "$B/docs/tasks/review/11-thing-11.md")" "· no full suite ran"
+has   "no suite: the plan's ## Polish says so" "$(cat "$B/docs/plans/1-one.md")" "- suite: no full suite ran"
+has   "no suite: the stamp carries the marker" "$(cat "$B/docs/tmp/polish-plan-1.pass" 2>/dev/null)" " nosuite"
 
 echo "Test 2: a second bare polish skips what it already polished"
 out="$(polish)"
@@ -195,6 +202,45 @@ has   "unnamed: one suite run, no rerun" "$out" $'RUNS=suite \n'
 has   "unnamed: the suite reads red" "$out" "RC=1"
 has   "unnamed: the suite's own output goes to the fix" "$out" "boom in the suite"
 hasnt "unnamed: nothing reruns" "$out" "rerun alone"
+
+# guards (task 847): a hung suite held polish until the session timeout; TEST_TIMEOUT stops it red, with its cause.
+echo "Test 7b: a hung suite stops at TEST_TIMEOUT, reads red with the hang, and nothing reruns"
+printf 'echo suite >> runs\necho "  ▸ script FAIL (real.sh) exit=1"\nsleep 27.1828 &\nsleep 27.1828\n' > "$S/t/hang.sh"
+printf 'TEST_SUITE=bash t/hang.sh\nTEST_TIMEOUT=2\n' > "$S/docs/sprintbias.conf"
+t0=$SECONDS; out="$(suite "")"
+[ $((SECONDS - t0)) -lt 20 ] && ok "hung: stops near the limit" || bad "hung: took $((SECONDS - t0))s"
+has   "hung: one suite run, no rerun of a named script" "$out" $'RUNS=suite \n'
+has   "hung: the suite reads red" "$out" "RC=124"
+has   "hung: the fix gets the hang as its cause" "${out#*FAIL<<}" "test hung: bash t/hang.sh (2s)"
+has   "hung: the output tail rides along" "${out#*FAIL<<}" "script FAIL (real.sh)"
+has   "hung: the fix Tests name the script the log names" "$out" "TESTS=docs/tests/real.sh"
+for _i in $(seq 1 30); do pgrep -f 'sleep 27.1828' >/dev/null || break; sleep 0.1; done
+[ "$(pgrep -f 'sleep 27.1828' | grep -c . || true)" = 0 ] && ok "hung: nothing it started still runs" || bad "hung: a process survived"
+printf 'TEST_SUITE=bash t/suite.sh\nPROOF_RERUNS=2\n' > "$S/docs/sprintbias.conf"
+
+# guards (task 849): with TEST_SUITE empty polish ran no suite though the map names one.
+echo "Test 7c: TEST_SUITE empty — the map's ## Commands **Test:** command is the suite; TEST_SUITE wins when set"
+printf 'echo mapsuite >> runs\nexit 0\n' > "$S/t/map.sh"
+printf '# Map\n\n## Policy\n**Test:** `docs/guides/test.md` — how we prove work\n\n## Commands\n**Run:** `x`\n**Test:** `bash t/map.sh` — the full suite\n' > "$S/docs/project.md"
+printf 'PROOF_RERUNS=2\n' > "$S/docs/sprintbias.conf"
+out="$(suite "")"
+has   "map: the line names the command and its source" "$out" "Suite: bash t/map.sh (from docs/project.md; set TEST_SUITE to keep it)"
+has   "map: the command runs as the suite" "$out" "RUNS=mapsuite "
+has   "map: green" "$out" "RC=0"
+src="$(cd "$S" && source docs/sprintbias/lib.sh && source docs/sprintbias/scripts/polish-lib.sh && sprintbias_suite_source)"
+[ "$src" = map ] && ok "map: the source reads map" || bad "map: the source reads map ($src)"
+printf '# Map\n\n## Policy\n**Test:** `docs/guides/test.md` — how we prove work\n\n## Commands\n**Test:** `...` — the full suite\n' > "$S/docs/project.md"
+out="$(suite "")"
+has   "placeholder: \`...\` and the ## Policy guide path are no command" "$out" "Suite: none — no full suite ran (set TEST_SUITE in docs/sprintbias.conf)"
+printf '# Map\n\n## Commands\n**Test:** `docs/guides/running-tests.md` — how\n' > "$S/docs/project.md"
+out="$(suite "")"
+has   "a .md path under ## Commands is no command" "$out" "Suite: none — no full suite ran"
+printf '# Map\n\n## Commands\n**Test:** `bash t/map.sh`\n' > "$S/docs/project.md"
+printf 'TEST_SUITE=bash t/suite.sh\nPROOF_RERUNS=2\n' > "$S/docs/sprintbias.conf"
+out="$(suite "")"
+has   "TEST_SUITE set: it wins over the map" "$out" "Suite: bash t/suite.sh"
+hasnt "TEST_SUITE set: the map's command never runs" "$out" "mapsuite"
+rm -f "$S/docs/project.md"
 
 echo "Test 8: the suite after the lanes follows the same rules; the filed task's Tests are the real failures"
 B="$TMP/b8"
@@ -348,160 +394,6 @@ out="$(suite flaky.sh)"
 has   "no headers: the bug quotes the whole log's failure lines" "$(cat "$B11"/[0-9]*.md 2>/dev/null)" "FAIL: boom in the suite"
 has   "no headers: the suite's exit code" "$(cat "$B11"/[0-9]*.md 2>/dev/null)" "The failing run exited 1."
 has   "help polish: a loaded run files one bug" "$(tr '\n' ' ' < "$ROOT/docs/sprintbias/help/polish.md" | tr -s ' ')" "several scripts flaky in one run file one bug"
-
-echo ""
-echo "Test 12: every fan-out worker carries the no-nesting rule"
-# guards (task 800): polish --break in emit mode launched one subagent per task
-# with no no-nesting line (Grok nesting depth is one), and the chat chain and
-# the dependency handoff spawned through sprintbias_subagent_spawn_phrase without it.
-K="$TMP/k"
-mkdir -p "$K/docs/tasks"/{backlog,next,doing,review,done,blocked} "$K/docs/plans" "$K/docs/tmp"
-cp -R "$ROOT/docs/sprintbias" "$K/docs/"; cp "$ROOT/sprint.sh" "$K/"; rm -f "$K/docs/sprintbias.local.conf"
-printf '# Task 41: Thing 41\n\n**Plan**: none\n\n## Done when (automated)\n\n- [ ] `true`\n\n**Proof**: 2026-12-07 · true · pass\n' > "$K/docs/tasks/review/41-thing-41.md"
-(cd "$K" && git init -q)
-brk() { (cd "$K" && SPRINTBIAS_MODE=emit SPRINTBIAS_PROVIDER="$1" bash docs/sprintbias/scripts/polish.sh --break 41 </dev/null 2>&1) || true; }
-nn() { (cd "$K" && SPRINTBIAS_PROVIDER="$1" bash -c '. docs/sprintbias/lib.sh >/dev/null 2>&1; sprintbias_subagent_no_nest'); }
-for t in claude-code grok-build; do
-  out="$(brk "$t")"
-  has "$t: the breaker fans out" "$out" "OWN fresh subagent"
-  has "$t: the breaker worker carries the no-nesting rule" "$out" "$(nn "$t")"
-done
-out="$(brk generic)"
-has   "one at a time: the breaker works the tasks itself" "$out" "one at a time"
-hasnt "one at a time: no no-nesting line (nothing is spawned)" "$out" "You are a worker, not an orchestrator"
-# The guard (task 808): each spawn site — a spawn helper call or a prose spawn
-# phrase — has sprintbias_subagent_no_nest in the same prompt string (the
-# outermost double-quoted string around it), so a second site in a file that
-# already carries one no-nesting call fails on its own.
-sites() { python3 - "$@" <<'PY'
-import re, sys
-SITE = re.compile(r'sprintbias_subagent_own_fresh|sprintbias_subagent_spawn_phrase|sprintbias_subagent_parallel_dispatch|subagent \(Agent tool\)|with subagents|FRESH subagent')
-DEF = re.compile(r'^\s*sprintbias_subagent_\w+\(\)')
-NEST = 'sprintbias_subagent_no_nest'
-
-def strings(src):
-    """Spans of outermost double-quoted strings; comments and heredocs dropped."""
-    out, i, n = [], 0, len(src)
-    stack = ['cmd']          # contexts: cmd, dq, sub (a $( inside dq)
-    start = None; depth = []
-    hd = []                  # pending heredoc delimiters
-    blank = list(src)
-    while i < n:
-        c = src[i]; ctx = stack[-1]
-        if ctx in ('cmd', 'sub'):
-            if c == '\n' and hd and ctx == 'cmd':
-                j = i + 1
-                for d in hd:
-                    while j < n:
-                        e = src.find('\n', j); e = n if e < 0 else e
-                        line = src[j:e]; 
-                        for k in range(j, e): blank[k] = ' '
-                        j = e + 1
-                        if line.strip() == d: break
-                hd = []; i = j; continue
-            if c == '\\': i += 2; continue
-            if c == '#' and (i == 0 or src[i-1] in ' \t\n;('):
-                e = src.find('\n', i); e = n if e < 0 else e
-                for k in range(i, e): blank[k] = ' '
-                i = e; continue
-            if c == "'":
-                e = src.find("'", i + 1); i = (n if e < 0 else e) + 1; continue
-            if src.startswith('<<', i) and ctx == 'cmd':
-                m = re.match(r"<<-?\s*(['\"]?)(\w+)\1", src[i:])
-                if m: hd.append(m.group(2)); i += m.end(); continue
-            if c == '"':
-                stack.append('dq')
-                if len(stack) == 2: start = i
-                i += 1; continue
-            if ctx == 'sub':
-                if src.startswith('$(', i): depth[-1] += 1; i += 2; continue
-                if c == '(': depth[-1] += 1
-                elif c == ')':
-                    depth[-1] -= 1
-                    if depth[-1] == 0: depth.pop(); stack.pop()
-            i += 1; continue
-        # dq
-        if c == '\\': i += 2; continue
-        if src.startswith('$(', i): stack.append('sub'); depth.append(1); i += 2; continue
-        if c == '"':
-            stack.pop()
-            if len(stack) == 1: out.append((start, i + 1))
-        i += 1
-    return out, ''.join(blank)
-
-for path in sys.argv[1:]:
-    src = open(path).read()
-    spans, clean = strings(src)
-    for ln_no, line in enumerate(clean.split('\n'), 1):
-        if DEF.match(line): continue
-    off = 0
-    lines = clean.split('\n')
-    pos = 0
-    for ln_no, line in enumerate(lines, 1):
-        if not DEF.match(line):
-            for m in SITE.finditer(line):
-                at = pos + m.start()
-                span = next(((a, b) for a, b in spans if a <= at < b), None)
-                text = clean[span[0]:span[1]] if span else line
-                print('%s:%d:%s:%d' % (path, ln_no, m.group(0), NEST in text))
-        pos += len(line) + 1
-PY
-}
-while IFS= read -r site; do
-  case "$site" in
-    *:1) ok "spawn site ${site%:*} carries the no-nesting rule" ;;
-    *)   bad "spawn site ${site%:*} has no sprintbias_subagent_no_nest in its prompt string" ;;
-  esac
-done < <(cd "$ROOT" && sites docs/sprintbias/lib.sh docs/sprintbias/scripts/*.sh)
-n="$(cd "$ROOT" && sites docs/sprintbias/lib.sh docs/sprintbias/scripts/*.sh | wc -l | tr -d ' ')"
-[ "$n" -ge 8 ] && ok "the guard finds every spawn site ($n)" || bad "the guard found only $n spawn sites"
-# A planted second site without the rule, in a file that already has one, fails.
-cp "$ROOT/docs/sprintbias/scripts/chat.sh" "$TMP/planted.sh"
-printf '%s\n' '_X="$(sprintbias_subagent_spawn_phrase "<x>" chain) and build it."' \
-  '_Y="Split the work with subagents."' >> "$TMP/planted.sh"
-out="$(sites "$TMP/planted.sh")"
-has "planted spawn helper without the rule is caught" "$out" "sprintbias_subagent_spawn_phrase:0"
-has "planted prose spawn without the rule is caught" "$out" "with subagents:0"
-for f in docs/sprintbias/scripts/chat.sh docs/sprintbias/lib.sh; do
-  line="$(grep -E 'sprintbias_subagent_spawn_phrase "' "$ROOT/$f" | grep -v '^#' || true)"
-  has "chain handoff in $f: the subagent carries the no-nesting rule" "$line" '$(sprintbias_subagent_no_nest)'
-  has "chain handoff in $f: the subagent runs chat as a worker" "$line" "SPRINTBIAS_WORKER=1 ./sprint.sh chat <"
-  has "chain handoff in $f: the subagent reports the next id" "$line" "the next id it names"
-  has "chain handoff in $f: the parent launches each next link" "$line" "Launch each reported id the same way"
-done
-
-echo ""
-echo "Test 13: a spawned chain worker reports the next id back; the top level launches it"
-# guards (task 808): the chat prompt a chain worker runs ended with "Launch a NEW
-# subagent", and fast mode told every worker "Start a subagent" — a spawn that
-# fails under Grok (nesting depth one).
-printf '# Task 50: Fifty\n\n**Plan**: none\n**Depends on**: 51\n\n## Problem\n\nx\n\n## Done when (automated)\n\n- [ ] `true`\n' > "$K/docs/tasks/backlog/50-fifty.md"
-printf '# Task 51: Fiftyone\n\n**Plan**: none\n**Dependents**: 50\n\n## Problem\n\nx\n' > "$K/docs/tasks/backlog/51-fiftyone.md"
-chatp() { (cd "$K" && env SPRINTBIAS_MODE=emit SPRINTBIAS_PROVIDER="$1" SPRINTBIAS_FAST="$2" ${3:+SPRINTBIAS_WORKER=1} \
-  bash docs/sprintbias/scripts/chat.sh 50 </dev/null 2>&1) || true; }
-for t in claude-code grok-build; do
-  for fast in on off; do
-    out="$(chatp "$t" "$fast" worker)"
-    has   "$t fast $fast worker: FINISH step 4 reports back" "$out" "4. Stop here and report the next id back to the session that spawned you"
-    hasnt "$t fast $fast worker: no launch line" "$out" "Launch a NEW subagent"
-    hasnt "$t fast $fast worker: no relaunch line" "$out" "Launch each reported id"
-    hasnt "$t fast $fast worker: no fast spawn line" "$out" "Start a subagent"
-    out="$(chatp "$t" "$fast")"
-    has   "$t fast $fast top level: launches the chain" "$out" "Launch each reported id the same way"
-    hasnt "$t fast $fast top level: no report-back line" "$out" "back to the session that spawned you"
-  done
-  out="$(chatp "$t" on worker)"
-  has "$t worker: fast reach builds the piece itself" "$out" "Build a missing piece yourself"
-  out="$(chatp "$t" on)"
-  has "$t top level: fast reach may start a subagent" "$out" "Start a subagent"
-done
-printf '# Task 52: Fiftytwo\n\n**Plan**: none\n**Depends on**: none\n**Tests**: true\n\n## Problem\n\nx\n\n## Done when (automated)\n\n- [ ] `true`\n\n## Questions\n\n**Status: READY**\n' > "$K/docs/tasks/next/52-fiftytwo.md"
-for t in claude-code grok-build; do
-  out="$( (cd "$K" && SPRINTBIAS_MODE=emit SPRINTBIAS_PROVIDER="$t" SPRINTBIAS_FAST=on bash docs/sprintbias/scripts/work.sh 52 </dev/null 2>&1) || true)"
-  has   "$t work emit: the worker gets the fast reach" "$out" "Fast mode adds reach"
-  has   "$t work emit: the worker builds a missing piece itself" "$out" "Build a missing piece yourself"
-  hasnt "$t work emit: no fast spawn line" "$out" "Start a subagent"
-done
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

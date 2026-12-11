@@ -21,3 +21,31 @@ sb_release_src() {
         mkdir -p "$dest/src/$dir" && cp "$t" "$dest/src/$dir/"
     done
 }
+
+# sb_release_fingerprint [ROOT] — one hash of every file that changes what a
+# release ships or what the suite proves: docs/sprintbias/ (less tmp/ and
+# bytecode), docs/tests/, the docs/*/.TEMPLATE-* files, setup.sh, sprint.sh,
+# DOCUMENTATION.md, GETSTARTED.md and src/.github/, each by bytes and
+# executable bit. run-all.sh writes it to docs/tmp/run-all.pass on a green full
+# run; release.sh reads it. Prints nothing outside a git work tree.
+sb_release_fingerprint() {
+    local root="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+    (
+        cd "$root" 2>/dev/null || exit 0
+        command -v git >/dev/null 2>&1 || exit 0
+        git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 0
+        list="$(mktemp "${TMPDIR:-/tmp}/sb-rfp.XXXXXX")" || exit 0
+        git ls-files -z -co --exclude-standard -- \
+            docs/sprintbias docs/tests ':(glob)docs/*/.TEMPLATE-*' \
+            setup.sh sprint.sh DOCUMENTATION.md GETSTARTED.md src/.github \
+            ':(exclude)docs/sprintbias/tmp' ':(exclude,glob)**/__pycache__/**' \
+            ':(exclude,glob)**/*.pyc' 2>/dev/null \
+            | while IFS= read -r -d '' p; do
+                [ -f "$p" ] || continue
+                if [ -x "$p" ]; then printf 'x %s\n' "$p"; else printf -- '- %s\n' "$p"; fi
+              done | LC_ALL=C sort -u -k2 > "$list"
+        cut -c3- "$list" | git hash-object --stdin-paths 2>/dev/null \
+            | paste -d' ' "$list" - | git hash-object --stdin 2>/dev/null || true
+        rm -f "$list"
+    )
+}

@@ -35,6 +35,7 @@
 set -euo pipefail
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib.sh"
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/signoff-lib.sh"
 PLAN_NEXT=""
 
 PLANS_DIR="docs/plans"
@@ -77,13 +78,16 @@ def_state() {
   fi
 }
 
-# count_field N VALUE -> how many records have VALUE in whitespace field N (2|3).
+# count_field N VALUE -> sets _cf to how many records have VALUE in space-separated field N
+# (2|3); parameter expansion only, so the rollups start no process.
 count_field() {
-  local n="$1" val="$2" c=0 rec
+  local n="$1" val="$2" rec f
+  _cf=0
   for rec in "${RECORDS[@]}"; do
-    [ "$(echo "$rec" | cut -d' ' -f"$n")" = "$val" ] && c=$((c + 1))
+    f="${rec#* }"; [ "$n" -eq 2 ] || f="${f#* }"
+    [ "${f%% *}" = "$val" ] && _cf=$((_cf + 1))
   done
-  printf '%s' "$c"
+  return 0
 }
 
 # report_plan ID [FILE] -> print one plan's health report (the plan file must
@@ -170,12 +174,18 @@ EOF
   [ "$UNPROVEN" -gt 0 ] && _counts="$_counts · $SPRINTBIAS_UNPROVEN_LABEL $UNPROVEN"
   [ "$MISSING" -gt 0 ] && _counts="$_counts · missing $MISSING"
   echo "  Counts:      $_counts"
+  # A run-added member line ends "(fix for #N)", "(decision for #N)" or "(follow-on of #N)".
+  awk '{ sub(/\r$/, "") } /^## Member tasks[[:space:]]*$/ { sec = 1; seen = 1; next } sec && /^## / { sec = 0 }
+       /^- (\[[ xX]\] )?#[0-9]+/ { k = (sec ? "s" : "a"); match($0, /#[0-9]+/); id = substr($0, RSTART, RLENGTH)
+         if (match($0, /\((fix for|decision for|follow-on of) [^()]*\)$/)) add[k] = add[k] (add[k] ? ", " : "") id " " substr($0, RSTART, RLENGTH)
+         else own[k] = own[k] (own[k] ? ", " : "") id }
+       END { k = seen ? "s" : "a"; if (add[k] != "") printf "  Members:     planned %s · added by runs %s\n", (own[k] != "" ? own[k] : "none"), add[k] }' "$PLAN_FILE"
   echo ""
 
   # ── Lifecycle rollup ─────────────────────────────────────────────────
   _roll=""
   for stage in "${SPRINTBIAS_STAGES[@]}" missing; do
-    c=$(count_field 2 "$stage")
+    count_field 2 "$stage"; c=$_cf
     [ "$c" -gt 0 ] && _roll="$_roll  $stage:$c"
   done
   echo "  Lifecycle: $_roll"
@@ -183,7 +193,7 @@ EOF
   # ── Definition rollup ────────────────────────────────────────────────
   _def=""
   for d in undefined defined in-process abandoned; do
-    c=$(count_field 3 "$d")
+    count_field 3 "$d"; c=$_cf
     [ "$c" -gt 0 ] && _def="$_def  $d:$c"
   done
   echo "  Definition:$_def"
@@ -400,7 +410,7 @@ if [ -z "$(sprintbias_plan_files "$PLAN_ID" 2>/dev/null)" ]; then
 fi
 
 # A started plan's human test takes any check added to a member since the
-# last refresh (lib.sh sprintbias_plan_ensure_human_test), then the index reloads.
+# last refresh (signoff-lib.sh sprintbias_plan_ensure_human_test), then the index reloads.
 while IFS= read -r _f; do
   [ -n "$_f" ] || continue
   case "$(sprintbias_plan_state "$_f")" in backlog|empty) continue ;; esac

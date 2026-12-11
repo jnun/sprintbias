@@ -6,6 +6,7 @@
 #   ./setup.sh /path/to/project # install/update into that path
 #   ./setup.sh ~/code/my-app    # ~ is expanded (target must already exist)
 #   SPRINT_TARGET=./my-app ./setup.sh
+#   ./setup.sh --force .        # update even while a work or ship run is live
 #
 # One-liner from any project (fetches source, then runs this):
 #   curl -fsSL https://raw.githubusercontent.com/jnun/sprintbias/main/install.sh | bash
@@ -101,20 +102,34 @@ safe_copy() {
     fi
 
     # Check if destination directory is writable
-    local dest_dir
-    dest_dir="$(dirname "$dest")"
+    local dest_dir=.
+    case "$dest" in */*) dest_dir="${dest%/*}" ;; esac
     if [ ! -w "$dest_dir" ]; then
         msg_error "Cannot write to directory $dest_dir (permission denied)"
         return 1
     fi
 
-    if cp -f "$src" "$dest" 2>/dev/null; then
-        msg_step "Copied $desc"
-        return 0
-    else
-        msg_error "Failed to copy $desc"
+    # Write a temp file beside dest, then rename it into place: a running bash
+    # keeps reading the old file's inode (a live `work` run never resumes in
+    # the new bytes), and each file lands whole or not at all. mktemp makes
+    # 0600, so set the install mode first; a symlinked dest becomes a file.
+    if [ -d "$dest" ]; then
+        msg_error "Cannot copy $desc: $dest is a folder"
         return 1
     fi
+    local tmp mode=644
+    case "$dest" in *.sh|*.py) mode=755 ;; esac
+    [ -x "$src" ] && mode=755
+    if tmp="$(mktemp "$dest.XXXXXX" 2>/dev/null)"; then
+        if cp "$src" "$tmp" 2>/dev/null && chmod "$mode" "$tmp" 2>/dev/null \
+           && mv -f "$tmp" "$dest" 2>/dev/null; then
+            msg_step "Copied $desc"
+            return 0
+        fi
+        rm -f "$tmp"
+    fi
+    msg_error "Failed to copy $desc"
+    return 1
 }
 
 # Safe directory creation
@@ -425,7 +440,7 @@ sb_fail() {
 sb_state_write() {
     local file="$1" tmp
     [ -f "$file" ] || printf '# SprintBias project state: scripts keep these counters; the next id is the counter + 1.\n' > "$file" || return 1
-    tmp="$(mktemp "${file}.XXXXXX")" || return 1
+    tmp="$(_sb_mktemp "$file")" || return 1
     if awk -v ver="$2" -v t="$3" -v b="$4" -v p="$5" '
         function lift(key, n,   v) { v = $0; sub(/^[^=]*=/, "", v); v = v + 0; print key "=" ((n + 0 > v) ? n + 0 : v) }
         /^VERSION=/ && !sv { sv = 1; print "VERSION=" ver; next }
@@ -658,13 +673,27 @@ readme_block() {
         "$CURRENT_VERSION" "$MANUAL_FILE" "$MANUAL_FILE"
 }
 
+# _sb_mktemp TARGET [MODE] — print a temp file beside TARGET for a write-then-
+# rename. mktemp makes 0600, so it takes MODE, or else TARGET's own mode
+# (0644 when TARGET is new): a rename never narrows who can read the file.
+_sb_mktemp() {
+    local target="$1" mode="${2:-}" tmp
+    tmp="$(mktemp "${target}.XXXXXX")" || return 1
+    if [ -z "$mode" ] && [ -f "$target" ]; then
+        cp -p "$target" "$tmp" 2>/dev/null || chmod 644 "$tmp"
+    else
+        chmod "${mode:-644}" "$tmp"
+    fi
+    printf '%s\n' "$tmp"
+}
+
 # _copy_stamped SRC TARGET — copy SRC to TARGET, normalizing its marker line to
 # the current version (atomic via temp file). Rewrites both current SprintBias
 # and legacy sprint.md version stamps to the new form.
 _copy_stamped() {
     local src="$1" target="$2" tmp
     [ -f "$src" ] || { msg_error "Source missing: $src"; return 1; }
-    tmp="$(mktemp "${target}.XXXXXX")" || return 1
+    tmp="$(_sb_mktemp "$target" 644)" || return 1
     if sed -E "s#(SprintBias|sprint\\.md) v[0-9][0-9A-Za-z.]*#SprintBias v${CURRENT_VERSION}#g" "$src" > "$tmp" 2>/dev/null \
        && mv -f "$tmp" "$target"; then
         return 0
@@ -675,7 +704,7 @@ _copy_stamped() {
 # _prepend_md_block TARGET BLOCK — put BLOCK above TARGET's existing body.
 _prepend_md_block() {
     local target="$1" block="$2" tmp
-    tmp="$(mktemp "${target}.XXXXXX")" || return 1
+    tmp="$(_sb_mktemp "$target")" || return 1
     if { printf '%s\n\n' "$block"; cat "$target"; } > "$tmp" 2>/dev/null \
        && mv -f "$tmp" "$target"; then
         return 0
@@ -688,7 +717,7 @@ _prepend_md_block() {
 # sprint.md ownership blocks.
 _replace_md_block() {
     local target="$1" block="$2" tmp
-    tmp="$(mktemp "${target}.XXXXXX")" || return 1
+    tmp="$(_sb_mktemp "$target")" || return 1
     if { printf '%s\n' "$block"; awk '
         BEGIN{drop=0}
         /<!-- (SprintBias|sprint\.md) v/ {drop=1; next}
@@ -711,7 +740,7 @@ _replace_readme_pointer() {
         seen==0 && /^[[:space:]]*$/ {next}
         {seen=1; print}
     ' "$target" 2>/dev/null)"
-    tmp="$(mktemp "${target}.XXXXXX")" || return 1
+    tmp="$(_sb_mktemp "$target")" || return 1
     if { printf '%s\n' "$block"; if [ -n "$body" ]; then printf '\n%s\n' "$body"; fi; } > "$tmp" 2>/dev/null \
        && mv -f "$tmp" "$target"; then
         return 0
@@ -815,7 +844,7 @@ _prepend_gitignore() {
     existing="$(cat .gitignore 2>/dev/null)"
     filtered="$(gitignore_merge "$GITIGNORE_CONTENT" "$existing")"
     if [ -z "$filtered" ]; then msg_step ".gitignore already has all recommended entries"; return 0; fi
-    tmp="$(mktemp ".gitignore.XXXXXX")" || return 1
+    tmp="$(_sb_mktemp .gitignore)" || return 1
     if { _gitignore_block_open; printf '%s\n' "$filtered"; _gitignore_block_close; printf '\n%s\n' "$existing"; } > "$tmp" 2>/dev/null \
        && mv -f "$tmp" .gitignore; then return 0; fi
     rm -f "$tmp"; return 1
@@ -826,7 +855,7 @@ _upgrade_gitignore() {
     # Drop current SprintBias or legacy sprint.md ownership blocks, keep body.
     body="$(awk 'BEGIN{d=0} /^# (SprintBias|sprint\.md) v/{d=1;next} d==1 && /^# end (SprintBias|sprint\.md)/{d=0;next} d==0{print}' .gitignore)"
     filtered="$(gitignore_merge "$GITIGNORE_CONTENT" "$body")"
-    tmp="$(mktemp ".gitignore.XXXXXX")" || return 1
+    tmp="$(_sb_mktemp .gitignore)" || return 1
     if { _gitignore_block_open; printf '%s\n' "$filtered"; _gitignore_block_close; printf '\n%s\n' "$body"; } > "$tmp" 2>/dev/null \
        && mv -f "$tmp" .gitignore; then return 0; fi
     rm -f "$tmp"; return 1
@@ -1171,6 +1200,14 @@ echo "================================================"
 echo "  Version: $CURRENT_VERSION"
 echo ""
 
+# --force (before or after the path) installs over a live work or ship run.
+SB_FORCE=false
+_sb_args=()
+for _sb_a in "$@"; do
+    case "$_sb_a" in --force) SB_FORCE=true ;; *) _sb_args+=("$_sb_a") ;; esac
+done
+set -- "${_sb_args[@]}"
+
 # Target project path: $1, SPRINT_TARGET, or prompt (no answer installs nothing)
 if [ -n "${1:-}" ]; then
     TARGET_PATH="$1"
@@ -1233,6 +1270,17 @@ echo ""
 
 # Change to target directory
 cd "$TARGET_PATH" || exit 1
+
+# A live work or ship run reads the framework as it goes: wait for it before
+# writing anything. The check is the one status uses, from the lib.sh this
+# install ships (the target may have none, or an older one), in a subshell.
+if ! $SB_FORCE && [ -f "$SPRINTBIAS_SOURCE_DIR/src/docs/sprintbias/lib.sh" ] \
+   && read -r _sb_pid _sb_kind _sb_started _sb_scope <<< "$( . "$SPRINTBIAS_SOURCE_DIR/src/docs/sprintbias/lib.sh" >/dev/null 2>&1 && sprintbias_run_holder 2>/dev/null )" \
+   && [ -n "${_sb_pid:-}" ]; then
+    echo "✗ A $_sb_kind${_sb_scope:+ $_sb_scope} run (pid $_sb_pid, started $_sb_started) is live in this checkout." >&2
+    echo "  Let it finish (or stop it: kill $_sb_pid), or rerun with ${SPRINTBIAS_SETUP_CMD:-./setup.sh} --force $TARGET_PATH." >&2
+    exit 1
+fi
 
 
 # ============================================================================
@@ -1500,11 +1548,9 @@ while IFS= read -r -d '' src_file <&3; do
     if [[ "$rel_path" == .github/* ]]; then continue; fi
 
     # Standard copy
-    safe_mkdir "$(dirname "$rel_path")"
+    # safe_copy sets the mode (755 for .sh and .py) before the rename.
+    case "$rel_path" in */*) safe_mkdir "${rel_path%/*}" ;; esac
     if safe_copy "$src_file" "$rel_path" "$rel_path"; then
-        if [[ "$rel_path" == *.sh || "$rel_path" == *.py ]]; then
-            chmod +x "$rel_path" 2>/dev/null || msg_warning "Could not make $rel_path executable"
-        fi
         ((FILES_COPIED++))
     fi
 done
@@ -1992,6 +2038,20 @@ unset _cfg_cr
 # exists it is the settings file, and the old one stays for the person to delete.
 [ -f docs/sprintbias/default.conf ] \
     || sb_fail "docs/sprintbias/default.conf is missing after the install step (incomplete source tree?)."
+# >>> SprintBias team conf >>>
+# new_team_conf — write a fresh install's docs/sprintbias.conf: a header and a
+# commented TEST_SUITE example. A conf that exists stays as it was.
+new_team_conf() {
+    [ -e docs/sprintbias.conf ] && return 0
+    printf '%s\n' \
+        '# SprintBias settings for this project: only the values it changed from' \
+        '# docs/sprintbias/default.conf, which lists every key. Committed; personal' \
+        '# values go in docs/sprintbias.local.conf. Change one: ./sprint.sh config set <KEY> <value>' \
+        '' \
+        '# TEST_SUITE=npm test   # the full test command polish runs; uncomment and set yours' \
+        > docs/sprintbias.conf
+}
+# <<< SprintBias team conf <<<
 if [ -f docs/sprintbias/config ]; then
     if [ -e docs/sprintbias.conf ]; then
         msg_warning "Kept docs/sprintbias.conf (your settings); docs/sprintbias/config is an older copy — delete it when you like"
@@ -2001,11 +2061,7 @@ if [ -f docs/sprintbias/config ]; then
         msg_step "Moved docs/sprintbias/config → docs/sprintbias.conf (every line kept)"
     fi
 elif [ ! -f docs/sprintbias.conf ]; then
-    printf '%s\n' \
-        '# SprintBias settings for this project: only the values it changed from' \
-        '# docs/sprintbias/default.conf, which lists every key. Committed; personal' \
-        '# values go in docs/sprintbias.local.conf. Change one: ./sprint.sh config set <KEY> <value>' \
-        > docs/sprintbias.conf || sb_fail "cannot write docs/sprintbias.conf."
+    new_team_conf || sb_fail "cannot write docs/sprintbias.conf."
     msg_step "Created docs/sprintbias.conf"
 fi
 if [ -f docs/sprintbias/config.local ]; then
@@ -2153,7 +2209,7 @@ fi
 
 # README body still naming the prior docs system (after the banner is in place).
 if [ -f README.md ] && grep -qE '5DayDocs|5day\.sh|docs/5day' README.md 2>/dev/null; then
-    _rw_tmp="$(mktemp README.md.XXXXXX)" || _rw_tmp=""
+    _rw_tmp="$(_sb_mktemp README.md)" || _rw_tmp=""
     if [ -n "$_rw_tmp" ] && rewrite_legacy_docs_readme < README.md > "$_rw_tmp" \
        && mv -f "$_rw_tmp" README.md; then
         msg_step "Rewrote leftover 5DayDocs pointers in README.md"

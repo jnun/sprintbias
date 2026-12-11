@@ -137,6 +137,10 @@ Done when items 1 and 2 stay open for the worker landing step only: gate, breake
 Reader counts (`grep -rcE 'VERDICT|sprintbias_parse_verdict' docs/sprintbias`, summed): 100 before, 69 after. The rest are the gate's and polish's own `VERDICT` variables, which stay. Lines of the replaced readers, from `git show HEAD:` and `awk '/^fn\(\)/,/^}/' | wc -l`: before 44 (`sprintbias_parse_verdict` 8, the claude.sh and grok.sh `summarize` scrapes 14 + 14, promote's VERDICT greps 7, default.sh's summary 1); after 22 (`sprintbias_session_result` 10, `scripts/session-result.py` 12 code lines without its docstring).
 
 ### Decided
+- Decided: fixed lib.sh reads scripts/result_pick.py only when it exists, and test-profile.sh's fixture copies it, because test fixtures copy lib.sh without scripts/, so the read printed a "No such file" error into create-task, doc follow-up and profile output (test-create, test-doc-followups, test-profile failed)
+- Decided: fixed the manual's start trigger keeps "When a person describes what they want built" on the line before its start.md line, and the follow-up bullet says "it lands like any task", because the 2,500-word trim reworded both and test-start.sh and test-no-stale-refs.sh read those words; two words came off the standards line to stay under the cap
+- Decided: fixed lib.sh was 6030 lines, over its 6000 cap; moved the 45-line shared last-result Python into docs/sprintbias/scripts/result_pick.py, read into _SPRINTBIAS_RESULT_PICK_PY without a subprocess, so every cli/ profile caller stays the same,, because the cap says to delete or move code out
+- Decided: the shared last-result Python moved from lib.sh into `docs/sprintbias/scripts/result_pick.py`, read into `_SPRINTBIAS_RESULT_PICK_PY` with no subprocess, because lib.sh was 6030 lines, over its 6000 cap; `bash docs/tests/test-policy.sh` passes.
 - Decided: fixed session-result.py prints each value on one line (NUL and line breaks become spaces, non-strings as JSON), because a \u0000 in the summary shifted every later field and a multi-line summary split the one-line **Breaker**: and **Summary**: lines it is written into
 - Decided: the reader reads `SPRINTBIAS_RUN_VERDICT_TEXT`, which each profile already fills from its own result object, so one reader covers Claude, Grok and the default profile. The default profile now unwraps the last JSON line that carries `result` or `text`, because a stub or unknown CLI that prints a result object otherwise hands back escaped text with no fence.
 - Decided: the Python pick lives in `docs/sprintbias/scripts/session-result.py`, because lib.sh was at 6499 of its 6500 cap (now 6456), and another task (#686) needs headroom.
@@ -212,4 +216,5 @@ should do, update the test to match that later decision.
 
 
 
-**Polished**: 2026-12-05 · 4 fixed · 0 filed
+
+**Polished**: 2026-12-10 · 6 fixed · 0 filed

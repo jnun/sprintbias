@@ -31,10 +31,13 @@
 #            **Status: STUB_GATE** (READY) and ends with that verdict;
 #            STUB_GATE=NOSTAMP ends with neither.
 #   lane     "You are polishing one area": writes its Report file ("cases: 3");
-#            on "The full suite fails" it fixes the seeded bug in src/bug.sh
-#            (STUB_STUCK: half a fix, reported open; a --safe prompt: reported
-#            open; STUB_FILES names the files); STUB_PERSON adds a person line.
-#   repair   a polish repair prompt: reports "open: still".
+#            its audit finds the seeded bug in src/bug.sh and fixes it, one
+#            lane per board (STUB_LANE_BLIND: only when the prompt says "The full suite
+#            fails"; STUB_STUCK: half a fix, reported open; a --safe prompt:
+#            reported open; STUB_FILES names the files); STUB_PERSON adds a
+#            person line.
+#   repair   a polish repair prompt: reports "open: still" (STUB_REPAIR_FIX:
+#            fixes the seeded bug and reports it fixed).
 #   breaker  "You are the breaker": sleeps STUB_BREAK_PAUSE_<id>, waits for the
 #            events line STUB_BREAK_UNTIL_<id> names, adds a **Breaker**: line,
 #            ends CLEAN with cases/fixed/filed.
@@ -68,37 +71,67 @@
 STUB_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh"
 export STUB_LIB
 
-IFS= read -r -d '' _STUB_RESULT_PY <<'PY' || true
-import json, sys
-a = sys.argv[1:]
-ev = {"type": "result", "subtype": "success", "num_turns": 1, "duration_ms": 1, "total_cost_usd": 0}
-raw, pos, i = None, [], 0
-while i < len(a):
-    x = a[i]
-    if x == "--error":
-        ev["subtype"], ev["is_error"] = a[i + 1], True; i += 2
-    elif x == "--raw":
-        raw = a[i + 1]; i += 2
-    elif x == "--set":
-        k, _, v = a[i + 1].partition("="); ev[k] = json.loads(v); i += 2
-    elif x == "--drop":
-        ev.pop(a[i + 1], None); i += 2
-    else:
-        pos.append(x); i += 1
-if pos:
-    obj = {"verdict": pos[0]}
-    if len(pos) > 1 and pos[1]:
-        obj["summary"] = pos[1]
-    for kv in pos[2:]:
-        k, _, v = kv.partition("=")
-        obj[k] = int(v) if v.isdigit() else v
-    raw = "```json\n" + json.dumps(obj) + "\n```"
-if raw is not None:
-    ev["result"] = raw
-print(json.dumps(ev, separators=(",", ":")))
-PY
+# _stub_json TEXT -> TEXT as a JSON string (backslash, quote and control
+# characters escaped; other text as is).
+_stub_json() {
+    local s="$1"
+    s="${s//\\/\\\\}"; s="${s//\"/\\\"}"
+    s="${s//$'\n'/\\n}"; s="${s//$'\r'/\\r}"; s="${s//$'\t'/\\t}"
+    s="${s//$'\b'/\\b}"; s="${s//$'\f'/\\f}"
+    printf '"%s"' "$s"
+}
 
-stub_result() { python3 -c "$_STUB_RESULT_PY" "$@"; }
+# _stub_put KEY VALUE — set KEY in the _sk/_sv ordered map (in place when set).
+_stub_put() {
+    local i=0
+    while [ "$i" -lt "${#_sk[@]}" ]; do
+        if [ "${_sk[$i]}" = "$1" ]; then _sv[$i]="$2"; return; fi
+        i=$((i + 1))
+    done
+    _sk+=("$1"); _sv+=("$2")
+}
+
+# _stub_obj SEP -> the _sk/_sv map as a JSON object; SEP is ":" or ": ".
+_stub_obj() {
+    local i=0 out="" kv=", "
+    [ "$1" = ":" ] && kv=","
+    while [ "$i" -lt "${#_sk[@]}" ]; do
+        [ -n "${_sv[$i]+x}" ] && [ "${_sv[$i]}" != $'\001' ] && out="${out:+$out$kv}$(_stub_json "${_sk[$i]}")$1${_sv[$i]}"
+        i=$((i + 1))
+    done
+    printf '{%s}' "$out"
+}
+
+# Prints {"type":"result",…} in plain bash, no python3: a stub prints many
+# of these, one per session.
+stub_result() {
+    local raw="" has_raw=0 pos=() kv k v n=0 inner
+    local _sk=(type subtype num_turns duration_ms total_cost_usd)
+    local _sv=('"result"' '"success"' 1 1 0)
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --error) _stub_put subtype "$(_stub_json "$2")"; _stub_put is_error true; shift 2 ;;
+            --raw)   raw="$2"; has_raw=1; shift 2 ;;
+            --set)   _stub_put "${2%%=*}" "${2#*=}"; shift 2 ;;
+            --drop)  _stub_put "$2" $'\001'; shift 2 ;;
+            *)       pos+=("$1"); shift ;;
+        esac
+    done
+    if [ "${#pos[@]}" -gt 0 ]; then
+        local outer_k=("${_sk[@]}") outer_v=("${_sv[@]}")
+        _sk=(verdict); _sv=("$(_stub_json "${pos[0]}")")
+        [ "${#pos[@]}" -gt 1 ] && [ -n "${pos[1]}" ] && { _sk+=(summary); _sv+=("$(_stub_json "${pos[1]}")"); }
+        for kv in "${pos[@]:2}"; do
+            k="${kv%%=*}"; v=""; case "$kv" in *=*) v="${kv#*=}" ;; esac
+            case "$v" in ''|*[!0-9]*) _stub_put "$k" "$(_stub_json "$v")" ;; *) _stub_put "$k" "$((10#$v))" ;; esac
+        done
+        inner="$(_stub_obj ': ')"
+        _sk=("${outer_k[@]}"); _sv=("${outer_v[@]}")
+        raw='```json'$'\n'"$inner"$'\n''```'; has_raw=1
+    fi
+    [ "$has_raw" -eq 1 ] && _stub_put result "$(_stub_json "$raw")"
+    _stub_obj ':'; echo
+}
 stub_end() { stub_result "$@"; exit "${STUB_RC:-0}"; }
 
 # stub_cli PATH [HOOK] -> the step stub CLI at PATH; it runs as PATH itself, so
@@ -152,7 +185,12 @@ _stub_lane() {
     _stub_log lane
     tid="$(printf '%s\n' "$prompt" | sed -n 's|^  docs/tasks/[a-z]*/\([0-9]*\)-.*|\1|p' | head -1)"
     : > "$rep"; echo "cases: 3" >> "$rep"
-    case "$prompt" in *"The full suite fails"*)
+    # One lane finds it by audit (the first to claim it); a lane handed the
+    # suite failure always does.
+    case "$prompt" in *"The full suite fails"*) ;; *)
+        { [ -z "${STUB_LANE_BLIND:-}" ] && mkdir -p docs/tmp && mkdir docs/tmp/.stub-bug-claim 2>/dev/null; } || prompt="" ;;
+    esac
+    case "$prompt" in ?*)
         if grep -q BUG src/bug.sh 2>/dev/null; then
             line="#$tid: the seeded bug in src/bug.sh | test: bash t/bug.sh | files: ${STUB_FILES:-src/bug.sh}"
             case "$prompt" in
@@ -167,7 +205,12 @@ _stub_lane() {
     stub_end
 }
 
-_stub_repair() { _stub_log repair; echo "open: still" > "$rep"; stub_end; }
+_stub_repair() {
+    _stub_log repair
+    if [ -n "${STUB_REPAIR_FIX:-}" ]; then echo 'echo ok' > src/bug.sh; echo "fixed: the seeded bug because it printed BUG" > "$rep"
+    else echo "open: still" > "$rep"; fi
+    stub_end
+}
 
 _stub_breaker() {
     local u

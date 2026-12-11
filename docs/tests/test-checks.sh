@@ -5,101 +5,19 @@
 #      framework guides first, then the map's ## Policy docs; fences, sections,
 #      CRLF, missing files, duplicate docs and backtick-less lines handled.
 #   2. sprintbias_run_checks runs them, reports failures and timeouts.
-#   3. work (exec) runs them as a task lands: pass, repaired on round one,
-#      still failing (fix task filed, reused for the same rule), a worker that
-#      moved the task to review/ itself, and no checks at all.
 #   4. work (emit) lists the checks only when there are some.
 #   5. promote runs them once before any Tests: a failure moves nothing, a pass
 #      rewrites **Checks:** failing to pass, --dry-run lists them.
 #   6. Breaker cases: the test.md example form, a re-landed CRLF task, a long
 #      rule with quotes, and a stale state file.
+#   (3, work (exec) running them as a task lands, is test-checks-work.sh.)
 #
-# Sandboxed in a temp dir with a stub CLI; no live AI. Discovered by run-all.sh.
+# Sandboxed in a temp dir with a stub CLI (lib-checks.sh); no live AI.
+# Discovered by run-all.sh.
 
 set -euo pipefail
-. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh" --stub  # the shared AI stub: stub_result, STUB_LIB
-
-PASS=0
-FAIL=0
-REPO="$(cd "$(dirname "$0")/../.." && pwd)"
-WORK="$REPO/docs/sprintbias/scripts/work.sh"
-PROMOTE="$REPO/docs/sprintbias/scripts/ship.sh"
-# shellcheck source=/dev/null
-source "$REPO/docs/sprintbias/lib.sh"
-TAB=$'\t'
-
-assert_eq() {
-    if [ "$2" = "$3" ]; then echo "  PASS: $1"; PASS=$((PASS + 1))
-    else echo "  FAIL: $1"; echo "    expected: $(printf '%q' "$3")"; echo "    got:      $(printf '%q' "$2")"; FAIL=$((FAIL + 1)); fi
-}
-assert_contains() {
-    if grep -qF -- "$3" <<<"$2"; then echo "  PASS: $1"; PASS=$((PASS + 1))
-    else echo "  FAIL: $1 (expected to contain '$3')"; FAIL=$((FAIL + 1)); fi
-}
-assert_missing() {
-    if grep -qF -- "$3" <<<"$2"; then echo "  FAIL: $1 (did not expect '$3')"; FAIL=$((FAIL + 1))
-    else echo "  PASS: $1"; PASS=$((PASS + 1)); fi
-}
-assert_true() {
-    local desc="$1"; shift
-    if "$@"; then echo "  PASS: $desc"; PASS=$((PASS + 1))
-    else echo "  FAIL: $desc"; FAIL=$((FAIL + 1)); fi
-}
-
-SANDBOX=""
-trap '[ -n "$SANDBOX" ] && rm -rf "$SANDBOX"' EXIT
-
-# A fresh sandbox with framework guides, task folders and a stub CLI. The stub
-# writes ## Completed (with proof) on the first call; on a repair call (its
-# prompt names failing checks) it creates fixed.txt when STUB_FIX=1. It counts
-# its calls in docs/tmp/stub-calls.
-setup() {
-    [ -n "$SANDBOX" ] && rm -rf "$SANDBOX"
-    SANDBOX=$(mktemp -d)
-    mkdir -p "$SANDBOX"/docs/tasks/{next,doing,review,blocked,backlog,done} \
-        "$SANDBOX/docs/tmp" "$SANDBOX/docs/sprintbias/guides"
-    # Fix-task filing runs create-task.sh: it needs the counter and template.
-    printf 'TASK_ID=0\n' > "$SANDBOX/docs/sprintbias.state"
-    cp "$REPO/docs/tasks/.TEMPLATE-task.md" "$SANDBOX/docs/tasks/.TEMPLATE-task.md"
-    STUB="$SANDBOX/stub-cli"
-    cat > "$STUB" <<'STUBEOF'
-#!/usr/bin/env bash
-prompt=""
-while [ $# -gt 0 ]; do
-  case "$1" in -p) prompt="$2"; shift 2 ;; *) shift ;; esac
-done
-echo x >> docs/tmp/stub-calls
-printf '%s' "$prompt" > docs/tmp/stub-prompt.txt
-case "$prompt" in *"The project's checks fail"*)
-  [ "${STUB_FIX:-0}" = 1 ] && touch fixed.txt ;; esac
-for f in docs/tasks/doing/*.md; do
-  [ -f "$f" ] || continue
-  grep -q '^## Completed' "$f" && continue
-  printf '\n## Completed\n\n**Proof**: 2026-11-12 · bash t.sh · pass\n' >> "$f"
-  [ "${STUB_MOVE:-0}" = 1 ] && mv "$f" docs/tasks/review/
-done
-. "$STUB_LIB" --stub; case "$prompt" in *"REVIEW, DECISION"*) stub_end REVIEW ;; esac; stub_end
-STUBEOF
-    chmod +x "$STUB"
-}
-
-add_task() {  # id [folder]
-    printf '# Task %s: Work %s\n\n**Tests**: t.sh\n\nDo it.\n\n## Questions\n\n**Status: READY**\n' "$1" "$1" \
-        > "$SANDBOX/docs/tasks/${2:-next}/$1-work.md"
-}
-
-guide() {  # name content
-    printf '%s' "$2" > "$SANDBOX/docs/sprintbias/guides/$1"
-}
-
-checks() { (cd "$SANDBOX" && sprintbias_policy_checks 2>"$SANDBOX/err.txt"); }
-
-run_exec() {
-    (cd "$SANDBOX" && SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$STUB" NO_COLOR=1 SPRINTBIAS_BREAK=off \
-        bash "$WORK" "$@" 2>&1) || true
-}
-
-calls() { [ -f "$SANDBOX/docs/tmp/stub-calls" ] && wc -l < "$SANDBOX/docs/tmp/stub-calls" | tr -d ' ' || echo 0; }
+# shellcheck source=lib-checks.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-checks.sh"  # loads the shared AI stub, lib-work-stub.sh
 
 echo "=== test-checks.sh ==="
 
@@ -186,84 +104,6 @@ assert_contains "An empty rule still reports" "$SPRINTBIAS_CHECKS_REPORT" "- (no
 if _SPRINTBIAS_CHECK_TIMEOUT=1 sprintbias_run_checks "a.md${TAB}Hangs.${TAB}sleep 5"; then rc=0; else rc=1; fi
 assert_eq "A timeout fails" "$rc" "1"
 assert_contains "A timeout says so" "$SPRINTBIAS_CHECKS_REPORT" "timed out after 1s"
-
-echo "Test 3: work (exec) runs the checks as a task lands"
-# Pass.
-setup; add_task 100
-guide build.md '- Builds.
-  Check: `true`
-'
-out="$(run_exec)"
-assert_contains "All pass: one line" "$out" "✓ Checks: pass — 1 passed"
-assert_true "All pass: lands in review/" test -f "$SANDBOX/docs/tasks/review/100-work.md"
-assert_eq "All pass: one AI call" "$(calls)" "1"
-
-# Repaired on round one.
-setup; add_task 100
-guide build.md '- Fixed file exists.
-  Check: `test -f fixed.txt`
-'
-out="$(STUB_FIX=1 run_exec)"
-assert_contains "Fail: resumes the worker" "$out" "repair round 1 of 2"
-assert_contains "Repair prompt names the command" "$(cat "$SANDBOX/docs/tmp/stub-prompt.txt")" '`test -f fixed.txt`'
-assert_contains "Repair prompt keeps the Check: line fixed" "$(cat "$SANDBOX/docs/tmp/stub-prompt.txt")" "Never change"
-assert_contains "Repaired: passes" "$out" "✓ Checks: pass — 1 passed"
-assert_eq "Repaired: two AI calls" "$(calls)" "2"
-assert_missing "Repaired: no failing line" "$(cat "$SANDBOX/docs/tasks/review/100-work.md")" "**Checks:**"
-
-# Still failing after two rounds, then a second task on the same rule.
-setup; add_task 100; add_task 101
-guide build.md '- Fixed file exists.
-  Check: `test -f fixed.txt`
-'
-out="$(run_exec --steady)"
-assert_contains "Two rounds" "$out" "repair round 2 of 2"
-assert_contains "Still failing: said so" "$out" "still failing after 2 repair rounds"
-assert_eq "Two tasks, three calls each" "$(calls)" "6"
-assert_true "Still failing: lands in review/" test -f "$SANDBOX/docs/tasks/review/100-work.md"
-assert_true "Run goes on to the next task" test -f "$SANDBOX/docs/tasks/review/101-work.md"
-fixes="$(grep -l '^# Task [0-9]*: Fix check: Fixed file exists\.$' "$SANDBOX"/docs/tasks/backlog/*.md 2>/dev/null || true)"
-assert_eq "One fix task for the rule" "$(printf '%s' "$fixes" | grep -c . || true)" "1"
-fid="$(basename "$fixes" | grep -oE '^[0-9]+' || true)"
-assert_contains "Fix task carries the command" "$(cat "$fixes" 2>/dev/null)" "test -f fixed.txt"
-assert_contains "Task 100 carries the failing line" "$(cat "$SANDBOX/docs/tasks/review/100-work.md")" "**Checks:** failing — #$fid"
-assert_contains "Task 101 reuses the same fix task" "$(cat "$SANDBOX/docs/tasks/review/101-work.md")" "**Checks:** failing — #$fid"
-assert_missing "The fix task does not hold dependents" "$(cat "$SANDBOX/docs/tasks/review/100-work.md")" "**Held**: fix"
-assert_true "State files cleaned up" test -z "$(ls "$SANDBOX"/docs/tmp/checks-fail-* 2>/dev/null)"
-
-# Parallel run: fix task filed once, in the parent.
-setup; add_task 100; add_task 101
-guide build.md '- Fixed file exists.
-  Check: `test -f fixed.txt`
-'
-out="$(run_exec)"
-fixes="$(grep -l 'Fix check: Fixed file exists' "$SANDBOX"/docs/tasks/backlog/*.md 2>/dev/null || true)"
-assert_eq "Parallel: one fix task for the rule" "$(printf '%s' "$fixes" | grep -c . || true)" "1"
-assert_contains "Parallel: both tasks carry the line" \
-    "$(cat "$SANDBOX"/docs/tasks/review/10[01]-work.md | grep -c '^\*\*Checks:\*\* failing')" "2"
-
-# A timeout counts as a failure.
-setup; add_task 100
-guide build.md '- Quick.
-  Check: `sleep 5`
-'
-out="$(_SPRINTBIAS_CHECK_TIMEOUT=1 run_exec)"
-assert_contains "Timeout: reported as a timeout" "$out" "timed out after 1s"
-assert_contains "Timeout: filed as a failure" "$(cat "$SANDBOX/docs/tasks/review/100-work.md")" "**Checks:** failing"
-
-# The worker moved the task to review/ itself; CRLF doc.
-setup; add_task 100
-printf -- '- Fixed file exists.\r\n  Check: `test -f fixed.txt`\r\n' > "$SANDBOX/docs/sprintbias/guides/build.md"
-out="$(STUB_MOVE=1 STUB_FIX=1 run_exec)"
-assert_contains "Moved by worker: checked there" "$out" "✓ Checks: pass — 1 passed"
-assert_contains "Moved by worker: repair prompt read the review/ file" "$(cat "$SANDBOX/docs/tmp/stub-prompt.txt")" "docs/tasks/review/100-work.md"
-assert_true "Moved by worker: still in review/" test -f "$SANDBOX/docs/tasks/review/100-work.md"
-
-# No checks: no output, no extra call.
-setup; add_task 100
-out="$(run_exec)"
-assert_contains "No checks: the step says why it skipped" "$out" "· Checks: skipped — no Check: lines in the policy docs"
-assert_eq "No checks: one AI call" "$(calls)" "1"
 
 echo "Test 4: work (emit) lists the checks only when there are some"
 setup; add_task 100
@@ -357,6 +197,7 @@ printf -- '- Old rule. (a.md): `false` exited 1. Output:\n' > "$SANDBOX/docs/tmp
 out="$(run_exec)"
 assert_eq "Stale state, no checks: no fix task filed" "$(ls "$SANDBOX"/docs/tasks/backlog/*.md 2>/dev/null | wc -l | tr -d ' ')" "0"
 assert_missing "Stale state, no checks: no failing line" "$(cat "$SANDBOX/docs/tasks/review/100-work.md")" "**Checks:**"
+
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

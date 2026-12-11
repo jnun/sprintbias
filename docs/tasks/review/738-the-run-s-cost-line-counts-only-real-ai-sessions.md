@@ -82,6 +82,8 @@ None — task is fully defined.
 Tests run: `bash docs/tests/test-work-cost.sh` (78 passed), `bash docs/tests/test-run-journal.sh` (77 passed), `bash docs/tests/test-commands.sh`, `bash docs/tests/test-docs.sh`, `bash docs/tests/test-policy.sh` (one failure, see below).
 
 ### Decided
+- Decided: fixed help/work.md's sample Cost line now shows the waiting split ("3m waiting (1m shared files, 2m dependencies) · 1 fix task"), with the budget sentence trimmed to keep the page at 1098 of 1100 words,, because sprintbias_cost_line always prints the split when waiting is above zero, so the sample was a line no run prints
+- Decided: fixed help/work.md's sample Cost line shows the waiting split (`3m waiting (1m shared files, 2m dependencies)`), and its budget sentence is three words shorter to keep the page under 1100 words, because the runner never prints waiting above zero without its split; `bash docs/tests/test-work-cost.sh`.
 - Decided: fixed help/work.md keeps the blank line between the sign-off example and the next paragraph, because the edit glued "A second AI CLI crash…" onto the indented example in the printed help
 - Decided: `_sprintbias_session` (lib.sh) unsets `SPRINTBIAS_RUN_JOURNAL` for the AI process it launches and restores it after, because every AI session in every command goes through that one function, so the cut covers all nested commands at once; the run's own shell-started steps (polish, plan start, breaker, each round's work.sh) still inherit the journal.
 - Decided: `sprintbias_plan_fix_count PLAN` reads every task folder's files with one awk (portable, no gawk `ENDFILE`), matching a task's first `**Plan**:` value and a `**Fixes**:` line holding `#<digits>`, because that is plan check's rule and done/ counts the plan's full rework.
@@ -117,4 +119,5 @@ Tests run: `bash docs/tests/test-work-cost.sh` (78 passed), `bash docs/tests/tes
 **Breaker**: 16 cases tried · polish
 
 
-**Polished**: 2026-12-05 · 4 fixed · 0 filed
+
+**Polished**: 2026-12-10 · 5 fixed · 0 filed
