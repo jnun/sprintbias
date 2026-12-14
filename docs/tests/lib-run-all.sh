@@ -3,7 +3,7 @@
 # test-run-all-pool.sh, test-run-all-summary.sh): counters, a mktemp WORK
 # folder, a sleep linked under a unique name (RA_SLEEP, the marker pgrep looks
 # for), suite (a sandbox project whose suite is the given fixtures, with a copy
-# of run-all.sh), marker checks, a kill guard and run_suite. Source it after
+# of run-all.sh), stub_reader, marker checks, a kill guard and run_suite. Source it after
 # set -euo pipefail. Dev-only (does not ship).
 # shellcheck disable=SC2034  # PASS, FAIL, ROOT, FIX, OUT and RC are read by the caller
 
@@ -40,6 +40,14 @@ suite() {
         cp "$FIX/$f.sh" "$dir/docs/tests/test-0$n-$f.sh"
     done
     echo "$dir/docs/tests/run-all.sh"
+}
+
+# stub_reader RUNALL NAME BODY — redefine a reader in the sandbox copy
+# (slot_cpu or load_avg) right after the real one, as mark_heavy edits the
+# heavy list, so a test fixes or blanks a measure with no public setting.
+# slot_cpu runs inside run_slot, so BODY can read the script path as $s.
+stub_reader() {
+    awk -v n="$2" -v b="$3" '{ print } index($0, n "() {") == 1 { f = 1 } f && /^}$/ { print n "() { " b "; }"; f = 0 }' "$1" > "$1.t" && mv "$1.t" "$1"
 }
 
 marker_gone() { ! pgrep -f "$MARK" >/dev/null 2>&1; }

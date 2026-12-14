@@ -61,6 +61,8 @@ def_state() {
   local file="$1" stage="$2"
   case "$stage" in
     doing)
+      # Finished and proven, held only by an older stamp: the next work lands it.
+      if sprintbias_proven_complete "$file"; then printf 'defined'; return 0; fi
       case "$(sprintbias_outcome_result "$file")" in
         failed|incomplete) printf 'abandoned' ;;
         *) printf 'in-process' ;;
@@ -318,8 +320,8 @@ EOF
         _next="work $_first"
       elif [ -n "$UNPROVEN_IDS" ]; then
         _first="$(printf '%s' "$UNPROVEN_IDS" | awk '{sub(/^#/, "", $1); print $1}')"
-        echo "A member in review/ has no proof; re-running it adds the proof line."
-        _next="work $_first"
+        echo "A member in review/ has no proof; proof runs its tests and writes the proof line."
+        _next="$(sprintbias_proof_cmd "$_first")"
       elif [ "$MISSING" -gt 0 ]; then
         echo "Plan $PLAN_ID lists $MISSING member(s) with no task file; restore them or drop them from the plan."
         _next="chat plan $PLAN_ID"
@@ -410,11 +412,15 @@ if [ -z "$(sprintbias_plan_files "$PLAN_ID" 2>/dev/null)" ]; then
 fi
 
 # A started plan's human test takes any check added to a member since the
-# last refresh (signoff-lib.sh sprintbias_plan_ensure_human_test), then the index reloads.
+# last refresh, and is made only once the plan has landed with its test task
+# green (signoff-lib.sh sprintbias_plan_ensure_human_test); its test task
+# follows the members' **Tests** and **Depends on**; then the index reloads.
 while IFS= read -r _f; do
   [ -n "$_f" ] || continue
-  case "$(sprintbias_plan_state "$_f")" in backlog|empty) continue ;; esac
+  _st="$(sprintbias_plan_state "$_f")"
+  case "$_st" in backlog|empty) continue ;; esac
   sprintbias_plan_ensure_human_test "$_f" >/dev/null 2>&1 || true
+  [ "$_st" = done ] || sprintbias_plan_ensure_test_task "$_f" >/dev/null 2>&1 || true
 done <<EOF
 $(sprintbias_plan_files "$PLAN_ID" 2>/dev/null)
 EOF

@@ -549,14 +549,16 @@ s7b() {
 s16() {
     echo "A worker that reports its result and stays up frees its slot and files"
     rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
-    # 761 reports its result at ~1 s, then sleeps 60 s; 762 shares its file;
-    # 763 holds the other slot for 15 s.
+    # 761 reports its result at once, then sleeps 90 s; 762 shares its file;
+    # 763 holds the other slot until 762 starts (60 s at most), so a loaded
+    # machine still passes. 761's sleep outlasts 763's cap, so a slot that is
+    # never reused lets 763 end first and the order check fails.
     task 761 none "src/x.sh"; task 762 none "src/x.sh"; task 763
-    out="$(SPRINTBIAS_KILL_GRACE=1 STUB_AFTER_761=60 STUB_PAUSE_763=15 work --jobs 2 --no-break)"
+    out="$(SPRINTBIAS_KILL_GRACE=1 STUB_AFTER_761=90 STUB_UNTIL_763="work-start 762" work --jobs 2 --no-break)"
     check "761 lands in review/" '[ -f "$B/docs/tasks/review/761-thing-761.md" ]'
     check "761's session was stopped before its sleep ended" '[ -z "$(at after-end 761)" ]'
-    # Order, not seconds: 763 holds the other slot for 15 s, so 762 starting
-    # before 763 ends, in 761's slot, proves the freed slot was reused.
+    # Order, not seconds: 763 holds the other slot until 762 starts, so 762
+    # starting before 763 ends, in 761's slot, proves the freed slot was reused.
     check "762 starts after 761's result, before 763 ends, in 761's slot" \
         '[ -n "$(at work-start 762)" ] && [ "$(at work-start 762)" -gt "$(at work-end 761)" ] \
          && [ "$(at work-start 762)" -lt "$(at work-end 763)" ] && [ "$(slot_at work-start 762)" = "$(slot_at work-start 761)" ]'

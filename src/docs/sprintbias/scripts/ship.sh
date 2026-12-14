@@ -4,12 +4,12 @@
 # Invoked as: ./sprint.sh ship [id] [--dry-run]
 #             ./sprint.sh ship --accept <id>     (your sign-off: closes a task with no Tests)
 #             ./sprint.sh ship --reject <id> "what is wrong"
-#             ./sprint.sh ship plan:N   (sign off a whole plan; polishes first when needed)
+#             ./sprint.sh ship plan:N   (sign off a whole plan; runs its test task first when needed)
 #
 # Pure shell, except the breaker: before sign-off, each landed task with no
-# **Breaker**: line gets one breaker pass (sprintbias_break_signoff; off with
-# BREAK=off or --no-break; under BREAK=plan only a task in no plan gets it
-# here, and plan members get theirs from polish). This is the one automated way a task leaves review/ for
+# **Breaker**: line, or a not-run one, gets one breaker pass
+# (sprintbias_break_signoff; off with BREAK=off or --no-break), so ship <id> is
+# also how a person runs the breaker by hand. This is the one automated way a task leaves review/ for
 # done/. For each task in docs/tasks/review/, read its **Tests**: field (legacy
 # alias **Proven by**) — one or more docs/tests/*.sh paths that prove the work.
 # Run them. Every named test green → git mv review/ → done/. A task whose field
@@ -24,13 +24,12 @@
 # the rule; a missing/folded prereq is classified, never assumed satisfied.
 # Holds self-clear: a later ship closes newly-eligible dependents (a chain
 # closes over successive runs — single pass, no --drain). --reject files the
-# fix task through sprintbias_file_fix_task in lib.sh.
+# fix task through the fix pass (sprintbias_fix_pass in signoff-lib.sh).
 #
-# plan:N is the sign-off: on a plan that reads review it makes sure polish
-# left the plan green on this code (its docs/tmp/polish-plan-N.pass stamp),
-# running the polish pass (polish-lib.sh) first when the stamp is missing or
-# stale, then shows the plan's combined Signoff (human) checklist; one "y"
-# moves every member to done/. A fresh stamp runs no suite and no breaker.
+# plan:N is the sign-off: on a plan that reads review it closes only once the plan's test
+# task passed on the files as they are (running it first when its pass is missing or stale,
+# sprintbias_plan_test_run in signoff-lib.sh), then shows the plan's combined Signoff (human)
+# checklist; one "y" moves every member to done/. A fresh pass runs no suite and no breaker.
 #
 # After shipping, name any plan whose every member now sits in done/ so the
 # developer can retire it with `./sprint.sh plan done <id>`. ship plan:N is
@@ -43,8 +42,8 @@
 set -euo pipefail
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib.sh"
-# The polish pass's stamp and the suite helpers (polish-lib.sh).
-source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/polish-lib.sh"
+# The plan's test task, the fix pass and the human test (signoff-lib.sh).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/signoff-lib.sh"
 
 # sprintbias_held_fixes FILE -> the fix task ids named on FILE's '**Held**:'
 # line ('**Held**: fix #412' or, after a second rejection, 'fix #412, fix
@@ -161,25 +160,35 @@ sprintbias_human_test_failures() {
          /^[[:space:]]*[-*][[:space:]]*[Ff][Aa][Ii][Ll]:/ { print }' "$1" 2>/dev/null
 }
 
-# sprintbias_human_test_file_failures HT_FILE -> file one fix task per
-# '- fail: …' line under the human test's ## Results and mark the line
-# '- filed #N: …' so it is never filed twice. Prints how many it filed.
+# sprintbias_human_test_file_failures HT_FILE -> send the '- fail: …' lines
+# under the human test's ## Results through the fix pass (one fix task each,
+# on the human test, one round) and mark each line '- filed #N: …' so it is
+# never filed twice. Prints how many it filed.
 sprintbias_human_test_file_failures() {
-    local ht="$1" hid line text n=0
+    local ht="$1" hid line text n=0 i=0 fid lines=() texts=() args=()
     hid=$(task_id "$ht")
     while IFS= read -r line; do
         [ -n "$line" ] || continue
         text=$(printf '%s' "$line" | sed -E 's/^[[:space:]]*[-*][[:space:]]*[Ff][Aa][Ii][Ll]:[[:space:]]*//')
-        sprintbias_file_fix_task "$hid" "$text" "Fix #$hid: $(printf '%s' "$text" | cut -c1-60)" >/dev/null || continue
-        SB_OLD="$line" SB_NEW="- filed #$SPRINTBIAS_FIX_ID: $text" awk '
-            BEGIN { o = ENVIRON["SB_OLD"]; nw = ENVIRON["SB_NEW"] }
-            !d && $0 == o { print nw; d = 1; next } { print }
-        ' "$ht" > "$ht.tmp" && mv "$ht.tmp" "$ht"
-        echo "    fix #$SPRINTBIAS_FIX_ID ← $text" >&2
-        n=$((n + 1))
+        lines+=("$line"); texts+=("$text"); args+=("" "" "$text")
     done <<EOT
 $(sprintbias_human_test_failures "$ht")
 EOT
+    [ "${#lines[@]}" -gt 0 ] || { printf '0'; return 0; }
+    SPRINTBIAS_FIX_IDS=()
+    sprintbias_fix_pass --owner "$hid" -- "${args[@]}" >/dev/null || true
+    while [ "$i" -lt "${#lines[@]}" ]; do
+        fid="${SPRINTBIAS_FIX_IDS[$i]:-}"; text="${texts[$i]}"
+        if [ -n "$fid" ]; then
+            SB_OLD="${lines[$i]}" SB_NEW="- filed #$fid: $text" awk '
+                BEGIN { o = ENVIRON["SB_OLD"]; nw = ENVIRON["SB_NEW"] }
+                !d && $0 == o { print nw; d = 1; next } { print }
+            ' "$ht" > "$ht.tmp" && mv "$ht.tmp" "$ht"
+            echo "    fix #$fid ← $text" >&2
+            n=$((n + 1))
+        fi
+        i=$((i + 1))
+    done
     printf '%s' "$n"
 }
 
@@ -343,7 +352,7 @@ if [ "$REJECT" -eq 1 ]; then
     echo "✗ --reject stands alone: it files a fix task and moves nothing." >&2
     exit 2
   fi
-  sprintbias_file_fix_task "$ONLY_ID" "$REPORT" || exit 1
+  sprintbias_fix_pass --owner "$ONLY_ID" -- "" "" "$REPORT" || exit 1
   # The rejected case joins the project map's ## Known edges, so later work in
   # that area tests it (no map: nothing to add to).
   if [ -f "$SPRINTBIAS_PROJECT_MAP" ]; then
@@ -483,7 +492,7 @@ while IFS= read -r f; do
     continue
   fi
   # Bare ship leaves a started plan's members to ship plan:N, so the plan
-  # closes as one unit (its polish pass, human test and retirement together).
+  # closes as one unit (its test task, human test and retirement together).
   if [ -z "$ONLY_ID" ] && [ -z "$PLAN_ID" ]; then
     _mp=$(sprintbias_meta_value "$f" "Plan" | tr -dc '0-9')
     if [ -n "$_mp" ] && sprintbias_find_plan "$_mp" >/dev/null; then
@@ -611,7 +620,7 @@ test_log() { printf '%s/ship-test-%s.log' "$TEST_LOG_DIR" "$(printf '%s' "$1${2:
 # A task whose Tests fail goes back to work: append a '## Rework (round N)'
 # naming each failure with the lines that show it, then move it to next/. Pure
 # shell: work gates a next/ task that lacks a READY stamp before it runs it.
-# Leaves the **Reworked** counter alone: that is polish's round cap.
+# Leaves the **Reworked** counter alone.
 send_back() {
   local f="$1"; shift
   local round today w p a excerpt
@@ -641,10 +650,10 @@ send_back() {
 # ═════════════════════════════════════════════════════════════════════
 # MODE: plan:N — the sign-off batch. A plan signs off as one unit:
 #   1. only a plan that reads review (every member landed, no open fix task)
-#      proceeds; with no green polish stamp on this code it polishes first,
-#      and a pass that files work or stays red stops here;
-#   2. it shows the plan's human test (created or refreshed here from every
-#      ## Signoff (human) and ### Assumptions) and asks once — "y" moves every
+#      proceeds; with no fresh pass of its test task on this code it runs the
+#      test task first, and a red run files fixes and stops here;
+#   2. it shows the plan's human test (refreshed here, or created once the test
+#      task is green, from every ## Signoff (human) item) and asks once — "y" moves every
 #      member and the human test to done/. No answer moves nothing: humans
 #      own done/.
 # At any state, each '- fail: …' line under the human test's ## Results is
@@ -702,6 +711,10 @@ if [ -n "$PLAN_ID" ]; then
     exit 2
   fi
   PLAN_FILE=$(sprintbias_find_plan "$PLAN_ID") || {
+    _closed=$(ls docs/history/*-plan-"$PLAN_ID"-*.md 2>/dev/null | head -1) || true
+    if [ -n "$_closed" ]; then
+      echo "✓ Plan $PLAN_ID is already finished: $_closed" >&2; exit 0
+    fi
     echo "✗ No plan #$PLAN_ID in $PLANS_DIR/." >&2; exit 1; }
   STATE=$(sprintbias_plan_state "$PLAN_FILE")
 
@@ -729,7 +742,7 @@ if [ -n "$PLAN_ID" ]; then
   # ── --test-later: the plan closes now, its human test runs later ─────
   if [ "$TEST_LATER" -eq 1 ]; then
     if [ "$DRY_RUN" -eq 1 ]; then HT=$(sprintbias_plan_human_test "$PLAN_FILE")
-    else HT=$(sprintbias_plan_ensure_human_test "$PLAN_FILE") || exit 1; fi
+    else HT=$(sprintbias_plan_ensure_human_test "$PLAN_FILE" --now) || exit 1; fi
     case "$HT" in "$DONE_DIR"/*) HT="" ;; esac
     if [ -z "$HT" ]; then
       _dht=$(sprintbias_plan_deferred_human_test "$PLAN_FILE")
@@ -802,14 +815,14 @@ EOF
     exit 0
   fi
 
-  # Never beside a live work run: polish and sign-off wait for it.
+  # Never beside a live work run: the test task and sign-off wait for it.
   if LIVE=$(sprintbias_plan_live_member "$PLAN_FILE"); then
     echo "  Held — #$LIVE is still in a live work run. Nothing moved. When that run ends:  ./sprint.sh ship plan:$PLAN_ID"
     exit 0
   fi
 
-  # The human test gathers every person-only check; refreshed so assumptions
-  # recorded since plan start are on it. Created here for an older plan.
+  # The human test gathers every person-only check: refreshed here, and created
+  # once the plan's test task is green (sprintbias_plan_landed), after the batch below.
   if [ "$DRY_RUN" -eq 1 ]; then HT=$(sprintbias_plan_human_test "$PLAN_FILE")
   else HT=$(sprintbias_plan_ensure_human_test "$PLAN_FILE") || exit 1; fi
 
@@ -862,46 +875,40 @@ EOF
   CHECK_FILES=()
   for mid in $ORDER; do CHECK_FILES+=("$(sprintbias_task_path "$mid")"); done
   promote_checks "${CHECK_FILES[@]}"
-  # The plan closes on code polish proved: a fresh green stamp skips the
-  # pass; a missing or stale one runs it here (polish plan:N's own pass).
-  if sprintbias_polish_fresh "plan-$PLAN_ID"; then
-    read -r _ _at < "docs/tmp/polish-plan-$PLAN_ID.pass" || true; _at="${_at% nosuite}"
-    echo "  ✓ Polished $_at: $(sprintbias_polish_suite_note "plan-$PLAN_ID"), nothing left to fix."
-  elif [ "$DRY_RUN" -eq 1 ]; then
-    echo "  (dry-run) Not polished on this code yet: ship polishes first (the suite and a fixing pass), then asks to close."
-    echo "  (dry-run) Nothing ran and nothing moved. Sign off:  ./sprint.sh ship plan:$PLAN_ID"
-    exit 0
-  else
-    echo "  Not polished on this code yet: polishing first (the suite and a fixing pass)."
-    echo ""
-    POLISH_FILES=()
-    while IFS= read -r _p; do [ -n "$_p" ] && POLISH_FILES+=("$_p"); done < <(sprintbias_polish_members "$PLAN_FILE")
-    POLISH_JOBS=2; sprintbias_fast_on && POLISH_JOBS=4
-    mkdir -p docs/tmp
-    POLISH_FILED="docs/tmp/ship-filed-$$.list"; : > "$POLISH_FILED"
-    POLISH_RC=0
-    SPRINTBIAS_POLISH_FILED_LIST="$POLISH_FILED" \
-      sprintbias_polish_pass "plan $PLAN_ID" "$PLAN_FILE" "$POLISH_JOBS" 0 ${POLISH_FILES[@]+"${POLISH_FILES[@]}"} || POLISH_RC=$?
-    if [ "$POLISH_RC" -ne 0 ]; then
-      echo ""
-      if [ "$(sprintbias_ai_mode)" = emit ]; then
-        echo "  Nothing moved. Run the polish steps above, then:  ./sprint.sh ship plan:$PLAN_ID"
-      else
-        echo "  Polish did not end green, so nothing moved. It filed:"
-        _nf=0
-        while IFS= read -r _t; do
-          [ -n "$_t" ] || continue; _nf=$((_nf + 1))
-          echo "    #$(task_id "$_t")  $(task_title "$_t")"
-        done < "$POLISH_FILED"
-        [ "$_nf" -gt 0 ] || echo "    nothing new (read the polish lines above)"
-        echo "  Build what polish filed:  ./sprint.sh work   — then:  ./sprint.sh ship plan:$PLAN_ID"
+  # The plan's test task: the plan closes only when it passed on the files as they are now.
+  # A missing or stale pass runs it here (no AI session); a failure files fixes and stops.
+  TT=$(sprintbias_plan_test_task "$PLAN_FILE")
+  if [ -n "$TT" ]; then
+    if sprintbias_plan_test_fresh "$TT"; then
+      echo "  ✓ Test task #$(task_id "$TT") passed on these files: $(sprintbias_meta_value "$TT" Proof | head -n 1)"
+    elif [ "$DRY_RUN" -eq 1 ]; then
+      echo "  (dry-run) Test task #$(task_id "$TT") has not passed on these files: ship runs it first."
+    else
+      echo "  Test task #$(task_id "$TT") has not passed on these files: running it now."
+      TT_RC=0; sprintbias_plan_test_run "$TT" || TT_RC=$?
+      if [ "$TT_RC" -ne 0 ]; then
+        echo ""
+        echo "  The plan's tests did not pass, so nothing moved."
+        [ "$TT_RC" -ne 3 ] || echo "  The fix pass passed 10 rounds: study the research task(s) #${SB_PT_RESEARCH// /, #} first."
+        echo "  Build the fixes:  ./sprint.sh work plan $PLAN_ID   — then:  ./sprint.sh ship plan:$PLAN_ID"
+        exit 1
       fi
-      [ -z "${SPRINTBIAS_POLISH_FILED_LIST:-}" ] || cat "$POLISH_FILED" >> "$SPRINTBIAS_POLISH_FILED_LIST"
-      rm -f "$POLISH_FILED"
-      exit 1
+      TT=$(sprintbias_task_path "$(task_id "$TT")")
+      case "$TT" in "$REVIEW_DIR"/*|"$DONE_DIR"/*) ;; *) move_file "$TT" "$REVIEW_DIR/${TT##*/}" ;; esac
     fi
-    rm -f "$POLISH_FILED"
-    echo "  ✓ Polished: $(sprintbias_polish_suite_note "plan-$PLAN_ID"), nothing left to fix."
+    echo ""
+  fi
+  # Every automated check passed: the person's checks become the human test now, signed off last.
+  if [ -z "$HT" ] && [ "$DRY_RUN" -eq 0 ]; then
+    HT=$(sprintbias_plan_ensure_human_test "$PLAN_FILE") || exit 1
+    if [ -n "$HT" ]; then
+      ORDER="$ORDER$(task_id "$HT") "; N_BATCH=$((N_BATCH + 1))
+      echo "  Human test #$(task_id "$HT") made from the plan's Signoff (human) items: $HT"
+      echo ""
+    fi
+  elif [ -z "$HT" ] && [ -n "$(sprintbias_plan_human_checks "$PLAN_FILE")" ]; then
+    echo "  (dry-run) Once the tests pass, the plan's Signoff (human) items become its human test."
+    echo ""
   fi
   if [ "$DRY_RUN" -eq 1 ]; then
     echo "  (dry-run) Nothing moved. Sign off:  ./sprint.sh ship plan:$PLAN_ID"
@@ -962,8 +969,7 @@ for f in "${TASKS[@]}"; do
   # Overwritten work closes as it stands; there is nothing current to break.
   grep -q '^\*\*Overwritten\*\*:' "$f" 2>/dev/null && continue
   [ -z "$(task_held_by "$f")" ] || continue
-  # BREAK=plan: a plan member is broken in its plan's polish pass; a task
-  # in no plan keeps this one when polish has not broken it (sprintbias_break_task).
+  # The test task builds nothing, so it gets no breaker (sprintbias_break_task).
   sprintbias_break_task "$f" || continue
   _t=$(sprintbias_task_tests "$f")
   if [ "$ACCEPT" -eq 1 ] || has_checks "$_t"; then
@@ -994,7 +1000,7 @@ for f in "${TASKS[@]}"; do
   id=$(echo "$name" | grep -oE '^[0-9]+' || true)
   proven=$(sprintbias_task_tests "$f")
 
-  # Polish found later work replaced this task's work (**Overwritten**). Its
+  # An earlier version's polish found later work replaced this task's work (**Overwritten**). Its
   # Tests may test code that no longer exists, so close it without running
   # them; holding it would hold back the work that replaced it.
   if grep -q '^\*\*Overwritten\*\*:' "$f" 2>/dev/null; then

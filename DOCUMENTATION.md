@@ -5,6 +5,16 @@ Project management as plain markdown files in folders. The files are the
 state, so an agent reads `ls` and knows everything. (Installed as
 `SPRINTDOCUMENTATION.md` when your project already had a `DOCUMENTATION.md`.)
 
+**Agents finish it. People judge it. Every change leaves it smaller.**
+
+**Bias for done:**
+
+1. Act on what you know. Record each assumption as `Decided:` and keep moving.
+2. Build it right the first time: follow the project's rules, then published best practice.
+3. Agents build, test and repair until everything passes. People see only passing work, and they judge the live result and make the ship call.
+
+Every change runs the five steps in `docs/sprintbias/guides/build.md`, in order.
+
 ```
 States: backlog → next → doing → review → done
 Actions: idea → feature → task → plan → work → review → ship
@@ -73,8 +83,8 @@ it, follow `docs/sprintbias/ai/start.md` in this chat, running its steps.
    person one question at a time, each with a `(suggested)` answer, until the work
    is clear (`docs/sprintbias/ai/conversation.md`). Everywhere else (work, the
    readiness check, `plan think`, crew), decide each open call by best practice,
-   good security, elegant code and the best UX, record it as
-   `- Decided: X, because Y`, and keep going; `docs/sprintbias/guides/build.md`
+   good security, elegant code and the best UX, and record it by Bias for done
+   point 1 as `- Decided: X, because Y`; `docs/sprintbias/guides/build.md`
    says where each record goes, which calls are a `- Consequence:`, and what
    becomes a new task. The person changes any call with
    `./sprint.sh newtask "<the change you want>"`.

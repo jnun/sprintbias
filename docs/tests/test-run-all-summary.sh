@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
 # Test: docs/tests/run-all.sh — the heavy limit, the alone retry, the failure
-# summary, --help and the release stamp.
+# summary, CPU seconds and the load at start, --help and the release stamp.
 # Covers: at most RUN_ALL_HEAVY_JOBS heavy scripts run at once, light ones
 # fill the free slots even behind a waiting heavy one, -j still bounds them
 # all, bad and huge values, and every heavy entry is real; a script that fails
 # beside the others and passes alone is flaky, not failed; the summary leads
 # with each failure's cause (FAIL line, last output, time-out) and rerun
-# command, also under a path with brackets; --help and running-tests.md name
-# the default cap, the budget, the cause summary and --fail-fast; a green run
+# command, also under a path with brackets; each script's CPU seconds (read
+# for real, then by stubbed readers) reach its result line, the totals and the
+# times file, the load at start and the busy note show, an unreadable measure
+# prints unknown and keeps the exit code, and an old or missing times file
+# still orders the run and is rewritten; --help and running-tests.md name
+# the default cap, the CPU budget, the load note, the cause summary and --fail-fast; a green run
 # writes docs/tmp/run-all.pass holding the release fingerprint, and a red or
 # --fail-fast run removes it while --list leaves it. Shares lib-run-all.sh with
 # test-run-all.sh (caps, signals, --fail-fast) and test-run-all-pool.sh.
@@ -87,6 +91,79 @@ if printf '%s\n' "$help" | grep -qF "RUN_ALL_HEAVY_JOBS (default 3)" \
    && grep -qF "RUN_ALL_HEAVY" "$ROOT/docs/guides/running-tests.md"; then
     pass "--help and running-tests.md describe the heavy limit and its setting"
 else fail "--help and running-tests.md describe the heavy limit and its setting" "$help"; fi
+
+# ── 18. CPU seconds, the load at start and the times file ─────────────────
+echo "Test 18: CPU seconds per script and in total, the load at start, unknown measures, the times file"
+# order_script DIR NAME — a sandbox script that logs its start to $RA_DIR/order.
+order_script() { printf '#!/usr/bin/env bash\necho %s >> "$RA_DIR/order"\necho ok\n' "$2" > "$1/docs/tests/$2"; }
+# Guards: the real reader counts a script's children's CPU (an awk loop the
+# script starts), so the numbers #937 cuts by are measured, not zero.
+ra="$(suite t18 pass)"
+printf '#!/usr/bin/env bash\nawk '"'"'BEGIN { for (i = 0; i < 3e7; i++) x += i }'"'"'\necho burned\n' > "$WORK/t18/docs/tests/test-02-burn.sh"
+run_suite "$ra" -- -j 2
+cpu="$(printf '%s\n' "$OUT" | sed -nE 's/.*script OK \(test-02-burn\.sh\) · [0-9]+s · ([0-9]+)s CPU$/\1/p')"
+tf="$(cat "$WORK/t18/docs/tmp/run-all-times" 2>/dev/null)"
+if [ "$RC" -eq 0 ] && [ -n "$cpu" ] && [ "$cpu" -ge 1 ] \
+   && printf '%s\n' "$OUT" | grep -qE '^▸ Suite: 2 passed, 0 failed \(of 2 scripts\) · [0-9]+s · [0-9]+s CPU · load [0-9.]+ on [0-9]+ cores$' \
+   && printf '%s\n' "$tf" | grep -qE "^[0-9]+ test-02-burn\.sh $cpu$" && printf '%s\n' "$tf" | grep -qE '^[0-9]+ test-01-pass\.sh [0-9]+$'; then
+    pass "a script's child CPU is read (${cpu}s), the totals line carries CPU and load, the times file is ELAPSED NAME CPU"
+else fail "a script's child CPU is read, the totals line carries CPU and load (cpu=${cpu:-none} rc=$RC)" "$tf
+$OUT"; fi
+ra="$(suite t18b pass pass)"
+stub_reader "$ra" slot_cpu 'case "$s" in *01*) echo 4 ;; *) echo 3 ;; esac'
+stub_reader "$ra" load_avg 'echo 999.5'
+run_suite "$ra" -- -j 1
+if printf '%s\n' "$OUT" | grep -qE '^▸ Suite: 2 passed, 0 failed \(of 2 scripts\) · [0-9]+s · 7s CPU · load 999\.5 on [0-9]+ cores$' \
+   && printf '%s\n' "$OUT" | grep -qE "^  Busy machine: load 999\.5 above [0-9]+ cores at start, so this run's elapsed time does not count against the budget\.$"; then
+    pass "total CPU sums the scripts; load above the core count prints the busy-machine note"
+else fail "total CPU sums the scripts; load above the core count prints the busy-machine note" "$OUT"; fi
+stub_reader "$(suite t18c pass)" load_avg 'echo 0.01'
+run_suite "$WORK/t18c/docs/tests/run-all.sh" -- -j 1
+if printf '%s\n' "$OUT" | grep -qF "· load 0.01 on " && ! printf '%s\n' "$OUT" | grep -qF "Busy machine"; then
+    pass "load below the core count: no busy-machine note"
+else fail "load below the core count: no busy-machine note" "$OUT"; fi
+# Guards: a machine where CPU time or the load cannot be read still runs the
+# suite and keeps its exit code; only the warnings that need the measure go.
+for want in 0 1; do
+    if [ "$want" -eq 0 ]; then ra="$(suite "t18u$want" pass)"; else ra="$(suite "t18u$want" pass fail)"; fi
+    stub_reader "$ra" slot_cpu ':'
+    stub_reader "$ra" load_avg ':'
+    run_suite "$ra" RUN_ALL_BUDGET=1 RUN_ALL_RETRY_MAX=0 -- -j 2
+    if [ "$RC" -eq "$want" ] && printf '%s\n' "$OUT" | grep -qE '^  ▸ script OK \(test-01-pass\.sh\) · [0-9]+s · unknown CPU$' \
+       && printf '%s\n' "$OUT" | grep -qE '^▸ Suite: .* · [0-9]+s · unknown CPU · load unknown on [0-9]+ cores$' \
+       && ! printf '%s\n' "$OUT" | grep -qE '^  (slow:|Busy machine)'; then
+        pass "unreadable CPU and load print unknown, skip the slow and busy lines, exit $want kept"
+    else fail "unreadable CPU and load print unknown, skip the slow and busy lines, exit $want kept (rc=$RC)" "$OUT"; fi
+done
+# Guards (breaker): a comma locale (de_DE) read as unknown — bash 4+ times
+# writes 0m1,25s and macOS sysctl writes { 4,75 … }; both decimal marks read.
+eval "$(sed -n '/^slot_cpu() {$/,/^}$/p; /^load_avg() {$/,/^}$/p' "$ROOT/docs/tests/run-all.sh")"
+printf '0m0,01s 0m0,02s\n1m2,60s 0m0,40s\n' > "$WORK/times-comma"
+printf '0m0.01s 0m0.02s\n1m2.60s 0m0.40s\n' > "$WORK/times-dot"
+mkdir -p "$WORK/lbin"
+printf '#!/bin/sh\necho "{ 4,75 6,26 13,37 }"\n' > "$WORK/lbin/sysctl"; chmod +x "$WORK/lbin/sysctl"
+if [ "$(slot_cpu "$WORK/times-comma")" = 63 ] && [ "$(slot_cpu "$WORK/times-dot")" = 63 ] \
+   && [ "$(PATH="$WORK/lbin:$PATH" load_avg)" = 4.75 ]; then
+    pass "a comma locale's times (1m2,60s) and load ({ 4,75 }) read as numbers, not unknown"
+else fail "a comma locale's times and load read as numbers" "cpu=$(slot_cpu "$WORK/times-comma") load=$(PATH="$WORK/lbin:$PATH" load_avg)"; fi
+# fail: an old two-column times file lost the slowest-first start order or stayed two-column
+ra="$(suite t18o)"; d="$WORK/t18o"
+order_script "$d" test-01-a.sh; order_script "$d" test-02-b.sh; order_script "$d" test-03-c.sh
+mkdir -p "$d/docs/tmp" "$d/ra"
+printf '1 test-01-a.sh\n9 test-02-b.sh\n5 test-03-c.sh\n' > "$d/docs/tmp/run-all-times"
+stub_reader "$ra" slot_cpu 'echo 2'
+run_suite "$ra" RA_DIR="$d/ra" -- -j 1
+tf="$(cat "$d/docs/tmp/run-all-times")"
+if [ "$RC" -eq 0 ] && [ "$(tr '\n' ' ' < "$d/ra/order")" = "test-02-b.sh test-03-c.sh test-01-a.sh " ] \
+   && [ "$(printf '%s\n' "$tf" | awk 'NF == 3 && $3 == 2' | wc -l | tr -d ' ')" = 3 ]; then
+    pass "an old ELAPSED NAME file orders the run slowest first and is rewritten as ELAPSED NAME CPU"
+else fail "an old ELAPSED NAME file orders the run slowest first and is rewritten as ELAPSED NAME CPU (rc=$RC)" "$(cat "$d/ra/order")
+$tf"; fi
+rm -f "$d/docs/tmp/run-all-times" "$d/ra/order"
+run_suite "$ra" RA_DIR="$d/ra" -- -j 1
+if [ "$RC" -eq 0 ] && [ "$(awk 'NF == 3' "$d/docs/tmp/run-all-times" | wc -l | tr -d ' ')" = 3 ]; then
+    pass "with no times file the run goes ahead and writes one in the new format"
+else fail "with no times file the run goes ahead and writes one in the new format (rc=$RC)" "$OUT"; fi
 
 # ── 14. A failed script gets one run alone ───────────────────────────────
 echo "Test 14: a script that fails beside the others and passes alone is flaky, not failed"
@@ -180,12 +257,20 @@ if grep -qF "\`RUN_ALL_TIMEOUT\` seconds (${def:-none};" "$ROOT/docs/guides/runn
     pass "running-tests.md states the same cap ($def s)"
 else fail "running-tests.md states the same cap (${def:-none})"; fi
 bud="$(sed -n 's/^BUDGET_DEFAULT=\([0-9]*\)$/\1/p' "$ROOT/docs/tests/run-all.sh")"
-if [ -n "$bud" ] && bash "$ROOT/docs/tests/run-all.sh" --help | grep -qF "RUN_ALL_BUDGET seconds (default $bud;" \
-   && grep -qF "budget of $bud seconds" "$ROOT/docs/guides/running-tests.md" \
-   && grep -qF "\`slow: <script> <N>s (budget ${bud}s)\`" "$ROOT/docs/guides/running-tests.md" \
+if [ -n "$bud" ] && bash "$ROOT/docs/tests/run-all.sh" --help | grep -qF "RUN_ALL_BUDGET CPU seconds (default $bud;" \
+   && grep -qF "budget of $bud CPU seconds" "$ROOT/docs/guides/running-tests.md" \
+   && grep -qF "\`slow: <script> <N>s CPU (budget ${bud}s)\`" "$ROOT/docs/guides/running-tests.md" \
    && grep -qF "\`RUN_ALL_BUDGET\`" "$ROOT/docs/guides/running-tests.md"; then
-    pass "--help and running-tests.md state the per-script budget ($bud s) and the slow line"
-else fail "--help and running-tests.md state the per-script budget (${bud:-none}) and the slow line"; fi
+    pass "--help and running-tests.md state the per-script CPU budget ($bud s) and the slow line"
+else fail "--help and running-tests.md state the per-script CPU budget (${bud:-none}) and the slow line"; fi
+help="$(bash "$ROOT/docs/tests/run-all.sh" --help)"
+if printf '%s\n' "$help" | grep -qF "load average at start" && printf '%s\n' "$help" | grep -qF "above the core count" \
+   && printf '%s\n' "$help" | grep -qF '"unknown"' && printf '%s\n' "$help" | tail -1 | grep -qF "Exit 0 only if" \
+   && grep -qF "load average at start" "$ROOT/docs/guides/running-tests.md" \
+   && grep -qF "above the core count" "$ROOT/docs/guides/running-tests.md" \
+   && grep -qF "\`unknown\`" "$ROOT/docs/guides/running-tests.md"; then
+    pass "--help (whole header) and running-tests.md describe the load note and unknown measures"
+else fail "--help (whole header) and running-tests.md describe the load note and unknown measures" "$help"; fi
 help="$(bash "$ROOT/docs/tests/run-all.sh" --help)"
 if printf '%s\n' "$help" | grep -qF -- "--fail-fast" && printf '%s\n' "$help" | grep -qF "rerun command" \
    && grep -qF -- "--fail-fast" "$ROOT/docs/guides/running-tests.md" && grep -qF "rerun" "$ROOT/docs/guides/running-tests.md"; then

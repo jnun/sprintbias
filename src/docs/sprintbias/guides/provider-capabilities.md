@@ -41,7 +41,7 @@ install.
 alias for `--allow` on Grok).
 
 ³ No verified USD/token budget flag on Grok. Budget is omitted at source: the
-call sites (`work`, `polish`) build `--budget` only when
+call sites (`work`, the breaker) build `--budget` only when
 `sprintbias_budget_capable` says the active tier can enforce a cap, so on Grok
 nothing is sent and nothing is warned about. The profile still drops `--budget`
 with a one-line warning as defense-in-depth for any caller that passes it.

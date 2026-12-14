@@ -82,6 +82,8 @@ sprintbias_provider_exec() {
       --name)                 [ -n "$2" ] && dropped+=("session name"); name="$2"; shift 2 ;;
       --append-system-prompt) system_prompt="$2"; shift 2 ;;
       --skip-permissions)     skip_permissions=1; shift ;;
+      # No deny patterns on Grok yet; the landing count (#891) is the guard (KK-37).
+      --deny-commands)        shift 2 ;;
       # Claude stream-json requires --verbose; Grok has no equivalent flag.
       --verbose)              shift ;;
       --)                     shift; extra_args+=("$@"); break ;;
@@ -135,6 +137,9 @@ sprintbias_provider_exec() {
 
   [ -n "$system_prompt" ] && cmd+=(--rules "$system_prompt")
   [ -n "$prompt" ]        && cmd+=(-p "$prompt")
+  # A headless pass leaves cross-session memory out; Grok has no flag that
+  # drops global instructions (~/.claude/CLAUDE.md), so those still load (KK-50).
+  [ -n "$prompt" ]        && cmd+=(--no-memory)
   cmd+=(--model "$model")
   [ -n "$max_turns" ]     && cmd+=(--max-turns "$max_turns")
   [ -n "$mapped_tools" ]  && cmd+=(--tools "$mapped_tools")
@@ -197,7 +202,7 @@ sprintbias_provider_interactive() {
       --append-system-prompt) system_prompt="$2"; shift 2 ;;
       --skip-permissions)     skip_permissions=1; shift ;;
       # Headless / one-shot flags — consume so they never leak onto the TUI.
-      --max-turns|--output-format|--budget) shift 2 ;;
+      --max-turns|--output-format|--budget|--deny-commands) shift 2 ;;
       --verbose)              shift ;;
       --)                     shift; extra_args+=("$@"); break ;;
       *)                      extra_args+=("$1"); shift ;;

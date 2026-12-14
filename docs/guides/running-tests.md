@@ -41,8 +41,8 @@ Tier		Cost		What it proves								Command
 3 Live		a few min	Real work under Claude and Grok			LIVE_SMOKE=1 bash docs/tests/smoke-live-dual-provider.sh
 
 After a code change an agent runs tier 0 and the task's **Tests**; tier 1 runs
-at plan close (`ship plan:N` runs polish, whose suite is `TEST_SUITE` in
-`docs/sprintbias.conf`) and before a release. Before a plan closes, run 0 through 2, and tier 3 when the change touches providers, setup or the spine.
+at plan close (the plan's test task runs the full suite, `TEST_SUITE` in
+`docs/sprintbias.conf`, and `ship plan:N` waits on its pass) and before a release. Before a plan closes, run 0 through 2, and tier 3 when the change touches providers, setup or the spine.
 
 ```bash
 ./sprint.sh validate              # task IDs, Depends on / Dependents tokens, duplicates
@@ -63,20 +63,33 @@ Ctrl-C, the script's whole process tree stops, so nothing it started lingers.
 
 Scripts run in parallel, one per job slot: `-j N` (or `RUN_ALL_JOBS`) sets the
 count, the CPU count by default, and `-j 1` runs one at a time. Each script's
-output is buffered and printed whole, in discovery order, with its time on its
-`script OK` / `script FAIL` line; totals, the failed list and the exit code are
-the same at any job count. The slowest scripts start first, by the last run's
-times in `run-all-times` under `docs/tmp/`. `--slowest` adds the ten slowest after the
-totals; start there when the suite grows slow.
+output is buffered and printed whole, in discovery order, with its elapsed and
+CPU seconds on its `script OK` / `script FAIL` line (`· 12s · 8s CPU`); totals,
+the failed list and the exit code are the same at any job count. The slowest
+scripts start first, by the last run's times in `run-all-times` under
+`docs/tmp/` (one `ELAPSED NAME CPU` line per script). `--slowest` adds the ten
+slowest after the totals; start there when the suite grows slow.
 
-Each script has a budget of 60 seconds in a full run at the default job
-count, the run that polish, plan close and release wait on. A script over it
-gets one line after the totals, `slow: <script> <N>s (budget 60s)`, slowest
-first; `RUN_ALL_BUDGET` sets the budget in whole seconds (`0` turns it off).
-The line is a warning and leaves the exit code; the cap stays the hard stop.
+Each script has a budget of 60 CPU seconds (user + system, the processes it
+starts included) in a full run at the default job count, the run that the
+plan's test task, plan close and release wait on. CPU time measures what a
+script costs and barely moves when the machine is busy; elapsed time doubles
+under load. A script over it gets one line after the totals,
+`slow: <script> <N>s CPU (budget 60s)`, costliest first; `RUN_ALL_BUDGET` sets
+the budget in whole CPU seconds (`0` turns it off). The line is a warning and
+leaves the exit code; the cap stays the hard stop. The totals line ends with
+the suite's elapsed time, its total CPU seconds and the load average at start
+(`· 310s · 1450s CPU · load 3.2 on 10 cores`). A run started with load
+above the core count adds `Busy machine: …`: its elapsed time does not count
+against the budget. A measure the machine cannot give reads `unknown`, and the
+warnings that need it are skipped.
+
 Bring a slow script back under budget by waiting on events in place of fixed
 sleeps, building a board once and copying it per case, and removing a case
-another script already proves; every guard stays.
+another script already proves; every guard stays. Split a script that stays
+over by section: shared setup goes in a `lib-*.sh` the parts source, each
+section becomes its own `test-<name>-<part>.sh`, and each assertion keeps its
+text. Read elapsed times from a run with no busy-machine note.
 
 Scripts that drive `work.sh` with real sleeps and many process starts slow
 each other down several times over when they run together, so they sit on the
@@ -156,10 +169,11 @@ the version bump:
   a temp folder, then `./sprint.sh status` and `./sprint.sh --version` run
   there. A failure prints the install output.
 
-A release publishes from `main` on GitHub only. After the bump the maintainer
-commits and pushes `main`, then `./release.sh publish` tags the latest commit
-on `main` `v<VERSION>` and creates the GitHub Release through `gh`.
-`release.sh` runs no git.
+The bump needs no git or GitHub: install the new `src/` with `./setup.sh
+<project>`. Publishing is optional and comes from `main` on GitHub only: the
+maintainer commits and pushes `main`, then `./release.sh publish` tags the
+latest commit on `main` `v<VERSION>` and creates the GitHub Release through
+`gh`. `release.sh` runs no git.
 
 `./release.sh --dry-run` reports both gates and runs neither. Tier 3 is one
 command, described in [dual-provider-smoke.md](./dual-provider-smoke.md); it

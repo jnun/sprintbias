@@ -19,8 +19,7 @@
 #
 # Every surface that may send a task into next/ (the sprint) shares this one
 # implementation so verdicts never drift: `work <id>` (an unvetted next/ task), `plan start`,
-# `chat` folder move, and `polish`
-# REOPEN. The only supported move is sprintbias_promote_to_sprint (or the
+# and the `chat` folder move. The only supported move is sprintbias_promote_to_sprint (or the
 # same READY_DIR=next/ init + review plan start uses in bulk).
 #
 # Requires from lib.sh: sprintbias_run, sprintbias_ai_mode, sprintbias_ai_tier,
@@ -657,7 +656,7 @@ sprintbias_promote_summary() {
 }
 
 # sprintbias_fast_parallel [STEADY] — settle the caller's PARALLEL / MAX_JOBS
-# for work and polish. STEADY=1 (a --steady flag) runs sequentially; with no
+# for work. STEADY=1 (a --steady flag) runs sequentially; with no
 # parallel flag in fast mode, run in parallel at 4 jobs; otherwise the flags
 # stand (--jobs N keeps its count).
 sprintbias_fast_parallel() {

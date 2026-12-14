@@ -25,7 +25,8 @@ docs/sprintbias/guides/doc-style.md
 
 - Runs, in order: the task's Tests; bash docs/tests/test-commands.sh and test-docs.sh;
   grep of each changed shipped file for ship.sh, src/, CONTRIBUTING and
-  "this repo"; then ./sprint.sh polish --code on the changed files
+  "this repo"; then ./sprint.sh ship <id> on the landed task, which runs
+  the breaker and its Tests
 - Product, doc and test files belong to the builder lanes: read them, never
   edit them
 - Files each defect with ./sprint.sh promote --reject <id> "what is wrong"

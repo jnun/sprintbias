@@ -18,6 +18,12 @@ Default path (no flags) checks what the runtime needs:
     config `TEST_ROOTS`); a typo, missing or out-of-root script is named with
     its task id, prose that names no script once per task. Report only: the
     exit code stays as it is
+  - each Done when line and **Tests** entry cites a targeted test: one that
+    cites the whole-codebase suite (config `TEST_SUITE`, else the map's
+    **Test:** command) with no filter arguments is named with its task and
+    line, and the fix: cite the targeted test, since the platform suite runs
+    on its own. A human test (**Owner**: human) and a task whose only
+    **Tests** entry is the suite are exempt. Report only
 
 A `done/` task gets only the ID checks. **Dependents** is the reverse of
 **Depends on**: graph metadata, while the folder stays the status. `Depends

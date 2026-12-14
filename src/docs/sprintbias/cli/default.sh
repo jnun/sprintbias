@@ -29,7 +29,7 @@ sprintbias_provider_exec() {
       --max-turns)           [ -n "$2" ] && dropped+=("turn caps");         shift 2 ;;
       --output-format)       [ -n "$2" ] && dropped+=("JSON output");       shift 2 ;;
       --append-system-prompt) system_prompt="$2"; shift 2 ;;
-      --permissions|--name)  shift 2 ;;
+      --permissions|--name|--deny-commands) shift 2 ;;
       --skip-permissions)    shift ;;
       --)                    shift; extra_args+=("$@"); break ;;
       *)                     extra_args+=("$1"); shift ;;

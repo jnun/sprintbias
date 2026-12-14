@@ -71,8 +71,8 @@ has   "final message prints Deleted"       "$PR" "then your **Deleted** lines"
 has   "plan-Goal conflict is held"         "$PR" "A conflict with another open plan's Goal is held as one discuss-file line."
 n="$(count "$PR" 'We build by `docs/sprintbias/guides/build.md`')"
 if [ "$n" -eq 1 ]; then ok "Build policy line exactly once"; else bad "Build policy line exactly once (got $n)"; fi
-lacks "no copy of the steps' text"         "$PR" "Delete the part or step"
-lacks "no copy of the steps' text (2)"     "$PR" "Simplify only what survived"
+lacks "no copy of the steps' text"         "$PR" "Keep a requirement only if"
+lacks "no copy of the steps' text (2)"     "$PR" "Use the fewest parts"
 has   "product owner first"                "$PR" "**Pass 1 — Product Owner: does the plan solve the big problem?**"
 has   "architect second"                   "$PR" "**Pass 2 — Chief Platform Architect: the best way to build it"
 before "product pass before the build pass" "$PR" "Pass 1 — Product Owner" "Pass 2 — Chief Platform Architect"
@@ -196,6 +196,18 @@ has   "section-form line"                  "$C" "under its section when the line
 has   "legacy Invariants line is Build"    "$C" "for Build an old map's **Invariants:** line names it"
 has   "named but missing doc"              "$C" "A named doc that is missing is created at that path"
 has   "no map yet"                         "$C" "with no map yet, name \`./sprint.sh profile\` to make one"
+
+echo "The five steps, said the same way in build.md and CLAUDE.md"
+# guards: the product (build.md) and the dev repo (CLAUDE.md) drifting into two
+# wordings of the steps (task 929).
+step_names() { grep -oE '\*\*(Question|Delete|Simplify|Speed up|Automate)\.\*\*' "$1" | tr '\n' '|'; }
+want='**Question.**|**Delete.**|**Simplify.**|**Speed up.**|**Automate.**|'
+for f in "$SB/guides/build.md" "$ROOT/CLAUDE.md"; do
+    # CLAUDE.md is git-ignored: a fresh clone has none to compare.
+    [ -f "$f" ] || { echo "  SKIP: $(basename "$f") absent"; continue; }
+    got="$(step_names "$f")"
+    if [ "$got" = "$want" ]; then ok "$(basename "$f"): five step names in order"; else bad "$(basename "$f"): five step names in order (got $got)"; fi
+done
 
 echo "Manual"
 has   "manual: correction becomes a policy line" "$(cat "$ROOT/DOCUMENTATION.md")" "a correction settled in chat becomes a line there"

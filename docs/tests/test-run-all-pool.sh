@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Test: docs/tests/run-all.sh — the parallel pool (-j N, RUN_ALL_JOBS),
-# per-script times, --slowest, RUN_ALL_BUDGET and the run-alone list.
+# per-script elapsed and CPU times, --slowest, RUN_ALL_BUDGET (CPU seconds,
+# by a stubbed reader) and the run-alone list.
 # Covers: each result line carries its time and --slowest lists the slowest
 # after the totals; a script over RUN_ALL_BUDGET gets a slow: line after the
 # totals and a fast one none, and a bad budget exits 2; -j 4 prints the same
@@ -18,27 +19,37 @@ set -euo pipefail
 echo "▸ test-run-all-pool.sh"
 
 # ── 8. Per-script times and --slowest ─────────────────────────────────────
-echo "Test 8: each result line carries its time; --slowest lists the slowest"
+echo "Test 8: each result line carries its elapsed and CPU time; --slowest lists the slowest"
 ra="$(suite t8 pass sleep2)"
-run_suite "$ra" RUN_ALL_TIMEOUT=30 RUN_ALL_BUDGET=1 -- -j 1 --slowest
-if printf '%s\n' "$OUT" | grep -qE "script OK \(test-02-sleep2\.sh\) · [2-9]s$" \
-   && printf '%s\n' "$OUT" | grep -qE "script OK \(test-01-pass\.sh\) · [0-9]+s$"; then
-    pass "OK lines end with the script's time (sleep2 took 2s or more)"
-else fail "OK lines end with the script's time" "$OUT"; fi
+# A sleep costs no CPU, so a stubbed reader gives sleep2 a CPU figure over
+# the budget and the quick script none.
+stub_reader "$ra" slot_cpu 'case "$s" in *sleep2*) echo 9 ;; *) echo 0 ;; esac'
+run_suite "$ra" RUN_ALL_TIMEOUT=30 RUN_ALL_BUDGET=5 -- -j 1 --slowest
+if printf '%s\n' "$OUT" | grep -qE "script OK \(test-02-sleep2\.sh\) · [2-9]s · 9s CPU$" \
+   && printf '%s\n' "$OUT" | grep -qE "script OK \(test-01-pass\.sh\) · [0-9]+s · 0s CPU$"; then
+    pass "OK lines end with the script's elapsed and CPU time (sleep2 took 2s or more)"
+else fail "OK lines end with the script's elapsed and CPU time" "$OUT"; fi
 slow="$(printf '%s\n' "$OUT" | sed -n '/^  Slowest:/,$p')"
 if [ "$(printf '%s\n' "$slow" | sed -n 2p | awk '{print $2}')" = "test-02-sleep2.sh" ] \
    && printf '%s\n' "$slow" | grep -qF "test-01-pass.sh" \
    && [ "$(printf '%s\n' "$OUT" | grep -n 'Slowest:' | cut -d: -f1)" -gt "$(printf '%s\n' "$OUT" | grep -n 'Suite:' | cut -d: -f1)" ]; then
     pass "--slowest lists the slowest first, after the totals"
 else fail "--slowest lists the slowest first, after the totals" "$OUT"; fi
-# Guards: a script over the time budget is named after the totals, so the
-# suite's slow scripts show in every run; the warning leaves the exit code.
+# Guards: a script over the CPU budget is named after the totals, so the
+# suite's costly scripts show in every run; the warning leaves the exit code.
 slowl="$(printf '%s\n' "$OUT" | grep '^  slow: ' || true)"
-if [ "$RC" -eq 0 ] && printf '%s\n' "$slowl" | grep -qE '^  slow: test-02-sleep2\.sh [2-9]s \(budget 1s\)$' \
+if [ "$RC" -eq 0 ] && printf '%s\n' "$slowl" | grep -qxF '  slow: test-02-sleep2.sh 9s CPU (budget 5s)' \
    && ! printf '%s\n' "$slowl" | grep -qF "test-01-pass.sh" \
    && [ "$(printf '%s\n' "$OUT" | grep -n '^  slow:' | cut -d: -f1)" -gt "$(printf '%s\n' "$OUT" | grep -n 'Suite:' | cut -d: -f1)" ]; then
-    pass "RUN_ALL_BUDGET=1: the slow script gets its slow line after the totals, the fast one none, exit 0"
-else fail "RUN_ALL_BUDGET=1: the slow script gets its slow line after the totals, the fast one none, exit 0 (rc=$RC)" "$OUT"; fi
+    pass "RUN_ALL_BUDGET=5: the costly script gets its CPU slow line after the totals, the cheap one none, exit 0"
+else fail "RUN_ALL_BUDGET=5: the costly script gets its CPU slow line after the totals, the cheap one none, exit 0 (rc=$RC)" "$OUT"; fi
+ra8b="$(suite t8b pass sleep2)"
+stub_reader "$ra8b" slot_cpu 'case "$s" in *pass*) echo 3 ;; *) echo 0 ;; esac'
+run_suite "$ra8b" RUN_ALL_TIMEOUT=30 RUN_ALL_BUDGET=1 -- -j 1
+if [ "$RC" -eq 0 ] && printf '%s\n' "$OUT" | grep -qxF '  slow: test-01-pass.sh 3s CPU (budget 1s)' \
+   && ! printf '%s\n' "$OUT" | grep -qF "slow: test-02-sleep2.sh"; then
+    pass "the budget reads CPU seconds: a 2s sleep at 0s CPU is under a 1s budget, a quick 3s-CPU script over it"
+else fail "the budget reads CPU seconds, not elapsed (rc=$RC)" "$OUT"; fi
 run_suite "$ra" RUN_ALL_TIMEOUT=30 -- -j 1
 if ! printf '%s\n' "$OUT" | grep -qF "Slowest:"; then pass "no Slowest list without --slowest"
 else fail "no Slowest list without --slowest" "$OUT"; fi
@@ -52,7 +63,7 @@ else fail "RUN_ALL_BUDGET=x is refused with exit 2 (rc=$RC)" "$OUT"; fi
 # ── 9. -j 4 matches -j 1, apart from times ────────────────────────────────
 echo "Test 9: a pass, a fail and a time-out at -j 1 and -j 4"
 ra="$(suite t9 hang-tree pass fail sleep2)"
-strip() { sed -E 's/ · [0-9]+s$//; s/  jobs=[0-9]+$//'; }
+strip() { sed -E 's/ · [0-9]+s · ([0-9]+s|unknown) CPU( · load .*)?$//; s/  jobs=[0-9]+$//' | grep -v '^  Busy machine:'; }
 run_suite "$ra" RUN_ALL_TIMEOUT=3 -- -j 1
 one="$(printf '%s\n' "$OUT" | strip)"; rc1=$RC
 run_suite "$ra" RUN_ALL_TIMEOUT=3 -- -j 4

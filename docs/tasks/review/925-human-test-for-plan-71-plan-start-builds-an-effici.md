@@ -24,8 +24,11 @@ each one that does not, add one `- fail:` line under Results below.
 
 **1. A worker waiting on its own tests lands in one run.**
 
-- [ ] #920: On a live Claude Code `./sprint.sh work plan <N>` run, a worker that backgrounds a slow test and ends its turn lands its task in one run: the job outlives the CLI's end, and the resume reads its exit code and output tail. The stub test proves the harness side; whether Claude Code leaves a backgrounded job running when its `-p` session ends is proved only live.
-- [ ] #920 assumed: Claude Code keeps a backgrounded tool command running after its `-p` session ends, and its stdout is a file (its background output file) or a redirect in the command; when it is a pipe, the resume says the output was unreadable. Proved only live (## Signoff).
+- [x] #920: On a live Claude Code `./sprint.sh work plan <N>` run, a worker that backgrounds a slow test and ends its turn lands its task in one run: the job outlives the CLI's end, and the resume reads its exit code and output tail. The stub test proves the harness side; whether Claude Code leaves a backgrounded job running when its `-p` session ends is proved only live.
+- [ ] #920 assumed: the resume gets the background job's output. The stub test cannot prove this; only a live Claude Code run can. When the run waits on a job, it reads the job's exit code from its own record and the last 40 lines of output from the job's stdout file. That works when stdout is a file: Claude Code's background output file, or a redirect in the command (`… > test.log`). When stdout is a pipe (`… | tee test.log`), the run cannot read it, so the resume gives the command and exit code and says "Output: unreadable (it went to a pipe or a terminal, not a file)". Check it in the run from the line above:
+  - The run journal (`docs/tmp/run-work-*.jsonl`) has a `proof_waiting` event for the task, with the job's real exit code (not `?`) and the seconds it waited.
+  - In the task's log, the resumed worker acts on the test result (it names the pass or the failure) instead of starting the slow suite again.
+  - Optional pipe case: have a worker run its slow test as `… | tee test.log` in the background. The run still waits and resumes once, and the resumed worker says it could not read the output and reads `test.log` itself.
 
 ## Results
 

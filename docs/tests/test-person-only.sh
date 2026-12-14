@@ -264,7 +264,9 @@ is    "…stamped READY"                    "$(grep -c '^\*\*Status: READY\*\*' 
 is    "…with Owner: human"                "$(yn sprintbias_is_person_task docs/tasks/backlog/81-store.md)" "y"
 has   "plan start prints the reason"      "$out" "yours → stays in backlog/: 81-store.md"
 lacks "plan start: no untestable BLOCKED" "$out" "names no test or command"
-out="$(cd "$B" && bash docs/sprintbias/scripts/plan.sh start 8 </dev/null 2>&1 || true)"
+# The re-run goes through the stub too: the organize pass is an AI step, and the
+# real CLI here made the test flaky (task 944).
+out="$( (cd "$B" && env_clean SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$STUB" bash docs/sprintbias/scripts/plan.sh start 8 </dev/null 2>&1) || true)"
 has   "plan start re-run: an Owner: human member stays and is named" "$out" "yours (**Owner**: human), stays in backlog/: #81"
 has   "plan start names each person-only step up front" "$out" "You need to do #81 App store before plan 8 can close → ./sprint.sh ship --accept 81"
 has   "…one line each"                    "$out" "You need to do #82 App store copy before plan 8 can close → ./sprint.sh ship --accept 82"

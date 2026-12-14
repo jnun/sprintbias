@@ -16,7 +16,7 @@ map's **Test:** line, adds to these and wins where they differ.
 - Trial runs, scratch scripts, fixtures and output made only to try something go in the session's scratch folder `docs/tmp/scratch/<task id or lane>/` (`$SPRINTBIAS_SCRATCH`) or elsewhere in `docs/tmp/`, which git ignores; the project's test folder keeps only tests that prove a Done when line or a fixed defect.
 - Each test case names, in one line, the real failure or user scenario it guards (a `- fail:` line, a breaker case, a bug report, or a step a person takes), never a guess about what might break.
 - Log a failing test under ## Test log, explain it and fix it before the task lands.
-- A check only a person can make goes under ## Signoff (human) and moves into the plan's human test.
+- A check only a person can make goes under ## Signoff (human) and moves into the plan's human test once the plan's tests pass.
 
 ## Rule format
 

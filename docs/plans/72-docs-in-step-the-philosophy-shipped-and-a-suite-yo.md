@@ -35,6 +35,9 @@ measured on CPU time, not on a busy machine's clock.
 - #929 — Ship the SprintBias philosophy: mantra and bias for done in the manual, the five steps reworded in build.md
 - #931 — The full suite reports each script's CPU seconds and the machine's load
 - #941 — Tests for plan 72: Docs in step, the philosophy shipped, and a suite you can measure
+- #943 — Fix plan 72: bash -c 'grep -n "\ fails (fix for the full suite)
+- #944 — Fix plan 72: bash docs/tests/test-person-only.sh is flaky (fix for the full suite)
+- #945 — Fix plan 72: bash docs/tests/test-work-parallel.sh is flaky (fix for the full suite)
 
 ## Decided
 
@@ -58,3 +61,9 @@ A plan lists task IDs; members stay in their own lifecycle folders, and the
 plan's state reads from theirs. Keep it plain text — no emoji, color, or ASCII art.
 See docs/sprintbias/guides/doc-style.md
 -->
+
+## Fix pass
+
+- Round 1 · 2026-12-13 · `bash -c 'grep -n "\` → #943 (bug)
+- Round 2 · 2026-12-13 · `bash docs/tests/test-person-only.sh` → #944 (bug)
+- Round 3 · 2026-12-13 · `bash docs/tests/test-work-parallel.sh` → #945 (bug)

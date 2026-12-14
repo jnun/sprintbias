@@ -62,7 +62,7 @@ Examples:
   ./sprint.sh config set FAST on              # fast mode for this machine
   ./sprint.sh config set MODEL_WORK opus      # pin the model work uses
   ./sprint.sh config set MODEL_WORK ""        # clear the pin
-  ./sprint.sh config set TEST_SUITE "npm test" # the full suite polish runs
+  ./sprint.sh config set TEST_SUITE "npm test" # the full suite each plan's test task runs
   ./sprint.sh config set BREAK off            # "" clears a team key to its default
 
 See: ./sprint.sh help config
@@ -197,8 +197,8 @@ cmd_set() {
   case "$key" in
     BREAK)
       case "$value" in
-        ""|on|plan|off) ;;
-        *) echo -e "${RED}BREAK is on, plan or off (got '${value}'; \"\" clears it).${NC}" >&2; exit 1 ;;
+        ""|on|off) ;;
+        *) echo -e "${RED}BREAK is on or off (got '${value}'; \"\" clears it).${NC}" >&2; exit 1 ;;
       esac
       ;;
     PROOF_RERUNS|WORK_TIMEOUT|TEST_TIMEOUT)

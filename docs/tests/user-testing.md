@@ -23,11 +23,11 @@ exactly what the run changed. Each step sets up the next.
 - [ ] A second small task, and `./sprint.sh newplan "<name>" <id1> <id2>` → a plan with Status READY.
 
 **3. One command runs it to sign-off**
-- [ ] `./sprint.sh work` (it runs every READY plan; to run only this one, `./sprint.sh work plan <id>`) → it starts the plan, builds both tasks, polishes them, and ends with a sign-off list: what is ready, what needs you and why, and the exact commands.
+- [ ] `./sprint.sh work` (it runs every READY plan; to run only this one, `./sprint.sh work plan <id>`) → it starts the plan, builds both tasks, runs the plan's test task, and ends with a sign-off list: what is ready, what needs you and why, and the exact commands.
 - [ ] While it runs you can tell what it is doing and how far along it is; nothing sits silent for minutes.
 - [ ] Both tasks are in `review/`, each with `## Completed`, a `**Proof**:` line and its `- Decided:` calls.
 - [ ] `git diff` holds the change you asked for, and it works when you try it yourself.
-- [ ] Nothing filed a task you didn't need: anything polish fixed is a `- Decided: fixed …` line, and a new task exists only for a step that needs you.
+- [ ] Nothing filed a task you didn't need: anything the breaker fixed is a `- Decided: fixed …` line, and a new task exists only for a step that needs you.
 - [ ] Afterwards `pgrep -fl 'claude|grok'` shows no SprintBias session still running.
 
 **4. Interruptions**
@@ -99,7 +99,7 @@ to that area. Each line is an action and what you should see.
 - `plan start <id>` → gates members into `next/`, Status becomes STARTED; an underdefined member stays in `blocked/` with its `chat <id>` line.
 - `plan check <id>` → STARTED / LANDED / SIGNED OFF and each member's standing; moves nothing.
 - `work plan <id>` → starts the plan if needed and works only its tasks; other `next/` tasks wait.
-- `ship plan:<id>` → signs off a plan polish left green: one approval moves its members to `done/`; it refuses, with the reason, until polish has run.
+- `ship plan:<id>` → signs off a plan whose test task passed: one approval moves its members to `done/`; with the test task's pass missing or stale it runs it first, and a failure files fixes and moves nothing.
 - `plan done <id>` → retires the plan into `docs/history/`.
 - `history` lists it; `history --since <date>` prints release notes.
 
@@ -109,8 +109,8 @@ to that area. Each line is an action and what you should see.
 - A task the AI cannot start → lands in `blocked/` with `## Outcome` and a reason; never left half-done.
 - Kill the AI CLI mid-task → task stays in `doing/` stamped `failed`, with a resume command; it does not go to `blocked/`.
 - Every run ends listing its `- Decided:` calls; `newtask "<the change you want>"` is offered to change one.
-- The breaker runs after each landing and the polish pass after the plan lands; `work --no-break` skips both. `work --safe` makes polish report and file instead of fixing.
-- `polish` sweeps `review/`; `polish <id>` polishes one landed task; `polish --break <id>` runs the breaker alone.
+- The breaker runs after each landing, and the plan's test task after every member lands (each failure goes to the fix pass); `work --no-break` skips the breaker.
+- `ship <id>` runs the breaker by hand on a task with no **Breaker** line, then its Tests.
 - `ship --reject <id> "class: case"` → files a linked fix task, holds the original, adds a line to `## Known edges`.
 - `work <id>` on a `next/` task with no READY stamp gates it first, then works it.
 

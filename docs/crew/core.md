@@ -1,12 +1,12 @@
 # Crew: Core
 
-**Role**: Owns the engine: lib.sh and the scripts that run work, gate, polish, promote and crew
+**Role**: Owns the engine: lib.sh and the scripts that run work, gate, ship and crew
 **Lead**: no
 
 ## Job
 
 Builds and fixes how SprintBias runs a task from next/ to done/: the prompts
-each phase sends, the gate, the breaker and proof loop, promote, and the
+each phase sends, the gate, the breaker and proof loop, ship, and the
 project-map helpers in lib.sh. Most plans run through this lane, so it lands
 each task whole and moves to the next the moment its proof passes.
 
@@ -20,8 +20,8 @@ docs/sprintbias/lib.sh: only the functions the task's References name
 ## May touch
 
 - docs/sprintbias/lib.sh, except the profile check functions (profile owns them)
-- docs/sprintbias/scripts/: work.sh, gate-lib.sh, polish.sh, promote.sh,
-  crew.sh, plan-check.sh, loop.sh, and any script no other lane names
+- docs/sprintbias/scripts/: work.sh, gate-lib.sh, ship.sh, signoff-lib.sh,
+  crew.sh, plan-check.sh, and any script no other lane names
 - New and existing docs/tests/ scripts for these, and docs/tests/fixtures/
 - Every other surface its task's Done when names (shipped guides, manual,
   help pages, CHANGELOG.md), so the task lands whole; its **Touching:** line

@@ -310,14 +310,15 @@ it has no registry row or help page. It is the maintainer's, run by hand. It
 differs from `./sprint.sh ship`, which takes a finished task to `done/`;
 `./release.sh` ships the framework itself to users.
 
-A release is two runs, with the maintainer's own commit and push of `main`
-between them. `release.sh` runs no git: it reads and writes GitHub through
-`gh` (signed in), so only what is pushed to `main` can become a release.
+`./release.sh` bumps and mirrors offline; install the result with `./setup.sh
+<project>`. Publishing is optional: after the maintainer pushes `main`,
+`./release.sh publish` reads and writes GitHub through `gh` (signed in), so
+only what is pushed to `main` can become a release. `release.sh` runs no git.
 
 Step						Who				Does
-./release.sh [patch|minor|major]	release.sh		Checks on GitHub: the current version's tag is there, `src/VERSION` matches `main`, the next tag is free; any miss stops it before a file changes. Then the suite gate, the mirror `docs/` → `src/`, the install gate, the bump of `src/VERSION`, and the CHANGELOG roll to `## <version> — <date>`. Ends naming steps 2 and 3
-commit and push `main`		the maintainer	Review, commit the release, push `main`
-./release.sh publish		release.sh		Reads `main` on GitHub: its latest commit, `src/VERSION` and CHANGELOG. When that version has no tag yet, `gh` creates the tag `v<VERSION>` on that commit and the GitHub Release with that version's CHANGELOG section. Changes no file
+./release.sh [patch|minor|major]	release.sh		Needs no git or GitHub. The suite gate, the mirror `docs/` → `src/`, the install gate, the bump of `src/VERSION`, and the CHANGELOG roll to `## <version> — <date>`. Ends naming `setup.sh` and the optional publish
+commit and push `main`		the maintainer	Optional: review, commit the release, push `main`
+./release.sh publish		release.sh		Optional. Reads `main` on GitHub: its latest commit, `src/VERSION` and CHANGELOG. When that version has no tag yet, `gh` creates the tag `v<VERSION>` on that commit and the GitHub Release with that version's CHANGELOG section. Changes no file
 
 Flag / form					Does
 --dry-run					Shows what the run would do and what would block it; changes nothing. Works on both runs
@@ -332,10 +333,8 @@ Test suite, install		yes				no
 git commit, push or tag	no				no
 Tag and GitHub Release	no				yes
 
-The pair locks itself: the next `./release.sh` stops with `v<X> is not
-published yet` until `publish` has run. Installs pin their GitHub sync
-workflows to the published tag (`setup.sh` `github_pin`), so an unpublished
-release leaves every new install on `@main`. Locked by
+Installs pin their GitHub sync workflows to the published tag (`setup.sh`
+`github_pin`), so an unpublished version installs on `@main`. Locked by
 `docs/tests/test-release-tag.sh`; the steps in full are in `CONTRIBUTING.md`.
 
 ---

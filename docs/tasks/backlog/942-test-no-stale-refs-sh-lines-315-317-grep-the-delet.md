@@ -1,15 +1,15 @@
-# Task 886: Bring `docs/project.md` in step with finished work
+# Task 942: test-no-stale-refs.sh lines 315-317 grep the deleted promote.md, promote.sh and edges.sh, so every run prints 'No such file or directory' noise
 
 **Feature**: none
-**Created**: 2026-12-11
+**Created**: 2026-12-13
 **Plan**: none
-**From plan**: none
+**From plan**: 72
 **Depends on**: none
 **Dependents**: none
 **Parent**: none
 **Fixes**: none
 **Crew**: none
-**Tests**: none
+**Tests**: bash docs/tests/test-no-stale-refs.sh
 **Refined**: 0
 **Reworked**: 0
 
@@ -22,15 +22,11 @@
 
 ## Problem
 
-Work in review changed what project documents describe, or found gaps in
-them (a missing term, a moved source). Each item under ## Follow-ups names
-the document, what must change, and the task it came from.
+`docs/tests/test-no-stale-refs.sh` lines 315-317 list `docs/sprintbias/help/promote.md`, `scripts/promote.sh` and `scripts/edges.sh`, which no longer exist, so each run prints three `grep: … No such file or directory` lines and that check scans files that are gone (promote became ship; its pages are ship.md, ship.sh, signoff-lib.sh). Found by #928.
 
 ## Done when (automated)
 
-- [ ] Every item under ## Follow-ups is resolved: the named document states
-      the current facts, or the item is struck with a one-line reason.
-- [ ] Project-map items are settled: `./sprint.sh profile check` is clean.
+- [ ] `bash docs/tests/test-no-stale-refs.sh` prints no `No such file or directory` line, and the check at line 315 scans the live ship files in place of promote and edges. `bash docs/tests/test-no-stale-refs.sh`
 
 ## Signoff (human)
 
@@ -69,10 +65,3 @@ the document, what must change, and the task it came from.
        ### Assumptions
        ### Doc follow-ups
 -->
-
-<!-- sb:doc-followups -->
-## Follow-ups
-
-- [ ] `docs/project.md` — ## Known edges says test-work-landing.sh "runs near its 100 s bound"; it ran 71 s in the full run after the split, so the edge is stale; refresh with `./sprint.sh profile`. (from #878)
-- [ ] `docs/project.md` — ## Known edges says `test-work-landing.sh` runs near its 100 s bound; alone it now runs in about 17 s, and #883 owns the under-60 s outcome. Refresh with ./sprint.sh profile. (from #882)
-- [ ] `docs/project.md` — ## Known edges says test-work-landing.sh runs near its 100 s bound; it ran in about 17 s alone (#882) and green in both full runs here. Task #880 brings project.md in step. (from #883)

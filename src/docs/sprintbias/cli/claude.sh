@@ -261,7 +261,7 @@ sprintbias_provider_exec() {
   # ── Parse provider-neutral arguments ──────────────────────────────
   local prompt="" model="" max_turns="" tools="" permissions=""
   local output_format="" budget="" name="" system_prompt=""
-  local skip_permissions=0 resume_from=""
+  local skip_permissions=0 resume_from="" deny_commands=""
   local -a extra_args=()
   # What stopped the pass, for the run layer's turn-limit continuation (lib.sh
   # _sprintbias_continue): max_turns | budget | empty; and its session id.
@@ -279,6 +279,7 @@ sprintbias_provider_exec() {
       --name)                name="$2";          shift 2 ;;
       --append-system-prompt) system_prompt="$2"; shift 2 ;;
       --resume-session)      resume_from="$2";   shift 2 ;;
+      --deny-commands)       deny_commands="$2"; shift 2 ;;
       --skip-permissions)    skip_permissions=1; shift ;;
       # Callers must not need Claude-only flags; profiles own them. Drop if
       # a legacy call site still passes --verbose (we re-add when stream-json).
@@ -326,6 +327,26 @@ sprintbias_provider_exec() {
   local max_retries="${SPRINTBIAS_RETRIES:-2}"
   local wait_s="${SPRINTBIAS_RETRY_WAIT:-60}"
   [ -n "$prompt" ] || max_retries=0
+  # --setting-sources leaves auto-memory on; this keeps it out of a headless
+  # pass, for this call and what it starts only (KK-50).
+  if [ -n "$prompt" ]; then local -x CLAUDE_CODE_DISABLE_AUTO_MEMORY=1; fi
+
+  # ── Removed tools (KK-37) ─────────────────────────────────────────
+  # The session-scheduling tools do nothing in -p and spend turns waiting. A
+  # headless pass also leaves commit and push to the person (#905 drops user
+  # hooks); git mv, add and rm stay. Each --deny-commands line (a command a
+  # shell would run, e.g. the whole suite) becomes a Bash prefix pattern.
+  local deny="ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger" dc g
+  if [ -n "$prompt" ]; then
+    deny="$deny,Bash(git commit:*),Bash(git push:*)"
+    for g in "-C" "-c"; do
+      deny="$deny,Bash(git $g * commit),Bash(git $g * commit *),Bash(git $g * push),Bash(git $g * push *)"
+    done
+  fi
+  while IFS= read -r dc; do
+    case "$dc" in ''|*,*|*'('*|*')'*) continue ;; esac
+    deny="$deny,Bash($dc:*)"
+  done <<< "$deny_commands"
 
   local resume_prompt="Our connection broke mid-response and this session has been resumed. Review the conversation above and pick up exactly where you left off — do not redo completed work. If no prior progress is visible, start the task from the beginning using the original instructions. The original output requirements still apply."
 
@@ -358,6 +379,10 @@ sprintbias_provider_exec() {
     fi
     # A fresh pass carries the system prompt beside its opening message.
     [ -z "$session" ] && [ -n "$system_prompt" ] && cmd+=(--append-system-prompt "$system_prompt")
+    # A headless pass loads the project's settings and CLAUDE.md only: the
+    # person's ~/.claude/CLAUDE.md, user settings, user hooks and auto-memory
+    # stay out (KK-50), so a run behaves the same on every machine.
+    [ -n "$prompt" ] && cmd+=(--setting-sources project,local)
 
     # Coerce Grok-only model ids if a caller bypassed lib resolve.
     if declare -F sprintbias_coerce_model >/dev/null 2>&1; then
@@ -368,9 +393,9 @@ sprintbias_provider_exec() {
     cmd+=(--model "$model")
     [ -n "$max_turns" ]        && cmd+=(--max-turns "$max_turns")
     [ -n "$tools" ]            && cmd+=(--allowedTools "$tools")
-    # --allowedTools only pre-approves; a headless run removes the
-    # session-scheduling tools, which do nothing in -p and spend turns waiting.
-    cmd+=(--disallowedTools "ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger")
+    # --allowedTools only pre-approves; --disallowedTools removes, under
+    # --dangerously-skip-permissions too.
+    cmd+=(--disallowedTools "$deny")
     [ -n "$effective_format" ] && cmd+=(--output-format "$effective_format")
     [ -n "$budget" ]           && cmd+=(--max-budget-usd "$budget")
     [ -n "$name" ]             && cmd+=(--name "$name")
@@ -578,7 +603,7 @@ sprintbias_provider_interactive() {
       --skip-permissions)     skip_permissions=1; shift ;;
       # Print-only / one-shot flags are meaningless in a live session — consume
       # them so they never leak onto the interactive command line.
-      --max-turns|--output-format|--budget) shift 2 ;;
+      --max-turns|--output-format|--budget|--deny-commands) shift 2 ;;
       --verbose)              shift ;;
       --)                     shift; extra_args+=("$@"); break ;;
       *)                      extra_args+=("$1"); shift ;;

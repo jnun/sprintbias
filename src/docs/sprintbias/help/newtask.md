@@ -12,8 +12,8 @@ Pass an optional feature name as the second argument to set the task's
 --from-plan N sets **From plan**: N — the task came out of plan N's work (a
 rework decided while reviewing it, a delta, a put-off item, an enhancement).
 It stays out of plan N; once plan N is done, `./sprint.sh newplan "…" from:N`
-groups every such follow-up into the next plan. chat plan, plan think, and
-polish set it for you.
+groups every such follow-up into the next plan. chat plan and plan think
+set it for you.
 
 --fixes N (or #N) files a fix for existing task N: it sets **Fixes**: #N and
 **Found by** (`agent` inside an AI agent session, else `person`).

@@ -224,6 +224,362 @@ _files_step() {
   _files_line "$extra" "$(_files_held "$name" "$extra")"
 }
 
+# ── New files: a file the session added outside docs/tmp/ is named, or held ──
+# _new_list -> the untracked files, sorted (git lists them in path order); 1 outside git.
+_new_list() { git ls-files --others --exclude-standard 2>/dev/null; }
+# _new_snap NAME — keep the untracked list from before NAME's first session (.untracked-NAME,
+# removed when it lands), so a resume or a held task's next run compares with the same start.
+# Outside git no snapshot is kept, and the New files step reads skipped.
+_new_snap() {
+  local snap="$LOG_DIR/.untracked-${1%.md}"
+  [ ! -f "$snap" ] || return 0
+  _new_list > "$snap" || rm -f "$snap"
+  return 0
+}
+# _new_named FILE -> FILE's **Tests**, **Touching:**, ## Done when and ### Files changed text,
+# one line, each path between spaces (backticks, commas, brackets and a leading ./ dropped).
+_new_named() {
+  awk '/^\*\*(Tests|Touching:?)\*\*/ { b = b $0 "\n"; next }
+       /^## Done when/ || /^### Files changed/ { in_s = 1; b = b $0 "\n"; next }
+       /^#/ { in_s = 0 } in_s { b = b $0 "\n" }
+       END { gsub(/[][`,()\t\n]/, " ", b); gsub(/ +\.\//, " ", b); printf "  %s ", b }' "$1" 2>/dev/null
+}
+# _new_added NAME — true when the untracked list differs from .untracked-NAME; sets _NEW_NOW
+# to the list, in this shell with no fork, so an unchanged tree costs one git call.
+_new_added() {
+  local old="" now="$LOG_DIR/.untracked-${1%.md}.now"
+  _new_list > "$now"; IFS= read -rd '' _NEW_NOW < "$now" || true
+  IFS= read -rd '' old < "$LOG_DIR/.untracked-${1%.md}" || true
+  [ "$_NEW_NOW" != "$old" ]
+}
+# _new_strays NAME -> each file in _NEW_NOW and not in .untracked-NAME, outside docs/tmp/ and
+# docs/tasks/, that NAME's file does not name (a path or a folder above it) nor another doing/
+# or review/ task file holds (a neighbor's own work).
+_new_strays() {
+  local snap="$LOG_DIR/.untracked-${1%.md}" f named p d hit
+  f="$(_task_where "$1")" && [ -n "$f" ] || return 0
+  named="$(_new_named "$f")"
+  printf '%s' "$_NEW_NOW" | LC_ALL=C comm -13 "$snap" - | while IFS= read -r p; do
+    case "$p" in ""|docs/tmp/*|docs/tasks/*) continue ;; esac
+    hit=0; d="$p"
+    while :; do
+      case "$named" in *" $d "*|*" $d/ "*) hit=1; break ;; esac
+      case "$d" in */*) d="${d%/*}" ;; *) break ;; esac
+    done
+    [ "$hit" -eq 1 ] && continue
+    for d in "$WORKING_DIR"/*.md "$REVIEW_DIR"/*.md; do
+      [ -f "$d" ] && [ "${d##*/}" != "${f##*/}" ] && grep -qF -- "$p" "$d" && { hit=1; break; }
+    done
+    [ "$hit" -eq 1 ] || printf '%s\n' "$p"
+  done
+}
+_new_nudge() {
+  printf "You added files that your task does not name:
+%s
+For each file: when it is kept work, list it under ### Files changed; when it is
+a trial, probe or throwaway, move it to %s. End with the JSON result." \
+    "$(printf '%s\n' "$1" | sed '/^$/d; s/^/- /')" "${2:-docs/tmp/scratch/}"
+}
+# _new_step NAME LOG — the New files landing step: one line, one repair round, and the paths
+# still unnamed in .strays-NAME, which holds NAME in doing/ (_hold_strays). No snapshot, skipped.
+_new_step() {
+  local name="$1" log="$2" strays id
+  id="${name%%-*}"; [ ! -f "$LOG_DIR/.strays-${name%.md}" ] || rm -f "$LOG_DIR/.strays-${name%.md}"
+  if [ ! -f "$LOG_DIR/.untracked-${name%.md}" ]; then _step_line "·" "New files" skipped "outside git"; return 0; fi
+  strays=""; ! _new_added "$name" || strays="$(_new_strays "$name")"
+  if [ -n "$strays" ]; then
+    _step_line "⚠" "New files" findings "not named: $(printf '%s\n' "$strays" | paste -sd ' ' - | sed 's/ /, /g')"
+    echo "  ↻ New files: repair round 1 of 1"
+    _run_task "$name" 0 "$log" "$(_new_nudge "$strays" "docs/tmp/scratch/$id/")" repair || true
+    strays=""; ! _new_added "$name" || strays="$(_new_strays "$name")"
+  fi
+  if [ -z "$strays" ]; then _step_line "✓" "New files" pass "every new file is named"; return 0; fi
+  printf '%s\n' "$strays" > "$LOG_DIR/.strays-${name%.md}"
+  _step_line "✗" "New files" held "still not named: $(paste -sd ' ' "$LOG_DIR/.strays-${name%.md}" | sed 's/ /, /g')"
+}
+
+# ── Test runs: how often the session ran its tests ──
+# The reader behind _test_runs_step (python3 -c LOG ROOT HEADS; no single quotes). It reads
+# each shell tool call in LOG (Claude stream-json and Grok's Messages stream: tool_use blocks
+# named Bash or bash, once per id), splits each command at && || ; | & and newlines (heredoc
+# bodies skipped, bash -c read inside), and prints one "KIND<TAB>SCRIPT<TAB>NARGS<TAB>CMD" per
+# run: script (bash X, ./X), pytest, proof (sprint.sh proof), or cmd (a command whose first word
+# is in HEADS, for the suite match). Exit 3 when LOG holds no tool calls at all.
+IFS= read -r -d '' _TEST_RUNS_PY <<'PY' || true
+import json, os, re, shlex, sys
+SHELLS = ("Bash", "bash", "run_terminal_command", "run_terminal_cmd")
+SH = ("bash", "sh", "zsh", "dash")
+SKIP = ("!", "{", "if", "then", "do", "else", "elif", "while", "until", "time", "command", "exec", "nohup", "env")
+HD = re.compile(r"(?<!<)<<(?!<)-?\s*([\x27\x22]?)([A-Za-z_][A-Za-z0-9_]*)\1")
+ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+path, root, heads = sys.argv[1], sys.argv[2].rstrip("/") + "/", set(sys.argv[3].split())
+def rel(p):
+    p = p[len(root):] if p.startswith(root) else p
+    while p.startswith("./"):
+        p = p[2:]
+    return p
+def lines(cmd):
+    end = None
+    for l in cmd.replace("\\\n", " ").split("\n"):
+        if end is not None:
+            if l.strip() == end:
+                end = None
+            continue
+        m = HD.search(l)
+        if m:
+            end = m.group(2)
+        yield l
+def segments(line):
+    try:
+        lex = shlex.shlex(line, posix=True, punctuation_chars=True)
+        lex.whitespace_split = True
+        toks = list(lex)
+    except ValueError:
+        toks = line.split()
+    seg = []
+    for t in toks:
+        if t and all(c in "();|&" for c in t):
+            if seg:
+                yield seg
+            seg = []
+        else:
+            seg.append(t)
+    if seg:
+        yield seg
+def clean(seg):
+    out, i = [], 0
+    while i < len(seg):
+        t = seg[i]
+        if t and any(c in "<>" for c in t) and all(c in "<>&" for c in t):
+            if out and out[-1].isdigit():
+                out.pop()
+            i += 2
+            continue
+        out.append(t)
+        i += 1
+    while out:
+        if out[0] in SKIP or ASSIGN.match(out[0]):
+            out.pop(0)
+        elif os.path.basename(out[0]) in ("timeout", "gtimeout"):
+            out.pop(0)
+            while out and out[0].startswith("-"):
+                out.pop(0)
+            out = out[1:]
+        else:
+            break
+    return out
+def runs(cmd):
+    for l in lines(cmd):
+        for seg in segments(l):
+            for r in run(clean(seg)):
+                yield r
+def run(toks):
+    if not toks:
+        return
+    t0, b = toks[0], os.path.basename(toks[0])
+    if b in SH:
+        rest = toks[1:]
+        while rest and rest[0].startswith("-"):
+            if rest[0] == "-c" and len(rest) > 1:
+                for r in runs(rest[1]):
+                    yield r
+                return
+            rest = rest[1:]
+        if rest:
+            s = rel(rest[0])
+            yield "script", s, len(rest) - 1, " ".join(["bash", s] + rest[1:])
+    elif b == "sprint.sh":
+        if toks[1:2] == ["proof"]:
+            yield "proof", "./sprint.sh proof", 0, " ".join(toks)
+    elif b == "pytest" or (b in ("python", "python3") and toks[1:3] == ["-m", "pytest"]):
+        args = toks[1:] if b == "pytest" else toks[3:]
+        files = [a for a in args if not a.startswith("-")]
+        if files:
+            n = len(args) - 1 + (1 if "::" in files[0] else 0)
+            yield "pytest", rel(files[0].split("::")[0]), n, " ".join(toks)
+        elif b in heads:
+            yield "cmd", "", len(args), " ".join(toks)
+    elif b in ("python", "python3") and len(toks) > 1 and toks[1].endswith(".py"):
+        yield "script", rel(toks[1]), len(toks) - 2, " ".join(toks)
+    elif "/" in t0 or t0.endswith((".sh", ".py")):
+        s = rel(t0)
+        yield "script", s, len(toks) - 1, " ".join([s] + toks[1:])
+    elif t0 in heads:
+        yield "cmd", "", len(toks) - 1, " ".join(toks)
+seen, tools, out = set(), 0, []
+try:
+    f = open(path, encoding="utf-8", errors="replace")
+except OSError:
+    sys.exit(3)
+for line in f:
+    line = line.strip()
+    if not line.startswith("{"):
+        continue
+    try:
+        stack = [json.loads(line)]
+    except ValueError:
+        continue
+    while stack:
+        o = stack.pop()
+        if isinstance(o, list):
+            stack.extend(o)
+        elif isinstance(o, dict):
+            if o.get("type") != "tool_use":
+                stack.extend(o.values())
+                continue
+            i = o.get("id")
+            if i and i in seen:
+                continue
+            seen.add(i)
+            tools += 1
+            inp = o.get("input")
+            if o.get("name") in SHELLS and isinstance(inp, dict) and isinstance(inp.get("command"), str):
+                for r in runs(inp["command"]):
+                    out.append("\t".join(str(x).replace("\t", " ") for x in r))
+if not tools:
+    sys.exit(3)
+if out:
+    print("\n".join(out))
+PY
+
+# _test_runs_marked -> " basename … " of the scripts that run the whole codebase with no filter:
+# the map's **Test one:** script (run without its filter), and, when **Test one:** reads none,
+# each backticked script on a ## Known edges line that says it takes no filter (any run).
+# Sets _TR_ONE (the first) and _TR_NONE (the second).
+_test_runs_marked() {
+  local map="${SPRINTBIAS_PROJECT_MAP:-docs/project.md}" one w _sb_mapc
+  local -a words=()
+  _TR_ONE=""; _TR_NONE=" "
+  sprintbias_map_command_v 'Test one'; one="$_sb_mapc"
+  read -r -a words <<< "$one" || true
+  for w in ${words[@]+"${words[@]}"}; do
+    case "$w" in bash|sh|zsh|*=*) continue ;; esac
+    case "$w" in *'<'*|*'>'*) ;; *) _TR_ONE="${w##*/}" ;; esac
+    break
+  done
+  [ -f "$map" ] && grep -qiE '^\*\*Test one:\*\*[[:space:]]*`?none' "$map" || return 0
+  for w in $(tr -d '\r' < "$map" | awk '/^## /{on=($0 ~ /^## Known edges/); next} on && /no filter/' \
+             | grep -oE '`[^` ]+`' | tr -d '`'); do
+    _TR_NONE="$_TR_NONE${w##*/} "
+  done
+}
+
+# _test_runs_step NAME LOG — the Test runs landing step: one line counting the session's test
+# runs in LOG, targeted (a test script, a **Tests** entry, a single test file, pytest, or
+# ./sprint.sh proof) and whole-codebase (sprintbias_is_suite on TEST_SUITE or the map's
+# **Test:**, run-all.sh, or a script _test_runs_marked names), and one test_runs journal event.
+# Any whole-codebase run in a plan member is a finding; nothing holds the task.
+_test_runs_step() {
+  local name="$1" log="$2" file k1 k2 runs kind script nargs cmd b cls i found tests="" detail wl=""
+  local targeted=0 whole=0 _sb_tests _sb_suite _sb_mapc _sb_key
+  local -a keys=() counts=() wkeys=() wcounts=() pairs=()
+  if ! command -v python3 >/dev/null 2>&1 || [ ! -f "$log" ]; then
+    _step_line "·" "Test runs" skipped "not counted"; return 0
+  fi
+  sprintbias_suite_v; _sprintbias_cmd_key_v "$_sb_suite"; k1="$_sb_key"
+  sprintbias_map_command_v Test; _sprintbias_cmd_key_v "$_sb_mapc"; k2="$_sb_key"
+  if ! runs="$(python3 -c "$_TEST_RUNS_PY" "$log" "$PWD" "${k1%% *} ${k2%% *}" 2>/dev/null)"; then
+    _step_line "·" "Test runs" skipped "not counted"; return 0
+  fi
+  file="$WORKING_DIR/$name"; [ -f "$file" ] || file="$(_task_where "$name")"
+  if [ -f "$file" ]; then
+    sprintbias_tests_get "$file"
+    tests=" $(sprintbias_tests_entries "$_sb_tests" | awk -F'\t' '$1 == "check" { printf "%s ", $2 }')"
+  fi
+  _test_runs_marked
+  while IFS=$'\t' read -r kind script nargs cmd; do
+    [ -n "$kind" ] || continue
+    b="${script##*/}"; cls=""
+    if sprintbias_is_suite "$cmd" "$k1" || { [ -n "$k2" ] && sprintbias_is_suite "$cmd" "$k2"; } \
+       || [ "$b" = run-all.sh ] || case "$_TR_NONE" in *" $b "*) [ -n "$b" ] ;; *) false ;; esac \
+       || { [ -n "$_TR_ONE" ] && [ "$b" = "$_TR_ONE" ] && [ "$nargs" -eq 0 ]; }; then
+      cls=whole
+    elif [ "$kind" = proof ] || [ "$kind" = pytest ]; then cls=targeted
+    elif [ "$kind" = script ]; then
+      if sprintbias_test_in_root "$script"; then cls=targeted
+      else
+        case "$tests" in *" $script "*) cls=targeted ;; esac
+        case "$b" in test[-_.]*|*[-_.]test.*|*[-_.]spec.*|*_test|*-test) cls=targeted ;; esac
+      fi
+    fi
+    [ -n "$cls" ] || continue
+    [ -n "$script" ] || script="$cmd"
+    found=-1
+    for ((i = 0; i < ${#keys[@]}; i++)); do [ "${keys[$i]}" = "$script" ] && found=$i; done
+    if [ "$found" -ge 0 ]; then counts[$found]=$((counts[found] + 1)); else keys+=("$script"); counts+=(1); fi
+    if [ "$cls" = whole ]; then
+      whole=$((whole + 1)); b="${b:-$cmd}"; found=-1
+      for ((i = 0; i < ${#wkeys[@]}; i++)); do [ "${wkeys[$i]}" = "$b" ] && found=$i; done
+      if [ "$found" -ge 0 ]; then wcounts[$found]=$((wcounts[found] + 1)); else wkeys+=("$b"); wcounts+=(1); fi
+    else
+      targeted=$((targeted + 1))
+    fi
+  done <<< "$runs"
+  for ((i = 0; i < ${#keys[@]}; i++)); do pairs+=("${keys[$i]}" "${counts[$i]}"); done
+  [ -z "${RUN_JOURNAL:-}" ] || sprintbias_journal test_runs task "$name" targeted "$targeted" whole "$whole" \
+    ${pairs[@]+"${pairs[@]}"}
+  if [ $((targeted + whole)) -eq 0 ]; then _step_line "·" "Test runs" counted "none"; return 0; fi
+  for ((i = 0; i < ${#wkeys[@]}; i++)); do wl="${wl:+$wl, }${wkeys[$i]} ×${wcounts[$i]}"; done
+  detail="$targeted targeted · $whole whole-codebase${wl:+ ($wl)}"
+  if [ "$whole" -gt 0 ] && [ -f "$file" ] && sprintbias_in_open_plan "$file"; then
+    _step_line "⚠" "Test runs" findings "$detail"
+  else
+    _step_line "·" "Test runs" counted "$detail"
+  fi
+}
+
+# _work_deny_forms CMD -> add to _WORK_DENY, once each, every spelling of CMD a worker might type:
+# as written (bash and ./ dropped), with a leading bash, and for a script path also as ./path and
+# bash ./path.
+_work_deny_forms() {
+  local k f _sb_key
+  _sprintbias_cmd_key_v "$1"; k="$_sb_key"
+  [ -n "$k" ] || return 0
+  for f in "$k" "bash $k"; do _work_deny_add "$f"; done
+  case "${k%% *}" in */*) for f in "./$k" "bash ./$k"; do _work_deny_add "$f"; done ;; esac
+}
+_work_deny_add() {
+  case $'\n'"$_WORK_DENY"$'\n' in *$'\n'"$1"$'\n'*) ;; *) _WORK_DENY="${_WORK_DENY:+$_WORK_DENY$'\n'}$1" ;; esac
+}
+
+# _work_deny PATH... -> set _WORK_DENY to the whole-codebase commands a worker session leaves to the
+# harness, one per line, for sprintbias_run --deny-commands: TEST_SUITE, the map's **Test:**,
+# run-all.sh, and each **Tests** script of PATH... with no filter that _test_runs_marked marks
+# run-everything. Sets variables only, so a run spends no process on it.
+_work_deny() {
+  local p kind path args _sb_tests _sb_suite _sb_mapc
+  _WORK_DENY=""
+  sprintbias_suite_v; sprintbias_map_command_v Test
+  _work_deny_forms "$_sb_suite"
+  _work_deny_forms "$_sb_mapc"
+  _work_deny_forms docs/tests/run-all.sh
+  _test_runs_marked
+  [ "$_TR_NONE" != " " ] || return 0
+  for p; do
+    [ -f "$p" ] || continue
+    sprintbias_tests_get "$p"
+    [ -n "$_sb_tests" ] || continue
+    while IFS=$'\t' read -r kind path args; do
+      [ "$kind" = check ] && [ -z "$args" ] || continue
+      case "$_TR_NONE" in *" ${path##*/} "*) _work_deny_forms "$(sprintbias_test_cmd "$path")" ;; esac
+    done <<< "$(sprintbias_tests_entries "$_sb_tests")"
+  done
+}
+
+# _work_runs_line PATH -> the work prompt's one line naming what the harness runs for the task:
+# its **Tests** as the proof at landing, and the whole suite on its own.
+_work_runs_line() {
+  local tests="" suite kind path args _sb_tests _sb_suite
+  sprintbias_tests_get "$1"
+  [ -z "$_sb_tests" ] || while IFS=$'\t' read -r kind path args; do
+    [ "$kind" = check ] || continue
+    tests="${tests:+$tests, }$(sprintbias_test_cmd "$path")${args:+ $args}"
+  done <<< "$(sprintbias_tests_entries "$_sb_tests")"
+  sprintbias_suite_v; suite="$_sb_suite"
+  printf 'The harness runs this task'"'"'s proof (%s) when it lands, and the whole suite%s runs on its own; your session runs the targeted checks one script at a time.\n' \
+    "${tests:-its **Tests**}" "${suite:+ ($suite)}"
+}
+
 # ── Named tasks (work N, work N M …): see work.sh ──────────────────────
 # _named_resolve ID -> sets _ONE_RC (0 worked, 1 error, 2 not worked, with
 # its reason in _ONE_WHY) and appends its files to _NAMED_FILES. It sets and
@@ -335,7 +691,12 @@ _named_resolve() {
 
   # doing/: resume a task whose run is over; a live one needs --force.
   if [ "$_stage" = "doing" ]; then
-    if ! sprintbias_run_live "$_name" "$$"; then
+    if ! sprintbias_run_live "$_name" "$$" && sprintbias_proven_complete "$_path"; then
+      echo "▸ $TASK_ID is in doing/, complete and proven — landing it with no session."
+      echo ""
+      _named_claim "$_name"
+      _ONE=("$_path")
+    elif ! sprintbias_run_live "$_name" "$$"; then
       echo "▸ $TASK_ID is in doing/ and its last run is over — resuming it in place."
       echo ""
       _named_claim "$_name"
@@ -531,4 +892,206 @@ _named_recap() {
     [ ${#left[@]} -eq 0 ] || echo "✗ Not in review/: ${left[*]}" >&2
   fi
   _NAMED_LEFT=${#left[@]}
+}
+
+# ── The wait (task 920): a session that ended its turn on its own command ──
+# The waits a session gets: each ended its turn while its own tool command ran, and the run
+# resumed it with the command's result. One more holds the task in doing/, incomplete.
+_WAIT_LIMIT=3
+# _wait_file NAME — where a wait leaves its command's result (sprintbias_run_bounded);
+# _waits_file NAME — how many waits NAME's sessions had this run, for the router's stamp.
+_wait_file() { printf '%s/.wait-%s-%s' "$LOG_DIR" "${1%.md}" "$$"; }
+_waits_file() { printf '%s/.waits-%s-%s' "$LOG_DIR" "${1%.md}" "$$"; }
+
+# _wait_prompt FILE -> the resume after a wait: each command, its exit code and output tail.
+_wait_prompt() {
+  printf 'Your last run on this task ended its turn while a command it started was still running.
+Ending the turn ends the session, so the run waited for the command to finish. Its result:
+%s
+Go on from this result by the rules in your system prompt, and end with the JSON result they ask for.
+%s' "$(tail -n +2 "$1" 2>/dev/null)" "$(sprintbias_wait_rule)"
+}
+
+# _note_wait_end NAME FILE N — journal wait N of NAME (proof_waiting) and count it; returns 1
+# once N passes _WAIT_LIMIT (the router stamps it incomplete, naming the waits).
+_note_wait_end() {
+  local tag secs exits
+  read -r tag secs exits < "$2" 2>/dev/null || true
+  sprintbias_journal proof_waiting task "$1" exit "${exits:-?}" seconds "${secs:-0}" wait "$3"
+  printf '%s\n' "$3" > "$(_waits_file "$1")"
+  if [ "$3" -gt "$_WAIT_LIMIT" ]; then
+    echo "  ⚠ #$(task_id "$1") ended its turn to wait on its own command again (wait $3, after $_WAIT_LIMIT resumes) — holding it in doing/."
+    return 1
+  fi
+  echo "  ⏳ #$(task_id "$1") ended its turn while its command ran; the run waited ${secs:-0}s for it (exit ${exits:-?}) — resuming it with the result (wait $3 of $_WAIT_LIMIT)."
+}
+
+# _work_sessions NAME DISPLAY LOG [NUDGE STEP WAITS] — NAME's sessions into LOG, from one with NUDGE
+# (none: the first worker session). A wait (_note_wait_end) resumes it with its command's result,
+# up to _WAIT_LIMIT times, apart from the one _NUDGE resume for an end with no JSON result.
+# Returns the last session's exit code.
+_work_sessions() {
+  local name="$1" display="$2" log="$3" nudge="${4:-}" step="${5:-worker}" waits="${6:-0}" rc wf nudged=0
+  [ "$nudge" = "$_NUDGE" ] && nudged=1
+  wf="$(_wait_file "$name")"
+  while :; do
+    rc=0
+    _run_task "$name" "$display" "$log" "$nudge" "$step" || rc=$?
+    _take_result "$name" "$rc" "$log"
+    step=resume
+    # Its write-up is whole: the Proof step decides, not a resume.
+    if [ -f "$WORKING_DIR/$name" ] && sprintbias_completed_ticked "$WORKING_DIR/$name"; then
+      rm -f "$wf"; return "$rc"
+    fi
+    if [ -s "$wf" ] && [ -f "$WORKING_DIR/$name" ]; then
+      waits=$((waits + 1))
+      _note_wait_end "$name" "$wf" "$waits" || { rm -f "$wf"; return "$rc"; }
+      nudge="$(_wait_prompt "$wf")"; rm -f "$wf"
+      continue
+    fi
+    rm -f "$wf"
+    [ "$(_result_of "$name")" = none ] && [ -f "$WORKING_DIR/$name" ] && [ "$nudged" -eq 0 ] || return "$rc"
+    echo "  ↻ #$(task_id "$name") ended without its JSON result — resuming it once to finish."
+    nudge="$_NUDGE"; nudged=1
+  done
+}
+
+# ── The plan's test task in a work run (work.sh calls these) ─────────
+# _plan_test_task NAME LOG — run the plan's test task NAME (sprintbias_plan_test_run in
+# signoff-lib.sh), its output in LOG. Green: it carries ## Completed and its Proof line, and
+# lands. Red: it is back in next/ and .plan-test-NAME-PID names the fix tasks that join this
+# run ("fix PATH") and any research task that ends it ("research IDS"); _plan_test_joined reads it.
+_plan_test_task() {
+  local name="$1" log="$2" rc=0 j="$LOG_DIR/.plan-test-${1%.md}-$$" p out
+  echo "  ▸ #$(task_id "$name") is the plan's test task: the harness runs its tests, no AI session."
+  out="$(mktemp "${TMPDIR:-/tmp}/sprintbias-plantest.XXXXXX")"
+  sprintbias_plan_test_run "$WORKING_DIR/$name" > "$out" 2>&1 || rc=$?
+  cat "$out" >> "$log"; cat "$out"; rm -f "$out"
+  [ "$rc" -eq 1 ] || [ "$rc" -eq 3 ] || return 0
+  : > "$j"
+  for p in $SB_PT_FIXES; do printf 'fix %s\n' "$p" >> "$j"; done
+  [ -z "$SB_PT_RESEARCH" ] || printf 'research %s\n' "$SB_PT_RESEARCH" >> "$j"
+  printf 'failed %s\n' "$SB_PT_FAILED" >> "$j"
+  return 0
+}
+
+# _plan_test_joined NAME LOG — after the test task NAME's job: 1 when it went green (it lands as
+# any task does). Red: each fix task it filed joins the pool, and NAME rejoins, launching once
+# they land; a research task (the fix pass passed round 10) stops the run.
+_plan_test_joined() {
+  local name="$1" j="$LOG_DIR/.plan-test-${1%.md}-$$" k v ids="" added=0 res="" nf=0 id k2
+  [ -f "$j" ] || return 1
+  _no_session_mark "$2"; rm -f "$_NSM"
+  id="$(task_id "$name")"
+  while read -r k v; do
+    case "$k" in
+      fix)
+        ids="${ids:+$ids, }#$(task_id "$v")"
+        for ((k2=0; k2<NTASK; k2++)); do
+          case "${STATE[$k2]}" in 0|1|3) [ "${TASK_FILES[$k2]##*/}" = "${v##*/}" ] && continue 2 ;; esac
+        done
+        _pool_add "$v"; added=$((added + 1)) ;;
+      research) res="$v" ;;
+      failed) nf="$v" ;;
+    esac
+  done < "$j"
+  rm -f "$j"
+  sprintbias_journal plan_tests_failed task "$name" failed "$nf" fixes "${ids:-none}" ${res:+research "$res"}
+  if [ -n "$res" ]; then
+    HARD_FAIL=1
+    INCOMPLETE=$((INCOMPLETE + 1))
+    _note_fail "$name" incomplete "$NEXT_DIR" "still failing after 10 fix rounds: research #${res// /, #}"
+    echo "  ✗ #$id: $nf command(s) still fail after 10 fix rounds. Research task(s): #${res// /, #} (backlog/)."
+    echo "    The run stops here; #$id waits in $NEXT_DIR/ on the research."
+    return 0
+  fi
+  if [ "$added" -gt 0 ]; then
+    _pool_add "$NEXT_DIR/$name"
+    COUNT=$((COUNT + added + 1))
+    echo "  ↻ #$id: $nf command(s) failed. Fix task(s) $ids join this run;"
+    echo "    the plan's tests run again once they land, starting with what failed."
+  else
+    INCOMPLETE=$((INCOMPLETE + 1))
+    _note_fail "$name" incomplete "$NEXT_DIR" "$nf command(s) failed; it waits on ${ids:-its open fix tasks}"
+    echo "  ⚠ #$id: $nf command(s) failed; it waits in $NEXT_DIR/ on ${ids:-its open fix tasks}."
+  fi
+  return 0
+}
+
+# _alone_hold IDX -> 0 (and says so once) while IDX must wait so a plan's test task runs alone:
+# it is one and a job still runs, or a running job is one.
+_alone_hold() {
+  local k f="${TASK_FILES[$1]}"
+  if sprintbias_is_plan_test_task "$f"; then
+    [ "$RUNNING" -gt 0 ] || return 1
+    [ "${WAIT_NOTE[$1]}" = alone ] || { WAIT_NOTE[$1]=alone
+      echo "  ⏸ #$(task_id "$f") waits: a plan's tests run alone, once the running tasks finish"; }
+    return 0
+  fi
+  for ((k=0; k<NTASK; k++)); do
+    case "${STATE[$k]}" in 1|3) ;; *) continue ;; esac
+    sprintbias_is_plan_test_task "$(_task_where "${TASK_FILES[$k]##*/}")" || continue
+    [ "${WAIT_NOTE[$1]}" = alone ] || { WAIT_NOTE[$1]=alone
+      echo "  ⏸ #$(task_id "$f") waits: #$(task_id "${TASK_FILES[$k]}") runs the plan's tests alone"; }
+    return 0
+  done
+  return 1
+}
+
+# ── Follow-ons a worker filed (work.sh) ────────────────────────────────
+# _take_follow_ons NAME -> say each follow-on NAME's run filed; fill _JOIN with
+# those that join this run (added to the plan's members when missing).
+_take_follow_ons() {
+  local f n id m plan where pf key pkey=""
+  _JOIN=()
+  id="$(task_id "$1")"
+  sprintbias_id "$id" || true; key="$_sb_tid"
+  [ -z "$PLAN_ID" ] || { sprintbias_id "$PLAN_ID" || true; pkey="$_sb_tid"; }
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    n="${f##*/}"; m="$(task_id "$n")"
+    _FOLLOW_SEEN="$_FOLLOW_SEEN$n "
+    if ! grep -q '^\*\*Status: READY\*\*' "$f"; then
+      # A follow-on is gated here, as every path into next/ is, so it joins
+      # this run instead of waiting for the next one. A person's step stays.
+      if [ "$(sprintbias_meta_value "$f" Owner | tr -d '[:space:]')" = "human" ]; then
+        echo "  ↳ #$id continued as #$m (a person's step: left in ${f%/*}/)"
+        sprintbias_journal follow_on task "$n" parent "$id" joined no reason person
+        continue
+      fi
+      echo "  ↳ #$id continued as #$m — gating it to join this run…"
+      sprintbias_promote_to_sprint "$f" work || true
+      sprintbias_promote_summary "$n"
+      if [ "${SPRINTBIAS_GATE_VERDICT:-}" != "READY" ]; then
+        sprintbias_journal follow_on task "$n" parent "$id" joined no \
+          reason "gate-${SPRINTBIAS_GATE_VERDICT:-failed}"
+        continue
+      fi
+      f="$NEXT_DIR/$n"
+    fi
+    if [ "$f" != "$NEXT_DIR/$n" ]; then move_file "$f" "$NEXT_DIR/$n"; f="$NEXT_DIR/$n"; fi
+    plan="$(sprintbias_meta_value "$f" Plan | tr -d '[:space:]')"
+    plan="${plan#\#}"; plan="${plan%%[!0-9]*}"
+    if [ -n "$pkey" ] && sprintbias_id "$plan" && [ "$_sb_tid" = "$pkey" ]; then
+      sprintbias_id "$m" || true
+      case "$_PLAN_MEMBERS" in *" $_sb_tid "*|*" $m "*) ;; *)
+        pf="$(sprintbias_find_plan "$PLAN_ID" 2>/dev/null)" \
+          && sprintbias_plan_add_member "$pf" "$m" "follow-on of #$id" || true
+        _PLAN_MEMBERS="$_PLAN_MEMBERS$m "
+        _STALL_SCOPE="${_STALL_SCOPE:- }$m " ;;
+      esac
+      _JOIN+=("$f")
+      COUNT=$((COUNT + 1))
+      echo "  ↳ #$id continued as #$m (joins this run; starts once #$id lands)"
+      sprintbias_journal follow_on task "$n" parent "$id" joined yes
+    else
+      where="waits in next/ for the next ./sprint.sh work"
+      [ -n "$PLAN_ID" ] && where="plan ${plan:-none}, not this run's: left out of plan $PLAN_ID, $where"
+      echo "  ↳ #$id continued as #$m ($where)"
+      sprintbias_journal follow_on task "$n" parent "$id" joined no
+    fi
+  done <<FEOF
+$(_follow_ons "$1")
+FEOF
+  return 0
 }

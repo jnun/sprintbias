@@ -13,7 +13,7 @@ does, at a cost per defect worth paying.
 work); each becomes a fix task with `**Fixes**: #N` and `**Found by**:
 person`. Caught defects are what the agents found: each task's `**Breaker**:
 N cases tried · N fixed · N filed · $cost` line and its `### Edges found`
-list, plus the fix tasks polish and work file and the ones an agent files by
+list, plus the fix tasks the fix pass and work file and the ones an agent files by
 hand with `./sprint.sh newtask "<the defect>" --fixes N`, which carry
 `**Found by**: agent`. A fix task with no **Found by** line predates the field and counts
 as escaped. Read all of it from the task files, with no AI:
@@ -69,10 +69,10 @@ Start the local stack before any breaker run (`./server.sh` or
 `scripts/pytest.sh <file>`, so they must run. `TEST_ROOTS` names the folders
 a task's Tests may point into (set it to where the app's tests live),
 `TEST_RUN` lets `ship <id>` run heavymetal's `.py` Tests on the app's venv,
-and `TEST_SUITE` runs the whole suite once in polish, before plan sign-off.
-`BREAK=on` runs the breaker on every task as it lands; the default, `plan`,
-breaks a plan once in polish. Move the test keys to the tracked config once
-they prove out.
+and `TEST_SUITE` is the whole suite the plan's test task runs once at plan
+close, before sign-off. `BREAK=on` (the default) runs the breaker on every
+task as it lands; `ship <id>` runs it by hand on a task that has no
+**Breaker** line. Move the test keys to the tracked config once they prove out.
 
 ## Experiment 1: a plan checked after the fact (start here)
 
@@ -82,7 +82,7 @@ model was tuned on: CSV import, identity, RBAC, a migration and web UI.
 
 ```bash
 ./sprint.sh ship plan N --dry-run   # what will be checked; moves nothing
-./sprint.sh polish --break plan:N   # each unchecked member, in parallel lanes
+./sprint.sh ship 12 13 14           # the breaker on each unchecked member, then its Tests
 ```
 
 Read each task's Breaker line, its `### Edges found` and its `## Test log`. Review the code diffs
@@ -134,7 +134,7 @@ stays signed off. Weekly: count the new fix tasks and Breaker lines.
   that ran out of turns.
 - One or two breaker logs (`docs/tmp/log-break-*.json`) from runs that
   missed, and from runs that ran out of turns or time.
-- Wall time for `polish --break plan:N` and for sign-off.
+- Wall time for the breaker runs (`ship <id>` on each member) and for sign-off.
 
 Each escape class becomes a change here, in
 `docs/sprintbias/guides/test.md` ## Edge cases, the breaker rule, or the gate
@@ -149,8 +149,8 @@ Paste into the agent session in the product:
 We are trialing SprintBias's edge-case model on this product. Goal: agents find
 and fix defects before a person sees the work, and we measure how often they do.
 
-- Build through ./sprint.sh (plan start, work, polish --break, ship). The
-  breaker runs after each task lands; keep it on.
+- Build through ./sprint.sh (plan start, work, ship). The breaker runs after
+  each task lands, and `ship <id>` runs it by hand; keep it on.
 - For every input your change accepts, test its class: every form the docs,
   UI and real tools produce (Excel/Numbers/Google CSV exports, BOM, CRLF,
   quoted commas, pasted text), again and after (run twice, older data, hand

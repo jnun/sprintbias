@@ -154,6 +154,22 @@ for want in "▸ Suite: 5 passed, 1 failed (of 6 scripts)" "Failed:" "Flaky (" "
         || { echo -e "  ${RED}help work${NC} is missing the suite format: $want"; DRIFT=$((DRIFT + 1)); }
 done
 
+# guards (task 929): the philosophy ships at the top of the manual, word for
+# word, and the Decided: rule is said there once (rule 6 points at point 1).
+MAN="$PROJECT_ROOT/DOCUMENTATION.md"
+for want in "**Agents finish it. People judge it. Every change leaves it smaller.**" \
+            "1. Act on what you know. Record each assumption as \`Decided:\` and keep moving." \
+            "2. Build it right the first time: follow the project's rules, then published best practice." \
+            "3. Agents build, test and repair until everything passes. People see only passing work, and they judge the live result and make the ship call." \
+            "Every change runs the five steps in \`docs/sprintbias/guides/build.md\`, in order."; do
+    awk '/^## /{exit} {print}' "$MAN" | grep -qxF -- "$want" \
+        || { echo -e "  ${RED}manual top${NC} is missing: $want"; DRIFT=$((DRIFT + 1)); }
+done
+n="$(grep -cF 'Record each assumption as' "$MAN" || true)"
+[ "$n" = 1 ] || { echo -e "  ${RED}manual${NC} says 'Record each assumption as' $n times (want 1)"; DRIFT=$((DRIFT + 1)); }
+grep -qF 'record it by Bias for done' "$MAN" \
+    || { echo -e "  ${RED}manual rule 6${NC} no longer points at Bias for done point 1"; DRIFT=$((DRIFT + 1)); }
+
 echo -e "${BLUE}Checked $CHECKED command(s) with a flag surface.${NC}"
 if [ "$DRIFT" -eq 0 ]; then
     echo -e "${GREEN}✓ No flag drift between scripts and help docs.${NC}"

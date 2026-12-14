@@ -14,8 +14,13 @@
 #   bash docs/tests/run-all.sh --live       # print pointer to dual-provider guide
 #
 # Each script is capped at RUN_ALL_TIMEOUT seconds (default 400; 0 = no cap).
-# Each script that runs longer than RUN_ALL_BUDGET seconds (default 60; 0 =
+# Each result line carries the script's elapsed and CPU seconds (user + system,
+# children included); docs/tmp/run-all-times keeps "ELAPSED NAME CPU" per script.
+# Each script that costs more than RUN_ALL_BUDGET CPU seconds (default 60; 0 =
 # off) gets a "slow:" line after the totals; it warns and leaves the exit code.
+# The totals line adds the suite's CPU seconds and the load average at start;
+# a run started with load above the core count says its elapsed time does not
+# count against the budget. A measure that cannot be read prints "unknown".
 # At most RUN_ALL_HEAVY_JOBS (default 3) scripts on the heavy list run at once;
 # light scripts fill the other job slots.
 # The summary leads with each failing script: its cause (its first FAIL line
@@ -70,7 +75,7 @@ while [ $# -gt 0 ]; do
     -j)      [ $# -ge 2 ] || bad_jobs; jobs="$2"; shift ;;
     -j*)     jobs="${1#-j}" ;;
     -h|--help)
-      sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'
+      awk 'NR == 1 { next } !/^#/ { exit } { sub(/^# ?/, ""); print }' "$0"
       exit 0
       ;;
     *)
@@ -209,10 +214,31 @@ budget="${RUN_ALL_BUDGET:-$BUDGET_DEFAULT}"
 case "$budget" in ''|*[!0-9]*) echo "RUN_ALL_BUDGET must be whole seconds (got: $budget)" >&2; exit 2 ;; esac
 BUF="$(mktemp -d "${TMPDIR:-/tmp}/run-all.XXXXXX")"
 
+# slot_cpu FILE — whole CPU seconds (user + system) of a slot's reaped
+# children, from the second line of the times builtin that run_slot wrote to
+# FILE; empty when it cannot be read. A comma locale writes 0m1,25s (bash 4+),
+# so either decimal mark reads.
+slot_cpu() {
+  LC_ALL=C awk 'NR == 2 { t = 0; for (f = 1; f <= 2; f++) { v = $f; if (v !~ /^[0-9]+m[0-9]+([.,][0-9]+)?s$/) exit; sub(/s$/, "", v); sub(/,/, ".", v); split(v, a, "m"); t += a[1] * 60 + a[2] } printf "%d\n", t + 0.5 }' "$1" 2>/dev/null || true
+}
+
+# load_avg — the 1-minute load average (macOS sysctl, Linux /proc/loadavg);
+# empty when it cannot be read. A comma locale's sysctl writes { 4,75 … }, so
+# the comma reads as a decimal point.
+load_avg() {
+  { sysctl -n vm.loadavg 2>/dev/null || cat /proc/loadavg 2>/dev/null || true; } \
+    | LC_ALL=C awk '{ gsub(/[{}]/, ""); sub(/,/, ".", $1); if ($1 ~ /^[0-9]+(\.[0-9]+)?$/) print $1; exit }'
+}
+load_start="$(load_avg || true)"
+cores="$(getconf _NPROCESSORS_ONLN 2>/dev/null || true)"
+case "$cores" in ''|*[!0-9]*|0) cores="" ;; esac
+
 # run_slot I SCRIPT — run one script under its cap; its output goes to the
-# slot's stdout (the buffer), and "RC TIMED_OUT SECONDS" to $BUF/I.rc last.
+# slot's stdout (the buffer), and "RC TIMED_OUT SECONDS CPU" to $BUF/I.rc
+# last (CPU empty when unreadable). Run it in its own process (a background
+# job or a subshell), so its times hold only this script's tree.
 run_slot() {
-  local i="$1" s="$2" t0=$SECONDS child watcher="" rc timed=0
+  local i="$1" s="$2" t0=$SECONDS child watcher="" rc timed=0 cpu
   ${sig_default[@]+"${sig_default[@]}"} "${clean_env[@]}" bash "$s" </dev/null &
   child=$!
   if [ "$cap" != 0 ]; then
@@ -232,7 +258,11 @@ run_slot() {
     kill "$watcher" 2>/dev/null || true
     wait "$watcher" 2>/dev/null || true
   fi
-  echo "$rc $timed $((SECONDS - t0))" > "$BUF/$i.rc.tmp"
+  # times runs here, in the slot's own shell: inside $( ) or a pipe it would
+  # run in a fresh subshell and report nothing.
+  times > "$BUF/$i.times" 2>/dev/null || true
+  cpu="$(slot_cpu "$BUF/$i.times" || true)"
+  echo "$rc $timed $((SECONDS - t0)) $cpu" > "$BUF/$i.rc.tmp"
   mv "$BUF/$i.rc.tmp" "$BUF/$i.rc"
 }
 
@@ -252,6 +282,7 @@ trap 'rm -rf "$BUF"' EXIT
 
 PASS_S=0
 FAIL_S=0
+CPU_TOTAL=0   # becomes "unknown" once a script's CPU cannot be read
 FAILED_IDX=(); RETRY_IDX=()
 TIMES=""
 t_start=$SECONDS
@@ -281,23 +312,25 @@ write_cause() {
 
 # print_block I — the script's whole output and its result line.
 print_block() {
-  local s="${order[$1]}" name rc timed secs
+  local s="${order[$1]}" name rc timed secs cpu=""
   name=$(basename "$s")
   echo "── ${s#"$ROOT"/} ──"
   cat "$BUF/$1.out"
-  if [ -f "$BUF/$1.rc" ]; then read -r rc timed secs < "$BUF/$1.rc"; else rc="?"; timed=0; secs=0; fi
-  TIMES="$TIMES$secs $name
+  if [ -f "$BUF/$1.rc" ]; then read -r rc timed secs cpu < "$BUF/$1.rc"; else rc="?"; timed=0; secs=0; fi
+  case "$cpu" in ''|*[!0-9]*) cpu=""; CPU_TOTAL=unknown ;; *) [ "$CPU_TOTAL" = unknown ] || CPU_TOTAL=$((CPU_TOTAL + cpu)) ;; esac
+  TIMES="$TIMES$secs $name $cpu
 "
+  secs="${secs}s · ${cpu:-unknown}${cpu:+s} CPU"
   if [ "$timed" -eq 1 ]; then
-    echo "  ▸ script FAIL ($name) timed out after ${cap}s · ${secs}s"
+    echo "  ▸ script FAIL ($name) timed out after ${cap}s · ${secs}"
     FAIL_S=$((FAIL_S + 1))
     FAILED_IDX+=("$1")
     write_cause "$BUF/$1.out" "$rc" "$timed" > "$BUF/$1.cause"
   elif [ "$rc" = 0 ]; then
-    echo "  ▸ script OK ($name) · ${secs}s"
+    echo "  ▸ script OK ($name) · ${secs}"
     PASS_S=$((PASS_S + 1))
   else
-    echo "  ▸ script FAIL ($name) exit=$rc · ${secs}s"
+    echo "  ▸ script FAIL ($name) exit=$rc · ${secs}"
     FAIL_S=$((FAIL_S + 1))
     FAILED_IDX+=("$1"); RETRY_IDX+=("$1")
     write_cause "$BUF/$1.out" "$rc" "$timed" > "$BUF/$1.cause"
@@ -399,16 +432,18 @@ if [ -z "$STOPPED" ] && [ "${#RETRY_IDX[@]}" -gt 0 ] && [ "$FAIL_S" -le "$retry_
   echo "▸ Re-running ${#RETRY_IDX[@]} failed script(s) alone"
   for i in "${RETRY_IDX[@]}"; do
     name="$(basename "${order[$i]}")"
-    run_slot "r$i" "${order[$i]}" > "$BUF/r$i.out" 2>&1
-    read -r rc timed secs < "$BUF/r$i.rc"
+    ( run_slot "r$i" "${order[$i]}" ) > "$BUF/r$i.out" 2>&1
+    cpu=""; read -r rc timed secs cpu < "$BUF/r$i.rc"
+    case "$cpu" in ""|*[!0-9]*) cpu="" ;; esac
+    secs="${secs}s · ${cpu:-unknown}${cpu:+s} CPU"
     if [ "$rc" = 0 ] && [ "$timed" -eq 0 ]; then
-      echo "  ▸ script OK alone ($name) · ${secs}s — flaky beside the others"
+      echo "  ▸ script OK alone ($name) · ${secs} — flaky beside the others"
       FAIL_S=$((FAIL_S - 1)); PASS_S=$((PASS_S + 1)); FLAKY_NAMES+=("$name")
       kept=()
       for k in "${FAILED_IDX[@]}"; do [ "$k" = "$i" ] || kept+=("$k"); done
       FAILED_IDX=(${kept[@]+"${kept[@]}"})
     else
-      echo "  ▸ script FAIL alone ($name) exit=$rc · ${secs}s"
+      echo "  ▸ script FAIL alone ($name) exit=$rc · ${secs}"
       write_cause "$BUF/r$i.out" "$rc" "$timed" > "$BUF/$i.cause"
     fi
   done
@@ -416,7 +451,11 @@ if [ -z "$STOPPED" ] && [ "${#RETRY_IDX[@]}" -gt 0 ] && [ "$FAIL_S" -le "$retry_
 fi
 
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-echo "▸ Suite: $PASS_S passed, $FAIL_S failed (of $total scripts) · $((SECONDS - t_start))s"
+cpu_note="$CPU_TOTAL"; [ "$CPU_TOTAL" = unknown ] || cpu_note="${CPU_TOTAL}s"
+echo "▸ Suite: $PASS_S passed, $FAIL_S failed (of $total scripts) · $((SECONDS - t_start))s · $cpu_note CPU · load ${load_start:-unknown} on ${cores:-unknown} cores"
+if [ -n "$load_start" ] && [ -n "$cores" ] && LC_ALL=C awk -v l="$load_start" -v c="$cores" 'BEGIN { exit !(l > c) }'; then
+  echo "  Busy machine: load $load_start above $cores cores at start, so this run's elapsed time does not count against the budget."
+fi
 if [ -n "$STOPPED" ]; then
   echo "  Stopped at the first failure ($STOPPED, --fail-fast): $((total - PASS_S - FAIL_S)) script(s) not run or stopped."
 fi
@@ -434,10 +473,11 @@ if [ "${#FLAKY_NAMES[@]}" -gt 0 ]; then
   echo "  Flaky (failed beside the others, passed alone):"
   for n in "${FLAKY_NAMES[@]}"; do echo "    - $n"; done
 fi
-# Each script over the time budget, slowest first: a warning, not a failure.
+# Each script over the CPU budget, costliest first: a warning, not a failure.
+# A script whose CPU could not be read gets no line.
 if [ "$budget" != 0 ]; then
-  printf '%s' "$RUN_TIMES" | awk -v b="$budget" 'NF && $1 > b' | sort -rn -k1,1 \
-    | awk -v b="$budget" '{printf "  slow: %s %ss (budget %ss)\n", $2, $1, b}'
+  printf '%s' "$RUN_TIMES" | awk -v b="$budget" '$3 ~ /^[0-9]+$/ && $3 > b' | sort -rn -k3,3 \
+    | awk -v b="$budget" '{printf "  slow: %s %ss CPU (budget %ss)\n", $2, $3, b}'
 fi
 if [ "$SLOWEST" -eq 1 ]; then
   echo "  Slowest:"

@@ -9,6 +9,14 @@ renames that section to the new version and date on each bump.
 
 ## Unreleased
 
+## 0.0.172 — 2026-12-13
+
+### Changed
+
+- `DOCUMENTATION.md` now opens with the SprintBias philosophy: the mantra "Agents finish it. People judge it. Every change leaves it smaller." and three Bias for done points, so every agent reads it. The five steps in `docs/sprintbias/guides/build.md` are reworded as Question, Delete, Simplify, Speed up and Automate, each with one concrete rule. Manual rule 6 now points at Bias for done point 1 for the `Decided:` record.
+
+## 0.0.171 — 2026-12-13
+
 ### Added
 
 - `plan start` first organizes the plan: one AI pass reads every backlog/ and next/ member together beside the plan's shape, sets **Depends on** so each area is built once and foundation first, merges a member that would rebuild another's, gives each member a targeted check, ties each Done when to the part of the Goal it delivers, and turns each Signoff (human) item a machine can prove (a simulated flow, an emulated device, a rendered page) into a Done when line with its test. Each change is a `- Decided:` line in the plan. The shell then checks the result (no **Depends on** cycle, a targeted check per member); a failure gets one repair turn, then plan start stops, names the check and moves nothing. A re-run on unchanged members prints `Organized: unchanged since <time>`, and `--commit-only` skips the pass. `plan think` stays the deeper, optional pass, and both read the same architect questions.

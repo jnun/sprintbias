@@ -6,11 +6,13 @@ top-level bullet; `test.md` holds the rule format.
 
 ## Five steps, in order
 
-- Question the requirement, and name its owner. A flawed requirement from a smart source is still flawed.
-- Delete the part or step. If about one deletion in ten never comes back, delete more.
-- Simplify only what survived deletion.
-- Speed it up only after the first three steps.
-- Automate last, and only a step that works and is needed.
+Clear, simple, smaller. Run every change through these steps, in order:
+
+- **Question.** Keep a requirement only if it names the failure it prevents and its owner.
+- **Delete.** If about one deletion in ten never comes back, delete more.
+- **Simplify.** Use the fewest parts, one way to do each thing, and plain words.
+- **Speed up.** Fix or delete any slow or flaky check.
+- **Automate.** Turn each repeated decision into a script, check or template.
 
 ## Every change
 
@@ -41,4 +43,4 @@ top-level bullet; `test.md` holds the rule format.
 
 ## Session result
 
-- A session that returns a decision (gate, breaker, a polish audit, the worker: `REVIEW` or `DECISION`) ends its final message with one fenced JSON object, its last fenced block: `{"verdict": "<WORD>", "summary": "<one plain sentence>"}`, plus the step's own fields (the breaker's `cases`, `fixed`, `filed`). The prompt names the verdict words; a missing, malformed or unknown result is no verdict, and the step reads skipped (the worker gets one resume, then stays in doing/ incomplete). The file people read keeps its Markdown (the stamp, the **Breaker**: line, the worker's ## Completed or decision ## Outcome), written from the result when it is missing or disagrees.
+- A session that returns a decision (gate, breaker, the worker: `REVIEW` or `DECISION`) ends its final message with one fenced JSON object, its last fenced block: `{"verdict": "<WORD>", "summary": "<one plain sentence>"}`, plus the step's own fields (the breaker's `cases`, `fixed`, `filed`). The prompt names the verdict words; a missing, malformed or unknown result is no verdict, and the step reads skipped (the worker gets one resume, then stays in doing/ incomplete). The file people read keeps its Markdown (the stamp, the **Breaker**: line, the worker's ## Completed or decision ## Outcome), written from the result when it is missing or disagrees.

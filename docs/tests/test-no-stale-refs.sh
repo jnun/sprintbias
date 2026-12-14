@@ -389,6 +389,55 @@ check 'sprint\.sh plan why' "no ./sprint.sh plan why (use plan check)"
 # retired (#911); the suite summary now lives on `help work`.
 check 'sprint\.sh help polish' "no ./sprint.sh help polish (polish is retired; see help work)"
 
+# Polish is retired (#911, task 928): the plan's test task closes a plan, the
+# fix pass takes its failures, and `ship <id>` runs the breaker by hand. A doc
+# or script that names polish as a live command sends a reader to a command
+# that is gone. Allowed: CHANGELOG.md, docs/history/ and a dated log entry
+# (`- 2026-08-20 — …` in provider-reality.md) as history, and a line that calls
+# polish retired or replaced, the word within a clause of polish (the
+# `# guards:` notes), so "polish … to retire stale tasks" still fails.
+# polish_hits FILE… -> file:line of each live-polish mention.
+# Scripts fail on the command forms; a .md doc fails on any mention of the
+# word in any case ("Polish the plan" opens a sentence).
+polish_hits() {
+    { grep -InHE 'sprint\.sh polish|polish plan|polish --(break|code|safe)|`polish( [^`]*)?`' "$@" 2>/dev/null
+      grep -iInHwE 'polish(es|ed)?' "$@" 2>/dev/null | grep -E '^[^:]+\.md:'; } | sort -u \
+        | grep -vE '^(CHANGELOG\.md|docs/history/|docs/guides/command-matrix\.md|docs/tests/test-no-stale-refs\.sh|release\.sh|setup\.sh)' \
+        | grep -vE '^[^:]+:[0-9]+:- [0-9]{4}-[0-9]{2}-[0-9]{2} ' \
+        | grep -viE 'polish[^.;]{0,30}(retired|replaced)|(retired|replaced)[^.;]{0,30}polish' || true
+}
+_polish_hits="$(polish_hits "${FILES[@]}")"
+if [ -z "$_polish_hits" ]; then
+    echo "  PASS: no doc names polish as a live command (the test task, the fix pass and ship <id> replaced it)"
+    PASS=$((PASS + 1))
+else
+    echo "  FAIL: polish named as a live command (say the plan's test task, the fix pass, or ./sprint.sh ship <id>):"
+    printf '%s\n' "$_polish_hits" | sed 's/^/        /'
+    FAIL=$((FAIL + 1))
+fi
+# guards: a widened allowlist or a dropped pattern lets a live polish line
+# through; a planted line must fail by file and line, a retired note must pass.
+_pfix="$(mktemp -d)"
+mkdir -p "$_pfix/docs/guides"
+printf 'Intro.\nRun ./sprint.sh polish plan:3 after the plan lands.\nPolish the plan before ship.\nRun ./sprint.sh polish to retire stale tasks.\n' > "$_pfix/docs/guides/live.md"
+printf 'polish is retired; ship <id> runs the breaker.\n' > "$_pfix/docs/guides/note.md"
+_pf_live="$(cd "$_pfix" && polish_hits docs/guides/live.md)"
+_pf_note="$(cd "$_pfix" && polish_hits docs/guides/note.md)"
+rm -rf "$_pfix"
+_pf_want="docs/guides/live.md:2:Run ./sprint.sh polish plan:3 after the plan lands.
+docs/guides/live.md:3:Polish the plan before ship.
+docs/guides/live.md:4:Run ./sprint.sh polish to retire stale tasks."
+# guards (breaker, 928): a capitalized "Polish the plan" and a live line that
+# only happens to say "retire" both passed the check.
+if [ "$_pf_live" = "$_pf_want" ] && [ -z "$_pf_note" ]; then
+    echo "  PASS: a planted ./sprint.sh polish plan:3, \"Polish the plan\" and \"polish to retire\" fail by file and line; \"polish is retired\" passes"
+    PASS=$((PASS + 1))
+else
+    echo "  FAIL: the live-polish check missed a planted line or flagged a retired note:"
+    printf '        live: %s\n        note: %s\n' "${_pf_live:-<none>}" "${_pf_note:-<none>}"
+    FAIL=$((FAIL + 1))
+fi
+
 # One demo (task 706): `learn` plays learning/example.py and `--demo` is gone,
 # so a shipped file points at bare `./sprint.sh learn` and names no other demo
 # and no `<cmd> --demo`. Prose that uses the verb ("learn the most") passes:

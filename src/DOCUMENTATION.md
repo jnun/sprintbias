@@ -5,6 +5,16 @@ Project management as plain markdown files in folders. The files are the
 state, so an agent reads `ls` and knows everything. (Installed as
 `SPRINTDOCUMENTATION.md` when your project already had a `DOCUMENTATION.md`.)
 
+**Agents finish it. People judge it. Every change leaves it smaller.**
+
+**Bias for done:**
+
+1. Act on what you know. Record each assumption as `Decided:` and keep moving.
+2. Build it right the first time: follow the project's rules, then published best practice.
+3. Agents build, test and repair until everything passes. People see only passing work, and they judge the live result and make the ship call.
+
+Every change runs the five steps in `docs/sprintbias/guides/build.md`, in order.
+
 ```
 States: backlog → next → doing → review → done
 Actions: idea → feature → task → plan → work → review → ship
@@ -22,8 +32,8 @@ reads `review/`, ship `ship` → `done/`.
    move the file to change it. Git is yours, by hand or automated: agents work
    from the files, pass on only their own moves and deletes (`git mv || mv`,
    `git rm || rm`), and do more in git when you ask.
-3. **The AI runs the pipeline:** `chat` defines work; `work` builds, tests and
-   polishes it, fixing what it finds. You sign off.
+3. **The AI runs the pipeline:** `chat` defines work; `work` builds and tests
+   it, and every failure becomes a fix task it builds. You sign off.
 
 One command drives it: `./sprint.sh` (`help` finds a command; `status` shows
 where work stands); `GETSTARTED.md` covers installing and updating.
@@ -37,8 +47,9 @@ where work stands); `GETSTARTED.md` covers installing and updating.
 - **signed off**: in `done/`. Only `ship` moves work there: on its own when **Tests** pass, with your approval otherwise.
 - **held**: waiting in its folder with the reason written on it (a decision, a fix, a dependency).
 - **project map**: `docs/project.md`, pointers to where the project's knowledge lives.
-- **breaker**: a fresh agent that tries to break work in review, one per area in a plan's polish pass.
-- **human test**: one `**Owner**: human` task per plan gathering the person-only checks into one walkthrough; `ship plan:N` closes it with the plan; after `--test-later`, `ship --accept <id>` closes the test.
+- **breaker**: a fresh session that tries to break each task as it lands, plan members included; it fixes defects in the task's own files and sends each failure outside them to the fix pass. `ship <id>` runs it again when it did not run.
+- **test task**: one harness-run task per plan, `Tests for plan N: <plan title>`, listed last; once every other member lands, `work` runs each member's **Tests**, then the full suite, with no AI session, and its Proof line names the suite too; each failure goes to the fix pass.
+- **human test**: one `**Owner**: human` task per plan gathering the person-only checks into one walkthrough, made only when a check needs a person, after every automated check and task is done; `ship plan:N` closes it with the plan; after `--test-later`, `ship --accept <id>` closes the test.
 - **person-only task**: an `**Owner**: human` task with no `## Results` section (a store listing, an approval); agents leave it where it sits and the person closes it with `./sprint.sh ship --accept <id>`; it holds a dependent only with `**Safety hold**: <why>`.
 - **plan states**: each plan reads in folder words from its members: backlog, next, doing (paused when no live run holds a member), review, done. A plan in `backlog/` waits for `work plan N`. A plan that needs you keeps its word, its note names the cause (`next (held on #N: <question>)`, a failed run, a stalled claim), and `plan check` exits 3.
 - **the next/ walk**: bare `chat`, a sweep of `next/` after a dependency check.
@@ -72,8 +83,8 @@ it, follow `docs/sprintbias/ai/start.md` in this chat, running its steps.
    person one question at a time, each with a `(suggested)` answer, until the work
    is clear (`docs/sprintbias/ai/conversation.md`). Everywhere else (work, the
    readiness check, `plan think`, crew), decide each open call by best practice,
-   good security, elegant code and the best UX, record it as
-   `- Decided: X, because Y`, and keep going; `docs/sprintbias/guides/build.md`
+   good security, elegant code and the best UX, and record it by Bias for done
+   point 1 as `- Decided: X, because Y`; `docs/sprintbias/guides/build.md`
    says where each record goes, which calls are a `- Consequence:`, and what
    becomes a new task. The person changes any call with
    `./sprint.sh newtask "<the change you want>"`.
@@ -138,11 +149,13 @@ closes it and retires it into `docs/history/`. A bare number is a task
 - `Owner`: `human` marks person work (the human test or a person-only task):
   the readiness check keeps it out of `next/` for the person.
 
-**Task sections:** `## Done when (automated)` (each outcome with the test or
-command that proves it), `## Signoff (human)`, `## Test log` (command, failing
+**Task sections:** `## Done when (automated)` (each outcome with the targeted
+test that proves it, filter arguments included; the whole-codebase suite runs
+on its own), `## Signoff (human)`, `## Test log` (command, failing
 test, error excerpt), and `## Completed`, which ends with the proof line.
 
-**Test loop** (every worker): build, test, adjust, resolve, fix, submit, in that order;
+**Test loop** (every worker): check each piece as it is built, fix what fails,
+end the session; `work` then runs the task's **Tests** as the harness proof and sends a failure back for one repair round.
 `docs/sprintbias/guides/test.md` (## Test loop, ## Edge cases) says how.
 
 ## The pipeline
@@ -157,10 +170,11 @@ One task's path:
 ```
 
 For grouped work, use the main path **`chat → work → ship plan:N`**: `plan
-start` commits the tasks, each lands on its passing tests,
-then **polish** fixes what the run built and runs the full suite
-once for the whole run (`help polish`); `ship plan:N`, your sign-off, polishes
-again unless that suite left this code green.
+start` commits the tasks, each lands on its passing tests and the breaker,
+and the run ends once the plan's **test task** lands: after every member lands,
+it runs every member's tests, then the full suite, and each failure goes to the
+fix pass, whose fix tasks the same run builds. `ship plan:N`, your sign-off,
+runs the test task again only when the code changed since it passed.
 Plan held on your decision? Answer under the decision task's `## Decision`,
 then `./sprint.sh ship --accept <N>`.
 
@@ -182,15 +196,14 @@ then `./sprint.sh ship --accept <N>`.
 
 # plan — group and commit related tasks
 ./sprint.sh plan think 5        # product first, then how best to build each task
-./sprint.sh plan start 5        # check + commit members into next/
+./sprint.sh plan start 5        # organize, check + commit members into next/
 ./sprint.sh plan check [5]      # each member's standing and why it is stuck
 ./sprint.sh plan done 5         # retire the plan into docs/history/
 
 # work — execute and finish
-./sprint.sh work [id …]         # next/ to your sign-off: build, polish (ids = just those tasks)
+./sprint.sh work [id …]         # next/ to your sign-off: build, test, fix (ids = just those tasks)
 ./sprint.sh work plan N         # start plan N, then the same on its members only
 ./sprint.sh crew [name] [ID]    # list the crew · start one member (add <name> "<role>"; up plan:N)
-./sprint.sh polish [plan N|id]  # suite, fix per area, suite (work runs it); --break
 ./sprint.sh ship [id …]         # close review/ → done/ (Tests; --accept <id>, --reject <id> "why", plan:N)
 ./sprint.sh proof <id> ["cmd"]   # run tests, write its Proof
 
@@ -239,8 +252,16 @@ Every member works by these:
 ./sprint.sh -g work             # one run on Grok (-c / --claude for Claude Code)
 ```
 
-Polish runs `TEST_SUITE`, your full suite (else the **Test:** command in
-`docs/project.md`); `profile` sets it.
+Each plan's test task runs `TEST_SUITE`, your full suite (else the **Test:**
+command in `docs/project.md`), last; `profile` sets it.
+
+A headless run (`work`, the readiness check, the breaker) gets the SprintBias rules as
+its system prompt and loads the project's own settings and `CLAUDE.md`. On
+Claude Code it leaves out your `~/.claude/CLAUDE.md`, user settings, user hooks
+and auto-memory, so a run behaves the same on every machine: put a hook every
+run needs in the project's `.claude/settings.json`, and sign in with OAuth or
+an API key in your shell environment. Grok leaves out its memory. `chat`, `plan`, `profile` and
+`crew` keep your own setup.
 
 ### Fast mode
 
@@ -254,7 +275,8 @@ runs 4 tasks at a time (`help work`). Fast mode adds reach to `chat`, `crew` and
 
 ## The project map
 
-`docs/project.md` maps where to look: stack, code layout, commands, sources of
+`docs/project.md` maps where to look: stack, code layout, commands (with
+**Test one:**, how to run one test), sources of
 truth (glossary, architecture, decisions, API, security, instruction files) and
 environments. Its **`## Policy`** lines (**Build:**, **Test:**, **Audit:**) name
 its rule docs, which win over the defaults in `docs/sprintbias/guides/`. Only a

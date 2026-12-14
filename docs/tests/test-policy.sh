@@ -41,8 +41,8 @@ BUILD="$(cat "$SB/guides/build.md")"; TEST="$(cat "$SB/guides/test.md")"; AUDIT=
 # The five steps open build.md: they are the first five bullets, in order.
 steps="$(grep -m5 '^- ' "$SB/guides/build.md" | cut -c1-25)"
 eq "build.md opens with the five steps" "$(printf '%s\n' "$steps" | tr '\n' '|')" \
-   "- Question the requiremen|- Delete the part or step|- Simplify only what surv|- Speed it up only after |- Automate last, and only|"
-has "build.md: the requirement names its owner" "$BUILD" "Question the requirement, and name its owner"
+   "- **Question.** Keep a re|- **Delete.** If about on|- **Simplify.** Use the f|- **Speed up.** Fix or de|- **Automate.** Turn each|"
+has "build.md: the requirement names its owner" "$BUILD" "Keep a requirement only if it names the failure it prevents and its owner."
 # Guards: grounding reads the project's standards choice from the map (#837):
 # a layer named under Sources of truth is the rule; a layer left out grounds
 # in the shipped standard, named on the task's **Standards:** line.
@@ -55,6 +55,8 @@ has "the gate's grounding rule points at build.md ## Grounding" "$GR" "## Ground
 has "…in build.md" "$GR" "build.md"
 if grep -qF "docs/sprintbias/standards/<layer>/" <<<"$GL"; then bad "gate-lib.sh holds no copy of the layer rule"; else ok "gate-lib.sh holds no copy of the layer rule"; fi
 has "test.md says how work is proven" "$TEST" "How work is proven."
+# guards: the human test was made before the plan's tests passed (#921).
+has "test.md: human test once the plan's tests pass" "$TEST" "moves into the plan's human test once the plan's tests pass."
 has "test.md: wait on every command started" "$TEST" "Wait on every command you start before the session ends: run it in the foreground with a long enough timeout, or start it in the background and poll its output in the same turn until it exits. In a harness run, ending the turn ends the session and stops every job it started."
 for item in "migrations" "Configuration and secrets" "values never appear" "Existing users" "Person steps" "moves into the plan's human test"; do
     has "audit.md checks: $item" "$AUDIT" "$item"

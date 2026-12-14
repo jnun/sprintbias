@@ -1,15 +1,12 @@
 #!/usr/bin/env bash
-# Test: a release is two runs, and release.sh runs no git.
+# Test: the bump needs no git or GitHub; publish is optional; release.sh runs no git.
 #
-# ./release.sh bumps once the current version's tag is on GitHub, src/VERSION
-# matches main on GitHub, and the next tag is free; otherwise it stops before
-# any file changes. The maintainer commits and pushes main. ./release.sh
-# publish reads main on GitHub through gh (its commit, src/VERSION and
-# CHANGELOG.md), and gh creates the tag v<VERSION> on that commit and the
-# GitHub Release with that version's CHANGELOG section. A commit on a branch
-# never reaches main on GitHub, so it never publishes.
-# Guards: releases v0.0.106-v0.0.170 never pushed a tag, so every install
-# called the sync workflows @main.
+# ./release.sh bumps and mirrors offline, with gh signed out and the current
+# version unpublished, so a maintainer can install the new src/ at once.
+# ./release.sh publish (optional) reads main on GitHub through gh (its commit,
+# src/VERSION and CHANGELOG.md), and gh creates the tag v<VERSION> on that
+# commit and the GitHub Release with that version's CHANGELOG section. A
+# commit on a branch never reaches main on GitHub, so it never publishes.
 #
 # The release gates (suite, install) run on a fixture copy of the repo with a
 # stub docs/tests/run-all.sh, never on this checkout: this script runs inside
@@ -142,7 +139,7 @@ NEXT="$MA.$MI.$((PA + 1))"
 echo "=== --dry-run names the next step ==="
 before="$(fsnap)"
 rel -- --dry-run
-check "the dry run names commit, push, then publish" "$(grep -c "commit and push main yourself, then ./release.sh publish (tags v$NEXT" <<<"$OUT")" "1"
+check "the dry run names setup.sh, then optional publish" "$(grep -c "install with ./setup.sh <project>; optional: push main, then ./release.sh publish (tags v$NEXT" <<<"$OUT")" "1"
 check "the dry run reports the suite gate" "$(grep -c 'Suite gate: ' <<<"$OUT")" "1"
 check "the dry run reports the install gate" "$(grep -c 'Install gate: would install' <<<"$OUT")" "1"
 rel -- minor --dry-run
@@ -151,28 +148,16 @@ rel -- --dry-run --no-bump
 check "--no-bump publishes nothing" "$(grep -c 'none (--no-bump mirrors only)' <<<"$OUT")" "1"
 check "a dry run changes no file" "$(fsnap)" "$before"
 
-echo "=== a bump refuses before any file changes ==="
-# refused LABEL REASON [ENV…] — a real run exits 1, names REASON, changes nothing.
-refused() {
-    local label="$1" reason="$2" before; shift 2
-    before="$(fsnap)"
-    rel "$@"
-    check "$label: exits 1" "$RC" "1"
-    check "$label: names the reason" "$(grep -c "$reason" <<<"$OUT")" "1"
-    check "$label: runs no suite" "$([ -e "$F/suite-ran" ] && echo ran || echo none)" "none"
-    check "$label: changes no file" "$(fsnap)" "$before"
-}
-refused "gh signed out" "gh is missing or signed out" GH_STATE=signed-out
-refused "GitHub unreachable" "could not read main on github.com" GH_STATE=offline
+echo "=== a bump needs no GitHub: signed out, offline, unpublished ==="
 rm "$G/tags/v$CUR"
-refused "an unpublished current version" "v$CUR is not published yet: ./release.sh publish"
+for st in signed-out offline; do
+    before="$(fsnap)"
+    rel GH_STATE=$st -- --dry-run
+    check "gh $st: the dry run exits 0" "$RC" "0"
+    check "gh $st: the dry run names the next version" "$(grep -c "Version: $CUR -> $NEXT" <<<"$OUT")" "1"
+    check "gh $st: the dry run changes no file" "$(fsnap)" "$before"
+done
 echo sha-init > "$G/tags/v$CUR"
-echo sha-init > "$G/tags/v$NEXT"
-refused "a tag on GitHub" "tag v$NEXT already exists on GitHub"
-rm "$G/tags/v$NEXT"
-printf '9.9.9' > "$G/files/src/VERSION"
-refused "src/VERSION behind main" "src/VERSION here is $CUR, main on GitHub has 9.9.9"
-cp "$F/src/VERSION" "$G/files/src/VERSION"
 
 echo "=== fixture dry run: stamp green, then would run; runs neither gate ==="
 fresh_stamp; before="$(fsnap)"
@@ -197,8 +182,8 @@ check "nothing was mirrored" "$([ -e "$F/src/docs/sprintbias/release-gate-new.md
 
 echo "=== stale stamp: the suite runs, goes green, the bump is ready ==="
 echo stale > "$F/docs/tmp/run-all.pass"
-rel
-check "the release exits 0" "$RC" "0"
+rel GH_STATE=offline
+check "the release exits 0 with GitHub offline" "$RC" "0"
 check "the suite ran" "$([ -e "$F/suite-ran" ] && echo ran || echo none)" "ran"
 check "the fresh install passed" "$(grep -c 'Fresh install works' <<<"$OUT")" "1"
 V1="$NEXT"

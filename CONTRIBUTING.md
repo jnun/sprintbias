@@ -79,11 +79,9 @@ source; `src/` holds no copy.
 4. **Log user-facing changes**: one plain-language bullet under `## Unreleased`
    in `CHANGELOG.md` (`### Added`, `### Changed`, or `### Fixed`). Internal
    refactors need none.
-5. **Ship** (maintainer): `./release.sh`. It runs no git; it asks GitHub
-   through `gh` (signed in). It runs once the current version is published,
-   `src/VERSION` matches `main` on GitHub, and the next tag is free; anything
-   else stops it before any file changes. It runs two gates, and either one
-   failing stops the release before the version bump:
+5. **Ship** (maintainer): `./release.sh`, then `./setup.sh <project>` to try
+   the new version anywhere. It needs no git or GitHub. It runs two gates,
+   and either one failing stops the release before the version bump:
    - **Suite gate**, before the mirror: a green `bash docs/tests/run-all.sh`
      on these exact files leaves `docs/tmp/run-all.pass`, which counts as
      green; without a current one, `release.sh` runs the suite itself.
@@ -93,13 +91,12 @@ source; `src/` holds no copy.
 
    `./release.sh --dry-run` reports both gates and runs neither.
 
-6. **Commit, push, publish** (maintainer). Commit the release and push
-   `main` yourself, then run `./release.sh publish`. It reads `main` on
-   GitHub, and `gh` creates the tag `v<VERSION>` on its latest commit and the
+6. **Publish** (maintainer, optional). Commit the release and push `main`
+   yourself, then run `./release.sh publish`. It reads `main` on GitHub, and
+   `gh` (signed in) creates the tag `v<VERSION>` on its latest commit and the
    GitHub Release with that commit's CHANGELOG section. Only what is pushed
-   to `main` can publish; a branch never does. `release.sh` runs no git. Installs call the
-   sync workflows at that tag, and the next `./release.sh` stops until the
-   current version is published.
+   to `main` can publish; a branch never does. `release.sh` runs no git.
+   Installs call the sync workflows at that tag when it exists, else `@main`.
 
 Agents do steps 1–4, then stop.
 

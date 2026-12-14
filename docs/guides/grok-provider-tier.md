@@ -27,7 +27,7 @@ Ship truth for flags and gates lives in code; this guide is the human/agent map.
 | One switch | Pick Grok at setup the same way you pick Claude |
 | Live chat | `./sprint.sh chat` opens a Grok TUI from a plain terminal |
 | Emit in-session | Inside Grok Build, prompts land here — no nested CLI |
-| Parallel cycles | `work` / `polish` / `plan start` use fresh subagents |
+| Parallel cycles | `work` / `ship` / `plan start` use fresh subagents |
 | Honest maps | Flags and tool names match real `grok --help`, or are dropped with a warning |
 
 ## Two modes (same product rule as Claude)
@@ -120,7 +120,6 @@ seam, `sprintbias_subagent_type_for <role>`. Every role resolves to
 |------|--------|------|-----|
 | `work` | `work-emit.sh` | `general-purpose` | implements product code — full toolset |
 | `gate` | `gate-lib.sh` (`sprintbias_subagent_parallel_dispatch`) | `general-purpose` | must Edit/Write the task file **and** `git mv` it (shell); no restricted mode grants both (read-write = edits, no shell; execute = shell, no edits), so `explore` / `read-write` / `execute` all break the contract |
-| `polish` | `polish.sh` (`polish --break` fan-out) | `general-purpose` | runs the breaker: fixes code and tests and runs `./sprint.sh proof`, so it needs edits and shell |
 | `chain` | `chat.sh`, `chat-folder.sh` `_next_dep_resolution` | `general-purpose` | hands a task toward READY in a fresh context — defines/edits task files |
 
 A future specialization is a one-line change in `sprintbias_subagent_type_for`, not
@@ -131,7 +130,8 @@ says "Task tool" and Grok says `spawn_subagent`. Because nesting is depth-one,
 every spawned worker's instruction carries `sprintbias_subagent_no_nest` — a
 tier-worded line telling the worker it is a worker, not an orchestrator, and must
 not re-spawn. It rides in the `work` fan-out (worker and breaker), the
-gate fan-out (`work`, `plan start`) and the `polish --break` fan-out.
+gate fan-out (`work`, `plan start`) and the `ship <id>` breaker fan-out
+(`signoff-lib.sh`, role `work`).
 
 ## Orchestration
 
@@ -140,7 +140,7 @@ Shared helper: `sprintbias_orchestration_capable` is true for `claude-code` and
 
 - `work-emit.sh` emit multi-task (worker and breaker subagents)
 - `work.sh`, `gate-lib.sh`, `plan-start.sh` parallel gate (`sprintbias_gate_parallel`)
-- `polish.sh` multi-task breaker (`polish --break`)
+- `signoff-lib.sh` multi-task breaker (`ship <id>` in emit mode)
 - `chat.sh` continue-the-chain
 - `chat-folder.sh` via `_next_dep_resolution` Path A
 
@@ -155,7 +155,7 @@ Shared helper: `sprintbias_orchestration_capable` is true for `claude-code` and
 | Switching | `setup.sh` clears every `MODEL_*` pin that belongs to the other provider; `./sprint.sh config` sets `MODEL_DEFAULT` to a model of the chosen provider |
 | Grok profile exec/interactive | Always passes `--model` (never omits; default `grok-4.5`) |
 | Per-script pins | `MODEL_CHAT` / `MODEL_WORK` / `MODEL_GATE` / … |
-| Per-run model | `--model <id>` on work / chat / polish / plan |
+| Per-run model | `--model <id>` on work / chat / plan |
 | Model list | `./sprint.sh config models` runs `grok models` when `grok` is on PATH |
 | Per-run provider | `./sprint.sh -g …` → `CLI=grok` + `PROVIDER=grok-build` for that run |
 
@@ -165,7 +165,7 @@ Shared helper: `sprintbias_orchestration_capable` is true for `claude-code` and
 2. `./setup.sh` → type `g` for **Grok Build** → writes `CLI=grok` `PROVIDER=grok-build`
    (or run `./sprint.sh config`, or edit `docs/sprintbias.local.conf`; no reinstall needed to switch)
 3. Optional: pin `MODEL_DEFAULT=grok-4.5` (or leave empty for tier default)
-4. Inside Grok: `./sprint.sh chat` / `work` / `polish` → emit
+4. Inside Grok: `./sprint.sh chat` / `work` / `ship` → emit
 5. Terminal: same commands → exec launches `grok`
 6. Parallel: `./sprint.sh work --fast`
 7. Per-run override (does not rewrite config): `./sprint.sh -g work` or

@@ -3,7 +3,7 @@
 **Created**: 2026-12-13
 **Plan**: 72
 **From plan**: 72
-**Depends on**: 928, 929, 931
+**Depends on**: 928, 929, 931, 944, 945
 **Tests**: bash docs/tests/test-no-stale-refs.sh, bash docs/tests/test-policy.sh, bash docs/tests/test-five-steps.sh, bash docs/tests/test-docs.sh, bash docs/tests/test-manual-lean.sh, bash docs/tests/test-run-all-summary.sh, bash docs/tests/test-run-all-pool.sh, bash docs/tests/test-run-all.sh, bash docs/tests/run-all.sh
 
 ## Problem
@@ -19,9 +19,20 @@ members. An agent with no harness runs each command in order and records them:
 
 ## Done when (automated)
 
-- [ ] Every member's **Tests** passes, each once, prerequisites first.
-- [ ] The full suite passes, once, after every member's tests: `bash docs/tests/run-all.sh`.
+- [x] Every member's **Tests** passes, each once, prerequisites first.
+- [x] The full suite passes, once, after every member's tests: `bash docs/tests/run-all.sh`.
 
 ## Questions
 
 **Status: READY**
+
+## Test log
+
+- 2026-12-13 · 1 command(s) failed: `bash docs/tests/test-person-only.sh` → #944
+- 2026-12-13 · 1 command(s) failed: `bash docs/tests/test-work-parallel.sh` → #945
+
+## Completed
+
+**Summary**: Every member's tests and the full suite passed on the plan as built.
+
+**Proof**: 2026-12-13 · bash docs/tests/test-work-parallel.sh; bash docs/tests/test-no-stale-refs.sh; bash docs/tests/test-policy.sh; bash docs/tests/test-person-only.sh; bash docs/tests/test-five-steps.sh; bash docs/tests/test-docs.sh; bash docs/tests/test-manual-lean.sh; bash docs/tests/test-run-all-summary.sh; bash docs/tests/test-run-all-pool.sh; bash docs/tests/test-run-all.sh; bash docs/tests/run-all.sh · pass
