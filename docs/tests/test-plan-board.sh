@@ -299,6 +299,59 @@ assert_contains "breaker: a running plan with backlog work still gives work plan
 SEED_PID=$$ bash "$FIXTURE/seed.sh" "$TMPDIR"
 
 
+# --- Task 918: plan start adds one test task; plan check keeps it in step ---
+echo "Test: the plan's test task follows its members (plan start re-run, plan check)"
+setup
+cp "$SPRINTBIAS_SRC/../../sprint.sh" "$TMPDIR/sprint.sh"
+cp "$SPRINTBIAS_SRC/../tasks/.TEMPLATE-task.md" "$TMPDIR/docs/tasks/"
+printf 'TASK_ID=60\n' > "$TMPDIR/docs/sprintbias.state"
+mkdir -p "$TMPDIR/docs/tests"
+make_plan 7 READY "- [ ] #51 — a" "- [ ] #52 — b" >/dev/null
+tt_member() {  # tt_member ID FOLDER DEPS TESTS
+    printf '# Task %s: member\n\n**Plan**: 7\n**Depends on**: %s\n**Tests**: %s\n\n## Done when (automated)\n\n- [ ] works\n\n## Questions\n\n**Status: READY**\n' \
+        "$1" "$3" "$4" > "$TMPDIR/docs/tasks/$2/$1-member.md"
+}
+tt_member 51 next none "docs/tests/test-a.sh"
+tt_member 52 next 51 "docs/tests/test-b.sh"
+(cd "$TMPDIR" && bash docs/sprintbias/scripts/plan-start.sh 7 --commit-only </dev/null >/dev/null 2>&1) || true
+ttf() { ls "$TMPDIR"/docs/tasks/*/*-tests-for-plan-7-*.md 2>/dev/null | head -1 || true; }
+f=$(ttf)
+assert_contains "plan start adds the test task" "$(head -1 "$f")" "Tests for plan 7: Throwaway"
+assert_contains "its Depends on names every other member" "$(cat "$f")" "**Depends on**: 51, 52"
+assert_contains "its Tests lists each member's Tests in dependency order" "$(cat "$f")" "**Tests**: bash docs/tests/test-a.sh, bash docs/tests/test-b.sh"
+# fail: a member added after plan start was never retested at the close.
+tt_member 53 next 52 "docs/tests/test-c.sh"
+printf -- '- [ ] #53 — c\n' >> "$TMPDIR/docs/plans/7-throwaway.md"
+plan_check 7 >/dev/null
+assert_contains "plan check: an added member joins Depends on" "$(cat "$(ttf)")" "**Depends on**: 51, 52, 53"
+assert_contains "plan check: …and its Tests joins the list" "$(cat "$(ttf)")" "**Tests**: bash docs/tests/test-a.sh, bash docs/tests/test-b.sh, bash docs/tests/test-c.sh"
+assert_eq "plan check: the test task stays listed last" "#$(basename "$(ttf)" | cut -d- -f1)" \
+    "$(grep -E '^- (\[[ xX]\] )?#' "$TMPDIR/docs/plans/7-throwaway.md" | tail -1 | grep -oE '#[0-9]+')"
+# fail: a member that changed its Tests was proven at the close on the old command.
+sed -i.b 's|^\*\*Tests\*\*: docs/tests/test-b.sh$|**Tests**: docs/tests/test-b.sh --only B|' "$TMPDIR/docs/tasks/next/52-member.md"
+sed -i.b '/#53 — c/d' "$TMPDIR/docs/plans/7-throwaway.md"; rm -f "$TMPDIR"/docs/plans/*.b "$TMPDIR"/docs/tasks/next/*.b
+out=$(cd "$TMPDIR" && bash docs/sprintbias/scripts/plan-start.sh 7 --commit-only </dev/null 2>&1) || true
+assert_contains "plan start re-run: a dropped member leaves Depends on" "$(cat "$(ttf)")" "**Depends on**: 51, 52
+"
+assert_contains "plan start re-run: a retested member's new command" "$(cat "$(ttf)")" "**Tests**: bash docs/tests/test-a.sh, bash docs/tests/test-b.sh --only B"
+assert_eq "plan start and plan check never make a second test task" "1" "$(ls "$TMPDIR"/docs/tasks/*/ | grep -c 'tests-for-plan-7-')"
+# fail: a landed test task kept its old pass after the members changed.
+f=$(ttf); mv "$f" "$TMPDIR/docs/tasks/review/"; f="$TMPDIR/docs/tasks/review/${f##*/}"
+printf '\n## Completed\n\n**Proof**: 2026-12-13 · bash docs/tests/test-a.sh · pass\n' >> "$f"
+sed -i.b 's|--only B|--only C|' "$TMPDIR/docs/tasks/next/52-member.md"; rm -f "$TMPDIR"/docs/tasks/next/*.b
+plan_check 7 >/dev/null
+assert_contains "a landed test task whose members changed goes back to next/" "$(ttf)" "/docs/tasks/next/"
+assert_not_contains "…with its Proof line cleared" "$(cat "$(ttf)")" "**Proof**:"
+# fail: a fix task landing moved its command in dependency order, and plan check sent the
+# green test task back to next/ though the same commands had passed (plan 71's close).
+f=$(ttf); mv "$f" "$TMPDIR/docs/tasks/review/"; f="$TMPDIR/docs/tasks/review/${f##*/}"
+printf '\n**Proof**: 2026-12-13 · bash docs/tests/test-a.sh · pass\n' >> "$f"
+sed -i.b 's|^\*\*Tests\*\*: .*|**Tests**: bash docs/tests/test-b.sh --only C, bash docs/tests/test-a.sh|' "$f"; rm -f "$f.b"
+plan_check 7 >/dev/null
+assert_contains "a reorder alone leaves the landed test task in review/" "$(ttf)" "/docs/tasks/review/"
+assert_contains "…keeps its Proof line" "$(cat "$(ttf)")" "**Proof**:"
+assert_contains "…and writes the dependency order" "$(cat "$(ttf)")" "**Tests**: bash docs/tests/test-a.sh, bash docs/tests/test-b.sh --only C"
+
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] && exit 0 || exit 1

@@ -138,7 +138,7 @@ if [ "$RC" -eq 1 ] && [ "$(printf '%s\n' "$sum" | grep -n '^  Failed:' | cut -d:
     pass "the failures come first after the totals, the passing script is not listed, exit 1"
 else fail "the failures come first after the totals (rc=$RC)" "$sum"; fi
 printf '%s\n' "$OUT" > "$WORK/t15/suite.log"
-names="$(cd "$WORK/t15" && bash -c 'source docs/sprintbias/lib.sh && source docs/sprintbias/scripts/polish-lib.sh && sprintbias_failing_tests "" suite.log')"
+names="$(cd "$WORK/t15" && bash -c 'source docs/sprintbias/lib.sh && source docs/sprintbias/scripts/signoff-lib.sh && sprintbias_failing_tests "" suite.log')"
 if [ "$names" = "docs/tests/test-01-hang-tree.sh, docs/tests/test-02-fail.sh, docs/tests/test-03-fail-case.sh, docs/tests/test-04-silent.sh" ]; then
     pass "sprintbias_failing_tests reads the same script FAIL names"
 else fail "sprintbias_failing_tests reads the same script FAIL names" "$names"; fi

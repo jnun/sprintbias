@@ -115,7 +115,7 @@ show_help() {
     echo "  SPRINTBIAS_PROVIDER also override. Examples: ./sprint.sh -g work"
     echo ""
     echo -e "${BLUE}Model (this run only — does not rewrite config):${NC}"
-    echo "  work|chat|polish|plan --model <id>   pin this run (e.g. opus)"
+    echo "  work|chat|plan --model <id>   pin this run (e.g. opus)"
     echo "  Persist: ./sprint.sh config set MODEL_DEFAULT <id>   (see help config)"
     echo ""
     echo -e "${BLUE}Create:${NC}"
@@ -681,8 +681,11 @@ cmd_plan() {
 }
 
 # work: run everything forward to the person's sign-off (pipeline.sh calls
-# plan start, work.sh and polish).
+# plan start and work.sh).
 cmd_work() {
+    local _a
+    for _a in "$@"; do [ "$_a" = --safe ] || continue
+        echo "work --safe is retired: use ./sprint.sh work --no-break" >&2; exit 1; done
     run_script "pipeline.sh" "$@"
 }
 
@@ -697,12 +700,6 @@ cmd_config() {
 }
 
 # Retired flags print their live form, like the retired commands below.
-cmd_polish() {
-    local _a
-    for _a in "$@"; do [ "$_a" = --code ] || continue
-        echo "polish --code is retired: use ./sprint.sh polish <id>" >&2; exit 1; done
-    run_script "polish.sh" "$@"
-}
 
 cmd_ship() {
     local _a
@@ -836,7 +833,7 @@ case "$CMD" in
     work)          shift; cmd_work "$@" ;;
     crew)          shift; cmd_crew "$@" ;;
     config)        shift; cmd_config "$@" ;;
-    polish)        shift; cmd_polish "$@" ;;
+    polish)        echo "polish is retired: use ./sprint.sh work plan N (its test task) or ./sprint.sh ship <id> (the breaker)" >&2; exit 1 ;;
     ship)          shift; cmd_ship "$@" ;;
     proof)         shift; cmd_proof "$@" ;;
     sync)          shift; cmd_sync "$@" ;;

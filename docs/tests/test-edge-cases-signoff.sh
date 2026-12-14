@@ -4,11 +4,12 @@
 #   3. ship --reject appends a ## Known edges line to the project map (none
 #      without a map); orient points at it; profile check ignores its paths and
 #      warns past 15 lines.
-#   4. The breaker rule starts from real use, re-decides, names filed tasks;
-#      sign-off lifts each task's ### Edges found into ## Known edges, once.
-#   5. polish --break runs the breaker alone on landed work (a task or a plan).
+#   4. The breaker rule starts from real use, re-decides, sends outside
+#      failures to the fix pass; sign-off lifts each task's ### Edges found
+#      into ## Known edges, once.
 #   6. ship runs the breaker before sign-off; a lost proof goes back to next/,
-#      a crash never blocks; BREAK=off, --no-break and emit skip it.
+#      a crash never blocks; BREAK=off and --no-break skip it; emit prints the
+#      breaker prompt.
 #   7. ship plan:N is sign-off only: no breaker even under BREAK=on.
 #   8. One plan-target reader: plan N / plan:N is a plan, a bare number a task.
 #
@@ -49,17 +50,17 @@ out="$(cd "$SANDBOX" && bash -c 'source docs/sprintbias/lib.sh; sprintbias_profi
 has   "profile check: warns past 15 lines" "$out" "17 ## Known edges lines (keep ~15)"
 has   "profile format documents the section" "$(cat "$SRC/lib.sh")" "## Known edges"
 
-echo "Test 4: the breaker rule starts from real use, re-decides, names filed tasks"
+echo "Test 4: the breaker rule starts from real use, re-decides, sends outside failures to the fix pass"
 BR="$(sprintbias_break_rule T.md)"
-has "breaker: real use first"        "$BR" "Start from real use: the commands and inputs as people type or paste them"
-has "breaker: extremes after"        "$BR" "Reach for extremes after"
+has "breaker: real use first"        "$BR" "Start from real use: run the commands and inputs as people type or paste"
+has "breaker: Break: lines after"    "$BR" "Then try each Break: line"
 has "breaker: re-decides a bad call" "$BR" "When a - Decided: line caused it,"
 has "breaker: replaces the Decided line" "$BR" "replace that line (say what"
-has "breaker: failing test names its task" "$BR" "A test left failing names its filed task"
-has "breaker: fixes neighboring code too" "$BR" "A defect in a neighboring code path is fixed too"
+# guards: the breaker edited code outside its task (or filed its own bugs) instead of handing it to the one fix pass.
+has "breaker: outside failures listed for the fix pass" "$BR" "### Outside failures"
+lacks "breaker: no unbounded fix-everything line" "$BR" "as deep as a solid result needs"
 has "breaker: lists Edges found"     "$BR" "### Edges found"
 WK="$(tr '\n' ' ' < "$SRC/help/work.md")"
-has "help work: known bug fixed now, in any code reached" "$WK" "A known bug is fixed now, in any code the change reaches, as deep as a solid result needs"
 has "help work: cases listed under Edges found" "$WK" "listed under \`### Edges found\`"
 has "help work: joins Known edges at promote" "$WK" "joins the project map's \`## Known edges\` at ship"
 
@@ -107,46 +108,6 @@ lift "$LE/81-wrap.md" >/dev/null
 is  "lift edges: a wrapped case lands once across runs" "$(grep -c 'neighbors: the fix' "$LE/project.md")" "1"
 rm -rf "$LE"
 
-echo "Test 5: polish --break runs the breaker alone on landed work"
-setup
-rm -f "$SANDBOX/docs/tasks/next/100-import.md"
-printf '# Task 300: Parse input\n\n## Completed\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n' > "$SANDBOX/docs/tasks/review/300-parse.md"
-printf '# Task 301: Save input\n\n## Completed\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n' > "$SANDBOX/docs/tasks/done/301-save.md"
-printf '# Task 302: Human test\n\n**Owner**: human\n' > "$SANDBOX/docs/tasks/review/302-human-test.md"
-printf '# Task 303: Later\n\n**Status: READY**\n' > "$SANDBOX/docs/tasks/next/303-later.md"
-printf '# Plan 9: Input\n\n## Member tasks\n\n- #300 — parse\n- #301 — save\n- #302 — human test\n- #303 — later\n' > "$SANDBOX/docs/plans/9-input.md"
-pol() { (cd "$SANDBOX" && SPRINTBIAS_MODE="${M:-exec}" SPRINTBIAS_CLI="$STUB" NO_COLOR=1 \
-    bash docs/sprintbias/scripts/polish.sh --break "$@" 2>&1); }
-out="$(pol 300 || true)"
-has "single id: breaker prompt for the task" "$(prompts)" "Task file: docs/tasks/review/300-parse.md"
-has "single id: prints the Breaker line" "$out" "#300  **Breaker**: 4 cases tried"
-has "single id: summary and next command" "$out" "▸ Breaker: 1 task(s) checked · 0 lost its proof — next: ./sprint.sh ship 300"
-lacks "single id: no worker prompt" "$(prompts)" "Test loop:"
-: > "$SANDBOX/docs/tmp/prompts.log"
-out="$(pol plan:9 || true)"
-is  "plan: only the unchecked member is broken (#300 already has a Breaker line)" "$(count_of "$(prompts)" "You are the breaker")" "1"
-has "plan: done/ member included" "$(prompts)" "Task file: docs/tasks/done/301-save.md"
-has "plan: prints each checked member's line" "$out" "#301  **Breaker**: 4 cases tried"
-: > "$SANDBOX/docs/tmp/prompts.log"
-out="$(pol plan:9 || true)"
-is  "plan: every member checked — no run" "$(prompts)" ""
-has "plan: names the single-task re-run" "$out" "Re-run one:  ./sprint.sh polish --break <id>"
-lacks "plan: human test skipped" "$(prompts)" "302-human-test.md"
-lacks "plan: unlanded member skipped" "$(prompts)" "303-later.md"
-has "plan: next is plan check, then ship plan:N" "$out" "next: ./sprint.sh plan check 9   # then sign off: ./sprint.sh ship plan:9"
-out="$(cd "$SANDBOX" && STUB_BREAK=unfixed SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$STUB" NO_COLOR=1 \
-    bash docs/sprintbias/scripts/polish.sh --break 300 2>&1 || true)"
-has "unfixed: counts the lost proof" "$out" "1 lost its proof"
-rc=0; out="$(pol 303)" || rc=$?
-is  "unlanded task: exits 1" "$rc" "1"
-has "unlanded task: says land it first" "$out" "is not in review"
-: > "$SANDBOX/docs/tmp/prompts.log"
-out="$(M=emit pol plan:9 || true)"
-has "emit: breaker rule" "$out" "You are the breaker"
-has "emit: lists landed members" "$out" "- docs/tasks/done/301-save.md"
-lacks "emit: no human test" "$out" "302-human-test.md"
-is  "emit: no CLI run" "$(prompts)" ""
-
 echo "Test 6: promote runs the breaker before sign-off"
 setup
 rm -f "$SANDBOX/docs/tasks/next/100-import.md"
@@ -185,7 +146,8 @@ out="$(cd "$SANDBOX" && STUB_BREAK=crash SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$S
     bash docs/sprintbias/scripts/ship.sh 403 2>&1 </dev/null || true)"
 has "crash: warns, checked not run" "$out" "breaker did not finish — checked, not run"
 has "crash: never blocks sign-off" "$(ls "$SANDBOX/docs/tasks/done/")" "403-crash.md"
-has "crash: stamped so it is not re-run" "$(cat "$SANDBOX/docs/tasks/done/403-crash.md")" "**Breaker**: not run"
+# guards: the crash stamp named the retired polish --break as its re-run.
+has "crash: stamped with ship <id> as the re-run" "$(cat "$SANDBOX/docs/tasks/done/403-crash.md")" "— re-run: ./sprint.sh ship 403"
 : > "$SANDBOX/docs/tmp/prompts.log"
 landed 404 off
 out="$(cd "$SANDBOX" && SPRINTBIAS_BREAK=off SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$STUB" bash docs/sprintbias/scripts/ship.sh 404 2>&1 </dev/null || true)"
@@ -196,7 +158,11 @@ is  "--no-break: no breaker" "$(prompts)" ""
 has "--no-break: signed off" "$(ls "$SANDBOX/docs/tasks/done/")" "405-nobreak.md"
 landed 406 emit
 out="$(M=emit prom 406 || true)"
-has "emit: names the polish --break command" "$out" "./sprint.sh polish --break 406"
+# guards: emit mode named the retired polish --break instead of running the breaker.
+has "emit: prints the breaker prompt" "$out" "You are running the SprintBias breaker on work in review: 1 task(s)."
+has "emit: names the task" "$out" "- docs/tasks/review/406-emit.md"
+has "emit: next is ship again" "$out" "next: ./sprint.sh ship"
+lacks "emit: never polish" "$out" "polish"
 has "emit: nothing moved" "$(ls "$SANDBOX/docs/tasks/review/")" "406-emit.md"
 rm -f "$SANDBOX"/docs/tasks/review/*.md; : > "$SANDBOX/docs/tmp/prompts.log"
 landed 407 two-a; landed 408 two-b
@@ -204,7 +170,7 @@ out="$(prom --jobs 2 || true)"
 is  "batch: both checked in one run" "$(count_of "$(prompts)" "You are the breaker")" "2"
 has "batch: both signed off" "$(ls "$SANDBOX/docs/tasks/done/")" "408-two-b.md"
 
-echo "Test 7: ship plan:N is sign-off only: no breaker even under BREAK=on (polish breaks the plan)"
+echo "Test 7: ship plan:N is sign-off only: no breaker even under BREAK=on (each member had its own)"
 export SPRINTBIAS_BREAK=on
 setup
 rm -f "$SANDBOX/docs/tasks/next/100-import.md"
@@ -214,12 +180,7 @@ printf '# Task 421: Human test for plan 12\n\n**Owner**: human\n**Plan**: 12\n\n
 printf '# Plan 12: Input\n\n**Status:** STARTED\n\n## Member tasks\n\n- #420 — member\n- #421 — human test\n' > "$SANDBOX/docs/plans/12-input.md"
 printf '\n## Results\n\n<!-- sb:hint\n       - fail: an example inside a comment\n     -->\n' >> "$SANDBOX/docs/tasks/review/421-human-test.md"
 out="$(prom plan:12 --dry-run || true)"
-has "unpolished: --dry-run says ship polishes first" "$out" "ship polishes first"
-is  "unpolished: no AI" "$(prompts)" ""
-(cd "$SANDBOX" && bash -c 'source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/polish-lib.sh
-  fp=$(sprintbias_tree_fingerprint "$(sprintbias_suite_cmd)" code); mkdir -p docs/tmp
-  printf "%s %s\n" "${fp:--}" "2026-11-27 10:00" > docs/tmp/polish-plan-12.pass')
-out="$(prom plan:12 --dry-run || true)"
+is  "plan dry-run: no AI" "$(prompts)" ""
 has "plan dry-run: ends with the sign-off command" "$out" "(dry-run) Nothing moved. Sign off:  ./sprint.sh ship plan:12"
 lacks "plan dry-run: lists no breaker check" "$out" "would be checked"
 has "plan dry-run: nothing moved" "$(ls "$SANDBOX/docs/tasks/review/")" "420-member.md"
@@ -253,14 +214,9 @@ out="$(prom 31)" && rc=0 || rc=$?
 is  "ship 31 (no task): exits 1" "$rc" "1"
 is  "ship 31: Did you mean" "$out" "No task 31. Did you mean: ./sprint.sh ship plan:31?"
 lacks "ship 100 (both): no plan hint" "$(prom 100 || true)" "plan 100"
-has "polish --break plan 31: plan target" "$(pol plan 31 || true)" "Plan 31 has no members in review"
-out="$(pol 31)" && rc=0 || rc=$?
-is  "polish --break 31 (no task): exits 1" "$rc" "1"
-is  "polish --break 31: Did you mean" "$out" "No task 31. Did you mean: ./sprint.sh polish plan:31?"
 mkdir -p "$SANDBOX/docs/crew"; printf '# Crew member: lea\n\n**Role**: lead\n' > "$SANDBOX/docs/crew/lea.md"
 has "crew plan 31: plan target" "$(cd "$SANDBOX" && SPRINTBIAS_MODE=emit bash docs/sprintbias/scripts/crew.sh lea plan 31 2>&1 || true)" "Your work is plan 31"
 has "crew 31 (no task): Did you mean, with the member's name" "$(cd "$SANDBOX" && SPRINTBIAS_MODE=emit bash docs/sprintbias/scripts/crew.sh lea 31 2>&1 || true)" "No task 31. Did you mean: ./sprint.sh crew lea plan:31?"
-has "polish 31 (no task): Did you mean" "$(cd "$SANDBOX" && SPRINTBIAS_MODE=emit bash docs/sprintbias/scripts/polish.sh 31 2>&1 || true)" "No task 31. Did you mean: ./sprint.sh polish plan:31?"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

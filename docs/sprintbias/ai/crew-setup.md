@@ -64,8 +64,8 @@ docs/sprintbias/guides/crew.md → Recommended crews; start from the closest one
 
 Ownership rules every crew follows: one owner per kind of work; a shared file
 (an API contract, a schema) has one named owner and the others read it and ask;
-only one member, or none, holds production credentials. A pass member's Job names its command (`polish --break` for stress and edge
-cases, `polish <id>` for security) and its lanes; its May touch is review/
+only one member, or none, holds production credentials. A pass member's Job names its command (`./sprint.sh ship <id>`, which runs the
+breaker, for stress, edge cases and security) and its lanes; its May touch is review/
 work in those lanes, and the fix tasks it files go back to the builder.
 
 How the crew runs, so the files you fill support it: the lead writes the

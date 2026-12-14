@@ -857,6 +857,87 @@ else
     echo "  FAIL: done/ ${t_done}s is not under 60% of review/ ${t_review}s"; FAIL=$((FAIL + 1))
 fi
 
+# Test (#889): each Done when line and **Tests** entry cites a targeted test; the
+# whole-codebase suite (TEST_SUITE, else the map's **Test:**) runs on its own.
+echo "Test 889: whole-suite citations warn, report only"
+# fail: task writers copied the template hint and cited the whole suite on every line.
+TPL="$(cat "$(dirname "$0")/../tasks/.TEMPLATE-task.md")"
+assert_contains "template hint: each line names its targeted test" "$TPL" "the targeted test that proves it: the test file, class or case, with its"
+assert_contains "template hint: the narrow form carries filter arguments" "$TPL" "docs/tests/ios_test.sh --only RetryAfterTests"
+assert_contains "template hint: the suite runs on its own" "$TPL" "suite runs on its own, outside the task"
+setup
+mkdir -p "$TMPDIR/docs/tests"
+printf '#!/usr/bin/env bash\n' > "$TMPDIR/docs/tests/suite.sh"; printf '#!/usr/bin/env bash\n' > "$TMPDIR/docs/tests/ok.sh"
+printf 'TEST_SUITE=bash docs/tests/suite.sh\n' > "$TMPDIR/docs/sprintbias.conf"
+st() {  # st ID TESTS DONE_WHEN [OWNER]
+    printf '# Task %s: t\n\n**Depends on**: none\n%s**Tests**: %s\n\n## Done when (automated)\n\n- [ ] %s\n- [ ] The full suite stays green. `bash docs/tests/suite.sh`\n' \
+        "$1" "${4:+**Owner**: $4\n}" "$2" "$3" > "$TMPDIR/docs/tasks/backlog/$1-t.md"
+}
+st 40 "docs/tests/suite.sh, docs/tests/ok.sh" 'It works. `bash docs/tests/ok.sh`'
+st 41 "docs/tests/ok.sh --only Retry" 'It works. `bash docs/tests/ok.sh --only Retry`'
+sed -i.bak '/full suite stays green/d' "$TMPDIR/docs/tasks/backlog/41-t.md"; rm -f "$TMPDIR"/docs/tasks/backlog/*.bak
+st 42 "docs/tests/ok.sh" 'Testers sign off.' human
+st 43 "docs/tests/suite.sh" 'The suite meets its budget. `bash docs/tests/suite.sh`'
+st 44 "docs/tests/suite.sh --emit, docs/tests/ok.sh" 'It works. `bash docs/tests/suite.sh --emit`'
+sed -i.bak '/full suite stays green/d' "$TMPDIR/docs/tasks/backlog/44-t.md"; rm -f "$TMPDIR"/docs/tasks/backlog/*.bak
+rc=0; output=$(cd "$TMPDIR" && bash docs/sprintbias/scripts/validate-tasks.sh 2>&1) || rc=$?
+assert_exit_code "suite citations are report only" "0" "$rc"
+assert_contains "suite beside a narrow check: Tests warned, with the fix" "$output" "#40  Tests: docs/tests/suite.sh is the whole suite → name the targeted tests that prove the task; the platform suite runs on its own"
+assert_contains "suite beside a narrow check: the Done when line warned by number" "$output" "#40  Done when line 9 cites the whole suite \`bash docs/tests/suite.sh\` → cite the targeted test that proves the line; the platform suite runs on its own"
+assert_not_contains "a narrow check: clean" "$output" "#41  "
+assert_not_contains "a human test: clean" "$output" "#42  "
+assert_not_contains "a suite-only task: clean" "$output" "#43  "
+assert_not_contains "the suite with filter arguments: clean" "$output" "#44  "
+assert_contains "the summary counts each citation" "$output" "Suite cites:    2 (report only)"
+# fail: a project with no TEST_SUITE but a map **Test:** line got no warning.
+rm -f "$TMPDIR/docs/sprintbias.conf"
+printf '# Map\n\n## Commands\n\n**Test:** `bash docs/tests/suite.sh` — the full suite\n' > "$TMPDIR/docs/project.md"
+output=$(cd "$TMPDIR" && bash docs/sprintbias/scripts/validate-tasks.sh 2>&1) || true
+assert_contains "TEST_SUITE unset: the map's **Test:** command is the suite" "$output" "#40  Tests: docs/tests/suite.sh is the whole suite"
+rm -f "$TMPDIR/docs/project.md"
+output=$(cd "$TMPDIR" && bash docs/sprintbias/scripts/validate-tasks.sh 2>&1) || true
+assert_not_contains "no suite named anywhere: no warning" "$output" "whole suite"
+
+# Test (#918): a **Tests** file not written yet is new work on open work; the plan's test
+# task names the whole suite as its own last command.
+echo "Test 918: a Tests file the task will write reads as new work; the test task may cite the suite"
+setup
+mkdir -p "$TMPDIR/docs/tests"
+printf '#!/usr/bin/env bash\n' > "$TMPDIR/docs/tests/suite.sh"; printf '#!/usr/bin/env bash\n' > "$TMPDIR/docs/tests/ok.sh"
+printf 'TEST_SUITE=bash docs/tests/suite.sh\n' > "$TMPDIR/docs/sprintbias.conf"
+# fail: a worker's new test file, named on **Tests** before it was written, warned on every validate.
+for d in backlog next doing; do
+    good_task 5$(printf '%s' "$d" | wc -c | tr -d ' ') "New $d" > "$TMPDIR/docs/tasks/$d/5$(printf '%s' "$d" | wc -c | tr -d ' ')-new.md"
+done
+for f in "$TMPDIR"/docs/tasks/{backlog,next,doing}/*-new.md; do printf '**Tests**: docs/tests/test-new.sh\n' >> "$f"; done
+good_task 60 "Landed" > "$TMPDIR/docs/tasks/review/60-landed.md"; printf '**Tests**: docs/tests/test-gone.sh\n' >> "$TMPDIR/docs/tasks/review/60-landed.md"
+rc=0; output=$(cd "$TMPDIR" && bash docs/sprintbias/scripts/validate-tasks.sh 2>&1) || rc=$?
+for n in 57 54 55; do
+    assert_contains "#$n: an unwritten Tests file is new work" "$output" "#$n  Tests: docs/tests/test-new.sh → new: the task writes it"
+done
+assert_not_contains "…with no warning" "$output" "test-new.sh → file not found"
+assert_contains "review/ keeps file not found" "$output" "#60  Tests: docs/tests/test-gone.sh → file not found"
+assert_contains "…counted once: new work changes no count" "$output" "Tests issues:   1 (report only)"
+rm -f "$TMPDIR/docs/tasks/review/60-landed.md"
+rc=0; output=$(cd "$TMPDIR" && bash docs/sprintbias/scripts/validate-tasks.sh 2>&1) || rc=$?
+assert_exit_code "new work leaves the exit code as it was" "0" "$rc"
+# fail: the plan's test task, which runs the full suite last, warned as a whole-suite citation.
+printf '# Task 70: Tests for plan 3: Three\n\n**Plan**: 3\n**From plan**: 3\n**Depends on**: none\n**Tests**: bash docs/tests/ok.sh, bash docs/tests/suite.sh\n\n## Done when (automated)\n\n- [ ] The full suite passes: `bash docs/tests/suite.sh`.\n' \
+    > "$TMPDIR/docs/tasks/next/70-tests-for-plan-3-three.md"
+cp "$TMPDIR/docs/tasks/next/70-tests-for-plan-3-three.md" "$TMPDIR/docs/tasks/next/71-x.md"
+sed -i.bak '1s/.*/# Task 71: Tests for nothing/' "$TMPDIR/docs/tasks/next/71-x.md"; rm -f "$TMPDIR"/docs/tasks/next/*.bak
+output=$(cd "$TMPDIR" && bash docs/sprintbias/scripts/validate-tasks.sh 2>&1) || true
+assert_not_contains "the plan's test task: no whole-suite line for its Tests" "$output" "#70  Tests"
+assert_not_contains "…nor for its Done when" "$output" "#70  Done when"
+assert_contains "…a task with another title still gets it" "$output" "#71  Tests: docs/tests/suite.sh is the whole suite"
+
+echo "Test 934: task_title drops the Task N: prefix from a heading with invalid UTF-8"
+# Breaker case (task 934): a bash =~ regex failed on the bad bytes and kept "Task 8:".
+printf '# Task 8: bad \xff bytes\n' > "$TMPDIR/bad-utf8.md"
+output="$(LC_ALL=en_US.UTF-8 bash -c 'source "$1" >/dev/null 2>&1; task_title "$2"' _ "$TMPDIR/docs/sprintbias/lib.sh" "$TMPDIR/bad-utf8.md" 2>&1)"
+if [ "$output" = $'bad \xff bytes' ]; then echo "  PASS: the title is the text after Task 8:"; PASS=$((PASS + 1))
+else echo "  FAIL: the title is the text after Task 8: (got: $output)"; FAIL=$((FAIL + 1)); fi
+
 # --- Summary ---
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

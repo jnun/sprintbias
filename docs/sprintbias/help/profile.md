@@ -31,7 +31,7 @@ map has a ## Policy or a standard, profile offers once to file the task
 
 profile check runs before work and plan start (silent when current). It flags:
   - no map yet
-  - a listed path that no longer exists
+  - a listed path that no longer exists (a glob counts while it matches)
   - a tracked file changed since the **Checked:** fingerprint (sources of
     truth, environment files, manifests, CI/deploy config, new top-level docs;
     not code the stack header or ## Code names)

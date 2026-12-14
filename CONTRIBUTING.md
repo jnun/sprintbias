@@ -73,12 +73,16 @@ source; `src/` holds no copy.
      [docs/guides/provider-reality.md](docs/guides/provider-reality.md).
    - A prompt fragment in `lib.sh` → it carries the output contract the shell
      reads and a `sprintbias_policy` line; the judgment behind it lives once in
-     the phase guide (`build.md`, `test.md`, `audit.md`). Keep
-     `docs/tests/test-policy.sh` under its word cap.
+     the phase guide (`build.md`, `test.md`, `audit.md`). Write it by
+     [doc-style.md](docs/sprintbias/guides/doc-style.md) ## Instructions;
+     `bash docs/tests/test-policy.sh` checks it.
 4. **Log user-facing changes**: one plain-language bullet under `## Unreleased`
    in `CHANGELOG.md` (`### Added`, `### Changed`, or `### Fixed`). Internal
    refactors need none.
-5. **Ship** (maintainer): `./release.sh`. It runs two gates, and either one
+5. **Ship** (maintainer): `./release.sh`. It runs no git; it asks GitHub
+   through `gh` (signed in). It runs once the current version is published,
+   `src/VERSION` matches `main` on GitHub, and the next tag is free; anything
+   else stops it before any file changes. It runs two gates, and either one
    failing stops the release before the version bump:
    - **Suite gate**, before the mirror: a green `bash docs/tests/run-all.sh`
      on these exact files leaves `docs/tmp/run-all.pass`, which counts as
@@ -89,11 +93,19 @@ source; `src/` holds no copy.
 
    `./release.sh --dry-run` reports both gates and runs neither.
 
-6. **Commit, tag and push** (maintainer). `release.sh` prints the commit
-   message, `git tag v<VERSION>` and `git push origin main v<VERSION>`.
-   Installs call the sync workflows at that tag, so push it with the commit.
+6. **Commit, push, publish** (maintainer). Commit the release and push
+   `main` yourself, then run `./release.sh publish`. It reads `main` on
+   GitHub, and `gh` creates the tag `v<VERSION>` on its latest commit and the
+   GitHub Release with that commit's CHANGELOG section. Only what is pushed
+   to `main` can publish; a branch never does. `release.sh` runs no git. Installs call the
+   sync workflows at that tag, and the next `./release.sh` stops until the
+   current version is published.
 
 Agents do steps 1–4, then stop.
+
+Try things outside the tracked tree: a trial install, experiment or scratch file
+goes in `docs/tmp/` (`./setup.sh docs/tmp/try-x`), which git ignores, so nothing
+temporary reaches a commit. Root `tmp/` stays the developer's own.
 
 ## Tracking our own work
 

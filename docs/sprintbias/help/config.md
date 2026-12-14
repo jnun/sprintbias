@@ -20,7 +20,7 @@ What it does:
   set     — Writes one key and names the file: a personal key to
             docs/sprintbias.local.conf, a team key to docs/sprintbias.conf
             (committed, read by every teammate's runs). FAST and KEEP_AWAKE
-            take on or off; BREAK takes on, plan or off; PROOF_RERUNS,
+            take on or off; BREAK takes on or off; PROOF_RERUNS,
             WORK_TIMEOUT and TEST_TIMEOUT take a whole number, 0 or more.
             An empty value ("") clears the key back to its default. A bad
             value or unknown key exits 1 and changes no file.
@@ -38,10 +38,10 @@ Keys:
                   BREAK TRIAGE PLAN_THINK CREW
 
 Team keys (docs/sprintbias.conf, committed):
-  TEST_SUITE      the full test command polish runs once per plan (e.g. npm test)
+  TEST_SUITE      the full test command each plan's test task runs last (e.g. npm test)
   PROOF_RERUNS    reruns of a failing proof command before it fails (default 2)
   TEST_RUN        command for a non-.sh Tests file ({} = path, {file} = name)
-  BREAK           when the breaker runs: plan (default), on or off
+  BREAK           the breaker after each task lands: on (default) or off
   WORK_TIMEOUT    seconds one worker session may run (default 7200, 0 = no limit)
   TEST_TIMEOUT    seconds one Tests command or TEST_SUITE run may take (default 900, 0 = no limit)
 
@@ -59,7 +59,7 @@ Examples:
   ./sprint.sh work --model sonnet                # one model for one run
 
 Fast mode:
-  Agents skip the AI CLI's permission prompts, work and polish run
+  Agents skip the AI CLI's permission prompts, work runs
   independent tasks 4 at a time (--jobs N sets the count, --steady runs one
   at a time), and a subagent may build a missing piece the goal needs.
   Commit, push, release and sign-off stay yours. Every AI banner ends with
@@ -77,11 +77,10 @@ Notes:
     replaced on update). Example: STALL_MIN (default 15) is the minutes a
     doing/ task may sit unchanged, with no live run and no Outcome stamp,
     before it reads stalled; work resumes it once and plan check names it.
-  - BREAK: `plan` (default) lands each plan task on its proof and checks,
-    then polish breaks the whole plan once every member lands (a task in no
-    plan keeps the per-task breaker); `on` runs the breaker after every
-    task, and its dependents wait for it; `off` runs none. `work --no-break`
-    or `ship --no-break` turns it off for one run.
+  - BREAK: `on` (default) runs the breaker after every task lands, plan
+    members included, and its dependents wait for it; `off` runs none. An
+    older `plan` value reads as `on`. `work --no-break` or `ship --no-break`
+    turns it off for one run.
   - CREW_HANDOFF_TOKENS is the context mark where a Claude Code session is
     told to hand off. Empty (the default) means half the model's window:
     500000 for a 1M-window model (opus, or an id ending in [1m]), else

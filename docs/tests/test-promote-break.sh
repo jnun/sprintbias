@@ -1,106 +1,147 @@
 #!/usr/bin/env bash
-# Test: the plan's breaker under BREAK=plan (tasks 587, 588, 618, 668):
-# ship <id> leaves a plan member's breaker to the plan's polish pass; that
-# pass (polish plan:N, polish-lib.sh) runs one fixing run per area, --jobs at
-# once with their own SPRINTBIAS_SLOT (one at a time under --steady), writes
-# the plan's ## Polish, and never runs beside a live work run (nor does ship
-# plan:N); BREAK=off runs the lanes with no Breaker line. What the pass files
-# or fixes, a crashed lane, done/ members and the areas are
-# test-promote-break-fix.sh. The other promote gates are test-promote.sh; all
-# share lib-promote.sh, the polish pass helpers lib-promote-break.sh. The
-# pipeline end to end is test-work-pipeline.sh.
+# Test: the breaker that ship runs before sign-off (signoff-lib.sh
+# sprintbias_break_signoff, sprintbias_break_route):
+#   - BREAK on (the default, and an old BREAK=plan) checks every task, plan
+#     members too; BREAK=off checks none
+#   - a **Breaker**: not run line reads as unchecked, so ship <id> re-runs it,
+#     and a crashed run leaves one not-run line, never a stack
+#   - emit mode prints the breaker prompt itself
+#   - each ### Outside failures line goes to the fix pass once, marked → #N
+#   - ship plan:N waits for a live work run
+# The other promote gates are test-promote.sh; all share lib-promote.sh.
 #
 # Discovered by run-all.sh (test-*.sh). Stub CLI, no live AI.
 
 set -euo pipefail
-. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh" --stub  # the shared AI stub: stub_result, STUB_LIB
-export SPRINTBIAS_BREAK=off
+unset SPRINTBIAS_BREAK SPRINTBIAS_MODE SPRINTBIAS_CLI
 
 # shellcheck source=lib-promote.sh
 . "$(dirname "$0")/lib-promote.sh"
 
 echo "=== test-promote-break.sh ==="
 
-# --- BREAK=plan (task 587): ship <id> skips a plan member's breaker -------
-echo "Test 22: BREAK=plan — ship <id> leaves a plan member's breaker to the plan's polish"
-setup
-write_pass_test ok.sh
-printf '# Plan 95: probe\n\n## Member tasks\n\n- #790\n' > "$BOARD/docs/plans/95-probe.md"
-make_review 790 plan-member "**Tests**: docs/tests/ok.sh
+# break_board — plan 95 holds #790 and #792; #791 is in no plan. Each is in
+# review/ with a passing test.
+break_board() {
+    setup
+    cp "$SPRINTBIAS_SRC/../tasks/.TEMPLATE-task.md" "$BOARD/docs/tasks/.TEMPLATE-task.md"
+    write_pass_test ok.sh
+    write_pass_test other.sh
+    printf '# Plan 95: probe\n\n**Status:** STARTED\n\n## Member tasks\n\n- #790\n- #792\n' > "$BOARD/docs/plans/95-probe.md"
+    make_review 790 plan-member "**Tests**: docs/tests/ok.sh
 **Plan**: 95"
-make_review 791 no-plan "**Tests**: docs/tests/ok.sh
+    make_review 791 no-plan "**Tests**: docs/tests/ok.sh
 **Plan**: none"
+    make_review 792 plan-other "**Tests**: docs/tests/other.sh
+**Plan**: 95"
+}
 brk() { set +e; OUT=$(cd "$BOARD" && SPRINTBIAS_BREAK="$1" bash docs/sprintbias/scripts/ship.sh --dry-run "${@:2}" 2>&1); RC=$?; set -e; }
+breaker_lines() { grep -c '^\*\*Breaker\*\*:' "$1" || true; }
+
+echo "Test 1: BREAK on by default checks plan members too; BREAK=plan reads as on; off checks none"
+break_board
+set +e; OUT=$(cd "$BOARD" && bash docs/sprintbias/scripts/ship.sh --dry-run 790 2>&1); set -e
+# guards: plan members skipped the sign-off breaker once polish (which broke the plan) retired.
+assert_contains "default: the plan member would be checked" "$OUT" "#790  would be checked"
+# guards: a project config that still holds BREAK=plan lost its breaker on upgrade.
 brk plan 790
-assert_not_contains "plan member: no sign-off breaker under BREAK=plan" "$OUT" "#790  would be checked"
-brk plan 791
-assert_contains "a task in no plan keeps the sign-off breaker" "$OUT" "#791  would be checked"
-brk on 790
-assert_contains "BREAK=on: the plan member gets it as before" "$OUT" "#790  would be checked"
-brk off 791
-assert_not_contains "BREAK=off: none" "$OUT" "would be checked"
+assert_contains "BREAK=plan: read as on" "$OUT" "#790  would be checked"
 brk plan
-assert_contains "bulk promote: the no-plan task is checked" "$OUT" "#791  would be checked"
-assert_not_contains "…and the plan member is not" "$OUT" "#790  would be checked"
+assert_contains "BREAK=plan, bulk: the no-plan task is checked" "$OUT" "#791  would be checked"
+# guards: BREAK=off still ran a breaker.
+brk off 790
+assert_not_contains "BREAK=off: none" "$OUT" "would be checked"
 
-# --- The plan's polish pass: lanes, slots, the record ----------------------
-echo "Test 24: polish plan:N — one fixing run per area, --jobs at once, the plan records it"
-# shellcheck source=lib-promote-break.sh
-. "$(dirname "$0")/lib-promote-break.sh"
+echo "Test 2: a not-run Breaker line reads as unchecked; a real one does not"
+break_board
+printf '\n## Completed\n\n**Breaker**: not run (timed out after 5s, 2026-12-01) — re-run: ./sprint.sh ship 791\n' \
+    >> "$BOARD/docs/tasks/review/791-no-plan.md"
+# guards: the not-run stamp names ship <id> as the re-run, so ship must run it again.
+brk on 791
+assert_contains "not run: ship --dry-run would check it" "$OUT" "#791  would be checked"
+printf '# Task 791: no-plan\n\n**Plan**: none\n**Tests**: docs/tests/ok.sh\n\n## Completed\n\n**Breaker**: 2 cases tried · 0 fixed · 0 filed\n' \
+    > "$BOARD/docs/tasks/review/791-no-plan.md"
+# guards: a finished breaker ran again on every ship.
+brk on 791
+assert_not_contains "a real line: not checked again" "$OUT" "#791  would be checked"
 
-plan_board; pass_stub; set_suite 0 "all green"
-STUB_PEERS=2 STUB_LANES=3 pass_polish --jobs 2
-assert_eq "green: exit 0 (nothing filed)" "0" "$RC"
-assert_eq "green: one lane per area (3)" "3" "$(breaker_runs)"
-assert_eq "--jobs 2: never more than 2 lanes alive" "2" "$(sort -n "$BOARD/docs/tmp/alive-counts" | tail -1)"
-assert_eq "--jobs 2: each lane gets SPRINTBIAS_SLOT 1 or 2, never one a live lane holds" "1,2" \
-    "$(sort -u "$BOARD/docs/tmp/slots" | paste -sd, -)"
-assert_eq "one ## Polish line per area" "3" "$(pass_lines)"
-assert_contains "the area is the shared folder" "$(cat "$BOARD/docs/plans/90-batch.md")" "- src: 0 fixed · 0 filed"
-assert_contains "…and the suite result" "$(cat "$BOARD/docs/plans/90-batch.md")" "- suite: green"
-assert_eq "an empty report files nothing" "0" "$(fixes)"
-assert_eq "the green stamp is written" "true" "$([ -s "$BOARD/docs/tmp/polish-plan-90.pass" ] && echo true || echo false)"
-assert_contains "each member without one gets a Breaker line" "$(cat "$BOARD/docs/tasks/review/741-api.md")" "**Breaker**: 2 cases tried · polish"
-rm -f "$BOARD/docs/tmp/slots"
-SPRINTBIAS_SLOT=9 pass_polish --steady
-assert_eq "--steady: lanes run one at a time with SPRINTBIAS_SLOT unset, even when the caller set one" "none" \
-    "$(sort -u "$BOARD/docs/tmp/slots" | paste -sd, -)"
-assert_eq "a re-run leaves one ## Polish" "1" "$(grep -c '^## Polish' "$BOARD/docs/plans/90-batch.md")"
-assert_eq "…with one line per area" "3" "$(pass_lines)"
-assert_contains "the plan's other sections stay" "$(cat "$BOARD/docs/plans/90-batch.md")" "- [ ] Walk the whole flow once"
+echo "Test 3: a crashed breaker leaves one not-run line naming ship <id>, replaced on the next run"
+break_board
+CRASH="$BOARD/crash-cli"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$CRASH"; chmod +x "$CRASH"
+F791="$BOARD/docs/tasks/review/791-no-plan.md"
+crash_ship() {
+    set +e
+    OUT=$(cd "$BOARD" && SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$CRASH" SPRINTBIAS_RETRIES=0 NO_COLOR=1 \
+        bash docs/sprintbias/scripts/ship.sh 791 2>&1 </dev/null)
+    RC=$?
+    set -e
+    F=$(ls "$BOARD"/docs/tasks/*/791-no-plan.md | head -1)
+}
+crash_ship
+# guards: a crashed breaker signed off with no record, or named the retired polish --break.
+assert_eq "one Breaker line" "1" "$(breaker_lines "$F")"
+assert_eq "it is the crash stamp naming ship 791" "1" \
+    "$(grep -cE '^\*\*Breaker\*\*: not run \(crashed or timed out, [0-9-]+\) — re-run: \./sprint\.sh ship 791$' "$F" || true)"
+[ "$F" = "$F791" ] || mv "$F" "$F791"
+crash_ship
+# guards: each ship run appended a second not-run line instead of replacing the old one.
+assert_eq "a second run: still one Breaker line" "1" "$(breaker_lines "$F")"
+assert_not_contains "never names polish" "$OUT" "polish"
 
+echo "Test 4: emit mode prints the breaker prompt itself"
+break_board
+set +e
+OUT=$(cd "$BOARD" && SPRINTBIAS_MODE=emit NO_COLOR=1 bash docs/sprintbias/scripts/ship.sh 791 2>&1 </dev/null)
+set -e
+# guards: emit mode listed the retired polish --break commands instead of the breaker prompt.
+assert_contains "names the breaker run" "$OUT" "You are running the SprintBias breaker on work in review"
+assert_contains "carries the breaker rule" "$OUT" "Start from real use"
+assert_contains "names the task" "$OUT" "docs/tasks/review/791-no-plan.md"
+assert_not_contains "never polish" "$OUT" "polish"
 
-# --- Never beside a live run (task 588) ------------------------------------
-echo "Test 25: polish and ship plan:N wait for a live work run"
-plan_board; pass_stub; set_suite 0 "all green"
+echo "Test 5: each ### Outside failures line goes to the fix pass once and is marked → #N"
+break_board
+F790="$BOARD/docs/tasks/review/790-plan-member.md"
+printf '\n## Completed\n\n### Outside failures\n- `bash docs/tests/other.sh` — expected: exit 0; actual: exit 1\n\n**Breaker**: 3 cases tried · 0 fixed · 1 filed\n' >> "$F790"
+route() { (cd "$BOARD" && bash -c 'source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/signoff-lib.sh; sprintbias_break_route "$1"' _ "$1" 2>&1); }
+fix_count() { find "$BOARD/docs/tasks" -name '*-fix-*.md' | grep -c . || true; }
+OUT=$(route docs/tasks/review/790-plan-member.md)
+# guards: a breaker's failure outside its task's files reached no one (the breaker leaves that code alone).
+assert_eq "one fix task filed" "1" "$(fix_count)"
+FID=$(basename "$(find "$BOARD/docs/tasks" -name '*-fix-*.md' | head -1)" | cut -d- -f1)
+assert_contains "the line is marked with the fix task" "$(cat "$F790")" "actual: exit 1 → #$FID"
+assert_contains "the fix task carries the repro" "$(cat "$(find "$BOARD/docs/tasks" -name '*-fix-*.md' | head -1)")" "found by the breaker on #790"
+# guards: every ship re-filed the same outside failure.
+OUT=$(route docs/tasks/review/790-plan-member.md)
+assert_eq "a second call files nothing new" "1" "$(fix_count)"
+assert_eq "…and marks the line once" "1" "$(grep -c ' → #' "$F790")"
+# guards (breaker on #911): a fenced example of the section, or one outside ## Completed, filed a
+# fix task for its sample command and was rewritten with → #N.
+F791="$BOARD/docs/tasks/review/791-no-plan.md"
+printf '\n```\n### Outside failures\n- `bash docs/tests/fenced.sh` — expected: a; actual: b\n```\n\n### Outside failures\n- `bash docs/tests/early.sh` — expected: a; actual: b\n\n## Completed\n\n### Outside failures\n```\n- `bash docs/tests/infence.sh` — expected: a; actual: b\n```\n' >> "$F791"
+OUT=$(route docs/tasks/review/791-no-plan.md)
+assert_eq "examples file no fix task" "1" "$(fix_count)"
+assert_eq "…and stay as written" "0" "$(grep -c ' → #' "$F791")"
+
+echo "Test 6: ship plan:N waits for a live work run"
+plan_board
+set_suite 0 "all green"
 printf '#!/usr/bin/env bash\nsleep 30\n' > "$BOARD/work.sh"
 # Its output goes to /dev/null and its sleep is stopped with it, so no
 # orphan holds this script's output open after the case.
 bash "$BOARD/work.sh" >/dev/null 2>&1 & LIVE_PID=$!
 printf '{"ts":"2026-11-17T00:00:00Z","event":"run","pid":"%s","count":"1"}\n{"ts":"2026-11-17T00:00:01Z","event":"task_started","task":"742-store.md","mode":"sequential"}\n' \
     "$LIVE_PID" > "$BOARD/docs/tmp/run-work-20261117-000000.jsonl"
-pass_polish
-assert_contains "live run: polish runs nothing and says why" "$OUT" "Held — #742 is still in a live work run"
-assert_eq "live run: no suite run" "0" "$(suite_runs)"
-assert_eq "live run: no lane run" "0" "$(breaker_runs)"
-polish_stamp 90
-run_promote plan:90 </dev/null
-assert_contains "live run: ship plan:N refuses too" "$OUT" "Held — #742 is still in a live work run. Nothing moved."
+SPRINTBIAS_BREAK=off run_promote plan:90 </dev/null
+# guards: ship plan:N signed off a member a live work run was still building.
+assert_contains "live run: ship plan:N refuses" "$OUT" "Held — #742 is still in a live work run. Nothing moved."
 assert_eq "live run: nothing moved" "true" "$(all_review)"
+assert_eq "live run: no suite run" "0" "$(suite_runs)"
 assert_eq "live run: no human test written" "0" "$(ls "$BOARD"/docs/tasks/*/ | grep -c 'human-test' || true)"
 pkill -P "$LIVE_PID" 2>/dev/null || true; kill "$LIVE_PID" 2>/dev/null || true; wait "$LIVE_PID" 2>/dev/null || true
-pass_polish
-assert_eq "the run over: the pass runs" "3" "$(breaker_runs)"
-
-# BREAK=off: the lanes audit, the breaker attack is left out.
-plan_board; pass_stub; set_suite 0 "all green"
-set +e
-OUT=$(cd "$BOARD" && SPRINTBIAS_BREAK=off SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$PSTUB" NO_COLOR=1 \
-    bash docs/sprintbias/scripts/polish.sh plan:90 2>&1 </dev/null)
-set -e
-assert_eq "BREAK=off: the lanes still run" "3" "$(breaker_runs)"
-assert_not_contains "BREAK=off: no Breaker line written" "$(cat "$BOARD/docs/tasks/review/741-api.md")" "**Breaker**:"
-
+SPRINTBIAS_BREAK=off run_promote plan:90 </dev/null
+assert_contains "the run over: ship reaches the close question" "$OUT" "Close plan 90:"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

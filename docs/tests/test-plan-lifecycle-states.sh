@@ -94,21 +94,25 @@ out=$(plan_check 136)
 assert_not_contains "no held-fix wording for a human-only plan" "$out" "held member's fix"
 assert_contains "human test is named as the person's turn" "$out" "human test — yours to run"
 
-echo "Test: plan start moves each check into the human test; plan check moves a later one"
+echo "Test: plan start leaves each check in place; plan check moves a later one once landed"
 setup
 cp "$SPRINTBIAS_SRC/../tasks/.TEMPLATE-task.md" "$TMPDIR/docs/tasks/"
 make_plan 141 READY "- [ ] #970 — a" "- [ ] #971 — b" >/dev/null
 make_task 970 backlog; make_task 971 backlog
 printf '\n## Signoff (human)\n\n- [ ] it glows\n' >> "$TMPDIR/docs/tasks/backlog/970-member.md"
 out=$( (cd "$TMPDIR" && bash docs/sprintbias/scripts/plan.sh start 141 --commit-only </dev/null 2>&1) || true)
-assert_contains "plan start names the human test" "$out" "Human test: docs/tasks/review/"
+assert_contains "plan start counts the check for later" "$out" "Human test after the plan's tests: 1 check"
+assert_contains "…and leaves it in its member" "$(cat "$TMPDIR/docs/tasks/next/970-member.md")" "it glows"
+land_task 970; land_task 971; rm -f "$TMPDIR"/docs/tasks/next/97[01]-member.md
+printf '\n## Signoff (human)\n\n- [ ] it glows\n' >> "$TMPDIR/docs/tasks/review/970-member.md"
+plan_check 141 >/dev/null
 ht=$(ls "$TMPDIR"/docs/tasks/review/*human-test* 2>/dev/null | head -1)
-assert_contains "the check is in the human test, tagged" "$(cat "$ht")" "- [ ] #970: it glows"
-assert_not_contains "…and left its member" "$(cat "$TMPDIR/docs/tasks/next/970-member.md")" "it glows"
-printf -- '- [ ] it hums\n' >> "$TMPDIR/docs/tasks/next/970-member.md"
+assert_contains "the landed plan's check is in the human test, tagged" "$(cat "${ht:-/dev/null}")" "- [ ] #970: it glows"
+assert_not_contains "…and left its member" "$(cat "$TMPDIR/docs/tasks/review/970-member.md")" "it glows"
+printf -- '- [ ] it hums\n' >> "$TMPDIR/docs/tasks/review/970-member.md"
 plan_check 141 >/dev/null
 assert_contains "plan check moves a check added later" "$(cat "$ht")" "- [ ] #970: it hums"
-assert_not_contains "…out of the member" "$(cat "$TMPDIR/docs/tasks/next/970-member.md")" "it hums"
+assert_not_contains "…out of the member" "$(cat "$TMPDIR/docs/tasks/review/970-member.md")" "it hums"
 before=$(cksum <"$ht")
 plan_check 141 >/dev/null
 assert_eq "a second plan check writes nothing" "$before" "$(cksum <"$ht")"

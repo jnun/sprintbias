@@ -208,6 +208,20 @@ existing='node_modules'          # no trailing slash -> different line
 merged="$(gitignore_merge "$RECOMMENDED" "$existing")"
 assert_contains "differently-phrased entry still added" "$merged" "node_modules/"
 
+echo "Test 10b: the shipped template keeps docs/tmp/ ignored and never root tmp/ (#885)"
+# A project .gitignore without docs/tmp gets it from the merge; root tmp/ is
+# the developer's own and stays out of what the merge adds.
+TEMPLATE="$(cat "$(cd "$(dirname "$0")/../.." && pwd)/src/.gitignore.template")"
+merged="$(gitignore_merge "$TEMPLATE" 'node_modules/
+dist/')"
+assert_true "merge adds docs/tmp/* to a .gitignore that lacks it" \
+    grep -qxF 'docs/tmp/*' <<< "$merged"
+assert_true "merge keeps docs/tmp/.gitkeep tracked" grep -qxF '!docs/tmp/.gitkeep' <<< "$merged"
+assert_false "merge never adds root tmp/" grep -qE '^/?tmp(/|/\*)?$' <<< "$merged"
+merged="$(gitignore_merge "$TEMPLATE" 'docs/tmp/*
+!docs/tmp/.gitkeep')"
+assert_false "an existing docs/tmp/* line is not added twice" grep -qxF 'docs/tmp/*' <<< "$merged"
+
 # ---------------------------------------------------------------------------
 # sprint_marker_version: the version-stamped ownership marker is the ONLY
 # signal that a file is ours (a bare "SprintBias" mention never matches).
@@ -939,7 +953,7 @@ for new in true false; do for live in true false; do
     [ "$out" = "HANDOFF=" ] && ok "update new=$new live=$live: silent" || bad "update new=$new live=$live: silent (got: $out)"
 done; done
 
-echo "New-project detection: what counts as an empty folder (polish 2)"
+echo "New-project detection: what counts as an empty folder"
 detect="$(sed -n '/^# >>> SprintBias new-project detection/,/^# <<< SprintBias new-project detection <<</p' "$SETUP_SH")"
 [ -n "$detect" ] && ok "setup.sh carries the detection block" || bad "setup.sh carries the detection block"
 _dt="$(mktemp -d)"
@@ -970,7 +984,7 @@ PASS=$((PASS + ${_p:-0})); FAIL=$((FAIL + ${_f:-0}))
 [ "$_rc" -ne 0 ] && [ "${_f:-0}" -eq 0 ] && { echo "  FAIL: section exited $_rc"; FAIL=$((FAIL + 1)); }
 
 echo "A fresh install's docs/sprintbias.conf carries a commented TEST_SUITE example"
-# guards: a new conf teaches the TEST_SUITE form polish needs; an existing conf
+# guards: a new conf teaches the TEST_SUITE form the plan's test task runs; an existing conf
 # is never rewritten.
 _tc="$(sed -n '/^# >>> SprintBias team conf >>>/,/^# <<< SprintBias team conf <<</p' "$SETUP_SH")"
 if [ -n "$_tc" ]; then echo "  PASS: setup.sh carries the team conf block"; PASS=$((PASS + 1))
@@ -979,7 +993,7 @@ _tcd="$(mktemp -d)"; mkdir -p "$_tcd/fresh/docs" "$_tcd/kept/docs"
 printf 'BREAK=off\n' > "$_tcd/kept/docs/sprintbias.conf"
 (cd "$_tcd/fresh" && eval "$_tc" && new_team_conf)
 (cd "$_tcd/kept" && eval "$_tc" && new_team_conf)
-if grep -qE '^# TEST_SUITE=[^[:space:]].*polish' "$_tcd/fresh/docs/sprintbias.conf"; then
+if grep -qE '^# TEST_SUITE=[^[:space:]].*test task' "$_tcd/fresh/docs/sprintbias.conf"; then
     echo "  PASS: fresh conf: commented TEST_SUITE line with an example"; PASS=$((PASS + 1))
 else echo "  FAIL: fresh conf: commented TEST_SUITE line with an example"; FAIL=$((FAIL + 1)); fi
 if ! grep -q '^TEST_SUITE=' "$_tcd/fresh/docs/sprintbias.conf"; then

@@ -52,11 +52,6 @@ has   "rule: missing access builds to a stub" "$R" "missing access is built to a
   the person's step filed as an **Owner**: human task"
 lacks "rule: no blocked/ route"            "$R" "blocked/"
 has   "rule: tool idea → newtask"          "$R" 'A tool or process idea becomes ./sprint.sh newtask'
-lines="$(printf '%s\n' "$R" | wc -l | tr -d ' ')"
-# 22: task 443 added the build-in-class / filed-scope-out lines.
-# 30: task 452 added the Consequence rule after the Decided bullet.
-# 31: a built task's ### Decided restates its planned calls (one set per task).
-if [ "$lines" -le 31 ]; then ok "rule: short (<= 31 lines, got $lines)"; else bad "rule: short (<= 31 lines, got $lines)"; fi
 has   "rule: design choice in class is built" "$R" "Decide and build each design choice inside the example's class"
 has   "rule: scope-out names its task"      "$R" "- Decided: X is out of scope, because Y; filed as #N"
 F="$(fastr on)"
@@ -111,11 +106,6 @@ for gone in "GET the answer" "Bar for an open question" "(Suggestion: [pick and 
             "needs a decision or clarification before work can start"; do
     lacks "gate: no \"$gone\"" "$GC" "$gone"
 done
-qlines="$(printf '%s\n' "$GC" | awk '/^Questions in the gate:/{f=1} f&&/^$/{exit} f' | wc -l | tr -d ' ')"
-if [ "$qlines" -le 12 ]; then ok "gate: question procedure <= 12 lines ($qlines)"; else bad "gate: question procedure <= 12 lines ($qlines)"; fi
-glines="$(printf '%s\n' "$GC" | wc -l | tr -d ' ')"
-# 240 lines before plan 32 (orientation and sprint index left out).
-if [ "$glines" -le 210 ]; then ok "gate: contract at least 30 lines shorter ($glines)"; else bad "gate: contract at least 30 lines shorter ($glines)"; fi
 
 
 # ── 426: work prompts carry the rule once and no fork-stop ───────────

@@ -30,14 +30,6 @@
 #            contract. With a task file it logs "gate <file> <epoch>", stamps
 #            **Status: STUB_GATE** (READY) and ends with that verdict;
 #            STUB_GATE=NOSTAMP ends with neither.
-#   lane     "You are polishing one area": writes its Report file ("cases: 3");
-#            its audit finds the seeded bug in src/bug.sh and fixes it, one
-#            lane per board (STUB_LANE_BLIND: only when the prompt says "The full suite
-#            fails"; STUB_STUCK: half a fix, reported open; a --safe prompt:
-#            reported open; STUB_FILES names the files); STUB_PERSON adds a
-#            person line.
-#   repair   a polish repair prompt: reports "open: still" (STUB_REPAIR_FIX:
-#            fixes the seeded bug and reports it fixed).
 #   breaker  "You are the breaker": sleeps STUB_BREAK_PAUSE_<id>, waits for the
 #            events line STUB_BREAK_UNTIL_<id> names, adds a **Breaker**: line,
 #            ends CLEAN with cases/fixed/filed.
@@ -64,7 +56,7 @@
 # each, so a line's place is its order), and sources $STUB_ENV first.
 #
 # STUB_HOOK=<file> is sourced after the step is known, with prompt, step
-# (gate|lane|repair|breaker|done|worker), fs (the Task files), f and id (the
+# (gate|breaker|done|worker), fs (the Task files), f and id (the
 # first) and g (the gate's file) set. A hook plays a test's own behavior and
 # ends with stub_end, or returns to let the default step run.
 
@@ -149,17 +141,16 @@ _stub_log() { if [ -n "${STUB_EVENTS:-}" ]; then echo "$*" >> "$STUB_EVENTS"; fi
 _stub_var() { eval "printf '%s' \"\${$1:-}\""; }
 
 _stub_cli() {
-    prompt=""
-    while [ $# -gt 0 ]; do case "$1" in -p) prompt="$2"; shift 2 ;; *) shift ;; esac; done
+    prompt="" sys=""
+    while [ $# -gt 0 ]; do case "$1" in -p) prompt="$2"; shift 2 ;; --append-system-prompt) sys="$2"; shift 2 ;; *) shift ;; esac; done
     if [ -f "${STUB_ENV:-}" ]; then set -a; . "$STUB_ENV"; set +a; fi
     fs="$(printf '%s\n' "$prompt" | sed -n 's/^Task file: \([^ ]*\.md\).*/\1/p')"
     f="$(printf '%s\n' "$fs" | head -1)"
     id="${f##*/}"; id="${id%%-*}"
     g="$(printf '%s\n' "$prompt" | sed -n 's/^The task file is at: \(.*\) — read it first\.$/\1/p' | head -1)"
-    rep="$(printf '%s\n' "$prompt" | sed -n 's/^Report file: \([^ ]*\) .*/\1/p' | tail -1)"
-    case "$prompt" in
-        *"You are polishing one area"*) step=lane ;;
-        *"from the polish pass"*|*"The full suite fails after the polish"*) step=repair ;;
+    # The rules ride in the system prompt (#905): the step reads from both.
+    case "$prompt
+$sys" in
         *"You are the breaker"*) step=breaker ;;
         *"verdict is one of: READY, COMPLETE"*) step=gate ;;
         *'"unmet"'*) step=done ;;
@@ -178,38 +169,6 @@ _stub_gate() {
         printf '\n**Status: %s**\n\n### Questions for the developer\nNone — task is fully defined.\n' "$v" >> "$g"
     fi
     stub_end "$v"
-}
-
-_stub_lane() {
-    local tid line
-    _stub_log lane
-    tid="$(printf '%s\n' "$prompt" | sed -n 's|^  docs/tasks/[a-z]*/\([0-9]*\)-.*|\1|p' | head -1)"
-    : > "$rep"; echo "cases: 3" >> "$rep"
-    # One lane finds it by audit (the first to claim it); a lane handed the
-    # suite failure always does.
-    case "$prompt" in *"The full suite fails"*) ;; *)
-        { [ -z "${STUB_LANE_BLIND:-}" ] && mkdir -p docs/tmp && mkdir docs/tmp/.stub-bug-claim 2>/dev/null; } || prompt="" ;;
-    esac
-    case "$prompt" in ?*)
-        if grep -q BUG src/bug.sh 2>/dev/null; then
-            line="#$tid: the seeded bug in src/bug.sh | test: bash t/bug.sh | files: ${STUB_FILES:-src/bug.sh}"
-            case "$prompt" in
-                *"Change no file except the report"*) echo "open $line" >> "$rep" ;;
-                *) if [ -n "${STUB_STUCK:-}" ]; then echo "half" >> src/bug.sh; echo "open $line" >> "$rep"
-                   else echo 'echo ok' > src/bug.sh
-                       echo "fixed #$tid: the seeded bug in src/bug.sh because it printed BUG | test: bash t/bug.sh | files: src/bug.sh" >> "$rep"; fi ;;
-            esac
-        fi ;;
-    esac
-    [ -n "${STUB_PERSON:-}" ] && echo "person #$tid: sign in to the store console — only the account owner holds the login" >> "$rep"
-    stub_end
-}
-
-_stub_repair() {
-    _stub_log repair
-    if [ -n "${STUB_REPAIR_FIX:-}" ]; then echo 'echo ok' > src/bug.sh; echo "fixed: the seeded bug because it printed BUG" > "$rep"
-    else echo "open: still" > "$rep"; fi
-    stub_end
 }
 
 _stub_breaker() {

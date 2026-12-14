@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Test: the parallel work pool runs plan work: sections 9-15, 20 and 21 of
 # lib-work-parallel.sh (its header lists every section) — launch order, proof
-# in the job slot, split follow-ons, BREAK=plan, slots, one run per checkout,
+# in the job slot, split follow-ons, the plan member's breaker, slots, one run per checkout,
 # small-task batches, named runs and claims — in concurrent groups, each on its
 # own board; output prints in group order. Stub CLI, no live AI.
 

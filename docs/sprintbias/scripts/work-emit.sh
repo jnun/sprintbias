@@ -3,7 +3,7 @@
 #
 # Sourced by work.sh (not a command: no registry row, no help page) once the
 # queue is built, gated and ranked; it reads work.sh's settings (TASK_FILES,
-# COUNT, _TASK_RULES, _CHECKS_LIST, RUN_BREAK, BREAK_MODE,
+# COUNT, _TASK_RULES, _CHECKS_LIST, RUN_BREAK,
 # PARALLEL, MAX_JOBS). On orchestration-capable tiers
 # (claude-code Task tool; grok-build spawn_subagent) it emits one prompt that
 # hands each task to a FRESH subagent, so contexts never mix; other tiers get
@@ -59,9 +59,7 @@ fi
 
 # Breaker: a fresh context tries to break the change before it lands.
 _break_step=""
-# BREAK=plan: plan members get theirs once, in the plan's polish pass.
 _break_who="the task has '## Completed'"
-[ "$BREAK_MODE" = plan ] && _break_who="the task has '## Completed' and its **Plan** is none"
 if [ "$RUN_BREAK" -eq 1 ]; then
   if sprintbias_orchestration_capable; then
     _break_step="

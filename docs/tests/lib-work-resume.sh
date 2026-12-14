@@ -36,6 +36,21 @@ trap cleanup EXIT
 #   silent — ends clean, writes nothing
 #   crash  — exits 3
 #   slow   — backdates its own file, then takes 3 s (a task this run holds)
+# The wait cases (task 920) start a tool command the way Claude Code does
+# (stub_tool) and save each prompt to docs/tmp/stub-prompt-<id>-<call>:
+#   wait:SECS:RC — backgrounds a SECS s tool command that prints a tail line
+#            and exits RC, then ends with no JSON result; a resume prompt that
+#            names an exit code finishes the task (## Completed, no proof line)
+#   waitall:SECS — the same, and every resume ends that way too; with
+#            STUB_STAY=1 the CLI stays up after its result
+#   waitonce:SECS — the first session waits; each later one ends with no JSON
+#            result and nothing running
+#   job:END — backgrounds a 60 s tool command, then ends END: done, crash or
+#            hang (60 s in the foreground)
+#   fgjob  — one tool command in the foreground, then an end with no JSON result
+# Each tool command carries $SBT in its text, so pgrep -f finds what is left.
+SBT="sbt920-$$"
+export SBT
 setup() {
     cleanup
     SANDBOX=$(mktemp -d)
@@ -51,7 +66,40 @@ f="$(grep -oE 'Task file: docs/tasks/[a-z]+/[0-9]+-item\.md' <<<"$prompt" | head
 f="${f#Task file: }"
 id="$(basename "$f")"; id="${id%%-*}"
 echo "$id $f" >> docs/tmp/stub-calls
-case "$(eval "printf '%s' \"\${STUB_$id:-done}\"")" in
+printf '%s' "$prompt" > "docs/tmp/stub-prompt-$id-$(wc -l < docs/tmp/stub-calls | tr -d ' ')"
+# stub_tool CMD — one tool command as Claude Code runs it: through
+# CLAUDE_CODE_SHELL_PREFIX, in a shell that leads its own session.
+stub_tool() { python3 -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' "$CLAUDE_CODE_SHELL_PREFIX" "$1"; }
+mode="$(eval "printf '%s' \"\${STUB_$id:-done}\"")"
+case "$mode" in
+  wait:*|waitall:*|waitonce:*)
+    a="${mode#*:}"; secs="${a%%:*}"; jrc="${a#*:}"; [ "$jrc" = "$a" ] && jrc=0
+    if [ "${mode%%:*}" = wait ] && grep -q 'Exit code: ' <<<"$prompt"; then
+      printf '\n## Completed\n\n**Summary**: built it after the wait.\n' >> "$f"
+      . "$STUB_LIB" --stub; stub_end REVIEW
+    fi
+    # waitonce: after the wait, every session ends with no result and nothing running.
+    if [ "${mode%%:*}" = waitonce ] && [ -f docs/tmp/stub-bg-ready ]; then . "$STUB_LIB" --stub; stub_end; fi
+    stub_tool ": $SBT; sleep $secs; echo 'tests: 1 passed'; echo 'job tail $SBT'; exit $jrc" \
+      </dev/null > "docs/tmp/job-out-$id" 2>&1 &
+    sleep 0.5; : > docs/tmp/stub-bg-ready
+    . "$STUB_LIB" --stub; stub_result
+    # STUB_STAY: the CLI stays up after its result (the run's result watch ends it).
+    [ -z "${STUB_STAY:-}" ] || sleep 30
+    exit 0 ;;
+  job:*)
+    stub_tool ": $SBT; sleep 60" </dev/null > "docs/tmp/job-out-$id" 2>&1 &
+    sleep 0.5; : > docs/tmp/stub-bg-ready
+    case "${mode#job:}" in
+      done)  printf '\n## Completed\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n' >> "$f"; . "$STUB_LIB" --stub; stub_end REVIEW ;;
+      crash) exit 3 ;;
+      hang)  sleep 60; exit 0 ;;
+    esac ;;
+  fgjob)
+    stub_tool ": $SBT; echo quick" </dev/null > "docs/tmp/job-out-$id" 2>&1
+    . "$STUB_LIB" --stub; stub_end ;;
+esac
+case "$mode" in
   done)   printf '\n## Completed\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n' >> "$f" ;;
   crash)  exit 3 ;;
   slow)   touch -t 202601010000 "$f"; sleep 3; printf '\n## Completed\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n' >> "$f" ;;

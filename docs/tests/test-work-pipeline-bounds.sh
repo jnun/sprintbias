@@ -26,7 +26,7 @@ board
 echo "STUB_FAIL_101=1" >> "$TMP_ENV"; echo "STUB_FAIL_102=1" >> "$TMP_ENV"
 out="$(run work --steady)"
 has "a second CLI crash stops the run" "$out" "stopped: the AI CLI crashed twice"
-hasnt "no polish after the stop" "$out" "Polish plan"
+hasnt "no plan close after the stop" "$out" "Plan tests:"
 board
 # work.sh exits 130 when Ctrl-C stops it; the run ends there.
 printf '#!/usr/bin/env bash\n[ -n "${_SPRINTBIAS_ARGS_ONLY:-}" ] && exit 0\necho "work round" >> "$STUB_EVENTS"\nexit 130\n' > "$B/docs/sprintbias/scripts/work.sh"
@@ -34,7 +34,7 @@ out="$(run work --steady)"
 eq  "Ctrl-C in a work round ends the run: one round" "$(grep -c '^work round' "$STUB_EVENTS")" "1"
 has "…named as the stop" "$out" "stopped: interrupted (Ctrl-C)"
 hasnt "…with no look-again round" "$out" "Look again (round"
-hasnt "…and no polish" "$out" "Polish plan"
+hasnt "…and no plan close" "$out" "Plan tests:"
 out="$(run work --hours x)"
 has "--hours takes a whole number" "$out" "--hours needs a whole number"
 out="$(run work --hours 2 --dry-run)"
@@ -42,13 +42,13 @@ hasnt "--hours N is not read as task N when plan N exists" "$out" "No task 2"
 board
 out="$(run work 201)"
 eq  "work N lands that task" "$(ls "$B/docs/tasks/review")" "201-thing-201.md"
-has "work N polishes that task" "$out" "Polish task #201"
+has "work N runs the breaker on that task" "$out" "✓ Breaker: pass"
 has "work N ends with the sign-off list" "$out" "#201 Thing 201 → ./sprint.sh ship 201"
 board
 out="$(run work 201 --no-break)"
 eq  "work N --no-break lands that task" "$(ls "$B/docs/tasks/review")" "201-thing-201.md"
 has "…with its Proof line" "$(cat "$B/docs/tasks/review/201-thing-201.md")" "**Proof**:"
-hasnt "…and no breaker or polish" "$out" "Polish task"
+hasnt "…and no breaker" "$out" "Breaker: pass"
 eq  "…and no AI step after the worker" "$(grep -vEc '^(work|session)' "$STUB_EVENTS" || true)" "0"
 
 echo "Test 6: a batch ends with one result; a member left in doing/ is routed by its solo resume's result"

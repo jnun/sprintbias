@@ -119,7 +119,7 @@ else
     echo "  FAIL: hand-written preamble in: $_hand"
     FAIL=$((FAIL + 1))
 fi
-for _s in create-idea create-feature work gate-lib chat chat-plan polish; do
+for _s in create-idea create-feature work gate-lib chat chat-plan; do
     if grep -q 'sprintbias_orient' "$SPRINTBIAS_SRC/scripts/$_s.sh"; then
         echo "  PASS: $_s uses sprintbias_orient"
         PASS=$((PASS + 1))
@@ -147,6 +147,12 @@ assert_contains "Test line names TEST_SUITE" "$_test_line" "TEST_SUITE"
 assert_contains "Test line names the config file" "$_test_line" 'docs/sprintbias.conf'
 assert_contains "Scan looks at TEST_SUITE" "$(grep -F 'TEST_SUITE' "$MAP_SRC" | grep -v '\*\*Test:\*\*' || true)" "TEST_SUITE"
 assert_contains "config defines TEST_SUITE" "$(grep -E '^TEST_SUITE=' "$SPRINTBIAS_SRC/default.conf" || true)" "TEST_SUITE="
+# Task 890: the map records how to run one test, and the gap when nothing can.
+_fmt=$(bash -c 'source "$1" >/dev/null 2>&1; sprintbias_map_scan; sprintbias_map_format "**Checked:** x"' _ "$MAP_SRC" 2>&1)
+assert_contains "Format carries a Test one: line under Commands" "$(sed -n '/^## Commands/,/^## Sources/p' <<<"$_fmt")" '**Test one:** `...` — one test file, class or case (e.g. `pytest api/tests/test_x.py::test_y`)'
+assert_contains "Scan asks how to run one test" "$_fmt" "Find how to run one test file, class or case"
+assert_contains "Rule: no filter writes Test one: none" "$_fmt" 'write `**Test one:** none`'
+assert_contains "Rule: the gap goes under Known edges naming the script" "$_fmt" "add one ## Known edges line naming the script and the gap"
 
 # Breaker: the template lines are inside a double-quoted prompt, so every
 # backtick on them must be escaped or bash runs it as a command.
@@ -227,6 +233,18 @@ rc=0
 output=$(bash "$TMPDIR/docs/sprintbias/scripts/profile.sh" check 2>&1) || rc=$?
 assert_exit_code "check with every path present exits 0" "0" "$rc"
 assert_contains "Reports current" "$output" "Project map is current"
+# Task 890: a map with a **Test one:** line (a :: filter, a path that does not
+# exist) checks clean like one without it, so existing maps stay valid.
+_map_one=$(sed 's|^\*\*Test:\*\* .*|&\
+**Test one:** `pytest api/tests/test_x.py::test_y` — one test|' "$TMPDIR/docs/project.md")
+assert_contains "Breaker: fixture carries a Test one: line" "$_map_one" '**Test one:** `pytest api/tests/test_x.py::test_y`'
+cp "$TMPDIR/docs/project.md" "$TMPDIR/project.md.noone"
+printf '%s\n' "$_map_one" > "$TMPDIR/docs/project.md"
+rc=0
+output=$(bash "$TMPDIR/docs/sprintbias/scripts/profile.sh" check 2>&1) || rc=$?
+assert_exit_code "check with a Test one: :: filter exits 0" "0" "$rc"
+assert_not_contains "Test one: command is not path-checked" "$output" "test_x.py"
+cp "$TMPDIR/project.md.noone" "$TMPDIR/docs/project.md"
 
 sed -i.bak '/Checked/d' "$TMPDIR/docs/project.md"
 rc=0
@@ -634,6 +652,32 @@ echo '- rule' >> "$DP/docs/guides/style.md"; output=$(_dp)
 assert_contains "Breaker 747: a change in a listed folder reads stale" "$output" "may be out of date"
 _stamp "$DP"; echo 'x: 1' > "$DP/.github/dependabot.yml"; output=$(_dp)
 assert_contains "Breaker 747: a listed dot folder (.github/) is still watched" "$output" "may be out of date"
+# Task 877: a listed glob exists when it matches; a zero-match glob still reads missing.
+mkdir -p "$DP/docs/lib"; echo a > "$DP/docs/lib/a-lib.sh"; echo a > "$DP/docs/lib/b.sh"
+printf '# M\n\n## Code\n**Libs:** `docs/lib/*-lib.sh`\n\n## Sources of truth\n**Scripts:** `docs/lib/*.sh`\n\n**Checked:** 2026-01-01\n' > "$DP/docs/project.md"
+rc=0; output=$(cd "$DP" && bash -c 'source docs/sprintbias/lib.sh >/dev/null 2>&1; set -euo pipefail; sprintbias_profile_check' 2>&1) || rc=$?
+assert_exit_code "#877: globs with a match check clean (returns 0, under set -euo pipefail)" "0" "$rc"
+assert_not_contains "#877: a matching glob is not named missing" "$output" "no longer exist"
+printf '# M\n\n## Code\n**Libs:** `docs/none/*-x.sh`, `docs/gone.sh`\n\n**Checked:** 2026-01-01\n' > "$DP/docs/project.md"
+rc=0; output=$(cd "$DP" && bash -c 'source docs/sprintbias/lib.sh >/dev/null 2>&1; sprintbias_profile_check' 2>&1) || rc=$?
+assert_exit_code "#877: a zero-match glob returns 1" "1" "$rc"
+assert_contains "#877: a zero-match glob is named beside a plain missing path" "$output" "lists 2 path(s) that no longer exist: docs/gone.sh docs/none/*-x.sh "
+# ? and [ab] globs, a literal name holding glob characters, a trailing /, and ** as *.
+mkdir -p "$DP/docs/sub"; touch "$DP/docs/lib/c1.sh" "$DP/docs/lib/[x].sh"
+printf '# M\n\n## Code\n`docs/lib/c?.sh` `docs/lib/[ab]-lib.sh` `docs/lib/[x].sh` `docs/sub/` `docs/**/b.sh` `docs/lib/z?.sh` `docs/lib/[q].sh` `docs/nosub/`\n\n**Checked:** 2026-01-01\n' > "$DP/docs/project.md"
+output=$(_dp)
+assert_contains "#877: only the non-matching ?, [ab] and missing folder read missing" "$output" "lists 3 path(s) that no longer exist: docs/lib/[q].sh docs/lib/z?.sh docs/nosub/ "
+# A ## Sources of truth or ## Policy glob tracks the files it matches; a ## Code glob does not.
+printf '# M\n\n## Code\n**Libs:** `docs/lib/*-lib.sh`\n\n## Policy\n**Build:** `docs/sub/*.md`\n\n## Sources of truth\n**Scripts:** `docs/lib/b*.sh`\n\n**Checked:** 2026-01-01\n' > "$DP/docs/project.md"
+echo r > "$DP/docs/sub/rules.md"
+_stamp "$DP"; output=$(_dp)
+assert_exit_code "#877: a fresh stamp over listed globs checks clean" "" "$output"
+echo b >> "$DP/docs/lib/a-lib.sh"; output=$(_dp)
+assert_exit_code "#877: a ## Code glob stays untracked" "" "$output"
+echo b >> "$DP/docs/lib/b.sh"; output=$(_dp)
+assert_contains "#877: editing a file a Sources of truth glob matches reads stale" "$output" "may be out of date"
+_stamp "$DP"; echo s >> "$DP/docs/sub/rules.md"; output=$(_dp)
+assert_contains "#877: editing a file a Policy glob matches reads stale" "$output" "may be out of date"
 rm -rf "$DP"
 # This repo's own crew files and Policy docs: silent, and fast (under 1s).
 _REPO="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -799,7 +843,7 @@ assert_not_contains "Update is not told about own text" "$prompt" "the person's 
 assert_not_contains "A plain map gets no keep-above note" "$prompt" "The text above the map"
 
 echo "Test 14b: profile writes TEST_SUITE once the person confirms it"
-# guards: the confirmed full test command reaches TEST_SUITE, so polish runs it;
+# guards: the confirmed full test command reaches TEST_SUITE, so the plan's test task runs it;
 # a value already set is kept and compared, never overwritten.
 _conf_saved=""; [ -f "$TMPDIR/docs/sprintbias.conf" ] && _conf_saved="$(cat "$TMPDIR/docs/sprintbias.conf")"
 printf '# team\n' > "$TMPDIR/docs/sprintbias.conf"
@@ -810,7 +854,7 @@ assert_contains "Unset: says so in one line" "$prompt" "and say so in one line."
 assert_not_contains "Unset: no keep rule" "$prompt" "Keep it."
 printf 'TEST_SUITE=make check\n' > "$TMPDIR/docs/sprintbias.conf"
 _render
-assert_contains "Set: the value is in the prompt" "$prompt" 'TEST_SUITE (the full test command polish runs) is set to `make check`. Keep it.'
+assert_contains "Set: the value is in the prompt" "$prompt" 'TEST_SUITE (the full test command each plan'"'"'s test task runs) is set to `make check`. Keep it.'
 assert_contains "Set: names any difference" "$prompt" "name the difference in one line"
 assert_not_contains "Set: no config set call" "$prompt" "config set TEST_SUITE"
 if [ -n "$_conf_saved" ]; then printf '%s\n' "$_conf_saved" > "$TMPDIR/docs/sprintbias.conf"; else rm -f "$TMPDIR/docs/sprintbias.conf"; fi

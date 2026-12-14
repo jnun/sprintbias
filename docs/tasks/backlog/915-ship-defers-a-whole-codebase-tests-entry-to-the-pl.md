@@ -1,9 +1,9 @@
-# Task 877: profile check reads a glob path in the project map (docs/x/*-lib.sh) as missing; match it as a glob
+# Task 915: Ship defers a whole-codebase Tests entry to the platform suite, as proof does
 
 **Feature**: none
 **Created**: 2026-12-11
 **Plan**: none
-**From plan**: 65
+**From plan**: none
 **Depends on**: none
 **Dependents**: none
 **Parent**: none
@@ -22,10 +22,9 @@
 
 ## Problem
 
-`sprintbias_profile_check` in docs/sprintbias/lib.sh tests each backticked map path with
-`[ -e ]`, so a glob such as `docs/sprintbias/scripts/*-lib.sh` in ## Code reads as
-"no longer exist" and `./sprint.sh profile check` exits 1 although files match.
-Task 870 reworded this repo's map around it.
+<!-- sb:hint  2-5 plain sentences at user-story height. -->
+
+
 
 ## Done when (automated)
 

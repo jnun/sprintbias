@@ -381,7 +381,7 @@ Next: ./sprint.sh chat plan 14
 
   Needs you:
   #150   unproven: in review/ with no **Proof**: line
-         → ./sprint.sh work 150
+         → ./sprint.sh proof 150 "<cmd>"
 
 Plan 15 reads doing (#150 in review/ with no proof): 1 cause(s).
-Next: ./sprint.sh work 150
+Next: ./sprint.sh proof 150 "<cmd>"

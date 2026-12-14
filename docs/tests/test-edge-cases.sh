@@ -10,7 +10,7 @@
 #      its task to review/ itself still gets the breaker; an out-of-scope call
 #      with no filed task is listed as an unfiled gap.
 #
-# The sign-off side (ship --reject, polish --break, ship's breaker, the plan
+# The sign-off side (ship --reject, ship's breaker, the plan
 # target) is test-edge-cases-signoff.sh; the caps, lanes and the bash 3.2
 # prompt are test-edge-cases-caps.sh; all three share lib-edge-cases.sh.
 # Sandboxed with a stub CLI; no live AI. Discovered by run-all.sh.
@@ -42,8 +42,9 @@ R="$(sprintbias_proof_rule)"
 has "proof rule: names test.md ## Edge cases" "$R" "test.md ## Test loop and ## Edge cases"
 has "test.md: few fast checks per Done when line" "$TG" "Prove each Done when line with the fewest, fastest checks"
 has "test.md: a test runs without .env or live keys" "$TG" "runs the same without the local .env, live keys, network or clock"
-has "test.md: a known bug is fixed now" "$TG" "Fix each known bug in any code the change reaches"
-has "test.md: as deep as needed"   "$TG" "as deep as a solid result"
+has "test.md: a bug in the changed code is fixed now" "$TG" "Fix each bug in the code this task changed"
+has "test.md: a bug elsewhere is filed" "$TG" "file each bug found elsewhere with"
+has "test.md: the worker tests its Done when's classes" "$TG" "Test each class the task's Done when names"
 has "proof rule: lists Edges found"   "$R" "### Edges found"
 lacks "test.md: the fix line ends on its path" "$TG" "Never park"
 has "test.md: a person check moves into the human test" "$TG" "moves into the plan's human test"
@@ -76,7 +77,7 @@ has "exec: breaker prompt names the task" "$P" "Task file: docs/tasks/doing/100-
 BP="$(prompts | awk '/You are the breaker/{f=1} f')"
 is  "exec: breaker prompt carries no fragment" "$(count_of "$BP" "$FRAG_HEAD")" "0"
 is  "exec: breaker prompt carries the test policy line once" "$(count_of "$BP" 'We test by `docs/sprintbias/guides/test.md`')" "1"
-has "exec: breaker tries the Break: lines of touched rules" "$BP" "Try each Break: line of the policy rules the change touches"
+has "exec: breaker tries the Break: lines of touched rules" "$BP" "try each Break: line of the policy rules the change touches"
 lacks "exec: breaker prompt has no class text" "$BP" "Round trips: every form"
 has "exec: says the breaker ran" "$out" "✓ Breaker: pass — 4 cases tried · 1 fixed · 0 filed"
 has "exec: lands in review/" "$(ls "$SANDBOX/docs/tasks/review/")" "100-import.md"

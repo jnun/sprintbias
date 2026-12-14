@@ -30,7 +30,7 @@ out="$(T_BREAK=on run_work)"
 is  "order: proof, checks, breaker" "$(steps "$out")" "Proof Checks Breaker"
 is  "format: every step line reads <mark> <Step>: <result> — <detail>" \
     "$(grep -cE "$STEPRE" <<<"$out")" "3"
-has "proof: the worker's proof line is kept" "$out" "· Proof: skipped — the worker proved it"
+has "proof: no **Tests** checks, so the step says so (#888)" "$out" "· Proof: skipped — no **Tests** checks to run"
 has "checks: pass with what it found" "$out" "✓ Checks: pass — 1 passed"
 has "breaker: pass with its line" "$out" "✓ Breaker: pass — 1 cases tried · 0 fixed · 0 filed · 2026-10-10 · nothing broke"
 lacks "no per-task audit step" "$out" "Audit:"
@@ -67,9 +67,8 @@ has "crash: the step reads skipped with its exit" "$out" "· Breaker: skipped �
 is  "crash: the task still lands" "$(where 200)" "review"
 lacks "crash: the queue does not read it failed" "$out" "Needs your attention"
 
-# A plan member (BREAK=plan) lands on proof and checks: no breaker, no AI
-# audit while the plan runs; the plan's one polish pass reviews every member
-# once they land (#668, #685).
+# A plan member lands on proof and checks, then gets its own breaker like any
+# task; an old BREAK=plan reads as on (#911). No AI audit step (#685).
 setup
 guide true
 task next 200
@@ -78,7 +77,9 @@ awk 'NR == 2 { print ""; print "**Plan**: 7" } { print }' "$SANDBOX/docs/tasks/n
 mkdir -p "$SANDBOX/docs/plans"; printf '# Plan 7: P\n\n## Member tasks\n\n- #200\n' > "$SANDBOX/docs/plans/7-p.md"
 out="$(T_BREAK=plan run_work)"
 has "plan member: checks run" "$out" "✓ Checks: pass — 1 passed"
-has "plan member: no breaker, polish breaks the plan" "$out" "· Breaker: skipped — a plan member: polish breaks the plan once every member lands"
+# guards (#911): with polish retired, a plan member landed with no adversarial pass at all.
+has "plan member: the breaker runs (BREAK=plan reads as on)" "$out" "✓ Breaker: pass"
+lacks "plan member: never skipped as a plan member" "$out" "polish breaks the plan"
 lacks "plan member: no AI audit step" "$out" "Audit:"
 lacks "plan member: no read-only audit" "$out" "Read-only audit"
 is  "plan member: lands in review/" "$(where 200)" "review"

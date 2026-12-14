@@ -4,9 +4,9 @@
 # under a minute). Stub CLI, no live AI; a throwaway board per case
 # (lib-work-pipeline.sh).
 #
-#   - A queue run holds the run lock through polish, then frees it.
+#   - A queue run holds the run lock through each landing's tests, then frees it.
 #   - (#846) A run keeps the Mac awake once, for its own pid.
-#   8. (#836) Each emit banner of work, plan start and ship plan:N ends with the
+#   8. (#836) Each emit banner of work and plan start ends with the
 #      exec command as typed (no CLI: the config line); an exec run inside an
 #      agent session runs to the end and frees the run lock.
 #
@@ -17,12 +17,16 @@ source "$(cd "$(dirname "$0")" && pwd)/lib-work-pipeline.sh"
 
 echo "=== test-work-pipeline-lock.sh ==="
 
-echo "Test: a queue run holds the run lock through polish, then frees it"
+echo "Test: a queue run holds the run lock through each landing's tests, then frees it"
 board
-printf 'TEST_SUITE=cat docs/tmp/run.lock >> %s/lock-seen; bash t/bug.sh\n' "$TMP" >> "$B/docs/sprintbias.conf"
-out="$(run work plan:1)"
-has "polish ran" "$out" "Polish plan 1:"
-has "the suite under polish saw the run's lock, with its plan" "$(cat "$TMP/lock-seen" 2>/dev/null)" " work "
+# #101's **Tests** records the lock it runs under.
+mkdir -p "$B/docs/tests"; printf 'cat docs/tmp/run.lock >> %s/lock-seen\n' "$TMP" > "$B/docs/tests/lock.sh"
+sed -i.b 's/^\*\*Depends on\*\*: none$/&\
+**Tests**: docs\/tests\/lock.sh/' "$B/docs/tasks/next/101-thing-101.md" && rm -f "$B/docs/tasks/next/101-thing-101.md.b"
+out="$(run work plan:1 --no-break)"
+# guards: a second work run started while this one's landing tests ran, so both edited the board.
+has "the landing proof ran" "$(cat "$B/docs/tasks/review/101-thing-101.md" 2>/dev/null)" "**Proof**:"
+has "the tests saw the run's lock" "$(cat "$TMP/lock-seen" 2>/dev/null)" " work "
 has "…naming plan 1" "$(cat "$TMP/lock-seen" 2>/dev/null)" "plan 1"
 [ ! -f "$B/docs/tmp/run.lock" ] && ok "the finished run frees the lock" || bad "the finished run frees the lock"
 
@@ -75,12 +79,9 @@ X="▸ Or run it as its own process and watch ./sprint.sh status: SPRINTBIAS_MOD
 # guards: an agent in a session runs work/plan start and needs the real-run command, flags and args kept.
 board
 banners "work: every banner ends with the exec command, flags and args kept" \
-  "$(emit -g --fast work 101 --safe --hours 2 --model opus)" "$X -g --fast work 101 --safe --hours 2 --model opus"
+  "$(emit -g --fast work 101 --no-break --hours 2 --model opus)" "$X -g --fast work 101 --no-break --hours 2 --model opus"
 board
 banners "plan start: every banner ends with the exec command" "$(emit plan start 2)" "$X plan start 2"
-board
-run work plan:1 --no-break >/dev/null; rm -f "$B/docs/tmp/polish-plan-1.pass"
-banners "ship plan:N: every polish banner ends with the exec command" "$(emit ship plan:1)" "$X ship plan:1"
 # guards: no CLI installed, so the exec command would fail; the banner sends the person to config.
 board
 banners "no CLI on PATH: each banner ends with the config line" \

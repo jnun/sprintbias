@@ -5,8 +5,8 @@
 # CLI, ship, plan start, plan done) keeps HEAD, every ref, the stash list and
 # the person's changes as they were, and stages no new file: the index gains
 # only renames and removals of files the command moved or deleted. The same
-# commands run in a folder with no git, and in the git repo `history record`,
-# `polish` (stub AI, a fix it reverts) and a `setup.sh` upgrade keep it too.
+# commands run in a folder with no git, and in the git repo `history record`
+# and a `setup.sh` upgrade keep it too.
 # The guard (task 750): a grep over every shipped file finds no git command
 # but sync's, the move and delete forms (`git mv`, `git rm`), the read-only
 # listers and the allow-list below; a planted call is reported by file and line.
@@ -138,6 +138,8 @@ docs/sprintbias/learning/example.py	git status --short	the learn demo shows the 
 docs/sprintbias/learning/example.py	one git diff to review	the learn demo's beat: the person reviews the run in one diff
 GETSTARTED.md	git diff                 # check the change	the person's own check after a work run
 setup.sh	git ls-files --error-unmatch "$old"	asks whether the old project map is tracked, so its move goes through git mv
+docs/sprintbias/scripts/work-lib.sh	git ls-files --others --exclude-standard	lists the untracked files, read-only, so the New files landing step finds what a session added
+docs/sprintbias/cli/claude.sh	deny="$deny,Bash(git commit:*),Bash(git push:*)"	deny patterns that keep commit and push out of a headless session; they run no git
 setup.sh	git ls-remote --exit-code --tags https://github.com/jnun/sprintbias.git	reads whether the installed release tag is on GitHub, to pin the sync workflows; touches no local repo
 LIST
 
@@ -306,8 +308,8 @@ setup git
     git config user.email t@example.com
     git config user.name t
     echo one > mine.txt; echo one > notes.txt; echo one > kept.txt
-    # polish's fixture: #14 landed in review/ with its code in src/a.sh; and
-    # the retired test template a setup.sh upgrade deletes.
+    # #14 landed in review/ with its code in src/a.sh; and the retired
+    # test template a setup.sh upgrade deletes.
     mkdir -p src && echo one > src/a.sh
     printf '# Old template\n' > docs/tests/.TEMPLATE-test.md
     git add -A && git commit -qm base
@@ -330,31 +332,9 @@ is "the index holds the commands' moves as renames" "$renames" \
 is "the index holds the plan file's removal" \
     "$(cd "$P" && git diff --cached --name-status --diff-filter=D | awk '{print $2}')" "docs/plans/2-throwaway.md"
 
-echo "history record, polish and a setup.sh upgrade in the same repo"
+echo "history record and a setup.sh upgrade in the same repo"
 out="$(sb history record)"
 landed "history record: wrote its record" "$P/docs/history/*-tasks.md"; check "history record"
-
-# The polish stub: each lane and repair breaks src/a.sh and adds src/new.sh;
-# the lane reports #14 open with a test that fails, so polish reverts the fix.
-cat > "$P/polish-cli" <<'STUB'
-#!/usr/bin/env bash
-prompt=""
-while [ $# -gt 0 ]; do case "$1" in -p) prompt="$2"; shift 2 ;; *) shift ;; esac; done
-rep="$(printf '%s\n' "$prompt" | sed -n 's/^Report file: \([^ ]*\) .*/\1/p' | tail -1)"
-echo broken >> src/a.sh; echo new > src/new.sh
-case "$rep" in
-    *-lane-*) echo "open #14: a.sh breaks | test: false | files: src/a.sh, src/new.sh" > "$rep" ;;
-    ?*) echo "open: it still fails" > "$rep" ;;
-esac
-. "$STUB_LIB" --stub; stub_end
-STUB
-chmod +x "$P/polish-cli"
-out="$( (cd "$P" && SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$P/polish-cli" SPRINTBIAS_RETRIES=0 \
-    bash sprint.sh polish 14 </dev/null 2>&1) || true)"
-is "polish: the reverted fix put src/a.sh back" "$(cat "$P/src/a.sh")" one
-is "polish: the reverted fix removed its new file" "$([ -e "$P/src/new.sh" ] && echo kept || echo removed)" removed
-case "$out" in *"reverted src/a.sh"*) ok "polish: it reverted the fix" ;; *) bad "polish: it reverted the fix ($(printf '%s' "$out" | tail -5))" ;; esac
-check polish
 
 # A setup.sh upgrade, from the installer as the next release ships it.
 # shellcheck source=/dev/null

@@ -5,21 +5,28 @@
 #   1. A new human test: opening line, Before you start paragraph, one numbered
 #      bold step per member with checks (prerequisites first, landed members
 #      too), each check tagged, then The whole plan.
-#   2. Refresh: a new check lands after its tag's last line ('#ID assumed:'
-#      shares '#ID'; untagged after the last untagged check), else under
+#   2. Refresh: a new check lands after its tag's last line (untagged after
+#      the last untagged check), else under
 #      New since the last pass; a re-run with nothing new writes nothing.
 #   3. An older flat human test and a hand-arranged one keep their order.
 #   4. Step lines and the paragraph are never read as checks; ## Results
-#      '- fail:' filing still works.
+#      '- fail:' filing goes through the fix pass (one round per filing).
 #   11. A person-only task (**Owner**: human, any written form) adds no check,
 #      assumption or step; the agent task's check that it works does.
 #   5. Edges: a wrapped check, a checked box, a reworded check, a dependency
 #      cycle, a member with no checks, no plan-level checks.
 #   9. The move: each member's and the plan's checks leave their source (heading
 #      kept), a later check moves on refresh, nothing is added twice, the
-#      person's edits stay, assumptions are copied and stay with their task.
+#      person's edits stay; assumptions are no check and stay with their task.
 #
-# Sandboxed: real lib, no AI. Discovered by run-all.sh.
+#   12. The human test is made only once the plan has landed and its test task is
+#      green; an empty '- [ ]' is no check; an assumption prints with the calls.
+#   13. plan start's organize pass (stub AI): runs before the readiness check,
+#      Decided lines in the plan, the shell check with one repair turn, the
+#      unchanged stamp, --commit-only, an erroring session, emit order, and the
+#      human-check count line.
+#
+# Sandboxed: real lib, stub AI only. Discovered by run-all.sh.
 
 set -euo pipefail
 
@@ -29,7 +36,7 @@ REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 SRC="$REPO/docs/sprintbias"
 export NO_COLOR=1 SPRINTBIAS_TODAY=2026-10-25
 # No AI in the sandbox, whoever runs it: from a person's terminal the mode
-# would read exec and a missing polish stamp would start a real AI session.
+# would read exec and a breaker would start a real AI session.
 export SPRINTBIAS_MODE=emit
 
 ok()  { echo "  PASS: $1"; PASS=$((PASS + 1)); }
@@ -70,7 +77,7 @@ plan() {   # plan ID MEMBER_IDS... (plan-level checks via $PLAN_CHECKS)
 }
 lib() { (cd "$B" && source docs/sprintbias/lib.sh && source docs/sprintbias/scripts/gate-lib.sh \
     && eval "$(sed -n '/^_*sprintbias_[a-z_]*() {/,/^}/p' docs/sprintbias/scripts/ship.sh)" && "$@") 2>&1 || true; }
-ensure() { lib sprintbias_plan_ensure_human_test "docs/plans/$1-walk.md"; }
+ensure() { lib sprintbias_plan_ensure_human_test "docs/plans/$1-walk.md" --now; }   # format cases: make it now
 signoff() { awk '/^## Signoff \(human\)/{s=1;next} s&&/^## /{exit} s' "$B/$1"; }
 items() { lib _sprintbias_items "$1" signoff; }
 line_of() { { grep -nxF -- "$2" "$B/$1" || true; } | head -1 | cut -d: -f1; }
@@ -102,11 +109,12 @@ before "steps run in dependency order" "$ht" "**1. Wire the board.**" "**3. Pair
 before "a check sits under its step" "$ht" "**2. Play a tone.**" "- [ ] #12: The tone sounds right"
 before "…before the next step" "$ht" "- [ ] #12: The tone sounds right" "**3. Pair the speaker.**"
 has "a member check keeps its tag" "$body" "- [ ] #11: The speaker pairs"
-has "an assumption keeps its tag" "$body" "- [ ] #13 assumed: The board runs on 5V"
+# guards #921: a worker's assumption is its call, printed with its Decided lines, never a check.
+lacks "an assumption is no check" "$body" "5V"
 has "a plan check stays a check" "$body" "- [ ] Walk the whole flow once"
 is "step lines sit between blank lines" \
     "$(awk '/^\*\*[0-9]+\./ { getline n; if (n != "" || p != "") bad++ } { p = $0 } END { print bad + 0 }' "$B/$ht")" "0"
-is "only the checks are read as checks" "$(items "$ht" | wc -l | tr -d ' ')" "5"
+is "only the checks are read as checks" "$(items "$ht" | wc -l | tr -d ' ')" "4"
 lacks "the paragraph is never read as a check" "$(items "$ht")" "Before you start"
 lacks "a step line is never read as a check" "$(items "$ht")" "Wire the board"
 has "## Results follows" "$(cat "$B/$ht")" "## Results"
@@ -115,6 +123,7 @@ echo "2. refresh places each new check, never moves one"
 snap="$(cat "$B/$ht")"
 ensure 7 >/dev/null
 is "a re-run with nothing new writes nothing" "$(cat "$B/$ht")" "$snap"
+printf -- '- [ ] The tone is loud enough\n' >> "$B/docs/tasks/next/12-m.md"
 printf '\n## Completed\n\n### Assumptions\n- The tone is 440 Hz\n- Decided: one tone, because it is simpler\n' >> "$B/docs/tasks/next/12-m.md"
 printf -- '- [ ] Pair a second speaker\n' > "$TMP/add"
 member 15 next "Late add" none "- [ ] The late thing works"
@@ -123,8 +132,9 @@ printf '\n- [ ] Unplug it and nothing breaks\n' >> "$B/docs/plans/7-walk.md"
 ensure 7 >/dev/null
 after="$(cat "$B/$ht")"
 is "no existing line moved or changed" "$(diff <(printf '%s\n' "$snap") <(printf '%s\n' "$after") | grep -c '^<' || true)" "0"
-before "#ID assumed: lands after its tag's last line" "$ht" "- [ ] #12: The tone sounds right" "- [ ] #12 assumed: The tone is 440 Hz"
-before "…inside its own step" "$ht" "- [ ] #12 assumed: The tone is 440 Hz" "**3. Pair the speaker.**"
+before "a later #ID check lands after its tag's last line" "$ht" "- [ ] #12: The tone sounds right" "- [ ] #12: The tone is loud enough"
+before "…inside its own step" "$ht" "- [ ] #12: The tone is loud enough" "**3. Pair the speaker.**"
+lacks "an assumption added later is no check" "$after" "440 Hz"
 lacks "a Decided: call is not a check" "$after" "one tone"
 before "an untagged check lands after the last untagged check" "$ht" "- [ ] Walk the whole flow once" "- [ ] Unplug it and nothing breaks"
 has "a new member's check goes under New since the last pass" "$after" "**New since the last pass.**"
@@ -150,14 +160,14 @@ printf '# Task 23: Human test for plan 8\n\n**Owner**: human\n**Plan**: 8\n\n## 
 ensure 8 >/dev/null
 is "an older flat list with nothing new is untouched" "$(cat "$B/docs/tasks/review/23-ht.md")" \
     "$(printf '# Task 23: Human test for plan 8\n\n**Owner**: human\n**Plan**: 8\n\n## Signoff (human)\n\n- [ ] #22: b works\n- [ ] #21: a works\n\n## Results')"
-printf '\n## Completed\n\n### Assumptions\n- a runs offline\n' >> "$B/docs/tasks/next/21-m.md"
+printf -- '- [ ] a runs offline\n' >> "$B/docs/tasks/next/21-m.md"
 member 24 next "D" none "- [ ] d works"
 lib sprintbias_plan_add_member docs/plans/8-walk.md 24 >/dev/null
 ensure 8 >/dev/null
 f=docs/tasks/review/23-ht.md
 lacks "the flat list is not rewritten into steps" "$(cat "$B/$f")" "Work top to bottom"
 before "its order is kept" "$f" "- [ ] #22: b works" "- [ ] #21: a works"
-before "a tagged new check lands after its tag" "$f" "- [ ] #21: a works" "- [ ] #21 assumed: a runs offline"
+before "a tagged new check lands after its tag" "$f" "- [ ] #21: a works" "- [ ] #21: a runs offline"
 before "others under New since the last pass" "$f" "**New since the last pass.**" "- [ ] #24: d works"
 is "the flat file's list is blank-separated from the new step" \
     "$(sed -n "$(( $(line_of "$f" '**New since the last pass.**') - 1 ))p" "$B/$f")" ""
@@ -191,13 +201,13 @@ Work top to bottom: each step sets up the next.
 
 - fail: the button is grey
 EOF
-printf '\n## Completed\n\n### Assumptions\n- b keeps state\n' >> "$B/docs/tasks/next/32-m.md"
+printf -- '- [ ] b keeps state\n' >> "$B/docs/tasks/next/32-m.md"
 ensure 9 >/dev/null
 f=docs/tasks/review/33-ht.md
 has "the agent's Before you start is kept" "$(cat "$B/$f")" "Open the app on the phone, signed in as the test user."
 before "hand order kept" "$f" "**1. Start on the phone.**" "**2. Then the web.**"
-before "a ticked check still anchors its tag" "$f" "- [x] #32: b works" "- [ ] #32 assumed: b keeps state"
-before "…in its step" "$f" "- [ ] #32 assumed: b keeps state" "**2. Then the web.**"
+before "a ticked check still anchors its tag" "$f" "- [x] #32: b works" "- [ ] #32: b keeps state"
+before "…in its step" "$f" "- [ ] #32: b keeps state" "**2. Then the web.**"
 before "a second check of a tag follows the first" "$f" "- [ ] #31: a works" "- [ ] #31: a works again"
 before "…before Results" "$f" "- [ ] #31: a works again" "## Results"
 is "a ticked check is not re-added" "$(grep -c '#32: b works' "$B/$f")" "1"
@@ -210,6 +220,16 @@ n="$(lib sprintbias_human_test_file_failures "$f" 2>/dev/null)"
 is "one fix task filed" "$(printf '%s' "$n" | tail -c 1)" "1"
 has "…and the line marked filed" "$(cat "$B/$f")" "- filed #"
 lacks "no fix task from a step line" "$(ls "$B/docs/tasks/backlog")" "start-on-the-phone"
+# guards (#922): the human test's failures went their own way, apart from every other failure.
+fid="$(sed -n 's/^- filed #\([0-9]*\): .*/\1/p' "$B/$f")"
+fx="$(ls "$B"/docs/tasks/backlog/"$fid"-*.md 2>/dev/null | head -1)"
+has "…through the fix pass: the fix task is titled for the failure" "$(head -1 "$fx")" "Fix #33: the button is grey"
+has "…it keeps the human test as its owner" "$(cat "$fx")" "**Fixes**: #33"
+has "…the plan records the round" "$(sed -n '/^## Fix pass/,$p' "$B/docs/plans/9-walk.md")" "- Round 1 · 2026-10-25 · #33: the button is grey → #$fid"
+awk '{ print } /^- filed #/ { print "- fail: the save fails"; print "- fail: the list is empty" }' "$B/$f" > "$B/$f.t" && mv "$B/$f.t" "$B/$f"
+lib sprintbias_human_test_file_failures "$f" >/dev/null
+is "two failures in one pass: one round" "$(grep -c '^- Round 2 · ' "$B/docs/plans/9-walk.md")" "1"
+is "…each its own fix task, marked filed" "$(grep -c '^- filed #' "$B/$f")" "3"
 
 echo "5. edges"
 board
@@ -280,10 +300,10 @@ snap="$(cat "$B/$ht")"
 ensure 2 >/dev/null
 is "steps with no blank lines: a refresh writes nothing" "$(cat "$B/$ht")" "$snap"
 lacks "…and a step line never joins a check" "$(items "$ht")" "Then."
-printf '\n## Completed\n\n### Assumptions\n- a works offline\n' >> "$B/docs/tasks/next/61-m.md"
+printf -- '- [ ] a works offline\n' >> "$B/docs/tasks/next/61-m.md"
 ensure 2 >/dev/null
-before "…a new check lands after its tag" "$ht" "- [ ] #61: a plain" "- [ ] #61 assumed: a works offline"
-before "…before the next step" "$ht" "- [ ] #61 assumed: a works offline" "**2. Then.**"
+before "…a new check lands after its tag" "$ht" "- [ ] #61: a plain" "- [ ] #61: a works offline"
+before "…before the next step" "$ht" "- [ ] #61: a works offline" "**2. Then.**"
 
 echo "8. a deferred human test: the plan closes now, the test runs later"
 board
@@ -293,14 +313,11 @@ landed() {  # landed ID SIGNOFF — a member in review/ with a proof line
         "$1" "$2" > "$B/docs/tasks/review/$1-m.md"
 }
 ship() { (cd "$B" && bash docs/sprintbias/scripts/ship.sh "$@" 2>&1) || true; }
-# stamp N — polish left plan N green (no git here: any stamp holds).
-stamp() { mkdir -p "$B/docs/tmp"; echo "- 2026-10-25 10:00" > "$B/docs/tmp/polish-plan-$1.pass"; }
 humans() { grep -l '^\*\*Owner\*\*: human' "$B"/docs/tasks/*/*.md 2>/dev/null | grep -c . || true; }
 landed 71 "- [ ] a works"
 plan 9 71
 ht="$(ensure 9)"
 hid="${ht##*/}"; hid="${hid%%-*}"
-stamp 9
 out="$(ship plan:9 --test-later <<< "y")"
 has "--test-later says the test is set aside" "$out" "Human test #$hid set aside for later"
 lacks "the test is off the plan's member list" "$(lib sprintbias_plan_member_ids docs/plans/9-walk.md)" "$hid"
@@ -345,7 +362,6 @@ board
 landed 75 "- [ ] e works"
 plan 11 75
 ht="$(ensure 11)"; hid="${ht##*/}"; hid="${hid%%-*}"
-stamp 11
 ship plan:11 --test-later <<< "y" >/dev/null
 has "--accept with no failures moves it straight to done/" "$(ship --accept "$hid")" "deferred human test → done/"
 has "--test-later needs plan:N" "$(ship --test-later)" "--test-later applies to plan:N only"
@@ -354,7 +370,6 @@ echo "10. breaker: a deferred human test across previews, re-runs and hand edits
 board
 landed 91 "- [ ] g works"
 plan 13 91
-stamp 13
 out="$(ship --test-later plan:13 --dry-run)"
 has "--dry-run with no test yet previews the one it would set aside" "$out" "would be made from the plan's checks and set aside"
 is "…and makes nothing" "$(humans)" "0"
@@ -376,7 +391,6 @@ has "--accept --dry-run says held while a fix is open" "$(ship --accept "$hid" -
 board
 landed 95 "- [ ] h works"
 plan 14 95
-stamp 14
 ship plan:14 --test-later <<< "y" >/dev/null
 rec="$(cat "$B"/docs/history/*14* 2>/dev/null || true)"
 lacks "the history record lists no follow-up for it" "$rec" "## Follow-ups"
@@ -391,7 +405,7 @@ awk -v id="$hid" '$0 !~ "^- #"id" " { print }' "$B/docs/plans/15-walk.md" > "$B/
 is "a test deferred by hand (From plan: #15) is found" "$(lib sprintbias_plan_deferred_human_test docs/plans/15-walk.md)" "$ht"
 unset SPRINTBIAS_BREAK
 
-echo "9. plan start moves each check into the human test; assumptions are copied"
+echo "9. the human test takes each check; assumptions stay with their task"
 board
 member 81 next "Light" none "<!-- sb:hint  what only a person can judge -->
 
@@ -412,7 +426,7 @@ has "…the next section is intact" "$(cat "$B/docs/tasks/next/81-m.md")" "## Pr
 is "a landed member's Signoff is emptied too" "$(items docs/tasks/review/82-m.md)" ""
 is "the plan's own Signoff is emptied" "$(items docs/plans/12-walk.md)" ""
 has "…its heading stays" "$(cat "$B/docs/plans/12-walk.md")" "## Signoff (human)"
-has "an assumption is copied" "$(cat "$B/$ht")" "- [ ] #82 assumed: The board runs on 5V from USB"
+lacks "an assumption is no check" "$(cat "$B/$ht")" "5V"
 is "…and its task keeps it" "$(lib _sprintbias_items docs/tasks/review/82-m.md assumed)" "The board runs on 5V from USB"
 s1="$(cat "$B/$ht")"; s2="$(cat "$B/docs/tasks/next/81-m.md")"
 ensure 12 >/dev/null
@@ -435,11 +449,11 @@ sed -i.bak -e 's/#81: the light turns green$/#81: the light turns green within a
 s1="$(cat "$B/$ht")"
 ensure 12 >/dev/null
 is "the person's edits stay: a refresh writes nothing" "$(cat "$B/$ht")" "$s1"
-# An assumption reworded in its task: the refresh only appends.
+# An assumption reworded in its task: still no check, so the refresh writes nothing.
 member 82 review "Power" none "" "- The board runs on 5V from a USB port"
+s1="$(cat "$B/$ht")"
 ensure 12 >/dev/null
-has "a reworded assumption is appended" "$(cat "$B/$ht")" "- [ ] #82 assumed: The board runs on 5V from a USB port"
-has "…and the earlier line stays" "$(cat "$B/$ht")" "- [ ] #82 assumed: The board runs on 5V from USB"
+is "a reworded assumption writes nothing" "$(cat "$B/$ht")" "$s1"
 lacks "the two-copy sync is gone from the library" "$(cat "$SRC/lib.sh")" "closest stale"
 
 echo "11. breaker #561: a person-only task's steps never join the human test"
@@ -466,7 +480,7 @@ lacks "a person-only task's assumption never joins" "$body" "#102 assumed:"
 lacks "…nor one in another person-only task" "$body" "#104 assumed:"
 lacks "…and it gets no walkthrough step" "$body" "Set the live keys"
 has "Owner: agent still joins" "$body" "- [ ] #105: Set the live secret in the host (105)"
-has "…with its assumption" "$body" "- [ ] #105 assumed: The host has a secrets screen (105)"
+lacks "…and its assumption is no check" "$body" "secrets screen (105)"
 snap="$(cat "$B/$ht")"
 person 106 next "Flip the DNS" "human"
 lib sprintbias_plan_add_member docs/plans/30-walk.md 106 >/dev/null
@@ -489,14 +503,150 @@ has "an agent task depending on a person-only one keeps its step" "$(signoff "$h
 is "…the only check in the test" "$(items "$ht" | wc -l | tr -d ' ')" "1"
 has "a person-only task keeps its own steps" "$(cat "$B/docs/tasks/next/121-p.md")" "- [ ] Set the live secret in the host (121)"
 
+echo "12. the human test comes last: made only once the plan has landed"
+# guards #921: a human test made at plan start put the person ahead of the automated work.
+board
+member 141 next "Glow" none "- [ ] it glows"
+member 142 next "Hum" none
+plan 40 141 142
+is "an open plan gets no human test" "$(lib sprintbias_plan_ensure_human_test docs/plans/40-walk.md)" ""
+has "…and its member keeps the check" "$(cat "$B/docs/tasks/next/141-m.md")" "- [ ] it glows"
+for id in 141 142; do mv "$B/docs/tasks/next/$id-m.md" "$B/docs/tasks/review/"
+    printf '\n## Completed\n\n**Proof**: 2026-10-25 · bash t.sh · pass\n' >> "$B/docs/tasks/review/$id-m.md"; done
+printf '# Task 143: Tests for plan 40: Walk\n\n**From plan**: 40\n**Tests**: bash t.sh\n' > "$B/docs/tasks/next/143-tt.md"
+lib sprintbias_plan_add_member docs/plans/40-walk.md 143 >/dev/null
+is "every member landed but the test task not green: none yet" "$(lib sprintbias_plan_ensure_human_test docs/plans/40-walk.md)" ""
+rm "$B/docs/tasks/next/143-tt.md"; sed -i.bak '/#143/d' "$B/docs/plans/40-walk.md" && rm -f "$B/docs/plans/40-walk.md.bak"
+ht="$(lib sprintbias_plan_ensure_human_test docs/plans/40-walk.md)"
+has "landed with nothing left to test: the human test is made" "$ht" "docs/tasks/review/"
+has "…holding the check" "$(cat "$B/$ht")" "- [ ] #141: it glows"
+board
+member 151 review "Empty" none "- [ ]
+- [ ] <!-- sb:hint  what only a person can judge -->"
+plan 41 151
+is "an empty - [ ] is never a check" "$(lib sprintbias_plan_human_checks docs/plans/41-walk.md)" ""
+printf '\n## Completed\n\n**Proof**: 2026-10-25 · bash t.sh · pass\n' >> "$B/docs/tasks/review/151-m.md"
+is "…so a landed plan of empty items gets no human test" "$(lib sprintbias_plan_ensure_human_test docs/plans/41-walk.md)" ""
+# guards #921: an assumption is the worker's call, shown with its Decided lines.
+member 152 review "Calls" none "" "- The board runs on 5V"
+printf -- '- Decided: one tone, because it is simpler\n' >> "$B/docs/tasks/review/152-m.md"
+calls="$(cd "$B" && source docs/sprintbias/lib.sh && eval "$(sed -n '/^_task_calls() {/,/^}/p' docs/sprintbias/scripts/work.sh)" && _task_calls docs/tasks/review/152-m.md 2>&1)"
+has "the run prints an assumption with the calls" "$calls" "- Assumed: The board runs on 5V"
+has "…beside the Decided lines" "$calls" "- Decided: one tone"
+
+echo "13. plan start organizes the plan, then counts the human checks for later"
+# A stub AI plays the organize pass by STUB_ORG; the gate stamps READY (lib-work-stub.sh).
+. "$REPO/docs/tests/lib-work-stub.sh" --stub
+HOOK="$TMP/org-hook.sh"
+cat > "$HOOK" <<'HOOKEOF'
+case "$prompt" in *"You organize plan"*) ;; *) return 0 ;; esac
+echo x >> docs/tmp/org-calls
+t() { sed -i.b "s|^\*\*$2\*\*:.*|**$2**: $3|" "docs/tasks/$1" && rm -f "docs/tasks/$1.b"; }
+repair=0; case "$prompt" in *"The shell checked your last pass"*) repair=1 ;; esac
+case "${STUB_ORG:-good}:$repair" in
+  good:0|cycle-fix:1)
+    t backlog/201-m.md Tests "bash t/a.sh"; t backlog/201-m.md "Depends on" none
+    t backlog/202-m.md Tests "bash t/b.sh"; t backlog/202-m.md "Depends on" 201
+    sed -i.b '/the page renders/d' docs/tasks/backlog/202-m.md && rm -f docs/tasks/backlog/202-m.md.b
+    printf '\n## Decided\n\n- Decided: #202 builds on #201, because both change the page\n' >> docs/plans/50-walk.md
+    stub_end ORGANIZED "organized" ;;
+  cycle*:*)
+    t backlog/201-m.md Tests "bash t/a.sh"; t backlog/201-m.md "Depends on" 202
+    t backlog/202-m.md Tests "bash t/b.sh"; t backlog/202-m.md "Depends on" 201
+    stub_end ORGANIZED "organized" ;;
+  error:*) STUB_RC=1 stub_end --error error_during_execution ;;
+  *) stub_end ORGANIZED "nothing to change" ;;
+esac
+HOOKEOF
+stub_cli "$TMP/org-cli" "$HOOK"
+org_board() {
+    board; mkdir -p "$B/docs/tmp"
+    printf '# Task 201: Page\n\n**Depends on**: none\n**Tests**: none\n\n## Done when (automated)\n\n- [ ] x works: \`bash t/a.sh\`\n\n## Signoff (human)\n\n- [ ] the colors feel right\n' > "$B/docs/tasks/backlog/201-m.md"
+    printf '# Task 202: Form\n\n**Depends on**: none\n**Tests**: none\n\n## Done when (automated)\n\n- [ ] y works: \`bash t/b.sh\`\n\n## Signoff (human)\n\n- [ ] the page renders\n' > "$B/docs/tasks/backlog/202-m.md"
+    plan 50 201 202
+}
+start() {  # start [ARGS] -> plan start 50's output in OUT, exit code in RC
+    RC=0
+    OUT="$(cd "$B" && env -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID -u AI_AGENT -u SPRINTBIAS_IN_AGENT \
+        SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$TMP/org-cli" SPRINTBIAS_FAST=off STUB_ORG="${STUB_ORG:-good}" \
+        bash docs/sprintbias/scripts/plan-start.sh 50 "$@" </dev/null 2>&1)" || RC=$?
+}
+calls() { grep -c . "$B/docs/tmp/org-calls" 2>/dev/null || echo 0; }
+org_board
+start
+is "the organize pass runs once, before the readiness check" "$(calls)" "1"
+printf '%s\n' "$OUT" > "$B/docs/tmp/start.out"
+before "…its line comes before the gate's" "docs/tmp/start.out" "▸ Organizing plan 50: one pass over every member" "▸ Gating: 201-m.md"
+has "it says where its calls went" "$OUT" "✓ Organized: each change is a - Decided: line in docs/plans/50-walk.md"
+has "the plan records each change as a Decided line" "$(cat "$B/docs/plans/50-walk.md")" "- Decided: #202 builds on #201"
+is "a machine-provable check left Signoff" "$(lib _sprintbias_items docs/tasks/next/202-m.md signoff)" ""
+has "the person-only check stays in its member" "$(cat "$B/docs/tasks/next/201-m.md")" "- [ ] the colors feel right"
+has "plan start counts the checks left for after the tests" "$OUT" "Human test after the plan's tests: 1 check"
+is "plan start makes no human test" "$(ls "$B/docs/tasks/review/" | grep -c human-test || true)" "0"
+is "members organized and ready entered next/" "$(ls "$B/docs/tasks/next/" | grep -c -- '-m.md')" "2"
+start
+is "a re-run on unchanged members skips the pass" "$(calls)" "1"
+has "…with one line" "$OUT" "Organized: unchanged since "
+printf '\nedited\n' >> "$B/docs/tasks/next/201-m.md"
+start
+is "an edited member runs the pass again" "$(calls)" "2"
+org_board
+start --commit-only
+is "--commit-only skips the pass" "$(calls)" "0"
+has "…with one line" "$OUT" "Organized: skipped (--commit-only)"
+org_board
+STUB_ORG=cycle start
+is "a failed check gets one repair turn" "$(calls)" "2"
+is "…then plan start stops" "$RC" "1"
+has "…naming the failed check" "$OUT" "✗ Organize check failed: Depends on cycle: #201 #202"
+is "…and moves nothing" "$(ls "$B/docs/tasks/backlog/" | tr '\n' ' ')" "201-m.md 202-m.md "
+org_board
+STUB_ORG=cycle-fix start
+is "a repair that fixes the plan lets the start go on" "$RC" "0"
+has "…into next/" "$(ls "$B/docs/tasks/next/")" "202-m.md"
+# guards #921 breaker: a cycle only between doing/ members, which the pass must leave as they
+# are, stopped plan start after a repair turn the pass could not use.
+org_board
+member 203 doing "Ctx1" 204; member 204 doing "Ctx2" 203
+plan 50 201 202 203 204
+STUB_ORG=good start
+is "a cycle among context-only members leaves the start going" "$RC" "0"
+lacks "…with no failed check" "$OUT" "Organize check failed"
+org_board
+STUB_ORG=none start
+has "a pass that leaves a member with no targeted check is repaired, then stops" "$OUT" "✗ Organize check failed: #201 has no targeted check on its **Tests** line"
+org_board
+STUB_ORG=error start
+has "an AI session that errors prints one warning" "$OUT" "⚠ The organize pass returned no result; plan start goes on"
+lacks "…and stops nothing" "$OUT" "✗ Organize check failed"
+is "…no repair turn" "$(calls)" "1"
+org_board
+sed -i.bak '/the colors feel right/d' "$B/docs/tasks/backlog/201-m.md" && rm -f "$B/docs/tasks/backlog/201-m.md.bak"
+STUB_ORG=good start
+has "a plan with no person-only check needs no human test" "$OUT" "Human test: none needed"
+org_board
+OUT="$(cd "$B" && SPRINTBIAS_MODE=emit bash docs/sprintbias/scripts/plan-start.sh 50 </dev/null 2>&1)" || true
+has "emit prints the organize prompt" "$OUT" "You organize plan 50"
+printf '%s\n' "$OUT" > "$B/docs/tmp/emit.out"
+before "…before the readiness prompts" "docs/tmp/emit.out" "▸ Organize prompt emitted above — run it before the readiness prompts below." "▸ Plan 50 (2 members): gating 2 member(s) — run the review prompt(s) above."
+has "the prompt carries the shape facts" "$OUT" "PLAN SHAPE"
+has "…the shared architect questions" "$OUT" "**Efficient to build?**"
+has "…the emulation-first rule" "$OUT" "a simulated flow, an emulated device, a rendered page"
+has "…the merge rule" "$OUT" "**Merge a rebuild.**"
+has "…and the result contract" "$OUT" "verdict is one of: ORGANIZED."
+
 echo "7. prompts and manual"
 lacks "task-creation leaves the layout to the human test builder" "$(cat "$SRC/ai/task-creation.md")" "**Before you start.**"
 has "task-creation puts go-live steps in the person-only task" "$(tr '\n' ' ' < "$SRC/ai/task-creation.md")" "nothing in a person-only task joins the human test"
 has "manual glossary says walkthrough" "$(grep -A1 -F '**human test**' "$REPO/DOCUMENTATION.md")" "walkthrough"
 # guards: help/plan.md named only `plan check N` as the refresh that moves a later check,
-# while plan start and work plan N move it too (signoff-lib.sh sprintbias_plan_ensure_human_test).
+# while work plan N and ship move it too (signoff-lib.sh sprintbias_plan_ensure_human_test).
 _plan_help="$(tr '\n' ' ' < "$SRC/help/plan.md")"
-has "help plan names every refresh that moves a later check" "$_plan_help" "moves on the next \`plan start\`, \`work plan N\` or \`plan check N\`"
+has "help plan names every refresh that moves a later check" "$_plan_help" "moves on the next \`work plan N\`, \`plan check N\` or \`ship plan:N\`"
+has "help plan: plan start organizes the plan" "$_plan_help" "First, one AI pass organizes the plan"
+has "help plan: a human test only when a person is needed, after all automated work" "$_plan_help" "A human test exists only when a check needs a person, and it comes after all automated work"
+has "help ship: the human test comes after the tests" "$(tr '\n' ' ' < "$SRC/help/ship.md")" "With the tests green, it makes or refreshes the human test, last"
+has "manual glossary: made after every automated check" "$(grep -F '**human test**' "$REPO/DOCUMENTATION.md")" "after every automated check and task is done"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

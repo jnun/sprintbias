@@ -245,6 +245,20 @@ check "A command or word in backticks is not a path" "docs/y.md" "$(_key 'Run `.
 check "A folder path counts" "docs/history/" "$(_key '`docs/history/` — add a row')"
 check "No backticks: no document" "" "$(_key 'The lexicon misses a term')"
 
+# fail: a person merged a tracker into a broader task and deleted it; the next run
+# re-filed every item into a new tracker (plan 71's doc sweep, #928).
+echo "Test 10: a follow-up quoted by a task that absorbed its tracker stays filed"
+new_proj 10
+printf '# Task 421: x\n\n### Doc follow-ups\n- `docs/a.md` — say the new rule.\n' > "$P/docs/tasks/review/421-x.md"
+_collect >/dev/null
+_tracker=$(tracker_for docs/a.md | head -1)
+check "The item is filed into a tracker first" "1" "$(grep -cF '(from #421)' "$_tracker")"
+_item=$(grep -F '(from #421)' "$_tracker" | head -1)
+printf '# Task 950: Docs sweep\n\n## Notes\n\n%s\n' "$_item" > "$P/docs/tasks/backlog/950-docs-sweep.md"
+rm -f "$_tracker"
+check "Deleting the absorbed tracker re-files nothing" "" "$(_collect)"
+check "No new tracker opens for the document" "" "$(tracker_for docs/a.md)"
+
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

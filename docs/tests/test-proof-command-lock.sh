@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Test: ./sprint.sh proof's flaky-bug lock (task 585, task 793): a stale lock
+# Test: the fix-pass lock proof takes for a flaky test (task 585, task 793, #922): a stale lock
 # with no owner pid is taken, not waited on forever; a lock whose owner is
 # still alive is waited on past the old ~10-15s steal; a dead owner's lock is
 # taken at once and released after. The stale case runs on its own board copy
@@ -21,7 +21,7 @@ set +e -uo pipefail
 # the live-owner case below runs on $B.
 mkdir -p "$B/docs/tmp"
 B2="$TMP/board2"; cp -R "$B" "$B2"
-mkdir -p "$B2/docs/tmp/.sprint-flaky.lock"
+mkdir -p "$B2/docs/tmp/.sprint-fix-pass.lock"
 ( B="$B2"; task doing 75 none; rm -f "$B/docs/tmp/m"
   out="$(proof 75 "bash docs/tests/flaky.sh m 1")"; echo "$?" > "$TMP/stale.rc"; printf '%s' "$out" > "$TMP/stale.out" ) &
 STALE=$!
@@ -29,8 +29,8 @@ STALE=$!
 # Loaded suite run (task 793): a holder slowed past ~10s had its lock taken,
 # and its late write wiped the waiter's note. A live holder is waited on
 # (released at 20s, past the old ~10-15s steal).
-echo "▸ a flaky lock whose owner is still alive is waited on, a dead owner's is taken"
-LK="$B/docs/tmp/.sprint-flaky.lock"; REL="$B/docs/tmp/lock-released"
+echo "▸ a fix-pass lock whose owner is still alive is waited on, a dead owner's is taken"
+LK="$B/docs/tmp/.sprint-fix-pass.lock"; REL="$B/docs/tmp/lock-released"
 mkdir "$LK"; HOLDER="$( (sleep 60 >/dev/null 2>&1 & echo $!) )"; echo "$HOLDER" > "$LK/pid"
 ( sleep 20; touch "$REL"; rm -rf "$LK"; kill "$HOLDER" ) >/dev/null 2>&1 &
 task doing 76 none; rm -f "$B/docs/tmp/n" "$REL"
@@ -43,15 +43,15 @@ task doing 77 none; rm -f "$B/docs/tmp/o"
 proof 77 "bash docs/tests/flaky.sh o 1" >/dev/null
 [ -f "$REL" ] && bad "dead owner: proof waited for a release" || ok "dead owner: lock taken without waiting"
 kill "$RELEASER" 2>/dev/null; wait 2>/dev/null
-has "dead owner: bug filed" "$(cat "$B"/docs/bugs/[0-9]*.md)" "Flaky test: bash docs/tests/flaky.sh o 1 (#77)"
+eq "dead owner: fix task filed" "$(nfix 77)" 1
 [ -d "$LK" ] && bad "dead owner: lock released after" || ok "dead owner: lock released after"
 
-echo "▸ breaker #585: a stale flaky lock is taken, not waited on forever"
+echo "▸ breaker #585: a stale fix-pass lock is taken, not waited on forever"
 wait "$STALE" 2>/dev/null
 rc="$(cat "$TMP/stale.rc" 2>/dev/null || echo none)"
 eq "exit 0" "$rc" 0
-has "bug filed" "$(cat "$B2"/docs/bugs/[0-9]*.md)" "Flaky test: bash docs/tests/flaky.sh m 1 (#75)"
-[ -d "$B2/docs/tmp/.sprint-flaky.lock" ] && bad "stale lock cleared" || ok "stale lock cleared"
+eq "fix task filed" "$(B="$B2" nfix 75)" 1
+[ -d "$B2/docs/tmp/.sprint-fix-pass.lock" ] && bad "stale lock cleared" || ok "stale lock cleared"
 echo "$PASS $FAIL" > "$_counts"
 ) || _rc=$?
 read -r _p _f < "$_counts" || { _p=0; _f=0; }; rm -f "$_counts"

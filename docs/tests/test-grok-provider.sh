@@ -281,7 +281,7 @@ echo "Test 12: every AI role resolves to grok-4.5 under grok-build (empty config
 export SPRINTBIAS_PROVIDER=grok-build
 unset SPRINTBIAS_MODEL_GATE SPRINTBIAS_MODEL_WORK SPRINTBIAS_MODEL_CHAT
 _SPRINTBIAS_MODEL_COERCE_WARNED=""
-for _role in GATE WORK CHAT PLAN_THINK PROFILE TRIAGE FEATURE IDEA POLISH BREAK EXCELLENCE; do
+for _role in GATE WORK CHAT PLAN_THINK PROFILE TRIAGE FEATURE IDEA BREAK EXCELLENCE; do
   _m="$(sprintbias_tier_model "$_role" 2>/dev/null)"
   assert_eq "tier_model $_role → grok-4.5" "grok-4.5" "$_m"
 done
@@ -453,6 +453,154 @@ _p17="$(env "${_t17_env[@]}" SPRINTBIAS_CLI=grok SPRINTBIAS_PROVIDER=grok-build 
 assert_contains "pinned sonnet on grok converts to grok-4.5" "$_p17" "model=grok-4.5"
 assert_contains "pinned sonnet on grok still warns" "$_p17" "is not a grok-build model"
 rm -rf "$_t17"
+
+echo "Test 18: work and the breaker send their rules at system level; headless Claude loads project settings only (#905)"
+# Guards: a worker whose rules ride in the opening message, so the person's
+# user-level CLAUDE.md, hooks and auto-memory outrank the harness (#905).
+_t18="$(mktemp -d)"
+export STUB_LIB="$ROOT/docs/tests/lib-work-stub.sh"
+mkdir -p "$_t18/p/docs/tasks"/{backlog,next,doing,review,done,blocked} "$_t18/p/docs/plans" "$_t18/p/docs/tmp" "$_t18/bin"
+cp -R "$SPRINTBIAS" "$_t18/p/docs/sprintbias"; cp "$ROOT/sprint.sh" "$_t18/p/"
+rm -f "$_t18/p/docs/sprintbias.local.conf"
+(cd "$_t18/p" && git init -q)
+# The fake CLI keeps each call: its -p, its system prompt, its argv, its memory env.
+for _cli in claude grok; do
+  cat > "$_t18/bin/$_cli" <<'FAKE'
+#!/usr/bin/env bash
+n=$(ls -d "$CAP"/call.* 2>/dev/null | wc -l | tr -d ' '); d="$CAP/call.$n"; mkdir -p "$d"
+prev=""
+for a; do
+  case "$prev" in -p) printf '%s' "$a" > "$d/turn" ;; --append-system-prompt|--rules) printf '%s' "$a" > "$d/system" ;; esac
+  prev="$a"
+done
+printf '%s\n' "$@" > "$d/argv"
+printf '%s' "${CLAUDE_CODE_DISABLE_AUTO_MEMORY:-}" > "$d/mem"
+# A clean end with no JSON result, so work resumes the task once.
+. "$STUB_LIB" --stub; stub_result --raw stopped
+FAKE
+  chmod +x "$_t18/bin/$_cli"
+done
+_seed18() {
+  rm -f "$_t18"/p/docs/tasks/*/*.md
+  printf '# Task 100: Thing\n\n**Plan**: none\n**Tests**: docs/tests/t.sh\n\nBuild the thing.\n\n## Questions\n\n**Status: READY**\n' > "$_t18/p/docs/tasks/next/100-thing.md"
+}
+_run18() {   # _run18 CLI CAPDIR CMD... — CMD in the sandbox with the fake CLI
+  local cli="$1" cap="$2"; shift 2
+  rm -rf "$cap"; mkdir -p "$cap"
+  (cd "$_t18/p" && env -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID -u GROK_AGENT -u AI_AGENT -u SPRINTBIAS_IN_AGENT \
+    PATH="$_t18/bin:$PATH" CAP="$cap" SPRINTBIAS_CLI="$cli" SPRINTBIAS_PROVIDER= SPRINTBIAS_MODE=exec \
+    SPRINTBIAS_FAST=off SPRINTBIAS_BREAK=off SPRINTBIAS_RETRIES=0 NO_COLOR=1 \
+    SPRINTBIAS_CONFIG_LOCAL_FILE="$_t18/none.conf" "$@" </dev/null >/dev/null 2>&1) || true
+}
+for _cli in claude grok; do
+  _seed18; _run18 "$_cli" "$_t18/$_cli" bash docs/sprintbias/scripts/work.sh
+  _c="$_t18/$_cli/call.0"
+  _sys="$(cat "$_c/system" 2>/dev/null || true)"; _turn="$(cat "$_c/turn" 2>/dev/null || true)"
+  assert_contains "$_cli work: the task rules ride at system level" "$_sys" "Rules:"
+  assert_contains "$_cli work: the orient line rides at system level" "$_sys" "Project instructions:"
+  assert_contains "$_cli work: the proof rule rides at system level" "$_sys" "Test loop: three steps"
+  assert_contains "$_cli work: the result rule rides at system level" "$_sys" "verdict is one of: REVIEW, DECISION"
+  assert_contains "$_cli work: the opening message carries the task" "$_turn" "Task file: docs/tasks/doing/100-thing.md"
+  assert_contains "$_cli work: …its body" "$_turn" "Build the thing."
+  assert_not_contains "$_cli work: …and no rules" "$_turn" "Rules:"
+  assert_not_contains "$_cli work: …nor the result rule" "$_turn" "verdict is one of"
+  # The resume after a run with no result: the nudge joins the task, the rules stay at system level.
+  assert_contains "$_cli work resume: the nudge rides in the opening message" "$(cat "$_t18/$_cli/call.1/turn" 2>/dev/null)" "ended without ## Completed or its JSON result"
+  assert_contains "$_cli work resume: the rules stay at system level" "$(cat "$_t18/$_cli/call.1/system" 2>/dev/null)" "Rules:"
+done
+_av="$(cat "$_t18/claude/call.0/argv" 2>/dev/null)"
+assert_contains "claude work: the rules use --append-system-prompt" "$_av" "--append-system-prompt"
+assert_contains "claude work: headless loads project and local settings only" "$(tr '\n' ' ' <<<"$_av")" "--setting-sources project,local"
+assert_eq "claude work: headless turns auto-memory off" "1" "$(cat "$_t18/claude/call.0/mem" 2>/dev/null)"
+_gv="$(cat "$_t18/grok/call.0/argv" 2>/dev/null)"
+assert_contains "grok work: the rules use --rules" "$_gv" "--rules"
+assert_contains "grok work: headless turns cross-session memory off" "$_gv" "--no-memory"
+assert_not_contains "grok work: no Claude --setting-sources" "$_gv" "--setting-sources"
+# The breaker: its rules at system level, a one-line opening naming the task file.
+for _cli in claude grok; do
+  _seed18; mv "$_t18/p/docs/tasks/next/100-thing.md" "$_t18/p/docs/tasks/review/"
+  _run18 "$_cli" "$_t18/b-$_cli" bash -c 'source docs/sprintbias/lib.sh; sprintbias_break_run docs/tasks/review/100-thing.md docs/tmp/b.log'
+  _c="$_t18/b-$_cli/call.0"
+  assert_contains "$_cli breaker: its rules ride at system level" "$(cat "$_c/system" 2>/dev/null)" "You are the breaker"
+  assert_eq "$_cli breaker: a one-line opening message names the task file" \
+    "Break the change in task file docs/tasks/review/100-thing.md, by the rules in your system prompt." "$(cat "$_c/turn" 2>/dev/null)"
+done
+assert_contains "claude breaker: project and local settings only" "$(tr '\n' ' ' < "$_t18/b-claude/call.0/argv")" "--setting-sources project,local"
+# Interactive sessions keep the person's own setup.
+_ia="$(PATH="$_t18/bin:$PATH" CAP="$_t18/ia" SPRINTBIAS_CLI=claude bash -c 'mkdir -p "$CAP"; source "'"$SPRINTBIAS"'/lib.sh"; sprintbias_provider_interactive -p "hi" --append-system-prompt "rules"; cat "$CAP/call.0/argv"' 2>/dev/null)"
+assert_not_contains "claude interactive: the person's settings stay" "$_ia" "--setting-sources"
+echo "Test 19: worker sessions leave whole-codebase runs to the harness; headless sessions leave commit and push to the person (#904)"
+# Guards: a worker that burns minutes on the full suite or a run-everything
+# script inside a task, and a headless pass that commits or pushes now that
+# #905 stopped loading the person's own git hook.
+cat > "$_t18/p/docs/project.md" <<'MAP'
+# Map
+
+## Commands
+**Test:** `bash docs/tests/run-all.sh` — the full suite
+**Test one:** none
+
+## Known edges
+- test speed: `docs/tests/t.sh` takes no filter, so each task runs all of it
+MAP
+printf 'TEST_SUITE=npm test\n' >> "$_t18/p/docs/sprintbias.conf"
+printf '# Plan 7: P\n\n**Status**: STARTED\n' > "$_t18/p/docs/plans/7-p.md"
+_seed19() {   # _seed19 PLAN — task 100 in next/, in PLAN, proven by the run-everything t.sh
+  rm -f "$_t18"/p/docs/tasks/*/*.md
+  printf '# Task 100: Thing\n\n**Plan**: %s\n**Tests**: docs/tests/t.sh\n\nBuild the thing.\n\n## Questions\n\n**Status: READY**\n' "$1" > "$_t18/p/docs/tasks/next/100-thing.md"
+}
+_suite19=('Bash(npm test:*)' 'Bash(bash npm test:*)'
+  'Bash(docs/tests/run-all.sh:*)' 'Bash(bash docs/tests/run-all.sh:*)' 'Bash(./docs/tests/run-all.sh:*)' 'Bash(bash ./docs/tests/run-all.sh:*)'
+  'Bash(docs/tests/t.sh:*)' 'Bash(bash docs/tests/t.sh:*)' 'Bash(./docs/tests/t.sh:*)' 'Bash(bash ./docs/tests/t.sh:*)')
+_git19=('Bash(git commit:*)' 'Bash(git push:*)' 'Bash(git -C * commit *)' 'Bash(git -C * push *)' 'Bash(git -c * commit *)')
+for _plan in 7 none; do
+  _seed19 "$_plan"; _run18 claude "$_t18/w-$_plan" bash docs/sprintbias/scripts/work.sh
+  for _call in 0 1; do
+    _what="claude work (plan $_plan, $([ "$_call" = 0 ] && echo worker || echo resume))"
+    _av="$(cat "$_t18/w-$_plan/call.$_call/argv" 2>/dev/null)"
+    assert_eq "$_what: one --disallowedTools list" "1" "$(grep -c -- '^--disallowedTools$' <<<"$_av")"
+    _dl="$(grep -A1 -- '^--disallowedTools$' <<<"$_av" | tail -1)"
+    assert_contains "$_what: the session-scheduling tools stay removed" "$_dl" "ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger"
+    for _p in "${_suite19[@]}" "${_git19[@]}"; do assert_contains "$_what: denies $_p" "$_dl" "$_p"; done
+    assert_not_contains "$_what: the neutral flag never reaches the CLI" "$_av" "--deny-commands"
+  done
+done
+assert_contains "work prompt: names what the harness runs for the task" "$(cat "$_t18/w-none/call.0/turn" 2>/dev/null)" \
+  "The harness runs this task's proof (bash docs/tests/t.sh) when it lands, and the whole suite (npm test) runs on its own"
+assert_not_contains "claude work: git add stays allowed" "$_dl" "git add"
+assert_not_contains "claude work: git mv stays allowed" "$_dl" "git mv"
+# The gate and the breaker (ship <id>): headless, so git is denied; outside work, so no test command is.
+_seed19 none
+_run18 claude "$_t18/g19" bash -c 'source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/gate-lib.sh; sprintbias_gate_init gate >/dev/null 2>&1; sprintbias_gate_review docs/tasks/next/100-thing.md'
+mv "$_t18/p/docs/tasks/next/100-thing.md" "$_t18/p/docs/tasks/review/"
+_run18 claude "$_t18/b19" bash -c 'source docs/sprintbias/lib.sh; sprintbias_break_run docs/tasks/review/100-thing.md docs/tmp/b.log'
+for _s in g19:gate b19:breaker; do
+  _dl="$(grep -A1 -- '^--disallowedTools$' "$_t18/${_s%%:*}/call.0/argv" 2>/dev/null | tail -1)"
+  for _p in "${_git19[@]}"; do assert_contains "claude ${_s#*:}: denies $_p" "$_dl" "$_p"; done
+  assert_not_contains "claude ${_s#*:}: runs the suite freely (outside work)" "$_dl" "run-all.sh"
+  assert_not_contains "claude ${_s#*:}: …and TEST_SUITE" "$_dl" "npm test"
+done
+# chat: interactive, the person's own session; no pattern at all.
+_ia="$(PATH="$_t18/bin:$PATH" CAP="$_t18/ia19" SPRINTBIAS_CLI=claude bash -c 'mkdir -p "$CAP"; source "'"$SPRINTBIAS"'/lib.sh"; sprintbias_provider_interactive -p "hi" --deny-commands "npm test"; cat "$CAP/call.0/argv"' 2>/dev/null)"
+assert_not_contains "claude chat (interactive): no Bash( pattern" "$_ia" "Bash("
+assert_not_contains "claude chat (interactive): no --deny-commands" "$_ia" "--deny-commands"
+# Grok, the default profile and emit read the flag and drop it.
+_seed19 none; _run18 grok "$_t18/gw19" bash docs/sprintbias/scripts/work.sh
+_gv="$(cat "$_t18/gw19/call.0/argv" 2>/dev/null)"
+assert_contains "grok work: the fake CLI ran" "$_gv" "--rules"
+assert_not_contains "grok work: no Bash( pattern" "$_gv" "Bash("
+assert_not_contains "grok work: no --deny-commands" "$_gv" "--deny-commands"
+cp "$_t18/bin/claude" "$_t18/bin/othercli"
+_dv="$(PATH="$_t18/bin:$PATH" CAP="$_t18/d19" SPRINTBIAS_CLI=othercli bash -c 'mkdir -p "$CAP"; source "'"$SPRINTBIAS"'/cli/default.sh"; sprintbias_provider_exec -p "hi" --deny-commands "npm test" >/dev/null; cat "$CAP/call.0/argv"' 2>/dev/null)"
+assert_contains "default profile: the fake CLI ran" "$_dv" "hi"
+assert_not_contains "default profile: no --deny-commands" "$_dv" "--deny-commands"
+assert_not_contains "default profile: no denied command" "$_dv" "npm test"
+_ev="$(cd "$_t18/p" && SPRINTBIAS_MODE=emit SPRINTBIAS_CLI=claude bash -c 'source docs/sprintbias/lib.sh; sprintbias_run -p "the task" --deny-commands "npm test"' 2>/dev/null)"
+assert_contains "emit: the prompt prints" "$_ev" "the task"
+assert_not_contains "emit: no Bash( pattern" "$_ev" "Bash("
+assert_not_contains "emit: no --deny-commands" "$_ev" "--deny-commands"
+assert_not_contains "emit: no denied command" "$_ev" "npm test"
+rm -rf "$_t18"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

@@ -66,10 +66,10 @@ check "an idea? ignores filler + punctuation" '[ "$(sb help "an idea?")" = "$out
 check "ideas → newidea (plural)"           '[ "$(sb help ideas)" = "$out" ]'
 check "single hit exits 0"                 '[ "$(rc help idea)" = 0 ]'
 out="$(sb help fix)"
-check "several hits → candidate list"      '[[ "$out" == *"Commands that match"* && "$out" == *"  ship "* && "$out" == *"  polish "* ]]'
-check "candidates carry the summary"       '[[ "$out" == *"Suite, audit and breaker"* ]]'
+check "several hits → candidate list"      '[[ "$out" == *"Commands that match"* && "$out" == *"  ship "* && "$out" == *"  validate "* ]]'
+check "candidates carry the summary"       '[[ "$out" == *"Check task IDs and Depends on"* ]]'
 check "candidate list prints no page"      '! grep -q "^\./sprint\.sh " <<<"$out"'
-check "candidate list exits 0"             '[ "$(rc help review)" = 0 ]'
+check "candidate list exits 0"             '[ "$(rc help fix)" = 0 ]'
 out="$(sb help xyzzy frobnicate)"
 check "miss → one line, then the hint"     '[ "$(wc -l <<<"$out" | tr -d " ")" = 2 ] && [[ "$out" == *"for helpful hints."* ]]'
 check "miss → points at ./sprint.sh help"  '[[ "$out" == *"No command matches"* && "$out" == *"./sprint.sh help"* ]]'
@@ -118,7 +118,7 @@ check "Enter at y/N → no AI"               'tty_rc "2\\nxyzzy\\n\\n" >/dev/nul
 out="$(tty_help '2\nhow do I undo a commit\ny\n')"
 check "yes opens the AI with the question" '[ "$(cat "$ASKLOG" 2>/dev/null)" = "how do I undo a commit" ]'
 rm -f "$ASKLOG"
-out="$(tty_help '2\nreview\ny\n')"
+out="$(tty_help '2\nfix\ny\n')"
 check "candidate list offers the AI too"   '[[ "$out" == *"Commands that match"*"Ask the AI instead?"* ]] && [ -f "$ASKLOG" ]'
 
 rm -f "$LEARNLOG"

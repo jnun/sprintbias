@@ -31,12 +31,12 @@ calls it made.
 
 Project shape									Crew (lead first)			Who owns what
 One codebase, a clear queue						none						./sprint.sh work
-One codebase, work you want to steer			lead, builder, checker		builder: product code; checker: runs tests, polishes review/, files bugs
+One codebase, work you want to steer			lead, builder, checker		builder: product code; checker: runs tests, breaks review/ work, files bugs
 Two codebases sharing a contract (API + app)	lead, api, app				each its own codebase; the contract has one owner (usually api)
 Any of these, plus production you deploy		add ops						ops: the only member with production credentials
 One API, several clients (web, iOS, Android)	lead, api, data, web, app	api owns the API contract; data owns schema and migrations
 Money or regulated data (a ledger, tenants)		add checker					checker: tests the invariants, reviews each landing that touches them
-A plan you ship to real users					add stress, security		passes over review/ work: polish --break, polish <id>; filed fixes go to the builder
+A plan you ship to real users					add stress, security		passes over review/ work: ./sprint.sh ship <id> (the breaker); filed fixes go to the builder
 Screens with a design system or screen specs	add ux						ux: reviews each screen change against the design system and specs, and improves the standard where it is unclear; filed fixes go to the builder
 
 The lead's file arrives filled in from `crew add <name> "<role>" --lead`.
@@ -117,7 +117,7 @@ Route work no lane covers	Sends it to the member whose lane is closest and widen
 Trace unsigned work			Marks each released task "built on #N (in review)", so a rejection of #N shows everything it affects
 Hand off early				At half its context window, or once its context has been compacted, rewrites ### Lead notes (keeping what the next lead needs, dropping what the files now show), tells the members, and names crew <lead> plan:N. The fresh lead starts in the same terminal or tmux window; the running work plan:N carries on
 Take over					A new lead reads ## Crew, its ### Lead notes included, messages each member that it leads now, starts work plan:N unless one already runs, and continues from Next
-Close the plan				When the last plan task lands, from work or a member, ./sprint.sh plan check N reads review and names the one sign-off: ./sprint.sh ship plan:N (it polishes first when the code moved)
+Close the plan				When the last plan task lands, from work or a member, ./sprint.sh plan check N reads review and names the one sign-off: ./sprint.sh ship plan:N (it runs the plan's test task first when the code moved)
 Decide and record			Settles each open call by the finishing rule and records it as a - Decided: line, in every mode; asks the human only goal questions. At plan close it lists the calls; the sign-off approval is always the human's
 
 A ## Crew board in a plan file looks like this:
@@ -146,12 +146,11 @@ Open calls: none
 ### Closing a plan
 
 1. ./sprint.sh plan check N reads review: every member is in review/ with a proof line.
-2. The lead runs ./sprint.sh ship plan:N </dev/null. It polishes when the
-   code moved since the last green polish (the project's TEST_SUITE, one
-   fixing run per area that fixes in place, the suite again), and with no
-   answer to its close question it moves nothing. Polish files a task only
-   for a person's step or a fix still failing after 2 repair rounds
-   (reverted).
+2. The lead runs ./sprint.sh ship plan:N </dev/null. It runs the plan's test
+   task when the code moved since its last pass (every member's tests, then
+   the project's TEST_SUITE), and with no answer to its close question it
+   moves nothing. Each failure goes to the fix pass, which files one fix task
+   on the member that owns it.
 3. Each filed task goes to the member who built the original; an unattributed one
    (Fixes: none) goes to the closest lane. A rejection found by
    reading (./sprint.sh ship --reject <id> "report") works the same way. The
@@ -206,7 +205,7 @@ for a 200k one or an unknown model. A number in CREW_HANDOFF_TOKENS
 
 CREW_HANDOFF_TOKENS=0 turns the count off; sessions still judge their own window.
 The same mark counts every Claude Code session SprintBias starts (work, chat,
-plan think, polish, crew).
+plan think, the breaker, crew).
 
 CLI			How the session learns it is full
 Claude Code	a hook reads the session's context size after each tool call and hands it one note once it passes the mark

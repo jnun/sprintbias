@@ -178,20 +178,29 @@ check_id_list_field() {
 # test roots never promotes and never says why — the task strands in review/
 # forever. Surface each here instead, one "path → reason" line per problem, and
 # prose once per field; empty output means the field is clean. A
-# `none`/empty/missing field is fine (human sign-off). Pure shell, no AI.
+# `none`/empty/missing field is fine (human sign-off). A file not written yet on
+# backlog/, next/ or doing/ work is new work, not a problem: its line starts "new: ".
+# Pure shell, no AI.
 check_tests_field() {
-    local file="$1" raw kind p args
+    local file="$1" raw kind p args open=0 tt=0
     raw=$(sprintbias_task_tests "$file")
     [ -z "$raw" ] && return 0
+    # Work not yet built may name the test it will write.
+    case "$file" in */tasks/backlog/*|*/tasks/next/*|*/tasks/doing/*) open=1 ;; esac
+    sprintbias_is_plan_test_task "$file" && tt=1
     # sprintbias_tests_entries reads the field the way ship runs it: one
     # check per script path, prose reported once for the whole field.
     while IFS=$'\t' read -r kind p args; do
         case "$kind" in
             prose)
+                # A plan's test task names the full suite as the project spells it.
+                [ "$tt" -eq 1 ] && continue
                 printf '"%s" → prose, not a runnable check (ship skips it; name a script, or write none)\n' "$p" ;;
             check)
                 if ! sprintbias_test_in_root "$p"; then
                     printf '%s → not under a test root (%s; add more with TEST_ROOTS in config)\n' "$p" "$(sprintbias_test_roots | tr '\n' ' ' | sed 's/ $//')"
+                elif [ ! -e "$PROJECT_ROOT/$p" ] && [ "$open" -eq 1 ]; then
+                    printf 'new: %s → new: the task writes it\n' "$p"
                 elif [ ! -e "$PROJECT_ROOT/$p" ]; then
                     printf '%s → file not found (typo or missing)\n' "$p"
                 elif [ ! -f "$PROJECT_ROOT/$p" ]; then
@@ -200,6 +209,46 @@ check_tests_field() {
         esac
     done <<EOF
 $(sprintbias_tests_entries "$raw")
+EOF
+    return 0
+}
+
+# check_suite_cites FILE SUITE_KEY — whole-suite citations (report-only). Each Done when
+# line and **Tests** entry names the targeted test that proves it; the whole-codebase
+# suite (sprintbias_is_suite) runs on its own, outside the task. One line per citation
+# of the suite with no filter arguments. A human test (**Owner**: human), a plan's test task
+# and a task whose only **Tests** entry is the suite are exempt. Pure shell, no AI.
+check_suite_cites() {
+    local file="$1" key="$2" kind p args n=0 suite="" line span rest ln body="" _sb_meta _sb_meta_found _sb_tests
+    [ -n "$key" ] || return 0
+    # A file that never spells the suite's key cites it nowhere: most tasks stop here.
+    IFS= read -rd '' body < "$file" || true
+    [[ "$body" == *"$key"* ]] || return 0
+    sprintbias_meta_get "$file" Owner
+    case "$_sb_meta" in *[Hh][Uu][Mm][Aa][Nn]*) return 0 ;; esac
+    # The full suite is the plan's test task's own job.
+    sprintbias_is_plan_test_task "$file" && return 0
+    sprintbias_tests_get "$file"
+    while IFS=$'\t' read -r kind p args; do
+        [ "$kind" = check ] || continue
+        n=$((n + 1))
+        if [ -z "$args" ] && { sprintbias_is_suite "$p" "$key" || sprintbias_is_suite "$(sprintbias_test_cmd "$p")" "$key"; }; then suite="$p"; fi
+    done <<EOF
+$(sprintbias_tests_entries "$_sb_tests")
+EOF
+    [ -n "$suite" ] && [ "$n" -eq 1 ] && return 0
+    [ -z "$suite" ] || printf 'Tests: %s is the whole suite → name the targeted tests that prove the task; the platform suite runs on its own\n' "$suite"
+    while IFS= read -r line; do
+        rest="$line"
+        while [[ "$rest" =~ \`([^\`]+)\` ]]; do
+            span="${BASH_REMATCH[1]}"; rest="${rest#*"\`$span\`"}"
+            [[ "$span" == *"$key"* ]] && sprintbias_is_suite "$span" "$key" || continue
+            ln="$(grep -nF -- "$line" "$file" | head -1 | cut -d: -f1)"
+            printf 'Done when%s cites the whole suite `%s` → cite the targeted test that proves the line; the platform suite runs on its own\n' "${ln:+ line $ln}" "$span"
+            break
+        done
+    done <<EOF
+$(sprintbias_done_when "$file")
 EOF
     return 0
 }
@@ -677,6 +726,10 @@ for file in "${TASK_FILES[@]+"${TASK_FILES[@]}"}"; do
     _tid=$(task_id "$(basename "$file")")
     while IFS= read -r _tn; do
         [ -n "$_tn" ] || continue
+        case "$_tn" in
+            "new: "*) TESTS_REPORT="${TESTS_REPORT}  ·  #${_tid}  Tests: ${_tn#new: }
+"; continue ;;
+        esac
         TESTS_REPORT="${TESTS_REPORT}  ${YELLOW}⚠${NC}  #${_tid}  Tests: ${_tn}
 "
         TESTS_ISSUES=$((TESTS_ISSUES + 1))
@@ -684,10 +737,39 @@ for file in "${TASK_FILES[@]+"${TASK_FILES[@]}"}"; do
 $_tnotes
 EOF
 done
-if [ "$TESTS_ISSUES" -gt 0 ]; then
+if [ -n "$TESTS_REPORT" ]; then
     echo ""
     echo "Tests-field integrity (ship close-path — report only):"
     printf '%s' "$TESTS_REPORT"
+fi
+
+# ── Whole-suite citations (report-only) ─────────────────────────────
+# The whole-codebase suite runs on its own (the platform suite, and before a
+# release); a task cites the targeted test for each line so its worker proves
+# each piece fast. Report-only: it never flips the exit code.
+SUITE_CITES=0
+SUITE_REPORT=""
+SUITE_KEY="$(cd "$PROJECT_ROOT" && _sprintbias_cmd_key "$(sprintbias_suite_cmd)")"
+if [ -n "$SUITE_KEY" ]; then
+    for file in "${TASK_FILES[@]+"${TASK_FILES[@]}"}"; do
+        case "$file" in */tasks/done/*) continue ;; esac
+        _tnotes=$(check_suite_cites "$file" "$SUITE_KEY")
+        [ -n "$_tnotes" ] || continue
+        _tid=$(task_id "$(basename "$file")")
+        while IFS= read -r _tn; do
+            [ -n "$_tn" ] || continue
+            SUITE_REPORT="${SUITE_REPORT}  ${YELLOW}⚠${NC}  #${_tid}  ${_tn}
+"
+            SUITE_CITES=$((SUITE_CITES + 1))
+        done <<EOF
+$_tnotes
+EOF
+    done
+fi
+if [ "$SUITE_CITES" -gt 0 ]; then
+    echo ""
+    echo "Whole-suite citations (report only):"
+    printf '%s' "$SUITE_REPORT"
 fi
 
 # Print summary
@@ -706,6 +788,7 @@ if [ "$FIX_MODE" = true ]; then
 fi
 [ "$PLAN_DRIFT" -gt 0 ] && printf "${YELLOW}Plan drift:     %d${NC}\n" "$PLAN_DRIFT"
 [ "$TESTS_ISSUES" -gt 0 ] && printf "${YELLOW}Tests issues:   %d (report only)${NC}\n" "$TESTS_ISSUES"
+[ "$SUITE_CITES" -gt 0 ] && printf "${YELLOW}Suite cites:    %d (report only)${NC}\n" "$SUITE_CITES"
 
 echo ""
 

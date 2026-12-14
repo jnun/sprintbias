@@ -48,7 +48,11 @@ bg_seen() {
 # asked to work (in order) and finishes it per STUB_<id> (default done):
 #   done   — ## Completed with a proof line
 #   silent — ends clean, writes nothing
+#   stray / strayfix / strayok — leaves a new scratch.sh (see the case below)
 #   proven — ## Completed with a proof line, then moves itself to review/
+#   fixproof — done; the proof repair round makes docs/tests/t-fail.sh pass
+#   ticked / open — ## Done when all ticked (or one open) and ## Completed, no proof line
+# Each worker call saves its prompt to docs/tmp/stub-prompt-<id>-<call number>.
 # STUB_RES is the raw result text (default: REVIEW once ## Completed is written,
 # DECISION once a decision ## Outcome is, else none).
 #   crash  — exits 3
@@ -106,6 +110,10 @@ if [ "$call" = break ]; then
   exit 0
 fi
 echo "$id $f" >> docs/tmp/stub-calls
+# The scratch folder the harness handed this session, when it exists (#885).
+[ -n "${SPRINTBIAS_SCRATCH:-}" ] && [ -d "$SPRINTBIAS_SCRATCH" ] && echo "$id $SPRINTBIAS_SCRATCH" >> docs/tmp/stub-scratch
+grep -F 'Throwaway files go in' <<<"$prompt" >> docs/tmp/stub-prompt || true
+printf '%s' "$prompt" > "docs/tmp/stub-prompt-$id-$(wc -l < docs/tmp/stub-calls | tr -d ' ')"
 case "$(eval "printf '%s' \"\${STUB_$id:-done}\"")" in
   done)   printf '\n## Completed\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n' >> "$f" ;;
   crash)  exit 3 ;;
@@ -121,6 +129,23 @@ case "$(eval "printf '%s' \"\${STUB_$id:-done}\"")" in
           for p in $STUB_LIST; do printf -- '- %s\n' "$p" >> "$f"; done
           printf '\n**Proof**: 2026-10-10 · bash t.sh · pass\n' >> "$f" ;;
   silent) ;;
+  # fixproof — done; on the proof repair round, makes docs/tests/t-fail.sh pass (#888).
+  fixproof) case "$prompt" in
+              *"The harness ran this task's **Tests**"*) printf '#!/usr/bin/env bash\nexit 0\n' > docs/tests/t-fail.sh ;;
+              *) printf '\n## Completed\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n' >> "$f" ;;
+            esac ;;
+  # ticked / open — ## Done when (one item ticked, or one left open) and
+  # ## Completed with no proof line (#888); pair with STUB_RES="" for no result.
+  ticked) printf '\n## Done when (automated)\n\n- [x] it works\n\n## Completed\n\n**Summary**: built it.\n' >> "$f" ;;
+  open)   printf '\n## Done when (automated)\n\n- [x] it works\n- [ ] it is fast\n\n## Completed\n\n**Summary**: built it.\n' >> "$f" ;;
+  # stray — leaves an unnamed scratch.sh in the tree each call; strayfix moves
+  # it to $SPRINTBIAS_SCRATCH on the repair round; strayok names it (#885).
+  stray)  : > scratch.sh; printf '\n## Completed\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n' >> "$f" ;;
+  strayfix) case "$prompt" in
+              *"You added files"*) mv scratch.sh "$SPRINTBIAS_SCRATCH/" ;;
+              *) : > scratch.sh; printf '\n## Completed\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n' >> "$f" ;;
+            esac ;;
+  strayok) : > scratch.sh; printf '\n## Completed\n\n### Files changed\n- scratch.sh\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n' >> "$f" ;;
   proven) printf '\n## Completed\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n' >> "$f"; mv "$f" docs/tasks/review/ ;;
   # decision — the worker meets a call only the person can make (task 715).
   decision) printf '\n## Outcome\n**Result**: decision\n**Reason**: Which vendor, A or B?\n' >> "$f" ;;
@@ -131,6 +156,17 @@ case "$(eval "printf '%s' \"\${STUB_$id:-done}\"")" in
   # then exit N.
   bare:*)  printf '\n## Completed\n\n**Summary**: built it.\n' >> "$f"; brc="${STUB_200#*:}" ;;
 esac
+# STUB_CMDS_<id> — the session's shell commands, one per line, written to the
+# log as Claude tool_use events named Bash (#891); "plain" writes plain text
+# lines with no tool events.
+cmds="$(eval "printf '%s' \"\${STUB_CMDS_$id:-}\"")"
+if [ "$cmds" = plain ]; then printf 'ran the tests\nall good\n'
+elif [ -n "$cmds" ]; then
+  python3 -c 'import json, sys
+for i, c in enumerate(l for l in sys.argv[1].split("\n") if l):
+    print(json.dumps({"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "id": "toolu_%d" % i, "name": "Bash", "input": {"command": c}}]}}))' "$cmds"
+fi
 # The JSON result: STUB_RES (the raw result text) when set; else REVIEW once
 # ## Completed is written, DECISION once a decision ## Outcome is.
 if [ -z "${STUB_RES+x}" ]; then

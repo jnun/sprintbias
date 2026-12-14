@@ -1828,6 +1828,10 @@ RETIRED_FRAMEWORK_FILES=(
     "docs/sprintbias/learning/loop.py"
     "docs/sprintbias/scripts/polish-judge.sh"
     "docs/sprintbias/scripts/plan-polish.sh"
+    # polish → the plan's test task (work plan N) and the breaker at landing (ship <id>)
+    "docs/sprintbias/scripts/polish.sh"
+    "docs/sprintbias/scripts/polish-lib.sh"
+    "docs/sprintbias/help/polish.md"
     "docs/sprintbias/ai/refine.md"
     "docs/sprintbias/ai/audit-excellence.md"
     # align → plan think · newtest, deps → newtask · split → chat <id>
@@ -2048,7 +2052,7 @@ new_team_conf() {
         '# docs/sprintbias/default.conf, which lists every key. Committed; personal' \
         '# values go in docs/sprintbias.local.conf. Change one: ./sprint.sh config set <KEY> <value>' \
         '' \
-        '# TEST_SUITE=npm test   # the full test command polish runs; uncomment and set yours' \
+        '# TEST_SUITE=npm test   # the full test command each plan'"'"'s test task runs; uncomment and set yours' \
         > docs/sprintbias.conf
 }
 # <<< SprintBias team conf <<<

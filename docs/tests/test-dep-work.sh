@@ -130,10 +130,9 @@ assert_eq "done/ prereq (9001) is met" "yes" "$(sprintbias_dep_landed 9001 && ec
 assert_eq "proven review/ prereq (9002) is met" "yes" "$(sprintbias_dep_landed 9002 && echo yes || echo no)"
 assert_eq "unproven review/ prereq (9021) is not met" "no" "$(sprintbias_dep_landed 9021 && echo yes || echo no)"
 
-# BREAK=plan (task 587): a plan member's audit finding (`fail → #N`) holds its
-# own sign-off, never a dependent; under BREAK=on it holds as before, and a
-# task in no plan holds under either.
-echo "sprintbias_dep_landed under BREAK=plan reads a plan member's audit fail as landed"
+# An audit finding (`fail → #N`) holds a task's dependents, plan member or not;
+# an old BREAK=plan reads as on (task 911), so it holds the same way.
+echo "sprintbias_dep_landed holds on an audit fail; BREAK=plan reads as on"
 mkdir -p docs/plans
 printf '# Plan 9777: audit probe\n\n## Member tasks\n\n- #9190\n' > docs/plans/9777-audit-probe.md
 printf '# Task 9191: Fix #9190\n\n**Fixes**: #9190\n' > docs/tasks/backlog/9191-fix.md
@@ -143,8 +142,9 @@ for n in 9190 9192; do
         "$n" "$pl" > "docs/tasks/review/$n-audited.md"
 done
 landed() { (export SPRINTBIAS_BREAK="$1"; sprintbias_dep_landed "$2" && echo yes || echo no); }
-assert_eq "BREAK=plan: plan member with fail → #9191 still reads landed" "yes" "$(landed plan 9190)"
-assert_eq "BREAK=on: the same task holds its dependents (today's rule)" "no" "$(landed on 9190)"
+# guards (#911): an old BREAK=plan let a plan member with an open audit fail release its dependents.
+assert_eq "BREAK=plan: plan member with fail → #9191 holds its dependents" "no" "$(landed plan 9190)"
+assert_eq "BREAK=on: the same task holds its dependents" "no" "$(landed on 9190)"
 assert_eq "BREAK=plan: a task in no plan with the same fail still holds" "no" "$(landed plan 9192)"
 assert_eq "BREAK=plan: its own sign-off hold is kept (sprintbias_held_fixes)" "9191" \
     "$(export SPRINTBIAS_BREAK=plan; sprintbias_held_fixes docs/tasks/review/9190-audited.md | tr -d '#\n')"
@@ -284,7 +284,8 @@ loop_setup() {
 #!/usr/bin/env bash
 prompt=""
 while [ $# -gt 0 ]; do case "$1" in -p) prompt="$2"; shift 2 ;; *) shift ;; esac; done
-f="$(grep -oE 'docs/tasks/doing/[0-9]+-item\.md' <<<"$prompt" | head -1)"
+# The task is on the Task file: line; the rules before it list every doing/ task.
+f="$(sed -n 's/^Task file: \(docs\/tasks\/doing\/[0-9]*-item\.md\).*/\1/p' <<<"$prompt" | head -1)"
 id="$(basename "$f")"; id="${id%%-*}"
 echo "$id" >> docs/tmp/stub-calls
 case "$(eval "printf '%s' \"\${STUB_$id:-done}\"")" in

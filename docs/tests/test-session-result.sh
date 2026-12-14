@@ -130,7 +130,8 @@ wrk() {
     find "$B/docs/tasks" -name 5-w.md | sed 's|.*/tasks/\([a-z]*\)/.*|\1|'
 }
 eq  "worker: REVIEW with no ## Completed lands in review/" "$(STUB_RESULT="$(res REVIEW 'Built it.')" wrk)" "review"
-has "worker: the prompt ends with the shared contract" "$(tail -n 6 "$TMP/prompt")" "verdict is one of: REVIEW, DECISION."
+# The rules (the system prompt, folded ahead of the task by this path stub's profile) end with it.
+has "worker: the rules end with the shared contract" "$(sed '/^Task file: /,$d' "$TMP/prompt" | tail -n 6)" "verdict is one of: REVIEW, DECISION."
 has "worker: ## Completed is written from the summary" "$(cat "$B/docs/tasks/review/5-w.md")" "**Summary**: Built it."
 rm -f "$B/docs/tasks/review/5-w.md"
 eq  "worker: no JSON result stays in doing/" "$(STUB_RESULT='Done, all good.' wrk)" "doing"

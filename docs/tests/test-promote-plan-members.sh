@@ -40,20 +40,21 @@ assert_eq "the open fix is listed once, not also as a plain member" "1" "$(print
 run_promote plan:90 742
 assert_eq "plan:N refuses other arguments" "2" "$RC"
 run_promote plan:90 --fresh
-assert_eq "--fresh is gone (polish always runs fresh)" "2" "$RC"
+assert_eq "--fresh is refused (plan:N takes no flag but --dry-run and --test-later)" "2" "$RC"
 
-echo "Test 17: the human test gathers assumptions, skips the agents' paths, and its failures come back as fix tasks"
+echo "Test 17: the human test gathers Signoff items (never assumptions), skips the agents' paths, and its failures come back as fix tasks"
 plan_board
 set_suite 0 "all green"
 printf '\n### Assumptions\n- The reader holds the phone upright\n- Decided: cache for a minute, because it is simpler\n' >> "$BOARD/docs/tasks/review/742-store.md"
-polish_stamp 90
 run_promote plan:90 </dev/null
 HT=$(ls "$BOARD"/docs/tasks/review/*-human-test-for-plan-90-*.md 2>/dev/null | head -1)
 HTID=$(basename "${HT:-0-x}" | cut -d- -f1)
-assert_contains "an assumption becomes a check" "$(cat "${HT:-/dev/null}")" "- [ ] #742 assumed: The reader holds the phone upright"
+# guards #921: an assumption is the worker's call, printed with its Decided lines, never a check.
+assert_contains "a Signoff item becomes a check" "$(cat "${HT:-/dev/null}")" "- [ ] #741: Call the API from a browser"
+assert_not_contains "an assumption is no check" "$(cat "${HT:-/dev/null}")" "phone upright"
 assert_not_contains "a Decided: call is not a check" "$(cat "${HT:-/dev/null}")" "cache for a minute"
 run_promote plan:90 </dev/null
-assert_eq "a refresh with nothing new adds no line" "1" "$(grep -c 'phone upright' "${HT:-/dev/null}")"
+assert_eq "a refresh with nothing new adds no line" "1" "$(grep -c 'Call the API from a browser' "${HT:-/dev/null}")"
 run_promote --dry-run </dev/null
 assert_not_contains "promote leaves the human test alone" "$OUT" "#$HTID "
 run_promote "$HTID" </dev/null
@@ -72,7 +73,6 @@ assert_contains "the open fix keeps the plan from review" "$OUT" "Plan 90 reads 
 
 echo "Test 18: members closed one by one leave the plan in review, not done, until the human test closes"
 plan_board
-polish_stamp 90
 run_promote plan:90 </dev/null
 HT=$(ls "$BOARD"/docs/tasks/review/*-human-test-for-plan-90-*.md 2>/dev/null | head -1)
 run_promote </dev/null
@@ -88,7 +88,6 @@ assert_contains "then the plan retires" "$OUT" "✓ Plan 90 complete"
 
 echo "Test 21: the 'plan 90' form signs off the same plan"
 plan_board
-polish_stamp 90
 run_promote plan 90 </dev/null
 assert_contains "plan 90 reaches the close question" "$OUT" "Close plan 90:"
 
@@ -103,7 +102,6 @@ assert_eq "and moves nothing" "" "$(ls "$BOARD/docs/tasks/done/" 2>/dev/null)"
 echo "Test 23: a member's landed fix and its held original sign off together, fix first"
 plan_board
 set_suite 0 "all green"
-polish_stamp 90
 make_member 744 fix-742 review none "src/store.js" ""
 printf '**Fixes**: 742\n' >> "$BOARD/docs/tasks/review/744-fix-742.md"
 sed -i.bak 's/^\*\*Crew\*\*: bob$/**Crew**: bob\n**Held**: fix #744/' "$BOARD/docs/tasks/review/742-store.md" && rm -f "$BOARD/docs/tasks/review/742-store.md.bak"

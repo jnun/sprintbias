@@ -35,8 +35,6 @@ echo "Shipped guides"
 for g in build test audit; do
     f="$SB/guides/$g.md"
     if [ -f "$f" ]; then ok "$g.md exists"; else bad "$g.md exists"; continue; fi
-    n="$(wc -l < "$f" | tr -d ' ')"
-    if [ "$n" -le 60 ]; then ok "$g.md at most 60 lines ($n)"; else bad "$g.md at most 60 lines ($n)"; fi
     if grep -nE 'ship\.sh|src/|CONTRIBUTING|this repo' "$f" >/dev/null; then bad "$g.md ship grep clean"; else ok "$g.md ship grep clean"; fi
 done
 BUILD="$(cat "$SB/guides/build.md")"; TEST="$(cat "$SB/guides/test.md")"; AUDIT="$(cat "$SB/guides/audit.md")"
@@ -57,7 +55,7 @@ has "the gate's grounding rule points at build.md ## Grounding" "$GR" "## Ground
 has "…in build.md" "$GR" "build.md"
 if grep -qF "docs/sprintbias/standards/<layer>/" <<<"$GL"; then bad "gate-lib.sh holds no copy of the layer rule"; else ok "gate-lib.sh holds no copy of the layer rule"; fi
 has "test.md says how work is proven" "$TEST" "How work is proven."
-has "test.md: wait on a long command inside the session" "$TEST" "Wait on a long command inside the session: run it in the foreground with a long enough timeout, or start it in the background and check its output in a short loop."
+has "test.md: wait on every command started" "$TEST" "Wait on every command you start before the session ends: run it in the foreground with a long enough timeout, or start it in the background and poll its output in the same turn until it exits. In a harness run, ending the turn ends the session and stops every job it started."
 for item in "migrations" "Configuration and secrets" "values never appear" "Existing users" "Person steps" "moves into the plan's human test"; do
     has "audit.md checks: $item" "$AUDIT" "$item"
 done
@@ -241,9 +239,15 @@ L_A='We audit by `docs/sprintbias/guides/audit.md`'
 # Task 570: two test.md ## Test loop sentences mark the loop's judgment; a
 # prompt names the steps and points at test.md, never copies them.
 MARKERS=("If about one deletion in ten never comes back" "with neither is judged by the reviewer" "runs forward on a copy of real data"
-         "smallest testable outcome" "this task's or not")
-eq "test.md holds 'smallest testable outcome' once" "$(count "$TEST" "smallest testable outcome")" "1"
-eq "test.md holds 'this task's or not' once" "$(count "$TEST" "this task's or not")" "1"
+         "one-test form of a whole-suite entry" "file each bug found elsewhere")
+eq "test.md holds 'one-test form of a whole-suite entry' once" "$(count "$TEST" "one-test form of a whole-suite entry")" "1"
+# Task 919: the worker fixes bugs in its own changed code and files the rest;
+# its edge cases are the classes its Done when names.
+eq "test.md holds 'file each bug found elsewhere' once" "$(count "$TEST" "file each bug found elsewhere")" "1"
+has "test.md: fix each bug in the changed code" "$TEST" "Fix each bug in the code this task changed; file each bug found elsewhere with \`./sprint.sh newtask \"<the defect>\"\` (adding \`--fixes N\` when task N's work caused it) and keep going."
+lacks "test.md: the any-code fix line is gone" "$TEST" "this task's or not"
+has "test.md: the worker tests its Done when's classes" "$TEST" "Test each class the task's Done when names, and the class its example stands for."
+has "test.md: the class list guides a Done when and the breaker" "$TEST" "The classes below guide writing a Done when (plan think and the readiness check) and the breaker's attack"
 # expect LABEL BODY B T A — each phase line's count, and no guide text.
 expect() {
     local label="$1" body="$2"
@@ -264,20 +268,25 @@ if [ -f "$ROOT/docs/project.md" ]; then
     lacks_map="$(cd "$LP" && bash -c 'source docs/sprintbias/lib.sh; sprintbias_orient' | grep -c 'Project map: none yet' || true)"
     eq "renders see the project map" "$lacks_map" "0"
 fi
-lib() { (cd "$LP" && bash -c "source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/polish-lib.sh; $1"); }
+lib() { (cd "$LP" && bash -c "source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/signoff-lib.sh; $1"); }
 expect "orient"       "$(lib sprintbias_orient)" 0 0 0
 expect "proof rule"   "$(lib sprintbias_proof_rule)" 0 1 0
-# The worker's test rule stays within the 181 words it had before #781.
-n="$(lib sprintbias_proof_rule | wc -w | tr -d ' ')"
-if [ "${n:-0}" -gt 0 ] && [ "$n" -le 181 ]; then ok "proof rule at most 181 words ($n)"; else bad "proof rule at most 181 words (${n:-none})"; fi
+# Task 919: both forms of the test loop stay on the task's changed code.
+has "harness rule: the loop stays on the task's changed code" "$(lib 'sprintbias_proof_rule harness')" "Test loop: three steps on the code this task changes (test.md ## Test loop and ## Edge cases say how):"
+has "default rule: the loop stays on the task's changed code" "$(lib sprintbias_proof_rule)" "in that order, on the code this task changes (test.md ## Test loop and ## Edge cases say how)"
 # Task 782: each test case names the real failure or user step it guards; the
 # rule lives once in test.md ## Proving work, and the prompts that add tests point at it.
 has "test.md: each test case names what it guards" "$TEST" "Each test case names, in one line, the real failure or user scenario it guards"
 has "test.md: a step a person takes counts" "$TEST" "or a step a person takes), never a guess about what might break"
 eq "test.md holds the naming rule once" "$(count "$TEST" "user scenario it guards")" "1"
+# Task 889: each Done when line cites its targeted test; the whole suite runs on its own.
+has "test.md: each line names its targeted test" "$TEST" "Each Done when line and **Tests** entry names the targeted test that proves it (the test file, class or case, with its filter arguments); the whole-codebase suite runs on its own, outside the task."
 has "proof rule points at test.md ## Proving work" "$(lib sprintbias_proof_rule)" "Name what each new test guards (test.md ## Proving work)"
+# Task 890: reruns while fixing use the map's **Test one:** line, in both forms.
+has "proof rule points reruns at the map's Test one: line" "$(lib sprintbias_proof_rule)" "Rerun one test while fixing with the **Test one:** command in docs/project.md ## Commands"
+has "harness proof rule points reruns at the map's Test one: line" "$(lib 'sprintbias_proof_rule harness')" "Rerun one test while fixing with the **Test one:** command in docs/project.md ## Commands"
 # Task 859: tests stay few and fast. The speed and safety rules live once in
-# test.md ## Proving work; polish and the breaker try attacks by running and add
+# test.md ## Proving work; the breaker tries attacks by running and adds
 # a test only to lock in a fixed defect; worker and readiness point at the section.
 has "test.md: fewest, fastest checks" "$TEST" "with the fewest, fastest checks that answer it"
 has "test.md: a new test runs in seconds on one function or command" "$TEST" "A new test runs in seconds and drives one function or command"
@@ -287,18 +296,31 @@ eq "test.md holds the speed rule once" "$(count "$TEST" "fewest, fastest checks"
 for f in lib.sh scripts/gate-lib.sh; do
     eq "$f: no prompt copies the speed rule" "$(grep -cF "fewest, fastest checks" "$SB/$f" || true)" "0"
 done
-PL="$(lib "sprintbias_polish_rule 'plan 1' docs/x R.txt 0 1 '' T.md U.md" | tr '\n' ' ' | tr -s ' ')"
-has "polish lane: tries attacks by running the changed code" "$PL" "by running the changed code"
-has "polish lane: adds a test only to lock in a fixed defect, in seconds" "$PL" "Add a test only to lock in a real defect you fixed, sized to run in seconds"
-has "polish lane rule points at test.md ## Proving work" "$PL" "name what it guards (test.md ## Proving work)"
-lacks "polish lane: no tests designed to fail" "$PL" "designed to fail"
-has "breaker: adds a test only to lock in a fixed defect" "$(lib 'sprintbias_break_rule T.md' | tr '\n' ' ' | tr -s ' ')" "Add a test only to lock in a real defect you fixed"
+BRL="$(lib 'sprintbias_break_rule T.md' | tr '\n' ' ' | tr -s ' ')"
+has "breaker: tries attacks by running the changed code" "$BRL" "by running the changed code"
+# guards: the breaker added slow or speculative tests to the project instead of probing in scratch.
+has "breaker: adds a project test only to lock in a fixed defect, in seconds" "$BRL" "Add a test to the project only to lock in a real defect you fixed, sized to run in seconds"
+has "breaker rule points at test.md ## Proving work" "$BRL" "name what it guards (test.md ## Proving work)"
+lacks "breaker: no tests designed to fail" "$BRL" "designed to fail"
+# Task 911: the breaker attacks real use first, probes in scratch, and hands
+# every failure outside its task to the one fix pass.
+# guards: the breaker reached for edge classes before trying the commands people actually type.
+_ru="${BRL%%Start from real use*}"; _bl="${BRL%%Break: line*}"
+if [ "$_ru" != "$BRL" ] && [ "$_bl" != "$BRL" ] && [ "${#_ru}" -lt "${#_bl}" ]; then ok "breaker: real use comes before the Break: lines"
+else bad "breaker: real use comes before the Break: lines"; fi
+# guards: breaker probes and repro scripts were left in the project tree.
+has "breaker: probes go in \$SPRINTBIAS_SCRATCH" "$BRL" '$SPRINTBIAS_SCRATCH'
+# guards: a failure outside the task's files was fixed in place or filed by hand, outside the fix pass.
+has "breaker: outside failures go under ### Outside failures" "$BRL" "### Outside failures"
+has "breaker: each outside line carries its repro, expected and actual" "$BRL" '`<repro command>` — expected: <what should happen>; actual: <what happened>'
+has "breaker: the harness sends them to the fix pass" "$BRL" "sends each line to the fix pass"
+lacks "breaker: files no bug itself (newbug)" "$BRL" "newbug"
+lacks "breaker: no unbounded fix-everything line" "$BRL" "as deep as a solid result needs"
 eq "proof rule points at ## Proving work once" "$(count "$(lib sprintbias_proof_rule)" "## Proving work")" "1"
 RC="$(cd "$LP" && bash -c 'source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/gate-lib.sh
     SPRINTBIAS_GATE_ORIENT=""; SPRINTBIAS_GATE_SPRINT_BLOCK=""; sprintbias_gate_contract T.md' 2>/dev/null | tr '\n' ' ' | tr -s ' ')"
 eq "readiness prompt points at ## Proving work once" "$(count "$RC" "test.md ## Proving work")" "1"
 expect "breaker rule" "$(lib 'sprintbias_break_rule T.md')" 0 1 1
-expect "polish lane rule" "$(lib "sprintbias_polish_rule 'plan 1' docs/x R.txt 0 1 '' T.md U.md")" 0 1 1
 GC="$(cd "$LP" && bash -c 'source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/gate-lib.sh
     SPRINTBIAS_GATE_ORIENT=""; SPRINTBIAS_GATE_SPRINT_BLOCK=""; sprintbias_gate_contract T.md' 2>/dev/null)"
 expect "gate contract" "$GC" 1 1 1
@@ -327,19 +349,11 @@ rm -f "$P"/docs/tmp/p.*.txt
 (cd "$P" && SPRINTBIAS_BREAK=off SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$P/stub" NO_COLOR=1 \
     bash docs/sprintbias/scripts/work.sh </dev/null >/dev/null 2>&1) || true
 expect "work exec" "$(cat "$P/docs/tmp/p.0.txt" 2>/dev/null || true)" 1 1 0
-# Prompt size (task 544): the judgment lives in the guides, so the work prompt
-# for this fixture stays at most 70% of its 1676-word baseline (2026-11-12).
-words="$(wc -w < "$P/docs/tmp/p.0.txt" 2>/dev/null | tr -d ' ')"
-if [ "${words:-0}" -gt 0 ] && [ "$words" -le $((1676 * 70 / 100)) ]; then ok "work prompt at most 70% of 1676 words ($words)"
-else bad "work prompt at most 70% of 1676 words (${words:-none})"; fi
-# Task 570 dropped the loop prose and edge-case classes: below its 1155 words.
-if [ "${words:-0}" -gt 0 ] && [ "$words" -lt 1155 ]; then ok "work prompt below 1155 words ($words)"
-else bad "work prompt below 1155 words (${words:-none})"; fi
 # The split rule (#593): past half its context with Done when items open, a
 # work worker proves what is done and files the rest as a follow-on.
 W0="$(cat "$P/docs/tmp/p.0.txt" 2>/dev/null || true)"
 for frag in "past half your context window" "With Done when items open, finish the current item" \
-    "prove it with ./sprint.sh proof <id>" "file the rest with ./sprint.sh newtask" \
+    "keep **Tests** to what proves the finished items (the harness runs them as the proof when the task lands)" "file the rest with ./sprint.sh newtask" \
     "(**Parent** and **Depends on**: <id>, this **Plan**, the open items word for word) and end"; do
     if grep -qF -- "$frag" <<<"$W0"; then ok "work prompt: split rule ($frag)"; else bad "work prompt: split rule ($frag)"; fi
 done
@@ -354,6 +368,59 @@ done
 has "work prompt: new test cases point at test.md ## Proving work" "$W0" "Name what each new test guards (test.md ## Proving work)"
 if grep -qF "run-all.sh" <<<"$W0"; then bad "work prompt: no run-all.sh"; else ok "work prompt: no run-all.sh"; fi
 if [ "$(grep -c '^Handoff:' <<<"$W0")" = 1 ]; then ok "work prompt: one handoff line"; else bad "work prompt: one handoff line"; fi
+# The harness runs the proof (#888): the work prompt lists the targeted checks
+# and states the three test steps; the worker never runs ./sprint.sh proof,
+# and test.md ## Test loop states the same steps.
+PH="$(lib 'sprintbias_proof_rule harness')"
+has "harness rule: step 1, build and check each piece" "$PH" "1. Build each Done when item and run its targeted check as soon as it is built."
+has "harness rule: step 2, fix and rerun" "$PH" "2. Fix each failure, then rerun that check."
+has "harness rule: step 3, the harness runs the proof" "$PH" "3. End with the JSON result; the harness then runs the task's **Tests** as its proof"
+lacks "harness rule: no worker proof step" "$PH" "./sprint.sh proof"
+# Task 920: in a harness run, ending the turn ends the session, so the worker
+# waits for each command it starts; the resume after an early end says the same.
+WAITR="Wait for every command you start before you end: run it in the foreground, or poll a background run in this turn until it exits. Ending the turn ends the session and stops every job it started."
+has "harness rule: wait for every command started" "$PH" "$WAITR"
+lacks "default rule (crew, emit): no wait rule" "$(lib sprintbias_proof_rule)" "Ending the turn ends the session"
+NUDGE="$(cd "$LP" && bash -c 'source docs/sprintbias/lib.sh; eval "$(sed -n "/^_NUDGE=/,/\"\$/p" docs/sprintbias/scripts/work.sh)"; printf "%s" "$_NUDGE"')"
+has "work's _NUDGE: the same wait rule" "$NUDGE" "$WAITR"
+has "work's _NUDGE: still asks for the JSON result" "$NUDGE" "end with the JSON result they ask for"
+has "default rule (crew, emit): the agent still runs proof" "$(lib sprintbias_proof_rule)" 'run ./sprint.sh proof <id> "<targeted test command>"'
+has "work prompt: the three steps" "$W0" "3. End with the JSON result; the harness then runs the task's **Tests** as its proof"
+lacks "work prompt: never asks the worker to run ./sprint.sh proof" "$W0" "./sprint.sh proof"
+has "work prompt: lists the targeted checks" "$W0" "Targeted checks for 100-thing.md"
+lacks "work prompt: the old loop line is gone" "$W0" "build, test, adjust, resolve, fix, submit"
+has "test.md ## Test loop: step 1" "$TEST" "1. Build each Done when item and run its targeted check as soon as it is built"
+has "test.md ## Test loop: step 3, the harness proof" "$TEST" "3. End the session; the harness runs the task's **Tests** as its proof and sends any failure back for one fix."
+lacks "test.md: no 'smallest testable outcome first'" "$TEST" "Build the smallest testable outcome first"
+lacks "test.md: no 'Re-run until green'" "$TEST" "Re-run until green"
+HW="$(lib 'sprintbias_handoff_steps work docs/tasks/doing/100-thing.md "./sprint.sh work 100"')"
+has "handoff work: names the harness proof" "$HW" "the harness runs them as the proof when the task lands"
+lacks "handoff work: no worker proof" "$HW" "./sprint.sh proof"
+HB="$(lib 'sprintbias_handoff_steps batch "docs/tasks/doing/100-thing.md docs/tasks/doing/101-x.md" "./sprint.sh work"')"
+has "handoff batch: names the harness proof" "$HB" "the harness runs its **Tests** as the proof when it lands"
+# The checks list: each **Tests** entry as written; the whole-suite entry
+# gains the map's **Test one:** form when the map has that line.
+printf '# T\n\n**Tests**: docs/tests/run-all.sh, docs/tests/test-a.sh --x\n' > "$LP/t1.md"
+TC="$(lib 'sprintbias_task_checks t1.md')"
+has "checks: an entry as written" "$TC" "- bash docs/tests/test-a.sh --x"
+printf '# Map\n\n## Commands\n**Test:** `bash docs/tests/run-all.sh` — the full suite\n' > "$LP/map0.md"
+lacks "checks: no Test one: form when the map has none" "$(lib 'SPRINTBIAS_PROJECT_MAP=map0.md sprintbias_task_checks t1.md')" "Test one:"
+printf '# Map\n\n## Commands\n**Test:** `bash docs/tests/run-all.sh` — the full suite\n**Test one:** `bash docs/tests/<script>`\n' > "$LP/map1.md"
+TC="$(lib 'SPRINTBIAS_PROJECT_MAP=map1.md sprintbias_task_checks t1.md')"
+has "checks: the whole-suite entry gains the Test one: form" "$TC" "- bash docs/tests/run-all.sh (the whole suite; for one piece, the map's **Test one:** form: bash docs/tests/<script>)"
+has "checks: other entries stay as written" "$TC" "- bash docs/tests/test-a.sh --x"
+printf '# T\n' > "$LP/t2.md"
+has "checks: no **Tests** asks the worker to name them" "$(lib 'sprintbias_task_checks t2.md')" "name the scripts that prove the task on its **Tests** line"
+# fail: a worker denied the whole suite (#904) reads the denial as an error and
+# retries around it; one positive line names what the harness runs instead.
+wl() { (cd "$LP" && bash -c "source docs/sprintbias/lib.sh; source '$SB/scripts/work-lib.sh'; $1"); }
+RL="$(wl 'SPRINTBIAS_PROJECT_MAP=map1.md _work_runs_line t1.md')"
+has "harness line: names the task's proof as the harness runs it" "$RL" "The harness runs this task's proof (bash docs/tests/run-all.sh, bash docs/tests/test-a.sh --x) when it lands"
+has "harness line: the whole suite runs on its own" "$RL" "and the whole suite (bash docs/tests/run-all.sh) runs on its own"
+has "harness line: the session's part, stated positively" "$RL" "your session runs the targeted checks one script at a time."
+eq "harness line: one line" "$(printf '%s\n' "$RL" | wc -l | tr -d ' ')" "1"
+for w in never "do not" "don't" avoid; do lacks "harness line: positive ($w)" "$RL" "$w"; done
+has "harness line: a task with no **Tests** names them" "$(wl 'SPRINTBIAS_PROJECT_MAP=map1.md _work_runs_line t2.md')" "proof (its **Tests**)"
 if grep -qF "With Done when items open" <<<"$(lib sprintbias_orient)"; then bad "orient for other commands: no split rule"
 else ok "orient for other commands: no split rule"; fi
 # Emit hands the breaker's own prompt to a subagent, with its own test line.
@@ -374,8 +441,11 @@ FASTV=on expect "crew lead (fast)" "$(FASTV=on emit crew lead plan:1)" 1 1 1
 seed review
 echo 'x' > "$P/thing.sh"
 printf '\n## Completed\n\n**Summary**: did it\n\n### Files changed\nthing.sh\n\n**Proof**: 2026-11-12 · bash t.sh · pass\n' >> "$P/docs/tasks/review/100-thing.md"
-expect "polish pass emit"     "$(emit polish)" 0 1 1
-expect "polish <id> emit"     "$(emit polish 100)" 0 1 1
+# ship <id> prints the breaker prompt in emit mode (a task with **Tests** reaches it).
+sed -i.bak 's/^\*\*Plan\*\*: 1$/**Plan**: 1\n**Tests**: docs\/tests\/t.sh/' "$P/docs/tasks/review/100-thing.md" && rm -f "$P/docs/tasks/review/100-thing.md.bak"
+SHIP_EMIT="$(emit ship 100)"
+has "ship <id> emit: the breaker prompt" "$SHIP_EMIT" "You are running the SprintBias breaker on work in review"
+expect "ship <id> emit (breaker)" "$SHIP_EMIT" 0 1 1
 
 # The breaker carries the test and audit lines itself (#545), so a sign-off
 # run before promote adds no second audit line.
@@ -384,8 +454,8 @@ rm -f "$P"/docs/tmp/p.*.txt
 expect "break sign-off run" "$(cat "$P/docs/tmp/p.0.txt" 2>/dev/null || true)" 0 1 1
 rm -f "$P"/docs/tmp/p.*.txt
 (cd "$P" && SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$P/stub" bash -c 'source docs/sprintbias/lib.sh; sprintbias_break_run docs/tasks/review/100-thing.md docs/tmp/b.log' >/dev/null 2>&1) || true
-expect "break run (work, polish --break)" "$(cat "$P/docs/tmp/p.0.txt" 2>/dev/null || true)" 0 1 1
-has "sign-off passes audit to the breaker" "$(sed -n '/^sprintbias_break_signoff()/,/^}/p' "$SB/lib.sh")" ')" audit </dev/null'
+expect "break run (work, ship <id>)" "$(cat "$P/docs/tmp/p.0.txt" 2>/dev/null || true)" 0 1 1
+has "sign-off passes audit to the breaker" "$(sed -n '/^sprintbias_break_signoff()/,/^}/p' "$SB/scripts/signoff-lib.sh")" ')" audit </dev/null'
 
 # ── Baseline (task 546): audit.md states it; profile and chat offer it once ──
 echo "Baseline audit"
@@ -623,26 +693,15 @@ has "orient: points to build.md ## Docs in step" "$ORIENT" "build.md ## Docs in 
 idea_hits="$(grep -rnF 'at least one question per section' "$SB" || true)"
 if [ -z "$idea_hits" ]; then ok "idea prompts draft first"; else bad "idea prompts draft first (found: $idea_hits)"; fi
 
-# ── Shorter prompts (task 712): one home per rule, a word budget, and the
-# handoff line only where a session runs long ─────────────────────────────
-echo "Prompt budgets and homes"
-# The chat <id> prompt, as emitted in a project with a map, for a next/ task
-# (the longest form): at most 1,100 words besides the shared Conversation
-# Method (ai/conversation.md, loaded by every chat session).
+# ── One home per rule, and the handoff line only where a session runs long
+echo "Prompt homes"
+# The chat <id> prompt, as emitted in a project with a map, for a next/ task.
 CH="$SBX/chat"; mkdir -p "$CH/docs/tasks"/{backlog,next,doing,review,done} "$CH/docs/tmp"
 cp -R "$SB" "$CH/docs/sprintbias"; rm -f "$CH/docs/sprintbias.local.conf"; git -C "$CH" init -q
 printf '# Project map\n\n## Known edges\n\n- a case\n' > "$CH/docs/project.md"
 printf '# Task 12: login\n\n**Refined**: 0\n\n## Problem\n\nUsers cannot log in.\n' > "$CH/docs/tasks/next/12-login.md"
 CHAT_OUT="$(cd "$CH" && env -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID -u AI_AGENT -u SPRINTBIAS_IN_AGENT \
     SPRINTBIAS_CLI=claude SPRINTBIAS_MODE=emit NO_COLOR=1 bash docs/sprintbias/scripts/chat.sh 12 </dev/null 2>&1 || true)"
-chat_words="$(CHAT_OUT="$CHAT_OUT" python3 -c '
-import os, sys
-out = os.environ["CHAT_OUT"]; m = open(sys.argv[1]).read().strip()
-if m not in out or "── SprintBias: run" not in out: print(0); sys.exit()
-out = out[out.index("── SprintBias: run"):].replace(m, "")
-print(len(" ".join(l for l in out.split("\n") if not l.startswith("──")).split()))' "$SB/ai/conversation.md")"
-if [ "${chat_words:-0}" -gt 0 ] && [ "$chat_words" -le 1100 ]; then ok "chat <id> prompt at most 1,100 words besides the method ($chat_words)"
-else bad "chat <id> prompt at most 1,100 words besides the method (${chat_words:-none})"; fi
 has "chat <id> prompt: the four modes" "$(grep -c '═══ MODE: ' <<<"$CHAT_OUT")" "4"
 
 # The gate carries the shared finishing rule once and no copy of its lines.
@@ -678,7 +737,7 @@ has   "handoff: crew setup"       "$(grep -F 'sprintbias_orient' "$SB/scripts/cr
 has   "handoff: chat plan"        "$(grep -F 'sprintbias_orient' "$SB/scripts/chat-plan.sh")" "sprintbias_orient session"
 has   "handoff: work exec (split rule)" "$W0" "$HO"
 lacks "no handoff: gate"          "$GO" "$HO"
-lacks "no handoff: polish emit"   "$(emit polish 100)" "$HO"
+lacks "no handoff: ship emit (breaker)" "$SHIP_EMIT" "$HO"
 rm -f "$P"/docs/tmp/p.*.txt
 (cd "$P" && SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$P/stub" bash -c 'source docs/sprintbias/lib.sh; sprintbias_break_run docs/tasks/review/100-thing.md docs/tmp/b.log audit' >/dev/null 2>&1) || true
 lacks "no handoff: audit (breaker sign-off)" "$(cat "$P/docs/tmp/p.0.txt" 2>/dev/null || echo "$HO")" "$HO"
@@ -691,19 +750,115 @@ has   "glean prompt rendered"     "$GLEAN" "Bug report: docs/bugs/1-b.md"
 lacks "no handoff: chat bugs glean" "$GLEAN" "$HO"
 lacks "orient bare: no handoff"   "$(lib sprintbias_orient)" "$HO"
 has   "orient session: handoff"   "$(lib 'sprintbias_orient session')" "$HO"
-# ── Help budgets (task 711) ───────────────────────────────────────────
-# Each registry summary is one line of 12 words or fewer; the four longest
-# pages stay at 1,100 words each; help/*.md plus _registry stay at 11,000.
-echo "Help budgets"
+# ── Help registry (task 711) ──────────────────────────────────────────
+# Each registry summary prints on one catalog line: 12 words or fewer.
+echo "Help registry"
 REG="$SB/help/_registry"
 long="$(awk -F'|' '!/^[[:space:]]*#/ && NF >= 4 { n = split($4, w, " "); if (n > 12) { c = $1; gsub(/ /, "", c); printf "%s(%d) ", c, n } }' "$REG")"
 eq "registry: every summary 12 words or fewer" "$long" ""
-for pg in work plan chat ship; do
-    n="$(wc -w < "$SB/help/$pg.md" | tr -d ' ')"
-    if [ "$n" -le 1100 ]; then ok "help/$pg.md at most 1100 words ($n)"; else bad "help/$pg.md at most 1100 words ($n)"; fi
+
+# ── Clarity (task 906): instructions are held to doc-style.md ## Instructions,
+# not to word counts. A negation-led line says what to do instead; a rule's
+# sentence lives in one prompt fragment or guide, and the rest point at it.
+echo "Clarity"
+DS="$(cat "$SB/guides/doc-style.md")"
+has "doc-style.md: ## Instructions" "$DS" "## Instructions"
+INS="$(awk '/^## Instructions/{f=1;next} f&&/^## /{exit} f' "$SB/guides/doc-style.md")"
+for point in "Positive" "Exact" "Ordered" "Once" "Negation"; do
+    if grep -qE "^$point[[:space:]]" <<<"$INS"; then ok "## Instructions: $point point"; else bad "## Instructions: $point point"; fi
 done
-n="$(cat "$SB"/help/*.md "$REG" | wc -w | tr -d ' ')"
-if [ "$n" -le 11000 ]; then ok "help/*.md + _registry at most 11000 words ($n)"; else bad "help/*.md + _registry at most 11000 words ($n)"; fi
+has "## Instructions: reaches every instruction" "$(tr "\n" " " <<<"$INS")" "prompt fragments, guides, help, the manual, task templates"
+has "## Instructions: positive example" "$INS" "Run ./sprint.sh proof <id> after the last Done when item"
+# The rules with no positive form: a negation-led line on this list stands.
+NO_POSITIVE="$SBX/no-positive.txt"
+: > "$NO_POSITIVE"
+CLARITY_PY='
+import re, sys
+LEAD = re.compile(r"^(?:[-*+>]\s+|\d+[.)]\s+)?(?:\*\*[^*]+\*\*:?\s*)?")
+NEG = re.compile(r"(Never|Do not|Don.t|No|Avoid)\b(?![.,])")
+BREAK = re.compile(r"^(\s*$|#|[-*+>]\s|\d+[.)]\s|```)")
+def load(arg):
+    label, _, path = arg.partition("=")
+    return label, open(path, encoding="utf-8").read().splitlines()
+def neg(allow, args):
+    for a in args:
+        label, lines = load(a); fence = False
+        for i, l in enumerate(lines, 1):
+            s = l.strip()
+            if s.startswith("```"): fence = not fence; continue
+            rest = LEAD.sub("", s, 1)
+            if fence or not NEG.match(rest): continue
+            if re.search(r"\binstead\b", s, re.I) or re.search(r"(;|:|—)\s*\S", rest): continue
+            if any(x in s for x in allow): continue
+            print(f"{label}:{i}: {s}")
+def sentences(lines):
+    blocks, cur, fence = [], [], False
+    for l in lines:
+        if l.strip().startswith("```"): fence = not fence; continue
+        if fence: continue
+        if BREAK.match(l) and cur: blocks.append(" ".join(cur)); cur = []
+        if l.strip() and not l.lstrip().startswith("#"): cur.append(LEAD.sub("", l.strip(), 1))
+    if cur: blocks.append(" ".join(cur))
+    for b in blocks:
+        for s in re.split(r"(?<=[.!?])\s+", b):
+            s = " ".join(s.split())
+            if len(s.split()) >= 8: yield s
+def dup(exempt, frags, guides):
+    seen = {}
+    for kind, group in (("f", frags), ("g", guides)):
+        for a in group:
+            label, lines = load(a)
+            lines = [l for l in lines if not re.search(exempt, l)]
+            for s in set(sentences(lines)): seen.setdefault(s, []).append((kind, label))
+    for s, where in sorted(seen.items()):
+        if len(where) > 1 and any(k == "f" for k, _ in where):
+            print(s + " [" + ", ".join(lbl for _, lbl in where) + "]")
+mode, rest = sys.argv[1], sys.argv[2:]
+if mode == "neg":
+    neg([x for x in open(rest[0], encoding="utf-8").read().splitlines() if x.strip()], rest[1:])
+else:
+    i = rest.index("--guides")
+    dup(r"^We (build|test|audit) by `", rest[:i], rest[i + 1:])
+'
+neg_lines() { python3 -c "$CLARITY_PY" neg "$NO_POSITIVE" "$@" 2>&1; }   # neg_lines LABEL=FILE… -> LABEL:LINE: text
+dup_sentences() { python3 -c "$CLARITY_PY" dup "$@" 2>&1; }            # dup_sentences FRAG… --guides GUIDE… -> sentence [places]
+# Fixtures: a prohibition with its positive path passes; a bare one fails by line.
+CX="$SBX/clarity"; mkdir -p "$CX"
+printf '%s\n' "- Never push to main; open a pull request instead." "- **Secrets:** Do not log a key: name its variable." "Run the tests first." > "$CX/good.md"
+eq "clarity: a prohibition that names the path passes" "$(neg_lines good="$CX/good.md")" ""
+printf '%s\n' "# Rules" "" "- Run the tests first." "- Never push to main." > "$CX/bare.md"
+eq "clarity: a bare prohibition fails, line named" "$(neg_lines bare="$CX/bare.md")" "bare:4: - Never push to main."
+printf '%s\n' "- Never push to main." > "$NO_POSITIVE.t"; cp "$NO_POSITIVE" "$NO_POSITIVE.k"; cp "$NO_POSITIVE.t" "$NO_POSITIVE"
+eq "clarity: a listed rule with no positive form passes" "$(neg_lines bare="$CX/bare.md")" ""
+cp "$NO_POSITIVE.k" "$NO_POSITIVE"
+printf '%s\n' "- Run every listed test script before you move the task." "- Short shared phrase here." > "$CX/f1.md"
+printf '%s\n' "Write the Done when first." "- Run every listed test script before you move the task." > "$CX/f2.md"
+printf '%s\n' "- Short shared phrase here." "We test by \`docs/sprintbias/guides/test.md\`; read it before you start, all of it." > "$CX/g1.md"
+cp "$CX/g1.md" "$CX/f3.md"
+eq "clarity: a duplicated sentence fails, both places named" "$(dup_sentences one="$CX/f1.md" two="$CX/f2.md" --guides g="$CX/g1.md")" \
+   "Run every listed test script before you move the task. [one, two]"
+eq "clarity: short phrases and the policy pointer may repeat" "$(dup_sentences one="$CX/f1.md" three="$CX/f3.md" --guides g="$CX/g1.md")" ""
+# The real texts: the rendered work prompt, the breaker fragment, the three
+# phase guides and the manual. The breaker calls sprintbias_break_attack, the
+# attack rule's one home: it counts as its own fragment, and the breaker's
+# render is compared without it.
+printf '%s\n' "$W0" > "$CX/work.txt"
+ATK="$(lib sprintbias_break_attack)"; printf '%s\n' "$ATK" > "$CX/attack.txt"
+BRR="$(lib 'sprintbias_break_rule T.md')"
+has "clarity: the breaker carries the attack rule whole" "$BRR" "$ATK"
+printf '%s\n' "${BRR//"$ATK"/}" > "$CX/break.txt"
+# guards #921: plan start's organize pass and plan think read one architect fragment.
+ARC="$(lib sprintbias_architect_rule)"; printf '%s\n' "$ARC" > "$CX/architect.txt"
+has "the architect fragment carries the build policy line" "$ARC" "We build by \`docs/sprintbias/guides/build.md\`"
+has "…and its four questions" "$ARC" "**More antifragile than before?**"
+for _s in plan-start plan-think; do
+    has "$_s.sh reads the architect fragment" "$(cat "$SB/scripts/$_s.sh")" '$(sprintbias_architect_rule)'
+done
+FRAGS=(work="$CX/work.txt" breaker="$CX/break.txt" attack="$CX/attack.txt" architect="$CX/architect.txt")
+GUIDES=(build.md="$SB/guides/build.md" test.md="$SB/guides/test.md" audit.md="$SB/guides/audit.md")
+[ -s "$CX/work.txt" ] && [ -s "$CX/break.txt" ] && ok "clarity: the fragments render" || bad "clarity: the fragments render"
+eq "clarity: each negation-led line says what to do instead" "$(neg_lines "${FRAGS[@]}" "${GUIDES[@]}" DOCUMENTATION.md="$ROOT/DOCUMENTATION.md")" ""
+eq "clarity: each rule sentence lives in one fragment or guide" "$(dup_sentences "${FRAGS[@]}" --guides "${GUIDES[@]}")" ""
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

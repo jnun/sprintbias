@@ -385,6 +385,10 @@ fi
 # plan.sh dispatches no `why`; a plan's health report is `plan check`.
 check 'sprint\.sh plan why' "no ./sprint.sh plan why (use plan check)"
 
+# Breaker of #932: guides/test.md sent readers to `help polish` after polish
+# retired (#911); the suite summary now lives on `help work`.
+check 'sprint\.sh help polish' "no ./sprint.sh help polish (polish is retired; see help work)"
+
 # One demo (task 706): `learn` plays learning/example.py and `--demo` is gone,
 # so a shipped file points at bare `./sprint.sh learn` and names no other demo
 # and no `<cmd> --demo`. Prose that uses the verb ("learn the most") passes:
@@ -425,12 +429,14 @@ for f in sprint.sh docs/sprintbias/lib.sh docs/sprintbias/scripts/*.sh docs/spri
     [ -f "$f" ] && VOCAB_CODE+=("$f")
 done
 # vocab_hits <regex> -> matching lines: every doc line, and each code line
-# that is not a comment, with identifier forms of the word stripped first.
+# that is not a comment, with identifier forms of the word stripped first. A
+# case label (`landed)` opening the line) is an identifier; `landed)` inside a
+# printed string is not (breaker #933: "(fix #N landed)" hid behind it).
 vocab_hits() {
     grep -nHiE -- "$1" "${VOCAB_DOCS[@]}" 2>/dev/null
     grep -nHE '' "${VOCAB_CODE[@]}" 2>/dev/null \
         | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' \
-        | sed -E 's/[@_$]landed|landed[=_|)]|"landed"|\(landed \+|open landed signed//g' \
+        | sed -E 's/^([^:]+:[0-9]+:[[:space:]]*)landed\)/\1/; s/[@_$]landed|landed[=_|]|"landed"|\(landed \+|open landed signed//g' \
         | grep -iE -- "$1"
 }
 vocab_check() {

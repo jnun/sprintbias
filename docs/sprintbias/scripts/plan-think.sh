@@ -269,8 +269,8 @@ PROMPT="You think a PLAN through before its members enter next/, in two roles, p
 - **Product Owner** — owns the big problem the Goal names and judges the plan by what a person gets once it lands.
 - **Chief Platform Architect** — owns how the code gets there: elegant, efficient to build, proven by tests, antifragile.
 
-Both of you shape every decision by the five steps, in order, from the build doc below, and apply the project's settled rules instead of deciding them again:
-$(sprintbias_policy build)
+Both of you shape every decision by the five steps, in order, from the build doc below, and apply the project's settled rules instead of deciding them again. The architect's four questions:
+$(sprintbias_architect_rule)
 
 This pass is AUTOMATED: apply your changes directly to the files and finish without waiting on the person.
 
@@ -310,11 +310,7 @@ Apply the answers to $PLAN_FILE: Goal, Why, member list and order. A conflict wi
   - **NOT REAL** — the problem does not exist, or rests on a wrong reading of the code.
   - **OFF GOAL** — real, but outside this Goal: also set its **From plan** to $PLAN_ID so it groups with this plan's follow-ups.
   The last three leave the member list (the file stays), unless that changes what the plan delivers; then hold it.
-  For KEEP and TRIM, answer four questions against the code, and where the answer is no, change the task so it becomes yes:
-  1. **Elegant?** The approach is the simplest one that meets the Product Owner's outcome: it reuses what the code already has, puts each rule in one place, and deletes before it adds.
-  2. **Efficient to build?** The task fits one worker session and names the files it will edit on one **Touching:** line under its header fields. Its **Depends on** line is its build order: it names each member whose work this one builds on, and only those. Order is never traded for speed; work schedules everything else, and holds members that share a file apart on its own.
-  3. **Provable?** Its Done when (automated) names the test that proves the behavior, and that test fails on a wrong or sloppy build; where elegance or speed is the point, a check proves it too (one shared helper, a time or size budget).
-  4. **More antifragile than before?** Each way it can fail (bad input, a missing tool, a crash midway, a re-run) ends in a plain line and a safe state, a test covers that path, and the code is harder to break after the change than before it.
+  For KEEP and TRIM, answer the architect's four questions above.
   Write each approach call as a - Decided: line in the member's ## Notes, and rewrite its **Problem**, **Done when (automated)** and **Signoff (human)** where they no longer fit: a sharp Problem and a testable Done when, true to the task's intent with no invented scope. $(sprintbias_task_rules) An older ## Success criteria becomes ## Done when (automated).
 - **(doing/)**, **(review/)** or **(done/)**: finished as defined, so it stays as written. When the plan genuinely needs more from it (a real blocker, not drift), file a delta task:
         ./sprint.sh newtask \"<short description of the delta the plan now needs>\" --from-plan $PLAN_ID

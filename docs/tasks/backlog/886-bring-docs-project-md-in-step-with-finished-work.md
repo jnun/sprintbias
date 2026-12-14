@@ -1,4 +1,4 @@
-# Task 880: Bring `docs/project.md` in step with finished work
+# Task 886: Bring `docs/project.md` in step with finished work
 
 **Feature**: none
 **Created**: 2026-12-11
@@ -73,4 +73,6 @@ the document, what must change, and the task it came from.
 <!-- sb:doc-followups -->
 ## Follow-ups
 
-- [ ] `docs/project.md` — ## Known edges says test-work-landing.sh "runs near its 100 s bound"; update it once #878 brings that script under 60 s. (from #860)
+- [ ] `docs/project.md` — ## Known edges says test-work-landing.sh "runs near its 100 s bound"; it ran 71 s in the full run after the split, so the edge is stale; refresh with `./sprint.sh profile`. (from #878)
+- [ ] `docs/project.md` — ## Known edges says `test-work-landing.sh` runs near its 100 s bound; alone it now runs in about 17 s, and #883 owns the under-60 s outcome. Refresh with ./sprint.sh profile. (from #882)
+- [ ] `docs/project.md` — ## Known edges says test-work-landing.sh runs near its 100 s bound; it ran in about 17 s alone (#882) and green in both full runs here. Task #880 brings project.md in step. (from #883)

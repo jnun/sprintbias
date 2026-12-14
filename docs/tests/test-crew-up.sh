@@ -359,7 +359,7 @@ rm -rf "$reg" "$TMPDIR/stub18" "$TMPDIR/work.sh" "$TMPDIR"/docs/tmp/run-work-* "
 
 echo "Test 19: the plan's last landing names ship plan:N, from a member or from work (#786)"
 cp "$(dirname "$SCRIPT_UNDER_TEST")/plan-check.sh" "$TMPDIR/docs/sprintbias/scripts/plan-check.sh"
-cp "$(dirname "$SCRIPT_UNDER_TEST")/signoff-lib.sh" "$TMPDIR/docs/sprintbias/scripts/signoff-lib.sh"
+cp "$(dirname "$SCRIPT_UNDER_TEST")/signoff-lib.sh" "$(dirname "$SCRIPT_UNDER_TEST")/flaky-lib.sh" "$TMPDIR/docs/sprintbias/scripts/"
 rm -f "$TMPDIR"/docs/tasks/*/9[0-9]-*.md
 printf '# Plan 9: Close\n\n## Member tasks\n\n- #91 — power\n- #92 — plain\n' > "$TMPDIR/docs/plans/9-close.md"
 land9() { printf '\n## Completed\n\n**Proof**: 2026-12-04 · bash t.sh · PASS\n' >> "$TMPDIR/docs/tasks/next/$1"; mv "$TMPDIR/docs/tasks/next/$1" "$TMPDIR/docs/tasks/review/"; }
@@ -385,17 +385,16 @@ assert_not_contains "No row for draining a free wave" "$lead_rows" "work --paral
 assert_not_contains "No row for routing on landing" "$lead_rows" "Route on landing"
 
 echo ""
-echo "Test 21: the guide closes a plan with the command the lead prompt runs (polish lane, plan 52)"
-# guards: the guide told the lead to run polish plan:N while the lead prompt and
-# ship plan:N (which polishes itself when the code moved) say ship plan:N, so a
-# lead following the guide ran polish twice.
+echo "Test 21: the guide closes a plan with the command the lead prompt runs (plan 52)"
+# guards: the guide told the lead to run a separate pass before ship plan:N while
+# the lead prompt runs ship plan:N alone, so a lead following the guide ran it twice.
 close_steps="$(sed -n '/^### Closing a plan/,/^## Claiming/p' "$SPRINTBIAS_SRC/guides/crew.md")"
 assert_contains "Closing a plan runs ship plan:N" "$close_steps" "The lead runs ./sprint.sh ship plan:N </dev/null"
-assert_not_contains "Closing a plan runs no separate polish" "$close_steps" "runs ./sprint.sh polish plan:N"
+assert_not_contains "Closing a plan names no retired polish step" "$close_steps" "polish"
 assert_contains "The lead prompt closes with the same command" "$(grep -F 'Plan close:' "$SPRINTBIAS_SRC/scripts/crew.sh")" 'ship plan:${close_plan} </dev/null'
 
 echo ""
-echo "Test 22: the docs name the crew start hold and work leaving routed tasks (#785, #786; polish lane 1)"
+echo "Test 22: the docs name the crew start hold and work leaving routed tasks (#785, #786)"
 # guards: the guide told a member on shared code to build around the lower id,
 # while crew <name> <id> now waits on an overlapping held doing/ task, and
 # help work never said work leaves a task whose **Crew** names a member.

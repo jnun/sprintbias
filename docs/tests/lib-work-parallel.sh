@@ -54,8 +54,8 @@
 #  11. (#593) A split task's follow-on (**Parent**: the task) prints a ↳ line;
 #      in a plan run it joins (sequential and --jobs) and runs once its parent
 #      lands; another plan's, a failed worker's or a plain run's waits.
-#  12. (#587, #668) BREAK=plan: a plan member lands on proof with no breaker
-#      and no AI audit; BREAK=on and --no-break keep their ways.
+#  12. (#911) A plan member gets its own breaker at landing, by default and
+#      under an old BREAK=plan, and no AI audit; --no-break skips it.
 #  13. (#590) Each pool job runs with SPRINTBIAS_SLOT, the lowest free from 1
 #      to --jobs (pool slots: section 8); its proof run sees the same number; sequential work and promote run with it unset.
 #  14. One run owns the checkout; a task moved out of next/ mid-run is skipped.
@@ -205,7 +205,8 @@ s2c() {
     check "265 (a folder as Tests) runs alongside 261" '[ "$(at work-start 265)" -lt "$(at work-end 261)" ]'
     check "266 (its script names another file) runs alongside 261" '[ "$(at work-start 266)" -lt "$(at work-end 261)" ]'
     check "267 (no Touching, Uses or Tests) runs alongside 261" '[ "$(at work-start 267)" -lt "$(at work-end 261)" ]'
-    check "all seven land" '[[ "$out" == *"▸ Done: 7 completed, 0 failed, 0 incomplete"* ]]'
+    # 264's **Tests** script does not exist: the harness proof holds it in doing/ (#888).
+    check "six land; 264 (missing Tests script) is held" '[[ "$out" == *"▸ Done: 6 completed, 1 failed, 0 incomplete"* ]]'
     rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
     task 271; tests 271 docs/tests/t271.sh 'bash src/x.sh'; task 272 none "src/x.sh"
     out="$(STUB_PAUSE_272=4 work --jobs 2 --no-break)"
@@ -766,24 +767,26 @@ s11_plain() {
         '[[ "$out" == *"↳ #351 continued as #355 (waits in next/"* ]] && [ -f "$B/docs/tasks/next/355-rest-355.md" ] && [ -z "$(at work-start 355)" ]'
 }
 
-# ── 12. BREAK=plan: a plan member lands on proof, nothing after (task 587, 668) ──
+# ── 12. A plan member gets its own breaker at landing (task 911) ─────
 s12() {
-    echo "BREAK=plan: a plan member lands on proof; its dependent launches at once"
+    echo "A plan member gets its own breaker at landing; BREAK=plan reads as on"
     mkdir -p "$B/docs/plans"; cp "$ROOT/docs/tasks/.TEMPLATE-task.md" "$B/docs/tasks/"
     rm -f "$B"/docs/tasks/*/[0-9]*.md "$B"/docs/plans/*.md; : > "$STUB_EVENTS"
     plantask 401; plantask 402 401; plantask 403 402; task 404; plan 401 402 403
     out="$(STUB_WORK_FILES=1 work --jobs 3)"
-    check "the default (BREAK=plan) runs no breaker on a plan member" \
-        '[ -z "$(at break-start 401)" ] && [ -z "$(at break-start 402)" ]'
-    check "…and no AI audit (polish takes both once the plan lands)" '[[ "$out" != *"Read-only audit"* ]] && [[ "$out" != *"Audit: running"* ]]'
-    check "402 (depends on 401) launches once 401 lands" '[ "$(at work-start 402)" -ge "$(at work-end 401)" ]'
+    # guards: with polish retired, plan members landed with no adversarial pass at all.
+    check "the default runs the breaker on each plan member" \
+        '[ -n "$(at break-start 401)" ] && [ -n "$(at break-start 402)" ] && [ -n "$(at break-start 403)" ]'
+    check "…and no AI audit" '[[ "$out" != *"Read-only audit"* ]] && [[ "$out" != *"Audit: running"* ]]'
+    check "402 (depends on 401) launches once 401's breaker ends" '[ "$(at work-start 402)" -ge "$(at break-end 401)" ]'
     check "404 (no plan) keeps the per-task breaker" '[ -n "$(at break-start 404)" ]'
     check "the whole chain lands" '[[ "$out" == *"▸ Done: 4 completed, 0 failed"* ]]'
 
     rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
     plantask 411; plantask 412 411; plan 411 412
-    out="$(SPRINTBIAS_BREAK=on STUB_WORK_FILES=1 STUB_BREAK_PAUSE_411=3 work --jobs 3)"
-    check "BREAK=on: a plan member gets today's breaker, its dependent waits" \
+    out="$(SPRINTBIAS_BREAK=plan STUB_WORK_FILES=1 STUB_BREAK_PAUSE_411=3 work --jobs 3)"
+    # guards: a project config still holding BREAK=plan lost the breaker on upgrade.
+    check "BREAK=plan reads as on: a plan member gets the breaker, its dependent waits" \
         '[ -n "$(at break-start 411)" ] && [ "$(at work-start 412)" -ge "$(at break-end 411)" ]'
     rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
     plantask 421; plan 421

@@ -75,7 +75,7 @@ task() { # task ID FOLDER
     {
         printf '# Task %s: Thing %s\n\n**Depends on**: none\n**Tests**: none\n\n## Problem\n\nX\n\n' "$1" "$1"
         printf '## Done when (automated)\n\n- [ ] `true`\n\n## Questions\n\n**Status: READY**\n'
-        # A review/ task carries what it changed, so polish has a scope.
+        # A review/ task carries what it changed, so the breaker has a scope.
         if [ "$2" = review ]; then printf '\n## Completed\n\n### Files changed\n- app.sh\n\n**Proof**: 2026-11-16 · true · pass\n'; fi
     } > "$B/docs/tasks/$2/$1-thing-$1.md"
 }

@@ -7,7 +7,9 @@
 #   several commands all must pass and join with '; '; a failure removes every
 #   Proof line (also one below a later ## Test log), logs the tail (failure lines and
 #   summary first, task 655) and passes the exit code through; usage errors exit 2; --dry-run changes nothing;
-#   sprintbias_has_proof and status <id> agree with what was written.
+#   sprintbias_has_proof and status <id> agree with what was written; a
+#   stamped, complete doing/ task gets the work command that lands it (#894);
+#   reruns stop at a repeated failure or a file another doing/ task changes (#895).
 #
 # Sandboxed install-shaped board; no AI. Discovered by run-all.sh.
 
@@ -190,62 +192,78 @@ proof 53 true >/dev/null; proof 53 true >/dev/null
 eq "one Proof line" "$(nproof "$(f doing 53)")" 1
 proven "$(f doing 53)" && ok "CRLF file reads proven" || bad "CRLF file reads proven"
 
-echo "▸ #585 flaky: fails once, passes on a rerun → flaky line, one Test log line, one bug"
+echo "▸ #922 flaky: fails once, passes on a rerun → flaky line, one Test log line, one fix task"
+# Guards: a flaky test kept as it is trains everyone to ignore a red run; the fix pass files its fix.
 task doing 60 none
 out="$(proof 60 "bash docs/tests/flaky.sh a 1")"; rc=$?
 eq "exit 0" "$rc" 0
 eq "ran twice" "$(runs a)" 2
 eq "flaky Proof line, real counts" "$(tail -1 "$(f doing 60)")" "**Proof**: $TODAY · bash docs/tests/flaky.sh a 1 · pass (flaky: 1 of 2 runs failed)"
 proven "$(f doing 60)" && ok "flaky line reads proven" || bad "flaky line reads proven"
-eq "one bug filed" "$(bugs)" 1
-BUG="$(ls "$B"/docs/bugs/[0-9]*.md | head -1)"; BREL="docs/bugs/$(basename "$BUG")"
-has "bug title" "$(head -1 "$BUG")" ": Flaky test: bash docs/tests/flaky.sh a 1 (#60)"
-bp="$(sed -n '/^## Problem/,/^## Steps/p' "$BUG")"
-has "Problem: exit code" "$bp" "exited 4"
-has "Problem: last line of the failing run" "$bp" "      flake25"
-has "Problem: 20 lines kept" "$bp" "      flake6"
-eq "Problem: older lines trimmed" "$(grep -cx '      flake5' <<<"$bp")" 0
-has "Problem: block lead-in" "$bp" "Its failing output:"
-lacks "Problem: no last-20 wording" "$bp" "Its last 20 lines"
-lacks "template comments gone" "$(cat "$BUG")" "<!--"
-note "Notes carries the dated, timed line" "$BUG" 60
-eq "one Test log line" "$(grep -c 'flaky:' <(sed -n '/^## Test log/,/^## Completed/p' "$(f doing 60)"))" 1
-has "Test log names the flake and the bug" "$(cat "$(f doing 60)")" "flaky: bash docs/tests/flaky.sh a 1 · 1 of 2 runs failed (last exit 4), then passed · filed $BREL"
+eq "one fix task filed" "$(nfix 60)" 1
+eq "no bug report: #60 owns the command" "$(bugs)" 0
+FIX="$(fixes 60 | head -1)"; FID="$(basename "$FIX" | cut -d- -f1)"
+has "fix task: **Fixes** the task" "$(cat "$FIX")" "**Fixes**: #60"
+has "fix task: **Found by**: agent" "$(cat "$FIX")" "**Found by**: agent"
+has "fix task: the command is its **Tests**" "$(cat "$FIX")" "**Tests**: bash docs/tests/flaky.sh a 1"
+has "fix task: Done when names the command" "$(sed -n '/^## Done when/,/^## /p' "$FIX")" '- [ ] `bash docs/tests/flaky.sh a 1` passes on every run, or it is deleted'
+bp="$(sed -n '/^## Test log/,$p' "$FIX")"
+has "Test log: how it failed" "$bp" "1 of 2 runs failed (last exit 4), then passed"
+has "Test log: last line of the failing run" "$bp" "      flake25"
+has "Test log: 20 lines kept" "$bp" "      flake6"
+eq "Test log: older lines trimmed" "$(grep -cx '      flake5' <<<"$bp")" 0
+lacks "template comments gone from Done when" "$(sed -n '/^## Done when/,/^## Signoff/p' "$FIX")" "<!--"
+has "#60 is held on its fix" "$(cat "$(f doing 60)")" "**Held**: fix #$FID"
+eq "one Test log line" "$(grep -c ' · flaky: ' <(sed -n '/^## Test log/,/^## Completed/p' "$(f doing 60)"))" 1
+has "Test log names the flake and the fix task" "$(cat "$(f doing 60)")" "flaky: bash docs/tests/flaky.sh a 1 · 1 of 2 runs failed (last exit 4), then passed · fix task #$FID"
 has "output says flaky" "$out" "Flaky:"
 
-echo "▸ #585 flaky again: same command, another task → no new bug, one Notes line"
+echo "▸ #922 flaky again: same command, another task → no new fix task, one dated note"
 task doing 61 none
 rm -f "$B/docs/tmp/a"
-proof 61 "bash docs/tests/flaky.sh a 2" >/dev/null
-eq "different args: a new bug" "$(bugs)" 2
+proof 61 "bash docs/tests/flaky.sh a 2 vary" >/dev/null
+eq "different args: a new fix task" "$(nfix 61)" 1
 rm -f "$B/docs/tmp/a"
 out="$(proof 61 "bash docs/tests/flaky.sh a 1")"; rc=$?
 eq "exit 0" "$rc" 0
-eq "same command: still two bugs" "$(bugs)" 2
-eq "two Notes lines on the first bug" "$(grep -c ' runs failed$' "$BUG")" 2
-note "second note names task 61" "$BUG" 61
-has "Test log says noted" "$(cat "$(f doing 61)")" "noted on $BREL"
+eq "same command: no second fix task" "$(nfix 61)" 1
+note "a dated note on the open fix task" "$FIX"
+has "Test log names the open fix task" "$(cat "$(f doing 61)")" "flaky: bash docs/tests/flaky.sh a 1 · 1 of 2 runs failed (last exit 4), then passed · fix task #$FID"
 eq "one Proof line" "$(nproof "$(f doing 61)")" 1
 
-echo "▸ #585 fails on every run → unproven, last failure logged, its code"
+echo "▸ #895 fails the same way every run → deterministic after 2 runs, unproven, its code"
+# Guards: client #179's proof ran a 7-minute iOS script three times on a failure
+# that repeated line for line (23 minutes); the second identical failure ends it.
 task doing 62 none $'\n## Completed\n\n**Proof**: 2020-01-01 · x · pass\n'
 rm -f "$B/docs/tmp/b"
 nb="$(bugs)"
 out="$(proof 62 "bash docs/tests/flaky.sh b 9")"; rc=$?
 eq "exit 4" "$rc" 4
-eq "ran 3 times (default 2 reruns)" "$(runs b)" 3
+eq "ran 2 times, not 3" "$(runs b)" 2
 eq "no Proof line" "$(nproof "$(f doing 62)")" 0
-has "log says all runs failed" "$(cat "$(f doing 62)")" "proof failed: bash docs/tests/flaky.sh b 9 · exit 4 · failed all 3 runs"
+has "Test log says deterministic" "$(sed -n '/^## Test log/,$p' "$(f doing 62)")" "proof failed: bash docs/tests/flaky.sh b 9 · exit 4 · deterministic: the same failure in 2 runs"
+has "output says deterministic" "$out" "(deterministic)"
 eq "no bug for a steady failure" "$(bugs)" "$nb"
+eq "no fix task for a failure at landing: the worker fixes it" "$(nfix 62)" 0
+
+echo "▸ #895 failure lines change each run → reruns up to PROOF_RERUNS, all runs failed"
+# Guards: a failure whose lines differ run to run may still be flaky, so it keeps its reruns.
+task doing 69 none
+rm -f "$B/docs/tmp/v"
+out="$(proof 69 "bash docs/tests/flaky.sh v 9 vary")"; rc=$?
+eq "exit 4" "$rc" 4
+eq "ran 3 times (default 2 reruns)" "$(runs v)" 3
+has "log says all runs failed" "$(cat "$(f doing 69)")" "proof failed: bash docs/tests/flaky.sh v 9 vary · exit 4 · failed all 3 runs"
+lacks "not called deterministic" "$(cat "$(f doing 69)")" "deterministic"
 
 echo "▸ #585 several commands: each reruns on its own; any flake marks the line"
 task doing 63 none
 rm -f "$B/docs/tmp/c" "$B/docs/tmp/d"
-proof 63 "true" "bash docs/tests/flaky.sh c 1" "bash docs/tests/flaky.sh d 2" >/dev/null; rc=$?
+proof 63 "true" "bash docs/tests/flaky.sh c 1" "bash docs/tests/flaky.sh d 2 vary" >/dev/null; rc=$?
 eq "exit 0" "$rc" 0
 eq "c ran twice" "$(runs c)" 2
 eq "d ran three times" "$(runs d)" 3
-eq "line sums the runs" "$(tail -1 "$(f doing 63)")" "**Proof**: $TODAY · true; bash docs/tests/flaky.sh c 1; bash docs/tests/flaky.sh d 2 · pass (flaky: 3 of 6 runs failed)"
+eq "line sums the runs" "$(tail -1 "$(f doing 63)")" "**Proof**: $TODAY · true; bash docs/tests/flaky.sh c 1; bash docs/tests/flaky.sh d 2 vary · pass (flaky: 3 of 6 runs failed)"
 eq "a Test log line per flaky command" "$(grep -c ' · flaky: ' "$(f doing 63)")" 2
 task doing 64 none
 rm -f "$B/docs/tmp/e"
@@ -261,20 +279,20 @@ eq "0: one failure fails" "$rc" 4
 eq "0: ran once" "$(runs g)" 1
 eq "0: no Proof line" "$(nproof "$(f doing 65)")" 0
 setcfg "PROOF_RERUNS="
-rm -f "$B/docs/tmp/g"; proof 65 "bash docs/tests/flaky.sh g 2" >/dev/null; rc=$?
+rm -f "$B/docs/tmp/g"; proof 65 "bash docs/tests/flaky.sh g 2 vary" >/dev/null; rc=$?
 eq "empty: reads 2 (3 runs, passes)" "$(runs g):$rc" "3:0"
 for v in abc -1 2.5; do
   setcfg "PROOF_RERUNS=$v"
-  rm -f "$B/docs/tmp/g"; out="$(proof 65 "bash docs/tests/flaky.sh g 2")"; rc=$?
+  rm -f "$B/docs/tmp/g"; out="$(proof 65 "bash docs/tests/flaky.sh g 2 vary")"; rc=$?
   eq "$v: reads 2" "$(runs g):$rc" "3:0"
   eq "$v: one warning line" "$(grep -c 'PROOF_RERUNS' <<<"$out")" 1
 done
 setcfg "PROOF_RERUNS=1   # one more try"
-rm -f "$B/docs/tmp/g"; proof 65 "bash docs/tests/flaky.sh g 2" >/dev/null; rc=$?
+rm -f "$B/docs/tmp/g"; proof 65 "bash docs/tests/flaky.sh g 2 vary" >/dev/null; rc=$?
 eq "1 with a comment: 2 runs, still red" "$(runs g):$rc" "2:4"
 rm -f "$B/docs/sprintbias.local.conf"
 
-echo "▸ #847 TEST_TIMEOUT: a hang stops, kills its tree, never reruns, logs and files it"
+echo "▸ #847 TEST_TIMEOUT: a hang stops, kills its tree, never reruns, logs it like any failure"
 # hang.sh NAME: counts its runs, prints a line, leaves a child behind, then hangs.
 printf '#!/usr/bin/env bash\nmkdir -p docs/tmp; n=$(cat docs/tmp/$1 2>/dev/null || echo 0); echo $((n+1)) > docs/tmp/$1\necho before-hang\nsleep 31.4159 &\nsleep 31.4159\n' > "$B/docs/tests/hang.sh"
 setcfg "TEST_TIMEOUT=2"
@@ -288,11 +306,9 @@ eq "no Proof line" "$(nproof "$(f doing 67)")" 0
 has "Test log names the hang" "$(cat "$(f doing 67)")" "test hung: bash docs/tests/hang.sh m (2s) · timed out after 2s"
 has "Test log keeps the output tail" "$(sed -n '/^## Test log/,$p' "$(f doing 67)")" "      before-hang"
 has "output says hung" "$out" "hung and was stopped (timed out after 2s)"
-eq "one bug filed" "$(bugs)" $((nb + 1))
-HB="$(grep -l 'Flaky test: bash docs/tests/hang.sh m (#67)' "$B"/docs/bugs/[0-9]*.md | head -1)"
-has "bug: timed out as its exit" "$(cat "$HB")" "The failing run timed out after 2s."
-has "bug: names the hang" "$(cat "$HB")" "hung and was stopped (#67) by TEST_TIMEOUT"
-has "bug: last output lines" "$(cat "$HB")" "      before-hang"
+# Guards: a hang is a failure like any other (#922): the worker fixes it at landing.
+eq "no bug filed" "$(bugs)" "$nb"
+eq "no fix task filed" "$(nfix 67)" 0
 for _i in $(seq 1 50); do pgrep -f 'sleep 31.4159' >/dev/null || break; sleep 0.1; done
 eq "nothing it started still runs" "$(pgrep -f 'sleep 31.4159' | grep -c . || true)" 0
 echo "▸ #847 TEST_TIMEOUT: 0 = no limit, malformed = 900 with one warning, --dry-run names it"
@@ -312,56 +328,120 @@ setcfg "PROOF_RERUNS=5"
 out="$(proof 40 --dry-run)"
 has "names the count" "$out" "reruns up to 5 more time(s)"
 rm -f "$B/docs/sprintbias.local.conf"
+RULE="Reruns stop at the same failure twice (deterministic), or at once when the failure names a file another doing/ task is changing."
+has "#895 --dry-run prints the rerun rule" "$out" "$RULE"
 
-echo "▸ #585 bug filing fails (no template): one warning, proof kept"
-mv "$B/docs/bugs/.TEMPLATE-bug.md" "$B/docs/tmp/tpl"
+echo "▸ #895 a failure in a file another doing/ task changes: 1 run, that task named"
+# Guards: client #182 left a counting bug in the shared docs/tests/ios_test.sh and
+# #179's proof reran it three times on #182's failure; #182 owns that fix.
+# shared.sh NAME: fails every run (exit 5), its failure lines naming the run, counted in docs/tmp/NAME.
+printf '#!/usr/bin/env bash\nmkdir -p docs/tmp; n=$(cat docs/tmp/$1 2>/dev/null || echo 0); echo $((n+1)) > docs/tmp/$1\necho "FAIL: count off on run $n"\nexit 5\n' > "$B/docs/tests/shared.sh"
+# wrap.sh NAME: runs nothing itself; its failure line names shared.sh.
+printf '#!/usr/bin/env bash\nmkdir -p docs/tmp; n=$(cat docs/tmp/$1 2>/dev/null || echo 0); echo $((n+1)) > docs/tmp/$1\necho "FAIL: docs/tests/shared.sh: line 3: count off on run $n"\nexit 5\n' > "$B/docs/tests/wrap.sh"
+task doing 80 none $'\n## Grounding\n\n**Touching:** docs/tests/shared.sh\n'
+task doing 81 none
+rm -f "$B/docs/tmp/s1"
+out="$(proof 81 "bash docs/tests/shared.sh s1")"; rc=$?
+eq "exit 5" "$rc" 5
+eq "the command names it: ran once" "$(runs s1)" 1
+has "output names the task" "$out" "fails in docs/tests/shared.sh, which #80 is changing"
+has "Test log names the task" "$(sed -n '/^## Test log/,$p' "$(f doing 81)")" "proof failed: bash docs/tests/shared.sh s1 · exit 5 · fails in docs/tests/shared.sh, which #80 is changing"
+rm -f "$B/docs/tmp/w1"
+out="$(proof 81 "bash docs/tests/wrap.sh w1")"; rc=$?
+eq "a failure line names it: ran once" "$(runs w1):$rc" "1:5"
+has "…and names the task" "$out" "which #80 is changing"
+task doing 80 none $'\n## Completed\n\n### Files changed\n- docs/tests/shared.sh\n'
+rm -f "$B/docs/tmp/s2"; proof 81 "bash docs/tests/shared.sh s2" >/dev/null
+eq "### Files changed counts too: ran once" "$(runs s2)" 1
+rm -f "$B/docs/tmp/s3"; proof 81 "bash docs/tests/shared.shx s3" >/dev/null 2>&1
+lacks "a longer name is not the file" "$(sed -n '/^## Test log/,$p' "$(f doing 81)" | tail -3)" "which #80"
+mv "$(f doing 80)" "$(f review 80)"
+rm -f "$B/docs/tmp/s4"
+out="$(proof 81 "bash docs/tests/shared.sh s4")"; rc=$?
+eq "a task in review/ declaring it: normal reruns" "$(runs s4):$rc" "3:5"
+lacks "…and no task named" "$out" "is changing"
+task doing 82 none $'\n## Grounding\n\n**Touching:** docs/tests/shared.sh\n'
+rm -f "$B/docs/tmp/s5"
+out="$(proof 82 "bash docs/tests/shared.sh s5")"; rc=$?
+eq "declared only by the task itself: normal reruns" "$(runs s5):$rc" "3:5"
+lacks "…and no task named" "$out" "is changing"
+rm -f "$(f review 80)" "$(f doing 82)"
+
+echo "▸ #922 fix task filing fails (no task template): one warning, proof kept"
+mv "$B/docs/tasks/.TEMPLATE-task.md" "$B/docs/tmp/tpl"
 task doing 66 none; rm -f "$B/docs/tmp/h"
 out="$(proof 66 "bash docs/tests/flaky.sh h 1")"; rc=$?
 eq "exit 0" "$rc" 0
-eq "one warning" "$(grep -c 'Could not file the flaky-test bug' <<<"$out")" 1
 proven "$(f doing 66)" && ok "proof kept" || bad "proof kept"
-has "Test log says no bug" "$(cat "$(f doing 66)")" "no bug filed"
-mv "$B/docs/tmp/tpl" "$B/docs/bugs/.TEMPLATE-bug.md"
+has "Test log says no fix task" "$(cat "$(f doing 66)")" "no fix task filed (see the warning)"
+eq "nothing filed" "$(nfix 66)" 0
+mv "$B/docs/tmp/tpl" "$B/docs/tasks/.TEMPLATE-task.md"
 
-echo "▸ breaker #585: sed and glob characters in the command round-trip into one bug"
-# race.sh NAME: the first two runs anywhere fail (exit 4), every later run passes.
-printf '#!/usr/bin/env bash\nmkdir -p docs/tmp\nif mkdir docs/tmp/$1-1 2>/dev/null || mkdir docs/tmp/$1-2 2>/dev/null; then exit 4; fi\necho ok\n' > "$B/docs/tests/race.sh"
-nb="$(bugs)"
+echo "▸ breaker #585: sed and glob characters in the command round-trip into one fix task"
+# race.sh NAME: the first two runs anywhere fail (exit 4, each naming its slot), every later run passes.
+printf '#!/usr/bin/env bash\nmkdir -p docs/tmp\nfor s in 1 2; do mkdir docs/tmp/$1-$s 2>/dev/null && { echo "slot $s"; exit 4; }; done\necho ok\n' > "$B/docs/tests/race.sh"
 SPECIAL="bash docs/tests/flaky.sh k 1 && echo 'a/b & c\\d | [x]*'"
 task doing 70 none; task doing 71 none
 proof 70 "$SPECIAL" >/dev/null; rc=$?
 eq "exit 0" "$rc" 0
-eq "one new bug" "$(bugs)" $((nb + 1))
-KBUG="$(grep -lF 'flaky.sh k 1' "$B"/docs/bugs/[0-9]*.md | head -1)"
-has "title keeps the command as typed" "$(head -1 "$KBUG")" ": Flaky test: $SPECIAL (#70)"
+eq "one fix task" "$(nfix 70)" 1
+KFIX="$(fixes 70 | head -1)"
+has "**Tests** keeps the command as typed" "$(cat "$KFIX")" "**Tests**: $SPECIAL"
 rm -f "$B/docs/tmp/k"; proof 71 "$SPECIAL" >/dev/null
-eq "same command again: no new bug" "$(bugs)" $((nb + 1))
-note "noted on the first" "$KBUG" 71
+eq "same command again: no new fix task" "$(nfix 70)$(nfix 71)" 10
+note "noted on the first" "$KFIX"
 task doing 72 none; rm -f "$B/docs/tmp/k"
 proof 72 "bash docs/tests/flaky.sh k 1 && echo '*'" >/dev/null
-eq "a glob in another command matches no bug by pattern" "$(bugs)" $((nb + 2))
+eq "a glob in another command matches no fix task by pattern" "$(nfix 72)" 1
 
-echo "▸ breaker #585: a hand-edited bug with no ## Notes gains one"
-sed -i.bak '/^## Notes/,$d' "$KBUG"; rm -f "$KBUG.bak"
+echo "▸ breaker #585: a hand-edited fix task with no ## Test log gains one"
+sed -i.bak '/^## Test log/,$d' "$KFIX"; rm -f "$KFIX.bak"
 rm -f "$B/docs/tmp/k"; proof 71 "$SPECIAL" >/dev/null
-eq "no new bug" "$(bugs)" $((nb + 2))
-eq "one ## Notes section" "$(grep -c '^## Notes$' "$KBUG")" 1
-note "the note landed" "$KBUG" 71
+eq "no new fix task" "$(nfix 70)$(nfix 71)" 10
+eq "one ## Test log section" "$(grep -c '^## Test log$' "$KFIX")" 1
+note "the note landed" "$KFIX"
 
-echo "▸ breaker #585: two tasks flake on the same command at once → one bug"
+echo "▸ breaker #585: two tasks flake on the same command at once → one fix task"
 task doing 73 none; task doing 74 none
-nb="$(bugs)"
 (cd "$B" && { bash sprint.sh proof 73 "bash docs/tests/race.sh r" >/dev/null 2>&1 &
   bash sprint.sh proof 74 "bash docs/tests/race.sh r" >/dev/null 2>&1; wait; })
 eq "both proven" "$(nproof "$(f doing 73)")$(nproof "$(f doing 74)")" 11
-eq "one bug, not two" "$(bugs)" $((nb + 1))
-RBUG="$(grep -lF 'race.sh r (' "$B"/docs/bugs/[0-9]*.md | head -1)"
-eq "two notes on it" "$(grep -c ' runs failed$' "$RBUG")" 2
-[ -d "$B/docs/tmp/.sprint-flaky.lock" ] && bad "lock released" || ok "lock released"
+eq "one fix task, not two" "$(( $(nfix 73) + $(nfix 74) ))" 1
+RFIX="$(fixes 73; fixes 74)"
+note "the other is a note on it" "$RFIX"
+[ -d "$B/docs/tmp/.sprint-fix-pass.lock" ] && bad "lock released" || ok "lock released"
+
+echo "▸ #894: a stamped, complete doing/ task gets the command that lands it"
+# Guards: client task 246 passed proof under an old ## Outcome stamp and sat in
+# doing/; nothing named the command that lands it.
+STAMP=$'\n## Outcome\n**Result**: incomplete\n**Reason**: run ended with no JSON result, after one resume\n**At**: 2026-10-01\n'
+ticked() {  # FOLDER ID TAIL -> a task with every Done when ticked, ## Completed, then TAIL
+    printf '# Task %s: t\n\n**Depends on**: none\n**Tests**: none\n\n## Done when (automated)\n\n- [x] x\n\n## Completed\n\n**Summary**: s\n%s' \
+        "$2" "${3:-}" > "$B/docs/tasks/$1/$2-t.md"
+}
+HINT="land it with ./sprint.sh work"
+ticked doing 75 "$STAMP"
+out="$(proof 75 "true")"
+has "stamped, complete, doing/: names ./sprint.sh work 75" "$out" "$HINT 75"
+eq "…on one line" "$(grep -c "$HINT" <<<"$out")" 1
+[ -f "$(f doing 75)" ] && ok "…the file stays in doing/" || bad "…the file stays in doing/"
+ticked doing 76
+out="$(proof 76 "true")"
+lacks "no stamp: no hint" "$out" "$HINT"
+ticked review 77 "$STAMP"
+out="$(proof 77 "true")"
+lacks "in review/: no hint" "$out" "$HINT"
+task doing 78 none "$STAMP"
+out="$(proof 78 "true")"
+lacks "an open Done when item: no hint" "$out" "$HINT"
+ticked doing 79 "$STAMP"
+out="$(proof 79 "false")"
+lacks "a failing proof: no hint" "$out" "$HINT"
 
 echo "▸ help"
 out="$(cd "$B" && bash sprint.sh help proof 2>&1)"
 has "help page" "$out" "--dry-run"
+has "#895 help states the rerun rule" "$(tr '\n' ' ' <<<"$out" | tr -s ' ')" "The same failure twice stops the reruns, and so does a failure that names a file another \`doing/\` task is changing (that task is named)."
 echo "$PASS $FAIL" > "$_counts"
 ) || _rc=$?
 read -r _p _f < "$_counts" || { _p=0; _f=0; }; rm -f "$_counts"

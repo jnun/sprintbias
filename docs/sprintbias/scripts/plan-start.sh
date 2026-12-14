@@ -25,10 +25,14 @@
 # is self-healing. Default mode then gates them with everyone else; --commit-only
 # leaves them in backlog (not re-promoted unvetted).
 #
-# Human test: after the start, every member's and the plan's ## Signoff (human)
-# items move into one **Owner**: human task in review/, listed last in the
-# plan (sprintbias_plan_ensure_human_test); each source keeps its empty heading.
-# Only a plan with such items gets one. The run ends naming each person-only task.
+# Organize: before the gate, one AI pass reads every backlog/ and next/ member
+# together and sets build order, merges, targeted checks and Goal links, each a
+# Decided: line in the plan; the shell checks its result (see the block below).
+#
+# Human test: plan start counts the ## Signoff (human) items and leaves each in
+# its member. The run makes the one human test after every automated check
+# (sprintbias_plan_ensure_human_test, once the test task is green). The run ends
+# naming each person-only task.
 #
 # Plan state reads from the members' folders; a re-run on a started plan heals
 # and gates what is left, interactive or not. Moves use move_file
@@ -161,6 +165,166 @@ echo ""
 if [ "$RERUN" -eq 1 ]; then
   echo "  Plan already started — checking members."
   echo ""
+fi
+
+# ── Organize: one pass over the whole plan before the readiness check ──
+# One AI session (MODEL_GATE) reads every backlog/ and next/ member together beside
+# sprintbias_plan_shape: it sets **Depends on** so each area is built once, foundation first,
+# merges a member that would rebuild another's, gives each member a targeted check, ties each
+# Done when to the Goal, and turns each Signoff (human) item a machine can prove into a Done
+# when line. Each change is a - Decided: line in the plan. The shell then checks the result
+# (no Depends on cycle, a targeted check per member): one repair turn, then plan start stops
+# with nothing moved. Members in doing/, review/ and done/ are context only. A stamp in
+# docs/tmp/organize-plan-N.pass (a checksum of the members' files) skips an unchanged re-run.
+
+ORG_STAMP="docs/tmp/organize-plan-$PLAN_ID.pass"
+ORG_WHEN=""
+ORG_OK=0   # 1 when the members are organized as they stand: the stamp is written after the gate
+
+# _org_editable -> "ID PATH" per member the pass may edit: backlog/ or next/, agent work only.
+_org_editable() {
+  local id p
+  for id in $(sprintbias_plan_member_ids "$PLAN_FILE"); do
+    p="$(sprintbias_task_path "$id" 2>/dev/null)" || continue
+    case "$p" in docs/tasks/backlog/*|docs/tasks/next/*) ;; *) continue ;; esac
+    sprintbias_is_human_task "$p" && continue
+    sprintbias_is_plan_test_task "$p" && continue
+    printf '%s %s\n' "$id" "$p"
+  done
+}
+
+# _org_sum -> one checksum of each editable member's id and file (a member added or edited changes it).
+_org_sum() {
+  local id p
+  while read -r id p; do [ -n "$id" ] && { echo "#$id"; cat "$p"; }; done <<EOT | cksum | cut -d' ' -f1
+$(_org_editable)
+EOT
+}
+
+# _org_check -> one line per failed check; nothing when the plan passes. A cycle counts only when
+# it holds a member the pass may edit: doing/, review/ and done/ members are context it leaves as is.
+_org_check() {
+  local cyc id p _sb_tests eds
+  eds=" $(_org_editable | cut -d' ' -f1 | tr '\n' ' ')"
+  cyc="$(sprintbias_plan_shape "$PLAN_FILE" | sed -n 's/^[[:space:]]*Cycle:[[:space:]]*//p' | sed 's/ — .*//')"
+  for id in $cyc; do
+    case "$eds" in *" ${id#\#} "*) echo "Depends on cycle: $cyc"; break ;; esac
+  done
+  while read -r id p; do
+    [ -n "$id" ] || continue
+    sprintbias_tests_get "$p"
+    case "$(sprintbias_tests_entries "$_sb_tests")" in
+      check*|*$'\n'check*) ;;
+      *) echo "#$id has no targeted check on its **Tests** line" ;;
+    esac
+  done <<EOT
+$(_org_editable)
+EOT
+}
+
+# _org_prompt -> the organize pass's instructions for this plan.
+_org_prompt() {
+  local id p stage ctx=""
+  for id in $(sprintbias_plan_member_ids "$PLAN_FILE"); do
+    p="$(sprintbias_task_path "$id" 2>/dev/null)" || continue
+    stage="${p#docs/tasks/}"; stage="${stage%%/*}"
+    case "$stage" in doing|review|done) ctx="$ctx- #$id ($stage/) $p
+" ;; esac
+  done
+  cat <<EOT
+You organize plan $PLAN_ID before its members enter next/: one pass over every member still in backlog/ or next/, read together, so the plan's Goal is built once, in order, and proven.
+
+PROJECT CONTEXT:
+$(sprintbias_orient session)
+
+PLAN FILE: $PLAN_FILE
+Read it fully; its ## Goal is what the members deliver together.
+
+MEMBERS YOU ORGANIZE (backlog/, next/):
+$(_org_editable | sed 's/^\([0-9]*\) /- #\1 /')
+
+MEMBERS FOR CONTEXT ($( [ -n "$ctx" ] && echo "doing/, review/, done/; read them and leave each file as it is" || echo none )):
+${ctx:-none}
+
+PLAN SHAPE (facts the shell computed from **Depends on** and **Touching:**: shared paths and the critical path):
+$(sprintbias_plan_shape "$PLAN_FILE")
+
+$(sprintbias_architect_rule)
+
+Organize the members you organize, in this order:
+1. **Each area built once, foundation first.** Where two members change the same files or area, set **Depends on** so the foundation comes first and the other builds on it, and keep each **Dependents** line in step. The **Depends on** lines among members form no cycle.
+2. **Merge a rebuild.** When one member would rebuild another's work, fold it into the other: carry its Problem, Done when and Signoff (human) items into the kept member, delete its line from the plan's ## Member tasks, remove its file (git rm <file> || rm <file>), and point each **Depends on** that named it at the kept member.
+3. **A targeted check per member.** Each member's **Tests** line names the test command that proves its Done when, and each Done when line names its test.
+4. **The Goal, delivered.** Each member's Done when names the part of the plan's Goal it delivers.
+5. **Emulation first.** Each ## Signoff (human) item a machine can prove (a simulated flow, an emulated device, a rendered page) becomes a Done when line with its targeted test, and leaves ## Signoff (human). Keep only what a person must judge, and end each kept item with why a machine cannot prove it.
+Record each change as one \`- Decided: X, because Y\` line under the plan's ## Decided heading (add the heading when it is missing), naming the member ids. A plan that already holds all five edits nothing.
+
+$(sprintbias_result_contract 'ORGANIZED')
+EOT
+}
+
+# _org_run PROMPT STEP -> run one organize session; 0 when it returned the ORGANIZED result.
+_org_run() {
+  local log rc=0 _ma=()
+  [ -n "$ORG_MODEL" ] && _ma=(--model "$ORG_MODEL")
+  log="$(sprintbias_log_path organize "plan-$PLAN_ID")"
+  SPRINTBIAS_SESSION_STEP="$2" SPRINTBIAS_SESSION_TASK="plan-$PLAN_ID" SPRINTBIAS_SESSION_LOG="$log" \
+    sprintbias_run -p "$1" ${_ma[@]+"${_ma[@]}"} --tools "Read,Bash,Grep,Glob,Edit,Write" \
+      --permissions auto --max-turns 60 --output-format json > "$log" || rc=$?
+  [ "$rc" -eq 0 ] || return 1
+  sprintbias_interpret_run "$log" || true
+  sprintbias_session_result 'ORGANIZED'
+  [ "$SPRINTBIAS_RESULT_VERDICT" = ORGANIZED ]
+}
+
+if [ -n "$(_org_editable)" ]; then
+  _org_sum_now="$(_org_sum)"
+  _org_prev=""; _org_when=""
+  [ -f "$ORG_STAMP" ] && read -r _org_prev _org_when < "$ORG_STAMP" || true
+  if [ -n "$_org_prev" ] && [ "$_org_prev" = "$_org_sum_now" ]; then
+    echo "Organized: unchanged since $_org_when"
+    ORG_OK=1; ORG_WHEN="$_org_when"
+  elif [ "$COMMIT_ONLY" -eq 1 ]; then
+    echo "Organized: skipped (--commit-only)"
+  elif [ "$(sprintbias_ai_mode)" = emit ]; then
+    # Emit runs every AI step as a printed prompt: this one first, then the readiness prompts.
+    ORG_MODEL="$(sprintbias_tier_model GATE)"
+    sprintbias_run -p "$(_org_prompt)" ${ORG_MODEL:+--model "$ORG_MODEL"} \
+      --tools "Read,Bash,Grep,Glob,Edit,Write" --permissions auto
+    echo "▸ Organize prompt emitted above — run it before the readiness prompts below."
+  else
+    mkdir -p docs/tmp
+    ORG_MODEL="$(sprintbias_tier_model GATE)"
+    echo "▸ Organizing plan $PLAN_ID: one pass over every member"
+    [ -z "$ORG_MODEL" ] || echo "  Model: $ORG_MODEL (organize)"
+    _org_got=1
+    _org_run "$(_org_prompt)" organize || _org_got=0
+    [ "$_org_got" -eq 1 ] || echo "  ⚠ The organize pass returned no result; plan start goes on with the members as they are."
+    _org_fail="$(_org_check)"
+    if [ -n "$_org_fail" ] && [ "$_org_got" -eq 1 ]; then
+      echo "  The organize check failed; one repair turn:"
+      printf '%s\n' "$_org_fail" | sed 's/^/    /'
+      _org_run "$(_org_prompt)
+
+The shell checked your last pass over these files and found:
+$_org_fail
+Fix exactly these in the member files, record each fix as a - Decided: line in the plan, and end with the result." repair || true
+      _org_fail="$(_org_check)"
+      if [ -n "$_org_fail" ]; then
+        printf '%s\n' "$_org_fail" | sed 's/^/  ✗ Organize check failed: /'
+        echo "  Nothing moved. Fix the members (./sprint.sh chat plan $PLAN_ID), then: ./sprint.sh plan start $PLAN_ID"
+        exit 1
+      fi
+    elif [ -n "$_org_fail" ]; then
+      printf '%s\n' "$_org_fail" | sed 's/^/  ⚠ /'
+    fi
+    if [ "$_org_got" -eq 1 ]; then
+      ORG_OK=1
+      echo "  ✓ Organized: each change is a - Decided: line in $PLAN_FILE"
+    fi
+  fi
+  echo ""
+  unset _org_sum_now _org_prev _org_when _org_got _org_fail
 fi
 
 # ── Collect members ──────────────────────────────────────────────────
@@ -494,6 +658,11 @@ elif [ ${#MOVE_PATHS[@]} -gt 0 ]; then
   fi
 fi
 
+# The members as organized and gated: an unchanged re-run skips the organize pass.
+if [ "$ORG_OK" -eq 1 ] && [ "$EMITTED" -eq 0 ]; then
+  printf '%s %s\n' "$(_org_sum)" "${ORG_WHEN:-$(date '+%Y-%m-%d %H:%M')}" > "$ORG_STAMP"
+fi
+
 # ── Summary ──────────────────────────────────────────────────────────
 echo ""
 if [ "$EMITTED" -eq 1 ]; then
@@ -516,15 +685,25 @@ for _hl in ${HELD_LINES[@]+"${HELD_LINES[@]}"}; do
 done
 unset _hl
 
-# One human test per plan: every member's and the plan's Signoff (human) items
-# move into a single task, parked in review/ for the person. Agents never wait on it.
-HUMAN_TEST="$(sprintbias_plan_ensure_human_test "$PLAN_FILE" || true)"
-if [ -n "$HUMAN_TEST" ]; then
+# The human test comes last: plan start leaves each Signoff (human) item in its member, and the
+# run makes the one human test once every member has landed and the test task is green.
+_hc="$(sprintbias_plan_human_checks "$PLAN_FILE" | grep -c . || true)"
+echo ""
+case "${_hc:-0}" in
+  0) echo "  Human test: none needed" ;;
+  1) echo "  Human test after the plan's tests: 1 check" ;;
+  *) echo "  Human test after the plan's tests: $_hc checks" ;;
+esac
+unset _hc
+
+# One test task per plan, listed last: once every member lands, work runs each member's
+# **Tests**, then the full suite, with no AI session; each failure goes to the fix pass.
+TEST_TASK="$(sprintbias_plan_ensure_test_task "$PLAN_FILE" || true)"
+if [ -n "$TEST_TASK" ]; then
   echo ""
-  echo "  Human test: $HUMAN_TEST"
-  echo "    Every person-only check in this plan, moved into one task. Agents build"
-  echo "    on assumptions and keep moving. When the plan lands, run its checks, then:"
-  echo "    → ./sprint.sh ship plan:$PLAN_ID"
+  echo "  Test task: $TEST_TASK"
+  echo "    Runs every member's tests, then the full suite, once every member lands;"
+  echo "    each failure goes to the fix pass. ./sprint.sh work runs it with no AI session."
 fi
 
 GOAL="$(plan_goal_text "$PLAN_FILE")"

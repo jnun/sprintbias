@@ -51,7 +51,7 @@ rm -f "$SANDBOX/docs/sprintbias.local.conf"
 # (no limit) lets a slow breaker finish instead of killing it at once.
 printf '# Task 310: Slow\n\n## Completed\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n' > "$SANDBOX/docs/tasks/review/310-slow.md"
 out="$(cd "$SANDBOX" && SPRINTBIAS_BREAK_TIMEOUT=0 SPRINTBIAS_MODE=exec NO_COLOR=1 bash -c '
-    source docs/sprintbias/lib.sh
+    source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/signoff-lib.sh
     sprintbias_break_run() { sleep 2; printf "**Breaker**: 3 cases tried · 0 fixed · 0 filed\n" >> "$1"; }
     sprintbias_break_signoff 1 0 docs/tasks/review/310-slow.md' 2>&1)"
 has "sign-off, timeout 0: the slow breaker finishes" "$out" "**Breaker**: 3 cases tried"
@@ -60,13 +60,14 @@ lacks "sign-off, timeout 0: not stopped at once" "$out" "did not finish"
 printf '# Task 310: Slow\n\n## Completed\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n' > "$SANDBOX/docs/tasks/review/310-slow.md"
 t0=$(date +%s)
 out="$(cd "$SANDBOX" && SPRINTBIAS_BREAK_TIMEOUT=1 SPRINTBIAS_MODE=exec NO_COLOR=1 bash -c '
-    source docs/sprintbias/lib.sh
+    source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/signoff-lib.sh
     sprintbias_run() { sleep 30.31; }
     sprintbias_break_signoff 1 0 docs/tasks/review/310-slow.md; echo "rc=$?"' 2>&1)"
 is "sign-off, hung breaker: its child stops with it" "$(pgrep -f "sleep 30.31" || true)" ""
 has "sign-off, hung breaker: reported, not blocking" "$out" "not run (timed out after 1s"
 has "sign-off, hung breaker: returns 0" "$out" "rc=0"
-has "sign-off, hung breaker: task stamped with the re-run" "$(cat "$SANDBOX/docs/tasks/review/310-slow.md")" "polish --break 310"
+# guards: the stamp named the retired polish --break; ship <id> is the re-run now.
+has "sign-off, hung breaker: task stamped with the re-run" "$(cat "$SANDBOX/docs/tasks/review/310-slow.md")" "re-run: ./sprint.sh ship 310"
 if [ $(( $(date +%s) - t0 )) -lt 15 ]; then ok "sign-off, hung breaker: stopped near BREAK_TIMEOUT"; else bad "sign-off, hung breaker: ran past BREAK_TIMEOUT"; fi
 rm -f "$SANDBOX/docs/tasks/review/310-slow.md"
 caps="$(cd "$SANDBOX" && env -u SPRINTBIAS_BUDGET_WORK -u SPRINTBIAS_BUDGET_AUDIT -u SPRINTBIAS_BUDGET_BREAK \
@@ -127,11 +128,13 @@ rm -f "$SANDBOX/docs/sprintbias.local.conf"
 rm -f "$SANDBOX"/docs/tasks/{next,doing,review,done,blocked}/100-import.md
 printf '# Task 300: Parse input\n\n**Plan**: 9\n\n## Completed\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n' > "$SANDBOX/docs/tasks/review/300-parse.md"
 (cd "$SANDBOX" && STUB_COST=1.234 SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$STUB" NO_COLOR=1 \
-    bash docs/sprintbias/scripts/polish.sh --break 300 >/dev/null 2>&1) || true
+    bash -c 'source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/signoff-lib.sh
+        sprintbias_break_signoff 1 0 docs/tasks/review/300-*.md' >/dev/null 2>&1) || true
 is  "cost stamped on the Breaker line" "$(sprintbias_break_line "$SANDBOX/docs/tasks/review/300-parse.md")" '4 cases tried · 1 fixed · 0 filed · $1.23'
 printf '# Task 307: Free run\n\n## Completed\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n' > "$SANDBOX/docs/tasks/review/307-free.md"
 (cd "$SANDBOX" && SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$STUB" NO_COLOR=1 \
-    bash docs/sprintbias/scripts/polish.sh --break 307 >/dev/null 2>&1) || true
+    bash -c 'source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/signoff-lib.sh
+        sprintbias_break_signoff 1 0 docs/tasks/review/307-*.md' >/dev/null 2>&1) || true
 is  "no cost reported: line left as written" "$(sprintbias_break_line "$SANDBOX/docs/tasks/review/307-free.md")" '4 cases tried · 1 fixed · 0 filed'
 rm -f "$SANDBOX/docs/tasks/review/307-free.md"
 rm -f "$SANDBOX/docs/tasks/review/300-parse.md"
@@ -186,7 +189,7 @@ for kind in "" test audit build bogus; do
     out="$(cd "$BP" && "$B32" -c '
         set -euo pipefail
         source "$1/lib.sh"
-        sprintbias_run() { printf "%s\n" "$2"; }
+        sprintbias_run() { printf "%s\n" "$@"; }
         sprintbias_break_stamp_cost() { :; }
         SPRINTBIAS_BREAK_TIMEOUT=0 sprintbias_break_run "$2" /dev/stdout ${3:+"$3"}
     ' _ "$SRC" "$BP/7-x.md" "$kind" 2>&1)" && rc=0 || rc=$?
@@ -197,7 +200,7 @@ for kind in "" test audit build bogus; do
     has   "$label: breaker prompt sent" "$out" "You are the breaker"
     is    "$label: test policy line once" "$(count_of "$out" "$POLICY")" "1"
 done
-out="$(cd "$BP" && "$B32" -c 'source "$1/lib.sh"; sprintbias_run() { printf "%s\n" "$2"; }; sprintbias_break_stamp_cost() { :; }
+out="$(cd "$BP" && "$B32" -c 'source "$1/lib.sh"; sprintbias_run() { printf "%s\n" "$@"; }; sprintbias_break_stamp_cost() { :; }
     SPRINTBIAS_BREAK_TIMEOUT=0 sprintbias_break_run "$2" /dev/stdout build' _ "$SRC" "$BP/7-x.md" 2>&1)"
 has "kind build: build policy line joins the prompt" "$out" "We build by"
 rm -rf "$BP"

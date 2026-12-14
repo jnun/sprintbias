@@ -3,9 +3,9 @@
 # shellcheck disable=SC2016
 # Test: fast mode switch — `./sprint.sh config set FAST on|off` and the FAST
 # line of `config show` (scripts/config.sh), the
-# lib.sh reader sprintbias_fast_on, leading --fast / --steady, work / polish
+# lib.sh reader sprintbias_fast_on, leading --fast / --steady, work
 # --fast, and the fast: on|off line in the provider banner and status. Fast on
-# also skips the AI CLI's permission prompts and runs work / polish in parallel,
+# also skips the AI CLI's permission prompts and runs work in parallel,
 # and every agent prompt carries the sprintbias_fast_rules block.
 # Runs on a temp board so the real config.local is never touched.
 
@@ -100,13 +100,10 @@ check "--steady leaves config.local alone" '[ "$(cat "$LOCAL")" = "FAST=on" ]'
 out="$(sb --steady -c config show | grep -E '^  FAST ')"
 check "--steady combines with -c"         '[[ "$out" == *" off "* && "$out" == *"environment"* ]]'
 
-# work / polish --fast keep 4 jobs and export fast on for the run (one parse arm: --assist is retired, #634).
+# work --fast keeps 4 jobs and export fast on for the run (one parse arm: --assist is retired, #634).
 W="$ROOT/docs/sprintbias/scripts/work.sh"
-P="$ROOT/docs/sprintbias/scripts/polish.sh"
 check "work --fast: 4 jobs + fast on"     '[ "$(grep -cE -- "--fast\)[[:space:]]+PARALLEL=1; MAX_JOBS=4; export SPRINTBIAS_FAST=on" "$W")" = 1 ]'
 check "work --steady: fast off"           'grep -qE -- "--steady\)[[:space:]]+export SPRINTBIAS_FAST=off" "$W"'
-check "polish --fast: 4 jobs + fast on"   'grep -qE -- "--fast\)[[:space:]]+MAX_JOBS=4; export SPRINTBIAS_FAST=on" "$P"'
-check "polish --steady: fast off"         'grep -qE -- "--steady\)[[:space:]]+export SPRINTBIAS_FAST=off" "$P"'
 
 # ── Fast skips permission prompts ────────────────────────────────────
 # Stub claude / grok binaries record their argv; the real profiles translate.
@@ -141,7 +138,7 @@ for fn in sprintbias_run sprintbias_run_interactive; do
         '[[ "$out" == *"--permission-mode auto"* && "$out" != *"--always-approve"* ]]'
 done
 
-# ── Fast runs work / polish in parallel ──────────────────────────────
+# ── Fast runs work in parallel ───────────────────────────────────────
 echo "Parallel"
 par() {  # par FAST PARALLEL MAX_JOBS STEADY → "PARALLEL MAX_JOBS" after fast mode
     (cd "$B" && env SPRINTBIAS_FAST="$1" PARALLEL="$2" MAX_JOBS="$3" bash -c \
@@ -154,9 +151,7 @@ check "fast on, --parallel → 2 jobs"       '[ "$(par on 1 2 0)" = "1 2" ]'
 check "fast on, --steady → sequential"     '[ "$(par on 0 2 1)" = "0 2" ]'
 check "--steady beats --parallel"          '[ "$(par off 1 2 1)" = "0 2" ]'
 check "work settles via sprintbias_fast_parallel"   'grep -q "sprintbias_fast_parallel \"\$_STEADY\"" "$W"'
-check "polish lanes: 4 at once in fast mode" 'grep -q "elif sprintbias_fast_on; then MAX_JOBS=4; fi" "$P"'
 check "work --jobs sets the count after flags" 'grep -q "\[ -n \"\$_JOBS\" \] && MAX_JOBS=\"\$_JOBS\"" "$W"'
-check "polish --jobs sets the count after flags" 'grep -q "if \[ -n \"\$_JOBS\" \]; then MAX_JOBS=\"\$_JOBS\"" "$P"'
 out="$(sb work --jobs abc)" || true
 check "work --jobs still validates"        '[[ "$out" == *"--jobs needs a number"* ]]'
 
@@ -195,8 +190,6 @@ for gone in "Decided:" "goal-shaping item waits" "write the question into the ta
             "reversible call proceeds" "Commits, ship and deploys"; do
     check "rules: no \"$gone\" (finishing rule owns it)" '[[ "$out" != *"$gone"* ]]'
 done
-lines="$(printf '%s\n' "$out" | wc -l | tr -d ' ')"
-check "rules: short (<= 6 lines)"         '[ "$lines" -le 6 ]'
 check "rules: empty when off"             '[ -z "$(rules off)" ]'
 
 mkdir -p "$B/docs/plans" "$B/docs/crew" "$B/docs/tmp"

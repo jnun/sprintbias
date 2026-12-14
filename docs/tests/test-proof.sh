@@ -14,6 +14,9 @@
 #      a spent budget returns to next/ stamped budget; a clean run without
 #      ## Completed is nudged once, then stays in doing/ stamped incomplete.
 #
+#   8. (#922) A passing proof removes each open bug report whose **Fix task**
+#      is the task; a failing one keeps it.
+#
 # The routing matrix (4): test-proof-route.sh; ./sprint.sh proof:
 # test-proof-command.sh.
 #
@@ -112,7 +115,7 @@ testmd="$(cat "$REPO/docs/sprintbias/guides/test.md")"
 # Task 570: the loop's judgment lives in test.md; the rule names the steps and
 # the output contract, and points at test.md through the test policy line.
 assert_contains "Rule carries the test policy line" "$rule" "$(sprintbias_policy test)"
-assert_contains "test.md: smallest testable outcome first" "$testmd" "smallest testable outcome first"
+assert_contains "test.md: check each piece as it is built (#888)" "$testmd" "run its targeted check as soon as it is built"
 assert_contains "test.md: a task's Tests while it is built" "$testmd" "While a task is built, run its **Tests** until they pass"
 assert_contains "test.md: full suite at plan close and before a release" "$testmd" "the full suite runs at plan close and before a release"
 assert_contains "Rule: the worker runs the task's Tests" "$rule" "Run the task's **Tests** until they pass"
@@ -122,9 +125,9 @@ assert_contains "A person-only call → decision Outcome" "$rule" "**Result**: d
 assert_contains "A new problem → a backlog task" "$rule" './sprint.sh newtask "<problem>" --from-plan <its Plan>'
 assert_missing "The rule names no blocked Outcome" "$rule" "**Result**: blocked"
 assert_contains "test.md: audits a failing test first" "$testmd" "Audit a failing test before the code"
-assert_contains "test.md: unexplained failure still lands" "$testmd" "Only a failure still unexplained lands without **Proof**"
+assert_contains "test.md: the harness proof sends a failure back (#888)" "$testmd" "sends any failure back for one fix"
 assert_contains "test.md: environment-bound test is wrong" "$testmd" "leans on the local .env"
-assert_contains "test.md: explained failure is fixed in this task" "$testmd" "this task's or not"
+assert_contains "test.md: a bug in the changed code is fixed in this task" "$testmd" "Fix each bug in the code this task changed"
 # Task 584: the prompt names the proof command; proof.sh owns the line's format.
 assert_contains "Rule names the proof command" "$rule" './sprint.sh proof <id> "<targeted test'
 assert_missing "Rule no longer teaches the format's ending" "$rule" "ends in pass, nothing after"
@@ -152,7 +155,7 @@ chmod +x "$BRK_TMP/cli"
 brk() { (cd "$BRK_TMP" && SPRINTBIAS_MODE=exec NO_COLOR=1 SPRINTBIAS_CLI="$BRK_TMP/cli" SPRINTBIAS_TODAY=2026-11-12 SPRINTBIAS_BREAK_TIMEOUT=0 \
     bash -c 'source "$1/docs/sprintbias/lib.sh"; sprintbias_break_run "$2" "$3/log"' _ "$REPO" "$BRK_F" "$BRK_TMP") >/dev/null 2>&1 || true; }
 brk
-assert_eq "silent breaker: not-run line once" "1" "$(grep -c '^\*\*Breaker\*\*: not run (no result, 2026-11-12) — re-run: ./sprint.sh polish --break 77$' "$BRK_F")"
+assert_eq "silent breaker: not-run line once" "1" "$(grep -c '^\*\*Breaker\*\*: not run (no result, 2026-11-12) — re-run: ./sprint.sh ship 77$' "$BRK_F")"
 brk
 assert_eq "silent breaker run twice: still one line" "1" "$(grep -c '^\*\*Breaker\*\*:' "$BRK_F")"
 printf '# Task 77: Thing\n\n## Completed\n\n**Proof**: 2026-11-12 · bash t.sh · pass\n' > "$BRK_F"
@@ -160,7 +163,7 @@ BRK_WRITE=1 brk
 assert_eq "breaker that writes its line: left unchanged" "1" "$(grep -c '^\*\*Breaker\*\*: 2 cases tried' "$BRK_F")"
 assert_eq "breaker that writes its line: no not-run line" "0" "$(grep -c 'no result' "$BRK_F")"
 # Breaker (#544): a timed-out line already there is the one line; a clean re-run adds none.
-printf '# Task 77: Thing\n\n## Completed\n\n**Breaker**: not run (timed out after 5s, 2026-11-11) — re-run: ./sprint.sh polish --break 77\n' > "$BRK_F"
+printf '# Task 77: Thing\n\n## Completed\n\n**Breaker**: not run (timed out after 5s, 2026-11-11) — re-run: ./sprint.sh ship 77\n' > "$BRK_F"
 brk
 assert_eq "after a timeout line: still one Breaker line" "1" "$(grep -c '^\*\*Breaker\*\*:' "$BRK_F")"
 # A CRLF task file (hand edit on Windows) with its line keeps one line.
@@ -179,26 +182,26 @@ brule="$(sprintbias_break_rule docs/tasks/review/1-x.md)"
 assert_contains "breaker re-proves with the proof command (#584)" "$brule" './sprint.sh proof 1 "<targeted test command>"'
 assert_contains "breaker logs an unfixable failure through proof (#584)" "$brule" './sprint.sh proof 1 "<the failing test>"'
 assert_missing "breaker no longer spells out the Proof format (#584)" "$brule" "**Proof**: YYYY-MM-DD · <targeted test commands> · pass"
-assert_contains "breaker notes go on the Breaker line (#451)" "$brule" "Your notes go on the **Breaker**: line"
-assert_contains "breaker files a flake as a bug, never drops the proof (#585)" "$brule" "A failure that does not reproduce on rerun is a flaky test: file it with ./sprint.sh newbug \"Flaky test: <cmd> (#<id>)\", never by removing **Proof**:."
+assert_contains "breaker writes its one Breaker line (#451)" "$brule" "Add under ## Completed: **Breaker**: <N> cases tried · <N> fixed · <N> filed"
+# guards (#585, #911): a flaky test was filed by hand as a bug, or the proof dropped; it goes to the fix pass.
+assert_contains "breaker lists a flaky test for the fix pass (#585)" "$brule" "a flaky test (it fails, then passes"
+assert_missing "breaker files no newbug itself (#911)" "$brule" "newbug"
 assert_contains "Unproven label" "$rule" "$SPRINTBIAS_UNPROVEN_LABEL"
 assert_contains "Asks for the history summary" "$rule" "open ## Completed with **Summary**:"
-assert_contains "test.md: a test per named case and its class" "$testmd" "Test each case the task names"
+assert_contains "test.md: a test per class the Done when names (#919)" "$testmd" "Test each class the task's Done when names"
 assert_contains "Rule points at test.md ## Edge cases" "$rule" "## Edge cases say how"
 assert_missing "Rule carries no edge-case class list" "$rule" "Empty, one, many, malformed"
 # One wording on all three surfaces, so one grep keeps prompt, manual and help in step.
 loop_phrase="build, test, adjust, resolve, fix, submit, in that order"
 assert_contains "Rule names the six steps in order" "$rule" "$loop_phrase"
-assert_contains "Manual names the six steps in order" "$(cat "$REPO/DOCUMENTATION.md")" "$loop_phrase"
-assert_contains "work help names the six steps in order" "$(tr '\n' ' ' < "$REPO/docs/sprintbias/help/work.md")" "(build, test, adjust, resolve, fix, submit)"
+# Work's worker (#888): the manual and help name the harness proof instead.
+assert_contains "Manual names the harness proof and its repair round" "$(tr '\n' ' ' < "$REPO/DOCUMENTATION.md")" "runs the task's **Tests** as the harness proof and sends a failure back for one repair round"
+assert_contains "work help: each targeted check as its piece is built" "$(tr '\n' ' ' < "$REPO/docs/sprintbias/help/work.md")" "as soon as its piece is built"
 # Task 713: the manual's Test loop is one line that names the steps and
 # points at test.md, the one home of how each step runs.
 manual_loop="$(sed -n '/^\*\*Test loop\*\* (every worker)/,/^$/p' "$REPO/DOCUMENTATION.md" | tr '\n' ' ')"
 assert_contains "Manual Test loop points at test.md" "$manual_loop" "docs/sprintbias/guides/test.md"
 assert_missing "Manual restates no loop step" "$manual_loop" "Build the smallest"
-lines=$(printf '%s\n' "$rule" | wc -l | tr -d ' ')
-# 10: task 570 moved the loop's judgment and the edge-case classes to test.md.
-assert_true "Rule stays short (<= 10 lines, got $lines)" [ "$lines" -le 10 ]
 fmt="**Proof**: YYYY-MM-DD · <targeted test commands> · pass"
 filled="${fmt/YYYY-MM-DD/2026-10-08}"
 filled="${filled/<targeted test commands>/bash docs/tests/test-x.sh}"
@@ -303,9 +306,9 @@ echo "Test 2: exec prompt carries the loop; an unproven task lands, flagged"
 setup
 out="$(run_exec)"
 prompt="$(cat "$SANDBOX/docs/tmp/stub-prompt.txt" 2>/dev/null || true)"
-assert_contains "Exec prompt has the test loop" "$prompt" "Test loop:"
-assert_contains "Exec prompt has the submit step" "$prompt" "Submit for review:"
-assert_contains "Exec prompt has the proof command" "$prompt" './sprint.sh proof <id> "<targeted test'
+assert_contains "Exec prompt has the test loop" "$prompt" "Test loop: three steps"
+assert_contains "Exec prompt has the write-up step" "$prompt" "Before the JSON result: ## Completed with **Summary**:"
+assert_missing "Exec prompt: the harness runs proof, not the worker (#888)" "$prompt" './sprint.sh proof'
 assert_missing "Exec prompt has the proof format: no format line" "$prompt" "**Proof**: YYYY-MM-DD · <targeted test commands> · pass"
 assert_contains "Exec prompt still has the parallel rule" "$prompt" "Parallel work:"
 assert_file "Unproven task still lands in review/" "$SANDBOX/docs/tasks/review/100-original.md"
@@ -344,18 +347,19 @@ assert_file "Tests none: lands in review/" "$SANDBOX/$R100"
 assert_true "Tests none: unproven" bash -c 'source "$1"; ! sprintbias_has_proof "$2"' _ "$REPO/docs/sprintbias/lib.sh" "$SANDBOX/$R100"
 assert_contains "Tests none: recap names the proof command with <cmd>" "$out" "#100 $SPRINTBIAS_UNPROVEN_LABEL → ./sprint.sh proof 100 \"<cmd>\""
 
+D100="docs/tasks/doing/100-original.md"
 with_tests docs/tests/bad.sh
 out="$(run_exec)"
-assert_file "failing proof: lands in review/" "$SANDBOX/$R100"
-assert_true "failing proof: unproven" bash -c 'source "$1"; ! sprintbias_has_proof "$2"' _ "$REPO/docs/sprintbias/lib.sh" "$SANDBOX/$R100"
-assert_contains "failing proof: the failure is in ## Test log" "$(cat "$SANDBOX/$R100")" "proof failed: bash docs/tests/bad.sh · exit 1"
-assert_contains "failing proof: recap names the rerun" "$out" "#100 $SPRINTBIAS_UNPROVEN_LABEL → ./sprint.sh proof 100"
+assert_file "failing proof: held in doing/ after one repair round (#888)" "$SANDBOX/$D100"
+assert_contains "failing proof: the repair round ran" "$out" "Proof: repair round 1 of 1"
+assert_contains "failing proof: the failure is in ## Test log" "$(cat "$SANDBOX/$D100")" "proof failed: bash docs/tests/bad.sh · exit 1"
+assert_contains "failing proof: the recap resumes it" "$out" "./sprint.sh work 100"
 assert_missing "failing proof: no <cmd> placeholder when Tests names checks" "$out" "proof 100 \"<cmd>\""
 
 with_tests docs/tests/ok.sh
 out="$(STUB_END=proof run_exec)"
-assert_contains "already proven: not re-proved" "$out" "· Proof: skipped — the worker proved it"
-assert_true "already proven: the suite never ran" [ ! -f "$SANDBOX/docs/tmp/ok-runs" ]
+assert_contains "worker's own proof line: the harness still proves it (#888)" "$out" "✓ Proof: pass"
+assert_true "worker's own proof line: the suite ran once" [ "$(grep -c ran-ok "$SANDBOX/docs/tmp/ok-runs")" = 1 ]
 
 # Breaker (#584): a task sent back (promote's ## Rework) still carries its
 # earlier pass's Proof line. That line proves the old code: the runner drops
@@ -367,8 +371,9 @@ printf '\n## Completed\n\n- First pass.\n\n**Proof**: 2026-11-01 · bash docs/te
 out="$(run_exec)"
 assert_contains "sent back: the stale proof is dropped" "$out" "dropped its earlier pass's **Proof**: line"
 assert_contains "sent back: the runner re-proves it" "$out" "▸ Proof: running"
-assert_true "sent back, failing Tests: lands unproven" bash -c 'source "$1"; ! sprintbias_has_proof "$2"' _ "$REPO/docs/sprintbias/lib.sh" "$SANDBOX/$R100"
-assert_contains "sent back: the recap names it" "$out" "#100 $SPRINTBIAS_UNPROVEN_LABEL → ./sprint.sh proof 100"
+assert_file "sent back, failing Tests: held in doing/ (#888)" "$SANDBOX/$D100"
+assert_true "sent back, failing Tests: unproven" bash -c 'source "$1"; ! sprintbias_has_proof "$2"' _ "$REPO/docs/sprintbias/lib.sh" "$SANDBOX/$D100"
+assert_contains "sent back: the recap names it" "$out" "Held: #100 its **Tests** failed"
 
 echo "Test 3c (#584): landing tidies ## Completed"
 setup
@@ -457,11 +462,70 @@ assert_missing "No hand move" "$out" "git mv docs/tasks/review/"
 setup
 printf '# Task 100: Original work\n\n**Tests**: docs/tests/t.sh\n\nDo the thing.\n\n## Questions\n\n**Status: READY**\n' \
     > "$SANDBOX/docs/tasks/next/100-original.md"
+mkdir -p "$SANDBOX/docs/tests"; printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/docs/tests/t.sh"
 out="$(STUB_END=proof run_exec)"
 assert_contains "With Tests: close with ship <id>" "$out" "→ ./sprint.sh ship 100"
 out="$(cd "$SANDBOX" && rm -f docs/tasks/*/*.md && printf '# Task 100: x\n\n## Questions\n\n**Status: READY**\n' > docs/tasks/next/100-x.md \
     && SPRINTBIAS_MODE=emit SPRINTBIAS_PROVIDER=claude-code NO_COLOR=1 bash "$WORK" 2>&1 || true)"
 assert_contains "Emit spec: close with ship --accept" "$out" "→ ./sprint.sh ship --accept <id>"
+
+echo "Test 8 (#889): the harness proof leaves the whole-codebase suite to the platform suite"
+# A board whose TEST_SUITE is docs/tests/suite.sh; suite.sh and ok.sh log each run and its arguments.
+PB="$(mktemp -d)"
+mkdir -p "$PB/docs/tasks"/{doing,review,done} "$PB/docs/tests" "$PB/docs/tmp"
+cp -R "$REPO/docs/sprintbias" "$PB/docs/sprintbias"; cp "$REPO/sprint.sh" "$PB/sprint.sh"
+printf 'TEST_SUITE=bash docs/tests/suite.sh\n' > "$PB/docs/sprintbias.conf"
+printf '#!/usr/bin/env bash\necho "suite $*" >> docs/tmp/runs\n' > "$PB/docs/tests/suite.sh"
+printf '#!/usr/bin/env bash\necho "ok $*" >> docs/tmp/runs\n' > "$PB/docs/tests/ok.sh"
+ptask() { rm -f "$PB"/docs/tasks/doing/*.md "$PB/docs/tmp/runs"; printf '# Task 50: t\n\n**Tests**: %s\n\n## Done when (automated)\n\n- [x] x\n' "$1" > "$PB/docs/tasks/doing/50-t.md"; }
+pruns() { cat "$PB/docs/tmp/runs" 2>/dev/null; }
+pline() { grep '^\*\*Proof\*\*:' "$PB/docs/tasks/doing/50-t.md"; }
+pproof() { (cd "$PB" && bash sprint.sh proof 50 "$@" </dev/null 2>&1); }
+# fail: a task citing the suite beside its own check ran the whole suite on every proof.
+ptask "docs/tests/suite.sh, docs/tests/ok.sh --only RetryAfterTests"
+pproof >/dev/null || true
+assert_missing "suite beside a targeted entry: the suite does not run" "$(pruns)" "suite"
+assert_contains "the targeted entry runs with its filter arguments intact" "$(pruns)" "ok --only RetryAfterTests"
+assert_contains "the Proof line names the suite it left" "$(pline)" "· left to the platform suite: bash docs/tests/suite.sh · pass"
+assert_true "the line still reads as proof" sprintbias_has_proof "$PB/docs/tasks/doing/50-t.md"
+# fail: a task whose outcome is the suite itself (#884) was proven without running it.
+ptask "docs/tests/suite.sh"
+pproof >/dev/null || true
+assert_contains "suite-only task: the suite runs" "$(pruns)" "suite"
+assert_missing "suite-only task: nothing is left to the platform suite" "$(pline)" "left to the platform suite"
+# fail: a narrowed suite entry was mistaken for the whole run and skipped.
+ptask "docs/tests/suite.sh --fast, docs/tests/ok.sh"
+pproof >/dev/null || true
+assert_contains "the suite with filter arguments is targeted: it runs" "$(pruns)" "suite --fast"
+# fail: a person asking proof for the suite by name got it skipped.
+ptask "docs/tests/suite.sh, docs/tests/ok.sh"
+pproof "bash docs/tests/suite.sh" >/dev/null || true
+assert_contains "an explicit command runs as given" "$(pruns)" "suite"
+assert_missing "an explicit command leaves nothing to the platform suite" "$(pline)" "left to the platform suite"
+
+echo "Test 8: (#922) a fix that lands closes the bug reports that wait on it"
+# fail: a failure no plan member owned stayed in docs/bugs/ after its fix landed, so status kept counting it.
+mkdir -p "$PB/docs/bugs"
+pbug() { printf '# Bug %s: x
+
+**Severity:** MEDIUM
+**Created**: 2026-12-13
+**Fix task**: #%s
+
+## Problem
+
+P
+' "$1" "$2" > "$PB/docs/bugs/$1-x.md"; }
+pbug 1 50; pbug 2 500; pbug 3 5
+ptask "docs/tests/ok.sh"
+pproof "false" >/dev/null || true
+assert_file "a failing proof keeps the bug report open" "$PB/docs/bugs/1-x.md"
+out="$(pproof)" || true
+assert_true "a passing proof removes the report whose **Fix task** is the task" [ ! -e "$PB/docs/bugs/1-x.md" ]
+assert_contains "…and says so" "$out" "Bug report closed: docs/bugs/1-x.md (fixed by #50)"
+assert_file "a report for #500 stays (no prefix match)" "$PB/docs/bugs/2-x.md"
+assert_file "a report for #5 stays" "$PB/docs/bugs/3-x.md"
+rm -rf "$PB"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

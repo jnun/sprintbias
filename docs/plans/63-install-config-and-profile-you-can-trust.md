@@ -26,13 +26,11 @@ A field report from a long project build on 0.0.16x–0.0.169: each item cost th
 - #850 — An update never rewrites a script a live run is reading
 - #851 — sprint.sh --version prints the installed version
 - #852 — SPRINTBIAS_MODE=exec runs every AI command headless from an agent session
-- #871 — Fix #852: SPRINTBIAS_AGENT_MARKERS comment cut to two lines under its 
 - #853 — config set takes TEST_SUITE, and profile writes it once confirmed
 - #854 — Polish reads any suite's exit code, and the summary format it parses is documented
 - #855 — The pointer check honours paths in other repos and globs
 - #856 — Profile records every stack layer and offers a ready audit task
 - #867 — Human test for plan 63
-- #872 — Fix: lib.sh is 6024 lines, over test-policy.sh's 6000 cap (it was
 
 - Decided: lib.sh is back under test-policy.sh's 6000-line cap (5998) by moving sprintbias_next_dep_resolution, which has one caller, into chat-folder.sh as _next_dep_resolution, and by trimming the AGENT_MARKERS comment to a 3-line contract, because the cap asks to delete or move code out rather than raise it.
 

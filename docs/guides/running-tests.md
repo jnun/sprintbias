@@ -156,6 +156,11 @@ the version bump:
   a temp folder, then `./sprint.sh status` and `./sprint.sh --version` run
   there. A failure prints the install output.
 
+A release publishes from `main` on GitHub only. After the bump the maintainer
+commits and pushes `main`, then `./release.sh publish` tags the latest commit
+on `main` `v<VERSION>` and creates the GitHub Release through `gh`.
+`release.sh` runs no git.
+
 `./release.sh --dry-run` reports both gates and runs neither. Tier 3 is one
 command, described in [dual-provider-smoke.md](./dual-provider-smoke.md); it
 needs real `claude` and `grok` on PATH, signed in.

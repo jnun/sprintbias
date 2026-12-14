@@ -144,10 +144,3 @@ set_suite() {
 }
 suite_runs() { [ -f "$BOARD/docs/tmp/suite-runs" ] && grep -c run "$BOARD/docs/tmp/suite-runs" || echo 0; }
 all_review() { for f in 741-api 742-store 743-ui; do [ -f "$BOARD/docs/tasks/review/$f.md" ] || { echo false; return; }; done; echo true; }
-# polish_stamp N — the green stamp polish writes for plan N on the board's
-# code as it stands; ship plan:N signs off only on it.
-polish_stamp() {
-    (cd "$BOARD" && bash -c 'source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/polish-lib.sh
-        fp=$(sprintbias_tree_fingerprint "$(sprintbias_suite_cmd)" code); mkdir -p docs/tmp
-        printf "%s %s\n" "${fp:--}" "2026-11-27 10:00" > "docs/tmp/polish-plan-$1.pass"' _ "$1")
-}

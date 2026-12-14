@@ -9,8 +9,8 @@
 #   7. (#686) Small tasks that share a file: the cost line's sessions drop.
 #   8. (#685) One review per plan: a plan member lands on proof and checks
 #      with no Audit step, `--audit` stops as unknown, and the plan's AI
-#      sessions are its workers plus its one polish pass (the old --audit run
-#      on this same board measured 8; without it, 4).
+#      sessions are its workers plus each member's landing breaker (the old
+#      --audit run on this same board measured 8; now 4).
 #   9. work plan N narrows the queue to plan N's members in next/.
 #
 # Discovered by run-all.sh (test-*.sh). Dev-only (does not ship).
@@ -54,9 +54,9 @@ fixes 401 done 1 101; fixes 402 done 1 102; fixes 403 backlog 2 301
 printf '**Fixes**: none\n' >> "$B/docs/tasks/next/101-thing-101.md"
 out="$(run work plan 1)"
 [ "$(nested)" -ge 1 ] && ok "plan: the nested command journaled on its own" || bad "plan: the nested command journaled on its own"
-eq  "plan: run_cost sessions are the pipeline's own (worker, polish, gate)" "$(rcval sessions)" "$(own)"
+eq  "plan: run_cost sessions are the pipeline's own (worker, breaker, gate)" "$(rcval sessions)" "$(own)"
 [ "$(rcval ai_s)" -lt 36000 ] && ok "plan: the nested 10 hours stay out of ai_s" || bad "plan: nested hours counted (ai_s $(rcval ai_s))"
-has "plan: the polish pass still counts" "$(cat "$B"/docs/tmp/run-work-*.jsonl)" '"command":"polish"'
+has "plan: each member's breaker counts" "$(cat "$B"/docs/tmp/run-work-*.jsonl)" '"step":"breaker"'
 has "plan: the Cost line ends with the fix-task count (done/ counts, plan 2's does not)" \
   "$(grep '▸ Cost:' <<<"$out")" "waiting · 2 fix tasks"
 eq  "plan: run_cost carries fix_tasks" "$(rcval fix_tasks)" "2"
@@ -93,10 +93,12 @@ board
 out="$(run work plan 1)"
 eq  "both members land" "$(ls "$B/docs/tasks/review" | grep -c '^10[12]-')" "2"
 hasnt "no Audit step line for any member" "$out" "Audit:"
-has "the plan's one polish pass reviews both members" "$out" "Polish plan 1:"
+# guards (#911): plan members skipped the landing breaker once polish retired.
+eq  "each member gets its own breaker at landing" "$(grep -c '✓ Breaker: pass' <<<"$out")" "2"
+hasnt "no polish pass" "$out" "Polish plan"
 # Before #685 the same run with --audit cost 8 sessions (2 workers, 2 audit
-# sessions per member, the polish pass); now: 2 workers + the polish pass.
-eq  "sessions: the workers plus the one polish pass (cost line)" "$(sessions_in "$out")" "4"
+# sessions per member, the polish pass); now: 2 workers + 2 breakers.
+eq  "sessions: the workers plus one breaker each (cost line)" "$(sessions_in "$out")" "4"
 eq  "the cost line counts every session the run started" "$(sessions_in "$out")" "$(jsessions)"
 board
 out="$(run work plan 1 --audit)"

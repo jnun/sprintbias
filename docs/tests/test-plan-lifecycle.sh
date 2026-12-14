@@ -423,7 +423,8 @@ assert_eq "fix landed → original reads landed" "landed" "$(standing 870)"
 make_plan 126 STARTED "- [ ] #870 — a" "- [ ] #872 — c" >/dev/null
 assert_contains "held fix landed → plan can read review" "$(plan_check 126)" "Plan state:  review "
 
-echo "Test: plan start moves every person-only check into one human test in review/"
+echo "Test: plan start leaves each check in place; the human test comes once the plan lands"
+# guards #921: a human test made at start put the person ahead of the automated work.
 setup
 cp "$SPRINTBIAS_SRC/../tasks/.TEMPLATE-task.md" "$TMPDIR/docs/tasks/.TEMPLATE-task.md"
 f=$(make_plan 127 READY "- [ ] #890 — a" "- [ ] #891 — b")
@@ -432,19 +433,24 @@ make_task 890 backlog
 printf '\n## Signoff (human)\n\n- [ ] The tone sounds right on the device\n' >> "$TMPDIR/docs/tasks/backlog/890-member.md"
 make_task 891 backlog
 out=$(cd "$TMPDIR" && bash docs/sprintbias/scripts/plan.sh start 127 --commit-only 2>&1)
-ht=$(ls "$TMPDIR"/docs/tasks/review/*-human-test-for-plan-127-*.md 2>/dev/null | head -1)
-assert_eq "one human test in review/" "1" "$(ls "$TMPDIR"/docs/tasks/review/*-human-test-*.md 2>/dev/null | wc -l | tr -d ' ')"
-assert_contains "start names it" "$out" "Human test: docs/tasks/review/"
-assert_contains "it holds the plan's check" "$(cat "${ht:-/dev/null}")" "- [ ] Pair it with a real speaker"
-assert_contains "and each member's, tagged" "$(cat "${ht:-/dev/null}")" "- [ ] #890: The tone sounds right on the device"
-assert_contains "the plan lists it" "$(cat "$f")" "Human test for plan 127"
+assert_contains "start counts the checks for later" "$out" "Human test after the plan's tests: 2 checks"
+assert_eq "no human test at start" "0" "$(ls "$TMPDIR"/docs/tasks/review/*-human-test-*.md 2>/dev/null | wc -l | tr -d ' ')"
+assert_contains "the member keeps its check" "$(cat "$TMPDIR/docs/tasks/next/890-member.md")" "- [ ] The tone sounds right on the device"
 assert_eq "agent members still entered next/" "2" "$(ls "$TMPDIR"/docs/tasks/next/ | wc -l | tr -d ' ')"
-(cd "$TMPDIR" && bash docs/sprintbias/scripts/plan.sh start 127 --commit-only >/dev/null 2>&1)
-assert_eq "a re-run makes no second human test" "1" "$(ls "$TMPDIR"/docs/tasks/review/*-human-test-*.md | wc -l | tr -d ' ')"
+plan_check 127 >/dev/null
+assert_eq "plan check on an open plan makes none" "0" "$(ls "$TMPDIR"/docs/tasks/review/*-human-test-*.md 2>/dev/null | wc -l | tr -d ' ')"
 for id in 890 891; do
     mv "$TMPDIR"/docs/tasks/*/$id-member.md "$TMPDIR/docs/tasks/review/"
     printf '\n## Completed\n\n**Proof**: 2026-10-10 · bash x · pass\n' >> "$TMPDIR/docs/tasks/review/$id-member.md"
 done
+plan_check 127 >/dev/null
+ht=$(ls "$TMPDIR"/docs/tasks/review/*-human-test-for-plan-127-*.md 2>/dev/null | head -1)
+assert_eq "once landed, one human test in review/" "1" "$(ls "$TMPDIR"/docs/tasks/review/*-human-test-*.md 2>/dev/null | wc -l | tr -d ' ')"
+assert_contains "it holds the plan's check" "$(cat "${ht:-/dev/null}")" "- [ ] Pair it with a real speaker"
+assert_contains "and each member's, tagged" "$(cat "${ht:-/dev/null}")" "- [ ] #890: The tone sounds right on the device"
+assert_contains "the plan lists it" "$(cat "$f")" "Human test for plan 127"
+plan_check 127 >/dev/null
+assert_eq "a re-run makes no second human test" "1" "$(ls "$TMPDIR"/docs/tasks/review/*-human-test-*.md | wc -l | tr -d ' ')"
 assert_contains "landed members make the plan read review while the human test waits" "$(plan_check 127)" "Plan state:  review "
 assert_contains "plan check points at the human test" "$(plan_check 127)" "1. Run the human test #"
 

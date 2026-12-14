@@ -29,14 +29,14 @@ has   "the upgrade names the removed file" "$out" "Removed retired docs/sprintbi
 echo "=== an update renames into place and waits for a live run ==="
 LR="$TMP/live-run"; mkdir -p "$LR"
 bash "$SETUP_SH" "$LR" </dev/null >/dev/null 2>&1
-POL="$LR/docs/sprintbias/scripts/polish.sh"
-printf 'OLD-BYTES\n' > "$POL"
-exec 7<"$POL"
+SCR="$LR/docs/sprintbias/scripts/proof.sh"
+printf 'OLD-BYTES\n' > "$SCR"
+exec 7<"$SCR"
 rc=0; bash "$SETUP_SH" "$LR" </dev/null >/dev/null 2>&1 || rc=$?
 check "an update over an open script exits 0" "$rc" "0"
 check "the open script still reads the old bytes" "$(cat <&7)" "OLD-BYTES"
 exec 7<&-
-check "the path reads the new bytes" "$(cmp -s "$POL" "$TMP/rel/src/docs/sprintbias/scripts/polish.sh" && echo new || echo old)" "new"
+check "the path reads the new bytes" "$(cmp -s "$SCR" "$TMP/rel/src/docs/sprintbias/scripts/proof.sh" && echo new || echo old)" "new"
 
 # no_temps DIR — files named <an existing file>.XXXXXX (a mktemp left behind)
 no_temps() {
@@ -55,14 +55,14 @@ mkdir -p "$TMP/mvbin"
 cat > "$TMP/mvbin/mv" <<'STUB'
 #!/usr/bin/env bash
 for a in "$@"; do last="$a"; done
-case "$last" in */scripts/polish.sh|scripts/polish.sh) exit 1 ;; esac
+case "$last" in */scripts/proof.sh|scripts/proof.sh) exit 1 ;; esac
 exec /bin/mv "$@"
 STUB
 chmod +x "$TMP/mvbin/mv"
-printf 'OLD-BYTES\n' > "$POL"
+printf 'OLD-BYTES\n' > "$SCR"
 rc=0; out="$(PATH="$TMP/mvbin:$PATH" bash "$SETUP_SH" "$LR" </dev/null 2>&1)" || rc=$?
-has   "a failed rename is named" "$out" "Failed to copy docs/sprintbias/scripts/polish.sh"
-check "a failed rename keeps the old file" "$(cat "$POL")" "OLD-BYTES"
+has   "a failed rename is named" "$out" "Failed to copy docs/sprintbias/scripts/proof.sh"
+check "a failed rename keeps the old file" "$(cat "$SCR")" "OLD-BYTES"
 check "a failed rename leaves no temp file" "$(no_temps "$LR")" "0"
 bash "$SETUP_SH" "$LR" </dev/null >/dev/null 2>&1
 
@@ -74,7 +74,7 @@ STUB
 bash "$TMP/work.sh" & LIVE=$!
 mkdir -p "$LR/docs/tmp"
 echo "$LIVE work 09:15:00 plan 7" > "$LR/docs/tmp/run.lock"
-printf 'OLD-BYTES\n' > "$POL"
+printf 'OLD-BYTES\n' > "$SCR"
 before="$(fingerprint "$LR")"
 rc=0; out="$(bash "$SETUP_SH" "$LR" </dev/null 2>&1)" || rc=$?
 check "a live run stops the update (exit 1)" "$rc" "1"
@@ -86,14 +86,14 @@ out="$(SPRINTBIAS_SETUP_CMD="curl -fsSL X/install.sh | bash -s --" bash "$SETUP_
 has   "a curl update's refusal names the curl command" "$out" "rerun with curl -fsSL X/install.sh | bash -s -- --force $LR"
 has   "install.sh passes its own command to setup.sh" "$(cat "$ROOT/install.sh")" 'export SPRINTBIAS_SETUP_CMD="curl -fsSL https://raw.githubusercontent.com/${REPO}/${REF}/install.sh | bash -s --"'
 rc=0; bash "$SETUP_SH" "$LR" --force </dev/null >/dev/null 2>&1 || rc=$?
-check "--force after the path installs over a live run" "$rc$(cmp -s "$POL" "$TMP/rel/src/docs/sprintbias/scripts/polish.sh" && echo new)" "0new"
-printf 'OLD-BYTES\n' > "$POL"
+check "--force after the path installs over a live run" "$rc$(cmp -s "$SCR" "$TMP/rel/src/docs/sprintbias/scripts/proof.sh" && echo new)" "0new"
+printf 'OLD-BYTES\n' > "$SCR"
 rc=0; bash "$SETUP_SH" --force "$LR" </dev/null >/dev/null 2>&1 || rc=$?
-check "--force before the path installs over a live run" "$rc$(cmp -s "$POL" "$TMP/rel/src/docs/sprintbias/scripts/polish.sh" && echo new)" "0new"
+check "--force before the path installs over a live run" "$rc$(cmp -s "$SCR" "$TMP/rel/src/docs/sprintbias/scripts/proof.sh" && echo new)" "0new"
 kill "$LIVE" 2>/dev/null; wait "$LIVE" 2>/dev/null || true; LIVE=""
-printf 'OLD-BYTES\n' > "$POL"
+printf 'OLD-BYTES\n' > "$SCR"
 rc=0; bash "$SETUP_SH" "$LR" </dev/null >/dev/null 2>&1 || rc=$?
-check "a stale lock (dead pid) never stops an install" "$rc$(cmp -s "$POL" "$TMP/rel/src/docs/sprintbias/scripts/polish.sh" && echo new)" "0new"
+check "a stale lock (dead pid) never stops an install" "$rc$(cmp -s "$SCR" "$TMP/rel/src/docs/sprintbias/scripts/proof.sh" && echo new)" "0new"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

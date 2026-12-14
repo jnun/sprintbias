@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Test: the audit reports rule by rule (task 545). One Rules checked contract
-# in lib.sh, spliced into the breaker prompt (polish runs it); the
+# in lib.sh, spliced into the breaker prompt (work and ship run it); the
 # sprintbias_rules_checked parser; a `fail → #N` line holds the task through
 # the one hold rule (promote, dependents, plan check); the grounding rule
 # turns a decision against a rule into a Consequence.

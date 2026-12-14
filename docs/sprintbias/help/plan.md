@@ -23,9 +23,23 @@ because Z`. It ends with a **Changes** list (every file touched, `+N −M`)
 and a **Deleted** list (each part it removed, and why). A goal question
 goes to `chat plan <id>`.
 
-**plan start [id] [--commit-only]** — move the plan's workable members into
-`next/` through the readiness check (the one `work <id>` runs); bare, it
-asks which plan:
+**plan start [id] [--commit-only]** — organize the plan, then move its
+workable members into `next/` through the readiness check (the one
+`work <id>` runs); bare, it asks which plan.
+
+First, one AI pass organizes the plan: it reads every `backlog/` and `next/`
+member together beside the Shape block, sets **Depends on** so each area is
+built once, foundation first, merges a member that would rebuild another's,
+gives each member a targeted check, and has each Done when name the part of
+the Goal it delivers. Each `## Signoff (human)` item a machine can prove (a
+simulated flow, an emulated device, a rendered page) becomes a Done when line
+with its test; the kept ones say why only a person can judge them. Each change
+is a `- Decided:` line in the plan. The shell then checks the result (no
+**Depends on** cycle, a targeted check per member); a failure gets one repair
+turn, then plan start stops, names the check, and moves nothing. A re-run on
+unchanged members prints `Organized: unchanged since <time>`; `--commit-only`
+skips the pass. `plan think` is the deeper, optional pass; both read the same
+architect questions. Then each member goes through the readiness check:
 
   backlog/  → READY → next/ · a Done when that names no test → stays ·
               COMPLETE (already built) → review/
@@ -39,16 +53,23 @@ question with no suggestion becomes your `**Owner**: human` decision task
 with `**Safety hold**: <the question>`; the member waits on it in `next/`.
 Answer it under `## Decision`, then `./sprint.sh ship --accept <id>`.
 
+Plan start adds the plan's test task, listed last: after every member lands, it runs every member's tests, then the full suite, and each failure goes to the fix pass.
+
 `--commit-only` skips the readiness check; the dependency rule still holds.
-`## Signoff (human)` items in the plan or a member move, tagged `#ID:`, into
-the plan's **human test**: one `**Owner**: human` task in `review/` you run
-once the plan lands. A check added later moves on the next `plan start`,
-`work plan N` or `plan check N`. It ends with one line per person-only task:
+Plan start leaves each `## Signoff (human)` item in its member and prints
+`Human test after the plan's tests: N checks`, or `Human test: none needed`.
+A human test exists only when a check needs a person, and it comes after all
+automated work: once every member lands and the test task is green, the run
+moves every member's and the plan's items, tagged `#ID:`, into the plan's
+**human test**, one `**Owner**: human` task in `review/`, listed last. A
+worker's `### Assumptions` print with its calls and are never checks. A check
+added later moves on the next `work plan N`, `plan check N` or `ship plan:N`.
+It ends with one line per person-only task:
 
   You need to do #ID <title> before plan N can close → ./sprint.sh ship --accept ID
 
 **plan check [id]** — a plan health report from the files; it calls no AI
-and changes no file but the human test.
+and changes no file but the human test and the test task.
 
 Bare, it prints one line per plan, the line `status` prints:
 
@@ -104,4 +125,4 @@ Model roles: plan think → PLAN_THINK, plan start → GATE; the order and
 `-g`/`-c` are in `help config`.
 
 The path: `newplan` → `chat plan` → `plan think` (optional) → `work plan N`
-(starts, builds and polishes) → `plan check` → `ship plan:N` (yours).
+(starts, builds, then runs the plan's test task) → `plan check` → `ship plan:N` (yours).

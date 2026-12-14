@@ -13,6 +13,12 @@
 #   4. work (the whole run) leaves doing/ to work.sh: no startup re-queue to
 #      next/, and a task that stops short stays in doing/, never blocked/.
 #
+#   10. A session that ends its turn while a tool command it started still
+#      runs is a wait (task 920): the run lets the command finish and resumes
+#      the session with its exit code and output tail, so the task lands in
+#      one run; every other end stops the session's jobs; a fourth wait holds
+#      the task in doing/. These wait cases live here, beside the resumes.
+#
 # Mid-run stalls (Test 5): test-work-resume-stall.sh. Run cleanup,
 # WORK_TIMEOUT, the landing path and the attempt limit (Tests 6–9) live in
 # test-work-landing*.sh; the shared setup in lib-work-resume.sh.
@@ -211,6 +217,108 @@ out="$(STUB_100=silent run_pipe)"
 is  "stopped short: still in doing/ after the run" "$(where 100)" "doing"
 lacks "never swept to blocked/" "$out" "→ blocked/"
 is  "blocked/ is empty" "$(ls "$SANDBOX"/docs/tasks/blocked/ | wc -l | tr -d ' ')" "0"
+
+echo "Test 10: a worker waiting on its own command lands in one run (#920)"
+export SPRINTBIAS_KILL_GRACE=1
+jobs_left() { pgrep -f "$SBT" 2>/dev/null || true; }
+events() { cat "$SANDBOX"/docs/tmp/run-work-*.jsonl 2>/dev/null | grep -F "\"event\":\"$1\"" || true; }
+# Guards: a worker backgrounds its slow test and ends its turn; the run used to
+# stop the test and resume with a nudge, which started the suite again.
+setup; mktests
+task next 200
+printf '\n**Tests**: docs/tests/t-pass.sh\n' >> "$SANDBOX/docs/tasks/next/200-item.md"
+out="$(STUB_200=wait:3:4 run_work)"
+f="$SANDBOX/docs/tasks/review/200-item.md"
+is  "wait: lands in review/ in one run" "$(where 200)" "review"
+has "wait: with its Proof line" "$(cat "$f" 2>/dev/null)" "**Proof**: "
+is  "wait: the session and one resume" "$(ncalls 200)" "2"
+p2="$(cat "$SANDBOX/docs/tmp/stub-prompt-200-2" 2>/dev/null)"
+has "wait: the resume gets the exit code" "$p2" "Exit code: 4"
+has "wait: the resume gets the output tail" "$p2" "job tail $SBT"
+has "wait: the resume names the command" "$p2" "Command: : $SBT; sleep 3"
+has "wait: the resume carries the wait rule" "$p2" "poll a background run in this turn until it exits"
+has "wait: the run says it waited" "$out" "ended its turn while its command ran; the run waited"
+lacks "wait: no nudge resume" "$out" "resuming it once to finish"
+ev="$(events proof_waiting)"
+has "wait: a proof_waiting event names the task" "$ev" '"task":"200-item.md"'
+has "wait: …the exit code" "$ev" '"exit":"4"'
+grep -qE '"seconds":"[2-9]"' <<<"$ev" && ok "wait: …and the seconds it waited" || bad "wait: …and the seconds it waited (got: $ev)"
+is  "wait: the command was left to finish, nothing outlives the run" "$(jobs_left)" ""
+
+# Guards: a CLI that stays up after its result is stopped alone by the result
+# watch; its command still finishes and the resume gets the result.
+setup; mktests
+task next 200
+printf '\n**Tests**: docs/tests/t-pass.sh\n' >> "$SANDBOX/docs/tasks/next/200-item.md"
+t0=$SECONDS
+out="$(STUB_200=wait:3:0 STUB_STAY=1 run_work)"
+is  "wait, CLI stays up: lands in review/" "$(where 200)" "review"
+has "wait, CLI stays up: the resume gets the exit code" "$(cat "$SANDBOX/docs/tmp/stub-prompt-200-2" 2>/dev/null)" "Exit code: 0"
+[ $((SECONDS - t0)) -lt 25 ] && ok "wait, CLI stays up: the CLI was stopped, not waited out" || bad "wait, CLI stays up: took $((SECONDS - t0))s"
+is  "wait, CLI stays up: nothing outlives the run" "$(jobs_left)" ""
+
+# Guards: every other end still stops what the session started.
+for c in done crash; do
+    setup
+    task next 200
+    out="$(STUB_200="job:$c" run_work)"
+    is  "job:$c: no wait" "$(events proof_waiting)" ""
+    is  "job:$c: no stub job outlives the run" "$(jobs_left)" ""
+done
+is  "job:crash: stamped failed" "$(grep -c '\*\*Result\*\*: failed' "$SANDBOX/docs/tasks/doing/200-item.md")" "1"
+setup
+task next 200
+t0=$SECONDS
+out="$(STUB_200=waitall:30 SPRINTBIAS_WORK_TIMEOUT=4 run_work)"
+is  "WORK_TIMEOUT: a wait stops at the time limit" "$(where 200)" "doing"
+has "WORK_TIMEOUT: named as timed out" "$out" "timed out (WORK_TIMEOUT 4s)"
+is  "WORK_TIMEOUT: no stub job outlives the run" "$(jobs_left)" ""
+[ $((SECONDS - t0)) -lt 25 ] && ok "WORK_TIMEOUT: the run did not wait out the job" || bad "WORK_TIMEOUT: took $((SECONDS - t0))s"
+setup
+task next 200
+out="$(STUB_200=fgjob run_work)"
+is  "nothing running: no wait" "$(events proof_waiting)" ""
+is  "nothing running: the one nudge resume" "$(ncalls 200)" "2"
+has "nothing running: the resume is the nudge" "$(cat "$SANDBOX/docs/tmp/stub-prompt-200-2")" "ended without ## Completed or its JSON result"
+has "nothing running: the nudge carries the wait rule" "$(cat "$SANDBOX/docs/tmp/stub-prompt-200-2")" "Ending the turn ends the session and stops every job it started."
+is  "nothing running: no stub job outlives the run" "$(jobs_left)" ""
+# Ctrl-C: the terminal sends INT to work's whole foreground group.
+setup
+task next 200
+set -m
+(cd "$SANDBOX" && exec env SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$SANDBOX/stub-cli" NO_COLOR=1 \
+    SPRINTBIAS_BREAK=off STUB_200=job:hang bash "$WORK" </dev/null > "$SANDBOX/ctrl-c.out" 2>&1) &
+wp=$!
+set +m
+for _i in $(seq 1 100); do [ -f "$SANDBOX/docs/tmp/stub-bg-ready" ] && break; sleep 0.1; done
+sleep 0.3
+kill -INT -- -"$wp" 2>/dev/null || true
+wait "$wp" 2>/dev/null || true
+has "Ctrl-C: work says it was interrupted" "$(cat "$SANDBOX/ctrl-c.out")" "▸ Interrupted"
+is  "Ctrl-C: no stub job outlives the run" "$(jobs_left)" ""
+
+# Guards: the waits count apart from the nudge, and a worker that keeps ending
+# its turn to wait is held after 3 resumes instead of looping.
+setup; mktests
+task next 200
+out="$(STUB_200=waitonce:1 run_work)"
+is  "waits apart: one wait, then the one nudge" "$(ncalls 200)" "3"
+has "waits apart: the third session is the nudge" "$(cat "$SANDBOX/docs/tmp/stub-prompt-200-3")" "ended without ## Completed or its JSON result"
+has "waits apart: then incomplete, as before" "$(cat "$SANDBOX/docs/tasks/doing/200-item.md")" "run ended with no JSON result, after one resume"
+setup
+task next 200
+out="$(STUB_200=waitall:1 run_work)"
+f="$SANDBOX/docs/tasks/doing/200-item.md"
+is  "limit: the session and 3 resumes" "$(ncalls 200)" "4"
+is  "limit: held in doing/" "$(where 200)" "doing"
+has "limit: stamped incomplete" "$(cat "$f")" "**Result**: incomplete"
+has "limit: the reason names the waits" "$(cat "$f")" "ended their turn to wait on their own commands 4 times"
+is  "limit: one proof_waiting event per wait" "$(events proof_waiting | grep -c .)" "4"
+has "limit: the run says it holds it" "$out" "holding it in doing/"
+is  "limit: no stub job outlives the run" "$(jobs_left)" ""
+out="$(STUB_200=wait:1:0 run_work)"
+is  "limit: the next run resumes it, and it lands" "$(where 200)" "review"
+unset SPRINTBIAS_KILL_GRACE
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

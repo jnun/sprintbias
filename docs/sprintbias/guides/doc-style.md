@@ -46,9 +46,22 @@ cell shears, so keep the editor at 4.
 
 Trait		Meaning
 Common		Plain words that read the same to people and agents.
-Positive	State the path as the rule: an explicit, simple direction to follow. Use a negation only for a rule that has no positive form.
+Positive	State the path as the rule: an explicit, simple direction to follow. ## Instructions says how.
 Flat		One idea per line. A line that needs a sub-point needs its own line.
 Short		A doc is context cost. Every extra line taxes the next reader.
+
+## Instructions
+
+These rules cover every instruction an agent or person follows: prompt
+fragments, guides, help, the manual, task templates. Judge an instruction by
+whether a reader can act on it, and let its length follow.
+
+Point		Rule
+Positive	State one action, what it acts on and when: Run ./sprint.sh proof <id> after the last Done when item.
+Exact		Name the command, path or value itself: write docs/tmp/, in place of "the scratch folder".
+Ordered		Give steps in the order they are done, numbered when order matters: 1. Edit docs/. 2. Run its Tests.
+Once		Write each rule in one place and point to it from the rest: see test.md ## Proving work.
+Negation	Lead with a negation only for a rule with no positive form, and name the path on the same line: Never print a secret; name its variable.
 
 ## Plain, Not Decorated
 

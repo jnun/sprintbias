@@ -327,15 +327,15 @@ a field they want to decide later. Tell them to run ./sprint.sh profile again
 once code exists.$_STANDARDS_OFFER"
 fi
 
-# TEST_SUITE: the full suite polish runs once per plan. The session writes it
+# TEST_SUITE: the full suite each plan's test task runs last. The session writes it
 # with the one config call the write rule allows, once the person confirms the
 # command; a value already set is kept, and the session names any difference.
 _SUITE_NOW="$(cd "$PROJECT_ROOT" && sprintbias_cfg TEST_SUITE)"
 if [ -n "$_SUITE_NOW" ]; then
-  _SUITE_RULE="- TEST_SUITE (the full test command polish runs) is set to \`$_SUITE_NOW\`. Keep it.
+  _SUITE_RULE="- TEST_SUITE (the full test command each plan's test task runs) is set to \`$_SUITE_NOW\`. Keep it.
   When the person confirms a full test command that differs, name the difference in one line."
 else
-  _SUITE_RULE="- TEST_SUITE (the full test command polish runs) is unset. Once the person
+  _SUITE_RULE="- TEST_SUITE (the full test command each plan's test task runs) is unset. Once the person
   confirms the full test command, run \`./sprint.sh config set TEST_SUITE \"<command>\"\`
   (the one write outside the map you may make) and say so in one line."
 fi

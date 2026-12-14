@@ -60,7 +60,7 @@ Then scale up — plans, autopilot, a crew of named sessions, either AI:
 
 ```bash
 ./sprint.sh newplan "Auth" 12 13                               # group into a plan
-./sprint.sh work                                               # start, build, polish → your sign-off
+./sprint.sh work                                               # start, build, test → your sign-off
 ./sprint.sh crew lead plan:5                                   # one terminal per member
 ./sprint.sh crew                                               # who holds what, who is running
 ./sprint.sh -g work                                            # Grok Build (-c = Claude Code)

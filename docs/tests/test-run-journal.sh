@@ -238,7 +238,7 @@ for cli in claude grok; do
     clean; task 11 next
     sb "$cli" work 11 --no-break
     # The round's journal opens with "run"; the pipeline keeps its own beside
-    # it (plan start, polish, run_cost).
+    # it (plan start, run_cost).
     j="$(grep -l '"event":"run",' $(journals work) 2>/dev/null | tail -n 1)"
     check "$cli: the work journal is valid" '[ -n "$j" ] && valid "$j"'
     check "$cli: a worker session for the task, with its log" \
@@ -253,11 +253,14 @@ for cli in claude grok; do
         '[ "$(jl "$j" "e[\"event\"]" | head -n 1)" = run ] && [ "$(jl "$j" "e[\"event\"]" | tail -n 1)" = run_end ]'
 done
 
-echo "-- polish and chat each open their own journal"
+echo "-- ship's breaker and chat each open their own journal"
 clean; task 22 review
-sb claude polish --break 22
-check "polish: a session_started from polish for task 22" \
-    'jl "$(journals polish | tail -n 1)" "e[\"event\"]+\"|\"+e.get(\"command\",\"\")+\"|\"+e.get(\"task\",\"\")" | grep -q "^session_started|polish|22-thing-22.md"'
+mkdir -p "$B/docs/tests"; printf '#!/usr/bin/env bash\nexit 0\n' > "$B/docs/tests/ok.sh"
+sed -i.b 's|^\*\*Tests\*\*: none$|**Tests**: docs/tests/ok.sh|' "$B/docs/tasks/review/22-thing-22.md" && rm -f "$B/docs/tasks/review/22-thing-22.md.b"
+sb claude ship 22
+# guards: the breaker ship runs by hand (it replaced polish --break) left no journal record.
+check "ship: a session_started from ship's breaker for task 22" \
+    'jl "$(journals ship | tail -n 1)" "e[\"event\"]+\"|\"+e.get(\"command\",\"\")+\"|\"+e.get(\"task\",\"\")" | grep -q "^session_started|ship|22-thing-22.md"'
 clean; task 24 backlog
 sb claude chat 24
 check "chat: a chat session for task 24" \

@@ -131,7 +131,7 @@ _cc=$(grep -n '^promote_checks ' "$SB/scripts/ship.sh" | cut -d: -f1 || true)
 is_n "help: breaker bullet above the Checks bullet" "$([ -n "$_hb" ] && [ -n "$_hc" ] && [ "$_hb" -lt "$_hc" ] && echo 1 || echo 0)" 1
 is_n "promote.sh: breaker runs before the checks" "$([ -n "$_cb" ] && [ -n "$_cc" ] && [ "$_cb" -lt "$_cc" ] && echo 1 || echo 0)" 1
 # plan:N is sign-off only: one breaker call (task sign-off), none in the plan batch.
-is_n "promote.sh plan:N runs no breaker (polish breaks the plan)" "$(grep -c 'sprintbias_break_signoff "\$BREAK_JOBS"' "$SB/scripts/ship.sh" || true)" 1
+is_n "promote.sh plan:N runs no breaker (each member had its own)" "$(grep -c 'sprintbias_break_signoff "\$BREAK_JOBS"' "$SB/scripts/ship.sh" || true)" 1
 echo "$PASS $FAIL" > "$_counts"
 ) || _rc=$?
 read -r _p _f < "$_counts" || { _p=0; _f=0; }; rm -f "$_counts"

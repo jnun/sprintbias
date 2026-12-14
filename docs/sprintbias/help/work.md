@@ -5,9 +5,11 @@ One `work` runs every stage, in order:
   1. resume the tasks an earlier run left in doing/
   2. work all of next/: each task lands in review/ with a proof line
   3. look again: work what became workable, at most 3 rounds
-  4. polish what this run built (`help polish`), then the full suite once
-     for the whole run; a red suite sends only its failing scripts to repair
-  5. print the sign-off list: what is ready and what needs you
+  4. close each plan: once every member lands, the plan's test task runs every
+     member's tests, then the full suite; each failure goes to the fix pass,
+     its fix tasks join this run, and the test task runs again
+  5. print the sign-off list: each test task's result and the fix tasks it
+     filed, what is ready and what needs you
 
 `work` runs doing/ and next/, plus the backlog/ prerequisites they wait on;
 it starts no plan from backlog/. `work plan N` starts plan N first and names
@@ -26,7 +28,9 @@ check first: a `(Suggestion: …)` answers its question, recorded as
   backlog/     — readiness check first: READY → next/ and worked; a Done
                  when that names no test → stays in backlog/; COMPLETE → review/
   review/ done/ — pulled back to doing/ and reworked
-  doing/       — resumed once the run that left it ends
+  doing/       — resumed once the run that left it ends; with ## Completed,
+                 every Done when ticked and a passing proof, it lands with
+                 no session, whatever its ## Outcome stamp says
 
 `work 12 13 …` works the named tasks as one queue, with a result line per
 id; it exits non-zero while one is short of review/.
@@ -39,12 +43,15 @@ review/ without a proof line, a person-only task with a **Safety hold** line,
 a backlog/ one that is person-only, untested, or unchanged since an earlier
 check kept it there, or a dependency cycle.
 
+**The plan's test task** (from `plan start`) runs with no AI session after every member lands: every member's tests, then the full suite; each failure goes to the fix pass, its fix tasks join the run, and the test task runs again.
+
 **Person-only tasks** (**Owner**: human) stay in next/, listed at the end
 under **Yours** with `./sprint.sh ship --accept <id>`. A task whose **Crew**
 names a member is left to that member.
 
-**Each worker** builds by `guides/build.md` (build, test, adjust, resolve, fix,
-submit), records each open call as `- Decided: X, because Y` under
+**Each worker** builds by `guides/build.md`, runs each targeted check (the
+prompt lists them from **Tests**) as soon as its piece is built, fixes what
+fails, records each open call as `- Decided: X, because Y` under
 `### Decided` in `## Completed`, and finishes.
 Missing access is built to a stub and filed as your step. Only a call that
 changes the goal ends the worker with `**Result**: decision`. Past half its
@@ -52,7 +59,10 @@ context, a worker files the rest as a follow-on (`↳ #12 continued as #15`).
 
 **How a run ends for each task:**
 
-  finished with ## Completed   → review/
+  finished with ## Completed   → review/ once its proof passes; still
+                                 failing after one repair → doing/ (failed)
+  no JSON result               → the Proof step when ## Completed is there
+                                 and every Done when item is ticked
   finished without it          → resumed once to finish, else doing/ (incomplete)
   **Result**: decision         → next/, waiting on your decision task
   spent its budget cap         → next/ (budget); the next `work` resumes it
@@ -60,37 +70,70 @@ context, a worker files the rest as a follow-on (`↳ #12 continued as #15`).
   ran past WORK_TIMEOUT        → stopped (7200 s; 0 = none); review/ when
                                  ## Completed and its Tests pass, else doing/
 
-**Landing steps**: **Proof** (its **Tests**), **Files** (each
-changed path that Touching, Uses and Tests leave out; one repair round),
-**Checks** (the policy docs' `Check:` commands, 2 repair rounds), then the
-**Breaker**. A step that crashes or runs past BREAK_TIMEOUT (2400 s) reads
+**Landing steps**: **Test runs** (how many times the session ran a targeted
+test and the whole-codebase suite, read from its log; a whole-codebase run in a
+plan member is a finding, and nothing holds the task); **Proof** (the harness
+runs `./sprint.sh proof <id>` on its **Tests**, whatever Proof line the session wrote; each run stops at
+TEST_TIMEOUT; a failure goes back to the worker for one repair round, then a
+second proof; still failing, the task stays in doing/ with the failure in its
+## Test log); **Files** (changed paths
+Touching, Uses and Tests leave out) and **New files** (an unnamed new file
+outside `docs/tmp/` holds it in doing/), one repair round each; **Checks**
+(`Check:` commands, 2 repair rounds); then the **Breaker**. Sessions try
+things in `SPRINTBIAS_SCRATCH` (`docs/tmp/scratch/<id>/`, removed at
+landing). A later step that crashes or runs past BREAK_TIMEOUT (2400 s) reads
 skipped. `▸ Finished` shows the task's own and AI time; `at +…` is the run's clock.
 
     ⚠ Breaker: findings — 4 cases tried · 1 fixed · 1 filed
 
-**The breaker** is a fresh agent that tries to break work in review. A known bug is fixed now, in any code the change reaches, as deep as a solid result needs; only what it cannot fix is filed. Each case is listed under `### Edges found` and joins the project map's `## Known edges` at ship.
-`BREAK` in config: `plan` (default) breaks a plan once in polish and a task
-in no plan as it lands; `on` breaks every task; `off` or `--no-break` none.
+**The breaker** is a fresh session that tries to break each task as it lands:
+real use first, then the edge-case classes, its probes in `SPRINTBIAS_SCRATCH`.
+It fixes a defect in the task's own files, adding a test only for a defect it
+fixed. Each failure outside those files, and each flaky test, it lists under
+`### Outside failures`, and the fix pass files it as a fix task. Each case is
+listed under `### Edges found` and joins the project map's `## Known edges` at ship.
+`BREAK` in config: `on` (default) breaks every task, plan members included;
+`off` or `--no-break` none. Run it by hand on one task: `./sprint.sh ship <id>`.
 BREAK_MAX_TURNS (50) and MODEL_BREAK tune it.
+
+**The full suite** is TEST_SUITE (else the map's **Test:** command); its exit
+code is the verdict, and the plan's test task runs it last. A suite of many
+scripts can print this optional summary so each failing script gets its own
+fix task (the last summary counts). Less this page's two-space indent, `──` and
+`▸ Suite:` start the line, `Failed:` and `Flaky (` sit two spaces in, each
+`- name` four:
+
+  ── tests/test-a.sh ──                  each script's block header
+  ▸ script FAIL (test-a.sh) exit=1      a failing script and its exit code
+  ▸ Suite: 5 passed, 1 failed (of 6 scripts)
+    Failed:
+      - test-a.sh
+    Flaky (failed beside the others, passed alone):
+      - test-b.sh
+
+Each script under `Failed:` fails, even on exit 0; each under `Flaky (` is a
+flaky test and gets a fix task. Another suite on red: each script its log names
+as `script FAIL (<name>)` runs once more, alone (a pass is flaky); a log that
+names none, or a suite past TEST_TIMEOUT, is the suite's own failure.
 
 **Parallel and fast.** Fast mode (`config set FAST on`, or `--fast`) skips
 permission prompts and runs 4 jobs. Tasks take turns when one changes a file
 the other changes or uses (**Touching:**, **Uses:**, or its **Tests** scripts); `PARALLEL_SHARED_FILES` lists files every task shares, and up
 to 4 `**Size**: small` tasks sharing a file run in one session. Each job gets
-`SPRINTBIAS_SLOT`; map it in test setup (`TEST_ENV_NUMBER=$SPRINTBIAS_SLOT`)
-to keep job data apart. `work N` can run beside a queue run in another terminal.
+`SPRINTBIAS_SLOT` to keep test data apart (`TEST_ENV_NUMBER=$SPRINTBIAS_SLOT`). `work N` can run beside a queue run.
 
 **The sign-off list** ends every run, with the cost (a plan run counts its
 **Fixes** tasks) and one next command:
 
     ▸ Sign-off — 12m 40s, 2 work round(s)
     ▸ Cost: 12m wall · 18m AI in 5 sessions · 1 rerun · 0 repair rounds · 3m waiting (1m shared files, 2m dependencies) · 1 fix task
+      Plan tests:
+        plan 32: test task #340 passed after fix tasks #341
       Ready for you:
-        plan 32: polished, suite green → ./sprint.sh ship plan:32
+        plan 32: test task #340 passed → ./sprint.sh ship plan:32
     Next: ./sprint.sh ship plan:32
 
-A run keeps the Mac awake while it holds the checkout; a closed lid or
-battery power can still sleep it (`KEEP_AWAKE=off` turns it off). A second AI CLI
+A run keeps the Mac awake (`KEEP_AWAKE=off` stops it); a closed lid still sleeps it. A second AI CLI
 crash stops the run. For a budget cap, set
 BUDGET_WORK=5.00 in docs/sprintbias.local.conf (Claude Code).
 
@@ -101,10 +144,9 @@ Usage:
   ./sprint.sh work plan 32          # the same stages on plan 32 only
   ./sprint.sh work count 3          # run at most 3 ready tasks
   ./sprint.sh work --dry-run        # list what a run would work; move nothing
-  ./sprint.sh work --safe           # polish reports and files, changes no code
   ./sprint.sh work --hours 4        # start no new stage after 4 hours
   ./sprint.sh work --force          # skip the readiness check
-  ./sprint.sh work --no-break       # skip the breaker and the polish pass
+  ./sprint.sh work --no-break       # skip the breaker
   ./sprint.sh work --fast           # no prompts, 4 jobs (--jobs N, --parallel = 2, --steady = 1)
   ./sprint.sh work --max            # clear the budget cap for this run
   ./sprint.sh work --model opus     # pin the model for this run

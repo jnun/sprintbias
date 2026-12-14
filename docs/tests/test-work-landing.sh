@@ -11,6 +11,10 @@
 #      one-task run reads the user's whole process list's environment at most
 #      twice on macOS (a ps shim counts it), a step's leftover is gone before
 #      the next step, and empty, one, many and malformed marks each read right.
+#   9. The harness proof (#888): the Proof step runs ./sprint.sh proof on the
+#      task's **Tests** whether or not the session wrote a Proof line, outside
+#      BREAK_TIMEOUT; a failure gets one repair round with the failing command
+#      and lines, then a second proof; still failing, the task stays in doing/.
 #
 # Sandboxed in a temp dir with a stub CLI; no live AI. Shared setup:
 # lib-work-landing.sh. Discovered by run-all.sh.
@@ -152,6 +156,96 @@ else:
     pkill -KILL -f "$BG" 2>/dev/null || true
 fi
 unset SPRINTBIAS_KILL_GRACE
+
+echo "Test 7: each session gets its own scratch folder; a new unnamed file holds the task (#885)"
+setup
+task next 200
+out="$(run_work)"
+is  "scratch: the session got SPRINTBIAS_SCRATCH, and the folder existed" \
+    "$(cat "$SANDBOX/docs/tmp/stub-scratch" 2>/dev/null)" "200 $SANDBOX/docs/tmp/scratch/200"
+is  "scratch: the prompt names the folder in one line" "$(cat "$SANDBOX/docs/tmp/stub-prompt" 2>/dev/null)" \
+    "Throwaway files go in docs/tmp/scratch/200/ (\$SPRINTBIAS_SCRATCH)."
+is  "scratch: the task lands" "$(where 200)" "review"
+is  "scratch: its folder is gone once it lands in review/" "$(test -e "$SANDBOX/docs/tmp/scratch/200" && echo left)" ""
+has "outside git the new-file check is skipped with one line" "$out" "New files: skipped — outside git"
+
+# gitrepo — make the sandbox a git checkout (nothing committed: every file is
+# untracked, so only what a session adds is new).
+gitrepo() { git -C "$SANDBOX" init -q 2>/dev/null; }
+
+setup; gitrepo
+task next 200
+out="$(STUB_200=stray run_work)"
+is  "stray: a new unnamed scratch.sh holds the task in doing/" "$(where 200)" "doing"
+has "stray: the step names the file" "$out" "New files: findings — not named: scratch.sh"
+has "stray: one repair round ran" "$out" "New files: repair round 1 of 1"
+is  "stray: worker plus one repair session" "$(calls | grep -c '^200 ')" "2"
+has "stray: the hold names the file and both ways out" \
+    "$(cat "$SANDBOX/docs/tasks/doing/200-item.md")" \
+    "left new files it does not name: scratch.sh — name each under ### Files changed as kept work, or move it to docs/tmp/scratch/200/"
+has "stray: the run says it is held" "$out" "Held: #200 left new files it does not name: scratch.sh"
+
+setup; gitrepo
+task next 200
+out="$(STUB_200=strayfix run_work)"
+is  "strayfix: moved to the scratch folder on the repair round, the task lands" "$(where 200)" "review"
+has "strayfix: the step then passes" "$out" "New files: pass — every new file is named"
+is  "strayfix: scratch.sh is out of the tree" "$(test -e "$SANDBOX/scratch.sh" && echo left)" ""
+
+setup; gitrepo
+task next 200
+out="$(STUB_200=strayok run_work)"
+is  "strayok: a new file named under ### Files changed lands" "$(where 200)" "review"
+lacks "strayok: no repair round" "$out" "New files: repair round"
+
+echo "Test 9: the harness runs each task's proof; a failure gets one repair round (#888)"
+# Guards: workers that skipped, repeated or backgrounded ./sprint.sh proof
+# (client tasks 182, 226, 246): the landing now runs it every time.
+tests_line() { printf '\n**Tests**: %s\n' "$2" >> "$SANDBOX/docs/tasks/next/$1-item.md"; }
+setup; mktests; task next 200; tests_line 200 docs/tests/t-pass.sh
+out="$(run_work)"
+has "worker wrote a Proof line: the Proof step still runs" "$out" "▸ Proof: running"
+has "…and passes" "$out" "✓ Proof: pass"
+has "…the harness line replaces the worker's" "$(cat "$SANDBOX/docs/tasks/review/200-item.md")" "· bash docs/tests/t-pass.sh · pass"
+lacks "…the worker's own line is gone" "$(cat "$SANDBOX/docs/tasks/review/200-item.md")" "· bash t.sh · pass"
+setup; mktests; task next 200; tests_line 200 docs/tests/t-pass.sh
+out="$(STUB_200=bare:0 run_work)"
+has "no Proof line from the worker: the Proof step runs" "$out" "✓ Proof: pass"
+is  "…the task lands" "$(where 200)" "review"
+p0="$(cat "$SANDBOX"/docs/tmp/stub-prompt-200-1 2>/dev/null)"
+has "the prompt lists the targeted check by command" "$p0" "- bash docs/tests/t-pass.sh"
+lacks "the prompt never asks the worker to run proof" "$p0" "./sprint.sh proof"
+
+# Guards: a slow but healthy proof read "skipped" at BREAK_TIMEOUT.
+setup; mkdir -p "$SANDBOX/docs/tests"
+printf '#!/usr/bin/env bash\nsleep 3\nexit 0\n' > "$SANDBOX/docs/tests/t-slow.sh"
+task next 200; tests_line 200 docs/tests/t-slow.sh
+out="$(SPRINTBIAS_BREAK_TIMEOUT=1 run_work)"
+has "proof outlives BREAK_TIMEOUT (bounded by TEST_TIMEOUT)" "$out" "✓ Proof: pass"
+is  "…the task lands" "$(where 200)" "review"
+
+# Guards: a failing proof landed in review/ unproven with no fix attempted.
+setup; mktests; task next 200; tests_line 200 docs/tests/t-fail.sh
+out="$(run_work)"
+has "failing proof: one repair round" "$out" "Proof: repair round 1 of 1"
+is  "…worker plus one repair session" "$(calls | grep -c '^200 ')" "2"
+p1="$(sed -n "/The harness ran this task's/,\$p" "$SANDBOX"/docs/tmp/stub-prompt-200-2 2>/dev/null)"
+has "…the repair names the failing command" "$p1" "Failing command: bash docs/tests/t-fail.sh"
+has "…and its failure lines" "$p1" "boom: case 2 broke"
+is  "…still failing: held in doing/" "$(where 200)" "doing"
+f200="$(cat "$SANDBOX/docs/tasks/doing/200-item.md")"
+has "…the failure is under ## Test log" "$f200" "proof failed: bash docs/tests/t-fail.sh · exit 1"
+has "…stamped failed with the command" "$f200" "its **Tests** failed after one repair round: bash docs/tests/t-fail.sh"
+has "…the run says it is held" "$out" "Held: #200 its **Tests** failed"
+lacks "…no step runs after the failed proof" "$out" "Breaker:"
+setup; mktests; task next 200; tests_line 200 docs/tests/t-fail.sh
+out="$(STUB_200=fixproof run_work)"
+is  "repair fixes it: lands in review/" "$(where 200)" "review"
+has "…proven by the second run" "$(cat "$SANDBOX/docs/tasks/review/200-item.md")" "· bash docs/tests/t-fail.sh · pass"
+setup; task next 200
+out="$(run_work)"
+has "no **Tests** checks: the step says so" "$out" "· Proof: skipped — no **Tests** checks to run"
+is  "…the task lands" "$(where 200)" "review"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

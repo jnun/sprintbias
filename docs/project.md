@@ -9,11 +9,12 @@
 
 ## Code
 **Structure:** `docs/sprintbias/` live framework (scripts/, ai/ prompts, help/, cli/, guides/, standards/ library, learning/ demo, shell/ AI status line) · `sprint.sh` launcher · `src/` ship mirror filled by `release.sh` · `setup.sh` / `install.sh` installer · `docs/tests/` suite · `docs/guides/` maintainer guides · `docs/tasks/`, `docs/plans/`, `docs/bugs/`, `docs/ideas/`, `docs/features/`, `docs/crew/`, `docs/history/` our own work (never ships)
-**New code goes:** command scripts in `docs/sprintbias/scripts/`, helpers in `docs/sprintbias/lib.sh` or a topic `*-lib.sh` in `docs/sprintbias/scripts/` that every caller sources, prompts in `docs/sprintbias/ai/`, help in `docs/sprintbias/help/`, tests as test-*.sh in `docs/tests/`; edit `src/` only for the AI pointer files
+**New code goes:** command scripts in `docs/sprintbias/scripts/`, helpers in `docs/sprintbias/lib.sh` or a topic `*-lib.sh` in `docs/sprintbias/scripts/` that every caller sources, prompts in `docs/sprintbias/ai/`, help in `docs/sprintbias/help/`, tests as test-*.sh in `docs/tests/`; edit `src/` only for `src/.github/` (the AI pointer text is the pointer_block function in `setup.sh`)
 
 ## Commands
 **Run:** `./sprint.sh status`
 **Test:** `bash docs/tests/run-all.sh` — the full suite (tier 1; `--emit` adds the smoke tier 2); the same command is TEST_SUITE in `docs/sprintbias.conf`
+**Test one:** `bash docs/tests/test-<name>.sh` — each test script runs alone
 **Lint:** `./sprint.sh validate && bash docs/tests/test-commands.sh` (tier 0; `bash docs/tests/test-docs.sh` for help flags)
 **Build:** `./release.sh` fills `src/` (`./release.sh --dry-run` previews)
 
@@ -33,9 +34,9 @@
 ## Environments
 **Local:** no setup beyond bash, git, python3 and claude or grok; personal overrides in `docs/sprintbias.local.conf` (gitignored)
 **CI:** `.github/workflows/` — task↔issue and label↔status sync only; no test CI
-**Deploy:** `./release.sh` → `src/`, then a fresh-install check — human-owned (maintainer), as are commit, push and `./sprint.sh sync`
+**Deploy:** `./release.sh` on main → `src/`, a fresh-install check, then it commits, tags, pushes and creates the GitHub Release — human-owned (maintainer), as are other commits, pushes and `./sprint.sh sync`
 
-**Checked:** 2026-12-11 @ 3485446636
+**Checked:** 2026-12-11 @ 1672768239
 
 ## Known edges
 
@@ -44,7 +45,7 @@
 - Environment: an exported `SPRINTBIAS_*` (`SPRINTBIAS_FAST=on`, `SPRINTBIAS_CLI`) changes work, loop and crew paths; tests unset inherited `SPRINTBIAS_*`, and the repo config pins `PROVIDER`, so a Grok case sets `SPRINTBIAS_PROVIDER=grok-build`. (#516, #584, #586, #589)
 - Platform: macOS SIP hides `/bin` and `/usr/bin` programs' environment from `ps -E` (tests probe and skip), so a worker leftover that is an Apple binary (`/bin/sleep`, `/bin/bash run-all.sh`) is reached only through the tool-shell group record; Debian's C locale matches bytes, so a class of multibyte marks needs an alternation. (#629, #639)
 - Test harness: a test that evals a lib.sh function loads lib.sh first (`set -u`); backticks inside a double-quoted needle run as a command; `grep -qF "- x"` needs `--` on BSD grep; a script saved while it runs breaks the run that reads it. (#481, #554, #628, #666)
-- Timing and load: `test-work-landing.sh` runs near its 100 s bound; `test-live-progress.sh` and `test-chat.sh` "quit: no prefetch" flake under load from other live sessions in the checkout and pass alone. (#481, #633, #656)
+- Timing and load: `run-all.sh` prints a `slow:` line for any script over its 60 s budget; outside load (other live sessions, a VM, Spotlight) stretches scripts about 2–3× their alone time, so read timing from a quiet run; `test-live-progress.sh` and `test-chat.sh` "quit: no prefetch" flake under that load and pass alone. (#481, #633, #656, #878, #883)
 - Fences (`test-proof.sh`): plain, indented, tilde and info-string fences; a two-backtick run is text; a closer matches its opener; a real fence hides proof, and the task index and `status <id>` count the same. (#554)
 - Parsing rules-checked and breaker lines (`test-rules-checked.sh`): em or ASCII dashes, dashes inside evidence or notes, and verdict-like words (`fail closed`, `pass-through`) keep rule, verdict, evidence and held fix id apart; `- Vague — passes mostly` is skipped. (#545, #564, #565)
 - Map and pointer forms: bulleted Policy lines read; a `./` prefix is dropped; a `../` link resolves from its citing file; a section name with parentheses stays whole; a map naming the framework guide itself is read once. (#540, #542)

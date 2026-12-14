@@ -124,7 +124,7 @@ check "refusals change no file"              '[ "$(cksum < "$TEAM")" = "$SUM0" ]
 
 echo "set: team keys go to sprintbias.conf"
 # guards: the team keys the docs tell people to set land in the committed file
-# polish and work read, each value checked first.
+# work and ship read, each value checked first.
 sb config show
 for k in TEST_SUITE PROOF_RERUNS TEST_RUN BREAK WORK_TIMEOUT TEST_TIMEOUT; do
     check "show: one $k line" '[ "$(printf "%s\n" "$OUT" | grep -cE "^  $k ")" = 1 ]'
@@ -141,10 +141,22 @@ sb config show
 check "show: TEST_SUITE from sprintbias.conf" '[[ "$(line TEST_SUITE)" =~ TEST_SUITE\ +bash\ docs/tests/run-all.sh\ --fast\ +sprintbias.conf$ ]]'
 sb config set TEST_SUITE "make test"
 check "TEST_SUITE twice: one line"           '[ "$(cnt TEST_SUITE "$TEAM")" = 1 ] && grep -qx "TEST_SUITE=make test" "$TEAM"'
-for kv in "BREAK on" "BREAK plan" "BREAK off" "PROOF_RERUNS 0" "WORK_TIMEOUT 3600" "TEST_TIMEOUT 0" "TEST_RUN python3 {}"; do
+for kv in "BREAK on" "BREAK off" "PROOF_RERUNS 0" "WORK_TIMEOUT 3600" "TEST_TIMEOUT 0" "TEST_RUN python3 {}"; do
     sb config set ${kv%% *} "${kv#* }"
     check "$kv: accepted into the team file" '[ "$RC" = 0 ] && grep -qxF "${kv%% *}=${kv#* }" "$TEAM"'
 done
+# guards: the retired BREAK=plan (polish broke the plan) was still saved, a value nothing reads.
+SUM0="$(cksum < "$TEAM")"
+sb config set BREAK plan
+check "BREAK plan: refused (exit non-zero)"   '[ "$RC" != 0 ]'
+check "BREAK plan: names the two values"      '[[ "$OUT" == *"BREAK is on or off (got '"'"'plan'"'"'"* ]]'
+check "BREAK plan: the team file unchanged"   '[ "$(cksum < "$TEAM")" = "$SUM0" ]'
+# guards: a project config still holding BREAK=plan from an older install lost its breaker on upgrade.
+cp "$TEAM" "$TMP/team.bak"
+{ grep -v '^BREAK=' "$TMP/team.bak"; echo 'BREAK=plan'; } > "$TEAM"
+BM="$(cd "$B" && bash -c 'source docs/sprintbias/lib.sh; sprintbias_break_mode')"
+check "a config holding BREAK=plan reads as on" '[ "$BM" = on ]'
+cp "$TMP/team.bak" "$TEAM"
 sb config set PROOF_RERUNS ""
 check "PROOF_RERUNS \"\": the line is gone"    '[ "$RC" = 0 ] && [ "$(cnt PROOF_RERUNS "$TEAM")" = 0 ]'
 check "PROOF_RERUNS \"\": says default applies" '[[ "$OUT" == *"PROOF_RERUNS cleared in docs/sprintbias.conf (docs/sprintbias/default.conf applies)"* ]]'
@@ -167,8 +179,8 @@ sb config set BREAK on
 check "a local value that wins is named"     '[[ "$OUT" == *"sprintbias.local.conf also sets BREAK"* ]]'
 sb config show
 check "show: local BREAK beats team"         '[[ "$(line BREAK)" =~ BREAK\ +off\ +sprintbias.local.conf$ ]]'
-OUT="$(cd "$B" && SPRINTBIAS_BREAK=plan ./sprint.sh config show 2>&1)"
-check "show: environment BREAK named"        '[[ "$(line BREAK)" =~ BREAK\ +plan\ +environment\ SPRINTBIAS_BREAK$ ]]'
+OUT="$(cd "$B" && SPRINTBIAS_BREAK=on ./sprint.sh config show 2>&1)"
+check "show: environment BREAK named"        '[[ "$(line BREAK)" =~ BREAK\ +on\ +environment\ SPRINTBIAS_BREAK$ ]]'
 OUT="$(cd "$B" && SPRINTBIAS_WORK_TIMEOUT=60 ./sprint.sh config show 2>&1)"
 check "show: environment WORK_TIMEOUT named" '[[ "$(line WORK_TIMEOUT)" =~ WORK_TIMEOUT\ +60\ +environment\ SPRINTBIAS_WORK_TIMEOUT$ ]]'
 sed_l="$(grep -v '^BREAK=' "$LOCAL")"; printf '%s\n' "$sed_l" > "$LOCAL"

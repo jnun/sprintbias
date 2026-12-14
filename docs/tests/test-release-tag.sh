@@ -1,18 +1,23 @@
 #!/usr/bin/env bash
-# Test: release.sh prints the maintainer's tag and push.
+# Test: a release is two runs, and release.sh runs no git.
 #
-# The closing lines name the commit, then `git tag v<VERSION>` and
-# `git push origin main v<VERSION>`, so installs can pin the release tag.
-# `./release.sh --dry-run` prints the same lines with the previewed version
-# from the one closing_lines function the real run calls, and changes no file.
-# Guards: a release with no pushed tag left every install calling @main.
+# ./release.sh bumps once the current version's tag is on GitHub, src/VERSION
+# matches main on GitHub, and the next tag is free; otherwise it stops before
+# any file changes. The maintainer commits and pushes main. ./release.sh
+# publish reads main on GitHub through gh (its commit, src/VERSION and
+# CHANGELOG.md), and gh creates the tag v<VERSION> on that commit and the
+# GitHub Release with that version's CHANGELOG section. A commit on a branch
+# never reaches main on GitHub, so it never publishes.
+# Guards: releases v0.0.106-v0.0.170 never pushed a tag, so every install
+# called the sync workflows @main.
 #
 # The release gates (suite, install) run on a fixture copy of the repo with a
 # stub docs/tests/run-all.sh, never on this checkout: this script runs inside
 # run-all.sh, and a real release here would recurse into the suite and rewrite
 # src/. Guards: 0.0.169 shipped with four red suite scripts.
 #
-# On this checkout it runs ./release.sh --dry-run only. No network, no AI.
+# A gh stub plays GitHub from a folder ($G: main's commit, its files, its
+# tags), so nothing reaches GitHub. No network, no AI.
 
 set -uo pipefail
 
@@ -25,59 +30,27 @@ ok()  { echo "  PASS: $1"; PASS=$((PASS + 1)); }
 bad() { echo "  FAIL: $1"; FAIL=$((FAIL + 1)); }
 check() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (expected '$3', got '$2')"; fi; }
 
-# the lines after "Review and commit:", in order
-closing() { sed -n '/Review and commit:/,$p' <<<"$1" | sed -n 's/^    //p'; }
-snapshot() { cksum src/VERSION CHANGELOG.md; find src -type f | LC_ALL=C sort | xargs cksum; }
-
-CUR="$(cat src/VERSION)"
-IFS='.' read -r MA MI PA <<<"$CUR"
-before="$(snapshot)"
-
-echo "=== --dry-run prints the tag and push for the previewed version ==="
-out="$(./release.sh --dry-run 2>&1)"
-NEXT="$MA.$MI.$((PA + 1))"
-check "the closing lines name commit, tag and push in order" "$(closing "$out")" \
-"git add -A && git status
-git commit -m \"release: v$NEXT\"
-git tag v$NEXT
-git push origin main v$NEXT"
-
-echo "=== a minor bump previews its own version ==="
-out="$(./release.sh minor --dry-run 2>&1)"
-NEXT="$MA.$((MI + 1)).0"
-check "the tag line names v$NEXT" "$(closing "$out" | grep '^git tag')" "git tag v$NEXT"
-check "the push line names v$NEXT" "$(closing "$out" | grep '^git push')" "git push origin main v$NEXT"
-
-echo "=== --no-bump tags the current version ==="
-out="$(./release.sh --dry-run --no-bump 2>&1)"
-check "the tag line names v$CUR" "$(closing "$out" | grep '^git tag')" "git tag v$CUR"
-
-echo "=== the real run prints the same lines ==="
-check "the real run calls closing_lines with src/VERSION" \
-    "$(grep -c '^closing_lines "$(cat src/VERSION)"$' release.sh)" "1"
-
-echo "=== a dry run changes no file ==="
-check "src/, src/VERSION and CHANGELOG.md are unchanged" "$(snapshot)" "$before"
-
-echo "=== a dry run reports both gates ==="
-out="$(./release.sh --dry-run 2>&1)"
-check "the dry run names the suite gate" "$(grep -c 'Suite gate: ' <<<"$out")" "1"
-check "the dry run names the install gate" "$(grep -c 'Install gate: would install' <<<"$out")" "1"
-
-echo "=== the docs say release.sh runs both gates ==="
+echo "=== the docs name both runs; release.sh runs no git ==="
+for doc in CONTRIBUTING.md docs/guides/running-tests.md docs/guides/command-matrix.md; do
+    check "$doc names ./release.sh publish" "$(grep -c 'release.sh publish' "$doc" | awk '{print ($1 > 0)}')" "1"
+    check "$doc has no manual tag step" "$(grep -c '^ *git tag v' "$doc")" "0"
+done
 for doc in CONTRIBUTING.md docs/guides/running-tests.md; do
-    if grep -q 'release.sh' "$doc" && grep -qi 'suite gate' "$doc" && grep -qi 'install gate' "$doc"; then
+    if grep -qi 'suite gate' "$doc" && grep -qi 'install gate' "$doc"; then
         ok "$doc names the suite and install gates"
     else bad "$doc names the suite and install gates"; fi
     check "$doc has no manual install commands" "$(grep -c 'setup.sh /tmp/test-sprint' "$doc")" "0"
 done
+check "release.sh runs no git that reads or writes history" \
+    "$(grep -vE '^[[:space:]]*#' release.sh | grep -cE '(^|[^a-z-])git (tag|commit|push|fetch|add|switch|checkout|ls-remote|merge-base|show|remote|symbolic-ref|diff|ls-files|log|status)')" "0"
 
-# ── The real-run gates, on a fixture copy ──────────────────────────────
+# ── The fixture: a copy of the repo, and GitHub played from $G ───────
 # shellcheck source=lib-release-src.sh
 source "$ROOT/docs/tests/lib-release-src.sh"
 W="$(mktemp -d)"
 trap 'rm -rf "$W"' EXIT
 F="$W/repo"
+G="$W/github"
 sb_release_src "$F"
 cp release.sh .gitignore sprint.sh DOCUMENTATION.md GETSTARTED.md "$F/"
 mkdir -p "$F/docs/tests"
@@ -103,7 +76,53 @@ echo "        FAIL: broken"
 echo "  See docs/tests"
 exit 1
 STUB
+# The suite stamp is a fingerprint of the work tree, so the fixture is one.
 git -C "$F" init -q
+printf 'suite-ran\n' >> "$F/.git/info/exclude"
+
+# The gh stub. GH_STATE=signed-out fails auth; GH_STATE=offline fails the api.
+mkdir -p "$W/bin" "$G/files/src" "$G/tags"
+cat > "$W/bin/gh" <<SHIM
+#!/usr/bin/env bash
+G="$G"
+case "\$1 \${2:-}" in
+    "auth status") [ "\${GH_STATE:-}" != signed-out ]; exit ;;
+esac
+if [ "\$1" = api ]; then
+    [ "\${GH_STATE:-}" = offline ] && exit 1
+    shift; ep=""
+    while [ \$# -gt 0 ]; do case "\$1" in -H|--jq) shift 2 ;; *) ep="\$1"; shift ;; esac; done
+    case "\$ep" in
+        */commits/main)            cat "\$G/main_sha" ;;
+        */contents/*)              p="\${ep#*/contents/}"; cat "\$G/files/\${p%%\?*}" ;;
+        */git/matching-refs/tags/*) [ -e "\$G/tags/\${ep##*/}" ] && echo 1 || echo 0 ;;
+        *) exit 1 ;;
+    esac
+    exit
+fi
+if [ "\$1 \$2" = "release create" ]; then
+    echo "\$*" >> "$W/gh.log"
+    tag="\$3"; prev=""; target=""
+    for a in "\$@"; do
+        [ "\$prev" = --target ] && target="\$a"
+        [ "\$prev" = --notes-file ] && cat "\$a" >> "$W/gh.log"
+        prev="\$a"
+    done
+    echo "\$target" > "\$G/tags/\$tag"
+    exit 0
+fi
+exit 1
+SHIM
+chmod +x "$W/bin/gh"
+# gh_push LABEL — the maintainer's commit and push of main, played on $G.
+gh_push() {
+    cp "$F/src/VERSION" "$G/files/src/VERSION"; cp "$F/CHANGELOG.md" "$G/files/CHANGELOG.md"
+    printf 'sha-%s\n' "$1" > "$G/main_sha"
+}
+gh_push init
+CUR="$(cat "$F/src/VERSION")"
+echo sha-init > "$G/tags/v$CUR"     # the current version is published
+
 fixed_fp() { (cd "$F" && sb_release_fingerprint "$F"); }
 fresh_stamp() { mkdir -p "$F/docs/tmp"; fixed_fp > "$F/docs/tmp/run-all.pass"; }
 # rel [ENV…] [-- ARG…] — run the fixture's release.sh; sets OUT, RC.
@@ -112,9 +131,48 @@ rel() {
     while [ $# -gt 0 ] && [ "$1" != -- ]; do envs+=("$1"); shift; done
     [ $# -gt 0 ] && { shift; args=("$@"); }
     rm -f "$F/suite-ran"; mkdir -p "$W/tmpd"
-    RC=0; OUT="$(cd "$F" && env TMPDIR="$W/tmpd" ${envs[@]+"${envs[@]}"} ./release.sh ${args[@]+"${args[@]}"} </dev/null 2>&1)" || RC=$?
+    RC=0; OUT="$(cd "$F" && env PATH="$W/bin:$PATH" TMPDIR="$W/tmpd" ${envs[@]+"${envs[@]}"} ./release.sh ${args[@]+"${args[@]}"} </dev/null 2>&1)" || RC=$?
 }
 fsnap() { (cd "$F" && cksum src/VERSION CHANGELOG.md && find src -type f | LC_ALL=C sort | xargs cksum); }
+gh_called() { [ -e "$W/gh.log" ] && echo called || echo none; }
+
+IFS='.' read -r MA MI PA <<<"$CUR"
+NEXT="$MA.$MI.$((PA + 1))"
+
+echo "=== --dry-run names the next step ==="
+before="$(fsnap)"
+rel -- --dry-run
+check "the dry run names commit, push, then publish" "$(grep -c "commit and push main yourself, then ./release.sh publish (tags v$NEXT" <<<"$OUT")" "1"
+check "the dry run reports the suite gate" "$(grep -c 'Suite gate: ' <<<"$OUT")" "1"
+check "the dry run reports the install gate" "$(grep -c 'Install gate: would install' <<<"$OUT")" "1"
+rel -- minor --dry-run
+check "a minor bump names its own tag" "$(grep -c "tags v$MA.$((MI + 1)).0" <<<"$OUT")" "1"
+rel -- --dry-run --no-bump
+check "--no-bump publishes nothing" "$(grep -c 'none (--no-bump mirrors only)' <<<"$OUT")" "1"
+check "a dry run changes no file" "$(fsnap)" "$before"
+
+echo "=== a bump refuses before any file changes ==="
+# refused LABEL REASON [ENV…] — a real run exits 1, names REASON, changes nothing.
+refused() {
+    local label="$1" reason="$2" before; shift 2
+    before="$(fsnap)"
+    rel "$@"
+    check "$label: exits 1" "$RC" "1"
+    check "$label: names the reason" "$(grep -c "$reason" <<<"$OUT")" "1"
+    check "$label: runs no suite" "$([ -e "$F/suite-ran" ] && echo ran || echo none)" "none"
+    check "$label: changes no file" "$(fsnap)" "$before"
+}
+refused "gh signed out" "gh is missing or signed out" GH_STATE=signed-out
+refused "GitHub unreachable" "could not read main on github.com" GH_STATE=offline
+rm "$G/tags/v$CUR"
+refused "an unpublished current version" "v$CUR is not published yet: ./release.sh publish"
+echo sha-init > "$G/tags/v$CUR"
+echo sha-init > "$G/tags/v$NEXT"
+refused "a tag on GitHub" "tag v$NEXT already exists on GitHub"
+rm "$G/tags/v$NEXT"
+printf '9.9.9' > "$G/files/src/VERSION"
+refused "src/VERSION behind main" "src/VERSION here is $CUR, main on GitHub has 9.9.9"
+cp "$F/src/VERSION" "$G/files/src/VERSION"
 
 echo "=== fixture dry run: stamp green, then would run; runs neither gate ==="
 fresh_stamp; before="$(fsnap)"
@@ -137,16 +195,42 @@ check "the failing script is named" "$(grep -c '^    - test-broken.sh$' <<<"$OUT
 check "src/, src/VERSION and CHANGELOG.md are unchanged" "$(fsnap)" "$before"
 check "nothing was mirrored" "$([ -e "$F/src/docs/sprintbias/release-gate-new.md" ] && echo yes || echo no)" "no"
 
-echo "=== stale stamp: the suite runs, goes green, the release ships ==="
-V0="$(cat "$F/src/VERSION")"
+echo "=== stale stamp: the suite runs, goes green, the bump is ready ==="
 echo stale > "$F/docs/tmp/run-all.pass"
 rel
 check "the release exits 0" "$RC" "0"
 check "the suite ran" "$([ -e "$F/suite-ran" ] && echo ran || echo none)" "ran"
 check "the fresh install passed" "$(grep -c 'Fresh install works' <<<"$OUT")" "1"
-check "the version was bumped" "$(cat "$F/src/VERSION")" "$(echo "$V0" | awk -F. '{print $1"."$2"."$3+1}')"
+V1="$NEXT"
+check "the version was bumped" "$(cat "$F/src/VERSION")" "$V1"
 check "the new file was mirrored" "$([ -e "$F/src/docs/sprintbias/release-gate-new.md" ] && echo yes || echo no)" "yes"
 check "the temp install was removed" "$(ls "$W/tmpd" | wc -l | tr -d ' ')" "0"
+check "the bump makes no tag or Release" "$(gh_called)" "none"
+check "the bump names publish next" "$(grep -c './release.sh publish' <<<"$OUT")" "1"
+
+echo "=== publish: only what main on GitHub holds ==="
+rel -- publish
+check "an unpushed bump: exits 1" "$RC" "1"
+check "an unpushed bump: main on GitHub holds no new release" "$(grep -c "v$CUR is already published" <<<"$OUT")" "1"
+check "an unpushed bump: no Release" "$(gh_called)" "none"
+rel GH_STATE=signed-out -- publish
+check "gh signed out: exits 1" "$RC" "1"
+gh_push release
+before="$(fsnap)"
+rel -- publish --dry-run
+check "publish --dry-run names the gh command on main's commit" "$(grep -c "gh release create v$V1 -R jnun/sprintbias --target sha-release" <<<"$OUT")" "1"
+check "publish --dry-run makes no Release" "$(gh_called)" "none"
+rel -- publish
+check "publish exits 0" "$RC" "0"
+check "gh makes the Release on main's commit" "$(head -1 "$W/gh.log" 2>/dev/null | cut -d' ' -f1-7)" "release create v$V1 -R jnun/sprintbias --target sha-release"
+check "the tag is on main's commit" "$(cat "$G/tags/v$V1" 2>/dev/null)" "sha-release"
+check "the Release notes are the CHANGELOG section" "$(grep -c '^- a note$' "$W/gh.log" 2>/dev/null)" "1"
+check "publish changes no file" "$(fsnap)" "$before"
+rm -f "$W/gh.log"
+rel -- publish
+check "publishing twice: exits 1" "$RC" "1"
+check "publishing twice: names it published" "$(grep -c "v$V1 is already published" <<<"$OUT")" "1"
+check "publishing twice: no Release" "$(gh_called)" "none"
 
 echo "=== fresh stamp: taken as green with one line, the suite does not rerun ==="
 fresh_stamp; V0="$(cat "$F/src/VERSION")"

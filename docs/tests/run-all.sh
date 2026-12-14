@@ -46,7 +46,7 @@ RUN_ALONE='
 RUN_ALL_HEAVY='
 test-work-parallel.sh      runs ten work.sh pools at once inside the script
 test-work-parallel-plan.sh runs nine work.sh pools at once inside the script
-test-work-plan-close.sh    drives work.sh plan close (suite, polish) with real sleeps
+test-work-plan-close.sh    drives work.sh plan close (test task, fix pass) with real sleeps
 test-work-resume.sh        drives work.sh resume runs with real sleeps
 '
 HEAVY_DEFAULT=3

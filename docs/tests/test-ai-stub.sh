@@ -34,7 +34,7 @@ printf '%s\n' '"$mid" != *"\"type\":\"result\""*' | grep -qE "$pat" && bad "a re
 # Each test that fakes an AI step loads the shared stub.
 for t in test-checks test-consequences test-dep-work test-edge-cases test-fast test-files-only \
          test-finish-rule lib-live-progress test-next-action test-person-only test-plan-lifecycle \
-         test-policy test-polish-routing test-polish-lanes test-promote-break test-proof test-proof-route lib-work-landing lib-work-resume \
+         test-policy test-proof test-proof-route lib-work-landing lib-work-resume \
          test-help-resolve test-run-journal lib-session-handoff lib-work-pipeline; do
     grep -q 'lib-work-stub\.sh' "$T/$t.sh" && ok "$t loads the shared stub" || bad "$t loads the shared stub"
 done

@@ -272,6 +272,10 @@ SIGNOFF=$(awk '/^## Signoff \(human\)/{s=1;next} /^## /{s=0} s' "$FIX")
 assert_contains "untestable item goes to Signoff (human)" "$SIGNOFF" "- [ ] the empty state reads cramped"
 assert_contains "fix task keeps the report in its Test log" "$FIXBODY" "## Test log"
 assert_contains "fix listed on the original's plan" "$(cat "$BOARD/docs/plans/81-throwaway.md")" "- #734 — Fix #730"
+# fail (#922): a rejection was filed apart from every other failure, with its own wording and no round.
+assert_contains "the reject goes through the fix pass: titled for the report" "$(head -1 "$FIX")" 'Fix #730: Saving crashes with "TypeError: x is undefined"'
+assert_contains "…and the plan records the round" "$(sed -n '/^## Fix pass/,$p' "$BOARD/docs/plans/81-throwaway.md")" "- Round 1 · "
+assert_contains "…naming the rejected task and its fix" "$(cat "$BOARD/docs/plans/81-throwaway.md")" '#730: Saving crashes with "TypeError: x is undefined" → #734'
 assert_eq "original stays in review/" "true" "$(in_review 730-rejected.md)"
 assert_contains "original carries **Held**" "$(cat "$BOARD/docs/tasks/review/730-rejected.md")" "**Held**: fix #734"
 assert_contains "landed dependent gets a re-check line" \

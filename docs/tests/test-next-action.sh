@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Test: every message ends in an action (plan 32, task 429). The end-of-run
-# and gate output of plan start, promote, polish and the gate tells the person
+# and gate output of plan start, promote and the gate tells the person
 # what to check and the exact command to run next.
 #
 #   - plan start gates every member instead of stopping; a member with a
@@ -9,8 +9,6 @@
 #     names ./sprint.sh ship plan:<id>; the last line is Next: work
 #   - promote ends each run on a ./sprint.sh line (empty review/, all green,
 #     dry run, held) and its audit summary names a command for each outcome
-#   - polish's summaries name a command (static: the pass
-#     needs a live AI)
 #   - the gate's conflict print ends with a newtask line; promote_summary's
 #     BACKLOG line names ./sprint.sh chat <id>, a held READY ship --accept
 #
@@ -94,7 +92,8 @@ grep -q "^\*\*Depends on\*\*: $did\$" "$B/docs/tasks/next/3-stuck.md" 2>/dev/nul
     && ok "plan start: the held member Depends on the decision" || bad "plan start: the held member Depends on the decision"
 grep -q "^- #$did " "$B/docs/plans/5-p.md" && ok "plan start: the decision joins the same plan" || bad "plan start: the decision joins the same plan"
 has   "plan start: held member named with its command" "$out" "#3 held on #$did, a decision only you can make → answer it, then ./sprint.sh ship --accept $did"
-has   "plan start: human test names ship plan:N" "$out" "→ ./sprint.sh ship plan:5"
+# guards #921: the human test comes after the plan's tests, so plan start only counts its checks.
+has   "plan start: the human test waits for the plan's tests" "$out" "Human test after the plan's tests: 1 check"
 has   "plan start: conflicts end in a newtask line" "$out" 'Disagree? → ./sprint.sh newtask "<the change you want>"'
 lacks "plan start: no stop on a held member" "$out" "resolve decisions/clarifications before starting"
 lacks "plan start: no blocked/ route" "$out" "blocked/"
@@ -142,15 +141,6 @@ has   "ship --accept --dry-run: real run keeps --accept" "$P" '[ "$ACCEPT" -eq 1
 WK="$(cat "$SB/scripts/work.sh")"
 has   "work: landed task names its close command" "$WK" 'Requires human review → $(_close_cmd'
 lacks "work: no conditional close prose" "$WK" "promote when **Tests** is set"
-
-# ── polish (static: the judge needs a live AI) ───────────────────────
-echo "polish"
-PO="$(cat "$SB/scripts/polish.sh")"
-has   "polish: a green pass names promote"    "$PO" "next: ./sprint.sh ship   # sign off"
-has   "polish: filed work names work"         "$PO" "next: ./sprint.sh work   # build what polish filed"
-has   "polish: nothing to polish names status" "$PO" "next: ./sprint.sh status"
-lacks "polish: no needs-a-human dead end"     "$PO" "needs a human, not a re-run"
-lacks "polish: no needs human intervention"   "$PO" "needs human intervention"
 
 # ── gate ─────────────────────────────────────────────────────────────
 echo "gate"

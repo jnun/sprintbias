@@ -3,14 +3,14 @@
 # person's sign-off is left. See: ./sprint.sh help work
 #
 #   1. resume doing/  2. work all of next/ (work.sh)  3. look again: work what
-#   became workable (at most 3 more rounds)  4. polish what this run built
-#   (polish.sh, each scope's lanes), then the full suite once for the run
-#   (polish-lib.sh sprintbias_polish_finish)  5. the sign-off list: what is ready, what needs the person and why, the commands,
-#   and one cost line for the whole run (lib.sh sprintbias_cost_report).
+#   became workable (at most 3 more rounds); a plan's test task runs in these
+#   rounds once every member lands, and its fix tasks join them  4. the sign-off
+#   list: each plan's test task result and the fix tasks it filed, what is ready,
+#   what needs the person and why, the commands, and one cost line for the whole
+#   run (lib.sh sprintbias_cost_report).
 # `work N`, `work N M …` and `work plan N` run the same stages on that scope. Bounds: 3
 # look-again rounds, a second CLI crash stops the run, --hours N caps the wall
-# clock (checked between stages). --safe: polish reports and files, changes no
-# code. --no-break skips the breaker and the polish pass. --dry-run, `count N`
+# clock (checked between rounds). --no-break skips the breaker. --dry-run, `count N`
 # and emit mode go straight to work.sh.
 
 # Bash reads a script as it runs; the braces make it parse the whole script first.
@@ -20,32 +20,28 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/../lib.sh"
 source "$SCRIPT_DIR/gate-lib.sh"
-source "$SCRIPT_DIR/polish-lib.sh"
+source "$SCRIPT_DIR/signoff-lib.sh"
 
 # ── Arguments ───────────────────────────────────────────────────────
 sprintbias_plan_args --bare --cmd work "$@"
 set -- ${SPRINTBIAS_ARGS[@]+"${SPRINTBIAS_ARGS[@]}"}
-HOURS=0; SAFE=0; DIRECT=0; NOBREAK=0; SCOPE_PLAN=""; SCOPE_TASK=""
+HOURS=0; DIRECT=0; SCOPE_PLAN=""; SCOPE_TASK=""
 # PASS: what each round's work.sh gets but the ids (a round names the ids
 # still short of review/); ALL: every argument in order, for the checks.
-PASS=(); ALL=(); POLISH_ARGS=()
+PASS=(); ALL=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --hours)
       [[ "${2:-}" =~ ^[0-9]+$ ]] || { echo "✗ --hours needs a whole number: ./sprint.sh work --hours 4" >&2; exit 1; }
       HOURS="$2"; shift 2; continue ;;
-    --safe) SAFE=1; POLISH_ARGS+=(--safe); shift; continue ;;
     --dry-run|count) DIRECT=1 ;;
-    # --no-break: no breaker, so no polish pass either (it breaks and audits).
-    --no-break) NOBREAK=1 ;;
     plan:[0-9]*) SCOPE_PLAN="${1#plan:}" ;;
     [0-9]*)
       # work.sh's check below stops a malformed id.
       if [[ "$1" =~ ^[0-9]+$ ]]; then
         SCOPE_TASK="${SCOPE_TASK:+$SCOPE_TASK }$1"; ALL+=("$1"); shift; continue
       fi ;;
-    --fast|--steady) POLISH_ARGS+=("$1") ;;
-    --jobs) [ $# -ge 2 ] && { POLISH_ARGS+=("$1" "$2"); PASS+=("$1" "$2"); ALL+=("$1" "$2"); shift 2; continue; } ;;
+    --jobs) [ $# -ge 2 ] && { PASS+=("$1" "$2"); ALL+=("$1" "$2"); shift 2; continue; } ;;
   esac
   PASS+=("$1"); ALL+=("$1"); shift
 done
@@ -59,21 +55,16 @@ NEXT_DIR="docs/tasks/next"; DOING_DIR="docs/tasks/doing"
 REVIEW_DIR="docs/tasks/review"
 START=$SECONDS
 mkdir -p docs/tmp
-# The run's own journal: plan start and polish write their sessions here, each
+# The run's own journal: plan start writes its sessions here, each
 # round's work.sh its own file; the run's cost sums every one (JOURNALS).
 _SB_JOURNAL="$PWD/docs/tmp/run-work-$(date +%Y%m%d-%H%M%S)-pipeline$$.jsonl"
 export SPRINTBIAS_RUN_JOURNAL="$_SB_JOURNAL"
 JOURNALS=("$_SB_JOURNAL")
-# Polish names each task it files here, for the sign-off list.
-export SPRINTBIAS_POLISH_FILED_LIST="docs/tmp/work-filed-$$.list"
-: > "$SPRINTBIAS_POLISH_FILED_LIST"
-trap 'rm -f "$SPRINTBIAS_POLISH_FILED_LIST" "docs/tmp/polish-run-$$.list" "docs/tmp/polish-run-$$.list.filed"' EXIT
-# A queue run owns the checkout from its first round through polish, so status
-# shows it and a second run stops; each round's work.sh runs under this lock.
+# A queue run owns the checkout from its first round through the sign-off list,
+# so status shows it and a second run stops; each round's work.sh runs under this lock.
 if [ -z "$SCOPE_TASK" ]; then
   sprintbias_run_lock work "${SCOPE_PLAN:+plan $SCOPE_PLAN}"
-  trap 'rm -f "$SPRINTBIAS_POLISH_FILED_LIST" "docs/tmp/polish-run-$$.list" "docs/tmp/polish-run-$$.list.filed"
-    [ "$(cut -d" " -f1 docs/tmp/run.lock 2>/dev/null)" = "$$" ] && rm -f docs/tmp/run.lock || true' EXIT
+  trap '[ "$(cut -d" " -f1 docs/tmp/run.lock 2>/dev/null)" = "$$" ] && rm -f docs/tmp/run.lock || true' EXIT
 fi
 
 # ── Scope ───────────────────────────────────────────────────────────
@@ -197,78 +188,43 @@ while :; do
   fi
 done
 
-# ── Stage 4: polish what landed ─────────────────────────────────────
+# ── Stage 4: the sign-off list ──────────────────────────────────────
 if [ -z "$STOP" ] && time_up; then STOP="time limit reached (${HOURS}h)"; fi
-# Built this run: each task a round routed to review/. Polish takes only these:
-# their plans (the plan, or per named id its open plan:P) and, in no plan, the
-# tasks themselves. Nothing built, nothing to polish.
-_BUILT=" $({ cat "${JOURNALS[@]}" 2>/dev/null || true; } | { grep '"event":"routed"' || true; } | { grep '"dest":"review"' || true; } \
-  | sed -n 's/.*"task":"\([^"]*\)".*/\1/p' | sort -u | tr '\n' ' ')"
-_built() { case "$_BUILT" in *" ${1##*/} "*) return 0 ;; esac; return 1; }
-_targets=""
-if [ -n "$SCOPE_PLAN" ]; then
-  for _id in $(sprintbias_plan_member_ids "$(sprintbias_find_plan "$SCOPE_PLAN")"); do
-    _tp="$(sprintbias_task_path "$_id" 2>/dev/null || true)"
-    [ -n "$_tp" ] && _built "$_tp" && { _targets=" plan:$SCOPE_PLAN "; break; }
-  done
-elif [ -n "$SCOPE_TASK" ]; then
-  _targets=" "
-  for _id in $SCOPE_TASK; do
-    _tp="$(sprintbias_task_path "$_id" 2>/dev/null || true)"
-    [ -n "$_tp" ] && _built "$_tp" || continue
-    _p="$( { sprintbias_meta_value "$_tp" Plan 2>/dev/null || true; } | tr -dc '0-9')"
-    if [ -n "$_p" ] && sprintbias_in_open_plan "$_tp"; then _t="plan:$_p"
-    else case "$_tp" in "$REVIEW_DIR"/*) _t="$_id" ;; *) continue ;; esac; fi
-    case "$_targets" in *" $_t "*) ;; *) _targets="$_targets$_t " ;; esac
-  done
-fi
-# Each scope's pass runs its lanes and defers its suite to this run's list; the
-# full suite then runs once, here, and stamps each scope it proves green.
-_POLISHED="$PWD/docs/tmp/polish-run-$$.list"
-rm -f "$_POLISHED" "$_POLISHED.filed"
-if [ -z "$STOP" ] && [ "$NOBREAK" -eq 0 ]; then
-  if [ "$_BUILT" = " " ]; then
-    echo "▸ Polish: nothing built this run, nothing to polish"; echo ""
-  elif [ -z "$SCOPE_PLAN$SCOPE_TASK" ]; then
-    _SPRINTBIAS_POLISH_DEFER_SUITE="$_POLISHED" _SPRINTBIAS_POLISH_BUILT="$_BUILT" \
-      bash "$SCRIPT_DIR/polish.sh" ${POLISH_ARGS[@]+"${POLISH_ARGS[@]}"} < /dev/null || true
-  fi
-  for _t in $_targets; do
-    if [ "$_INT" -eq 1 ]; then STOP="$INTERRUPTED"; break; fi
-    if time_up; then STOP="time limit reached (${HOURS}h)"; break; fi
-    case "$_t" in plan:*)
-      if sprintbias_polish_fresh "plan-${_t#plan:}"; then
-        echo "▸ Polish plan ${_t#plan:}: skipped, its green suite stamp matches these files"; echo ""; continue
-      fi ;;
-    esac
-    _SPRINTBIAS_POLISH_DEFER_SUITE="$_POLISHED" \
-      bash "$SCRIPT_DIR/polish.sh" "$_t" ${POLISH_ARGS[@]+"${POLISH_ARGS[@]}"} < /dev/null || true
-  done
-  [ "$_INT" -eq 0 ] || STOP="$INTERRUPTED"
-  if [ -z "$STOP" ] && time_up; then STOP="time limit reached (${HOURS}h)"; fi
-  # A run that stops here leaves its polished scopes unstamped (each pass
-  # removed its stamp): not green until a full suite passes on these files.
-  if [ -z "$STOP" ] && [ -s "$_POLISHED" ]; then
-    sprintbias_polish_finish "$_POLISHED" "$SAFE" < /dev/null || true
-    echo ""
-  fi
-fi
-
-# ── Stage 5: the sign-off list ──────────────────────────────────────
-READY=(); NEEDS=(); UNPOLISHED=()
+# The plans this run speaks for: the plan, each named id's plan, or every plan.
+_scope_plans=" $SCOPE_PLAN "
+for _id in $SCOPE_TASK; do
+  _tp="$(sprintbias_task_path "$_id" 2>/dev/null || true)"
+  [ -n "$_tp" ] || continue
+  _p="$( { sprintbias_meta_value "$_tp" Plan 2>/dev/null || true; } | tr -dc '0-9')"
+  [ -z "$_p" ] || _scope_plans="$_scope_plans$_p "
+done
+# Each red round of a plan's test task this run (work-lib.sh _plan_test_joined), last one kept.
+_TT_RED="$({ cat "${JOURNALS[@]}" 2>/dev/null || true; } | { grep '"event":"plan_tests_failed"' || true; })"
+READY=(); NEEDS=(); TT_LINES=()
 while IFS= read -r _pf; do
   [ -n "$_pf" ] || continue
   _pid="$(sprintbias_plan_file_id "$_pf")"
-  [ -z "$SCOPE_PLAN" ] || [ "$_pid" = "$SCOPE_PLAN" ] || continue
-  [ -z "$SCOPE_TASK" ] || case "$_targets" in *" plan:$_pid "*) ;; *) false ;; esac || continue
+  [ -z "$SCOPE_PLAN$SCOPE_TASK" ] || case "$_scope_plans" in *" $_pid "*) ;; *) false ;; esac || continue
+  _tt="$(sprintbias_plan_test_task "$_pf" 2>/dev/null || true)"
+  if [ -n "$_tt" ]; then
+    _tid="$(task_id "$_tt")"
+    _red="$(printf '%s\n' "$_TT_RED" | { grep "\"task\":\"${_tt##*/}\"" || true; } | tail -n 1)"
+    if sprintbias_plan_test_fresh "$_tt"; then
+      TT_LINES+=("plan $_pid: test task #$_tid passed${_red:+ after fix tasks $(_jval "$_red" fixes)}")
+    elif [ -n "$_red" ]; then
+      _res="$(_jval "$_red" research)"
+      TT_LINES+=("plan $_pid: test task #$_tid failed $(_jval "$_red" failed) command(s); fix tasks: $(_jval "$_red" fixes)${_res:+; research #${_res// /, #}}")
+    fi
+  fi
   [ "$(sprintbias_plan_state "$_pf")" = review ] || continue
-  if sprintbias_polish_fresh "plan-$_pid"; then
-    _ht="$(sprintbias_plan_ensure_human_test "$_pf" 2>/dev/null || true)"
-    READY+=("plan $_pid: polished, $(sprintbias_polish_suite_note "plan-$_pid")${_ht:+ — run the human test $_ht} → ./sprint.sh ship plan:$_pid")
-  elif grep -qs "^plan-$_pid|" "$_POLISHED"; then
-    NEEDS+=("plan $_pid: polish left work open (read its ## Polish) → ./sprint.sh work plan $_pid")
+  # The run's close: the human test is made here once the test task is green, after all automated work.
+  _ht="$(sprintbias_plan_ensure_human_test "$_pf" 2>/dev/null || true)"
+  if [ -z "$_tt" ]; then
+    READY+=("plan $_pid: every member in review, no test task${_ht:+ — run the human test $_ht} → ./sprint.sh ship plan:$_pid")
+  elif sprintbias_plan_test_fresh "$_tt"; then
+    READY+=("plan $_pid: test task #$_tid passed${_ht:+ — run the human test $_ht} → ./sprint.sh ship plan:$_pid")
   else
-    UNPOLISHED+=("plan $_pid: in review, no green suite on these files yet; ship polishes it first → ./sprint.sh ship plan:$_pid")
+    READY+=("plan $_pid: in review, test task #$_tid has not passed on these files; ship runs it first → ./sprint.sh ship plan:$_pid")
   fi
 done <<EOF
 $(sprintbias_plan_files 2>/dev/null)
@@ -297,11 +253,6 @@ $(sprintbias_decision_holds "$_f")
 EOF_HOLDS
 done
 for _h in ${HELD_LINES[@]+"${HELD_LINES[@]}"}; do NEEDS+=("$_h"); done
-for _h in ${UNPOLISHED[@]+"${UNPOLISHED[@]}"}; do READY+=("$_h"); done
-while IFS= read -r _f; do
-  [ -n "$_f" ] && [ -f "$_f" ] || continue
-  NEEDS+=("#$(task_id "$_f") filed by polish, still failing after 2 repair rounds (reverted): $(task_title "$_f") → ./sprint.sh work $(task_id "$_f")")
-done < "$SPRINTBIAS_POLISH_FILED_LIST"
 
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 _el=$((SECONDS - START))
@@ -311,6 +262,10 @@ sprintbias_cost_report "$_el" "$SCOPE_PLAN" "${JOURNALS[@]}"
 _joined="$({ cat "${JOURNALS[@]}" 2>/dev/null || true; } | { grep '"event":"plan_joined"' || true; } \
   | while IFS= read -r _l; do echo "    #$(_jval "$_l" task) → plan $(_jval "$_l" plan) ($(_jval "$_l" reason))"; done)"
 [ -z "$_joined" ] || printf '  Added to plans this run:\n%s\n' "$_joined"
+if [ ${#TT_LINES[@]} -gt 0 ]; then
+  echo "  Plan tests:"
+  for _l in "${TT_LINES[@]}"; do echo "    $_l"; done
+fi
 echo "  Ready for you:"
 [ ${#READY[@]} -gt 0 ] || echo "    (nothing yet)"
 for _l in ${READY[@]+"${READY[@]}"}; do echo "    $_l"; done

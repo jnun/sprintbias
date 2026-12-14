@@ -268,6 +268,22 @@ else
     assert_file_missing "Other stale file still deleted" "$TMPDIR/docs/tmp/free.txt"
 fi
 
+# Test 18: a stale scratch folder (docs/tmp/scratch/<id>/) goes, a recent one stays (#885)
+echo "Test 18: scratch folders by age"
+setup
+mkdir -p "$TMPDIR/docs/tmp/scratch/41/sub" "$TMPDIR/docs/tmp/scratch/42"
+touch -t 202601010000 "$TMPDIR/docs/tmp/scratch/41/try.sh" "$TMPDIR/docs/tmp/scratch/41/sub/out.txt"
+echo "recent" > "$TMPDIR/docs/tmp/scratch/42/try.sh"
+rc=0
+output=$(bash "$TMPDIR/docs/sprintbias/scripts/cleanup-tmp.sh" --force </dev/null 2>&1) || rc=$?
+assert_exit_code "Exits 0" "0" "$rc"
+if [ ! -e "$TMPDIR/docs/tmp/scratch/41" ]; then
+    echo "  PASS: Stale scratch folder removed"; PASS=$((PASS + 1))
+else
+    echo "  FAIL: Stale scratch folder removed"; FAIL=$((FAIL + 1))
+fi
+assert_file_exists "Recent scratch folder kept" "$TMPDIR/docs/tmp/scratch/42/try.sh"
+
 # --- Summary ---
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

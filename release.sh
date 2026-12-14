@@ -7,6 +7,13 @@
 #     ./release.sh major      # bump major  (X.Y.Z -> X+1.0.0) and mirror
 #     ./release.sh --dry-run  # show exactly what would change, touch nothing
 #     ./release.sh --no-bump  # mirror only, leave the version alone
+#     ./release.sh publish    # tag the pushed release commit, make the GitHub Release
+#
+# A release is two runs, with the maintainer's own commit and push of main
+# between them. release.sh runs no git; it reads and writes GitHub through gh.
+# The bump runs once the current version is published and src/VERSION matches
+# main on GitHub. publish tags the commit at the tip of main on GitHub and
+# creates the GitHub Release from that commit's CHANGELOG section.
 #
 # THIS SCRIPT IS NOT DISTRIBUTED. It lives at the repo root (never under src/),
 # so setup.sh — which only walks src/ — can never copy it into a user's project.
@@ -165,7 +172,18 @@ Two gates guard every real run (--no-bump too):
   install  before the bump: setup.sh installs the new src/ into a temp folder,
            then ./sprint.sh status and ./sprint.sh --version run there
 
+A release is two runs; you commit and push main between them. release.sh runs
+no git: it checks and writes GitHub through gh (signed in).
+  ./release.sh          bump: runs once the current version is published and
+                        src/VERSION matches main on GitHub; stops before any
+                        file changes otherwise
+  (commit and push main yourself)
+  ./release.sh publish  tags the commit at the tip of main on GitHub v<VERSION>
+                        and creates the GitHub Release with that commit's
+                        CHANGELOG section. Changes no file.
+
 Usage: ./release.sh [major|minor|patch] [--dry-run] [--no-bump]
+       ./release.sh publish [--dry-run]
 
   patch         bump patch (X.Y.Z -> X.Y.Z+1) and mirror   [default]
   minor         bump minor (X.Y.Z -> X.Y+1.0) and mirror
@@ -173,6 +191,7 @@ Usage: ./release.sh [major|minor|patch] [--dry-run] [--no-bump]
   --dry-run     show exactly what would change (incl. gate + version preview),
                 run neither the suite nor the install, touch nothing
   --no-bump     mirror only, leave src/VERSION unchanged
+  publish       tag the pushed release commit and create the GitHub Release
   -h, --help    show this help and exit
 
 Not distributed: this script lives at the repo root, never under src/, so
@@ -184,11 +203,13 @@ EOF
 BUMP="patch"
 DRY_RUN=0
 NO_BUMP=0
+PUBLISH=0
 for arg in "$@"; do
     case "$arg" in
         major|minor|patch) BUMP="$arg" ;;
         --dry-run)         DRY_RUN=1 ;;
         --no-bump)         NO_BUMP=1 ;;
+        publish)           PUBLISH=1 ;;
         -h|--help)         usage; exit 0 ;;
         *)
             echo -e "${RED}✗ Unknown argument: $arg${NC}" >&2
@@ -213,16 +234,102 @@ bump_version() {
     printf '%s.%s.%s' "$major" "$minor" "$patch"
 }
 
-# ── Closing lines ────────────────────────────────────────────────────
-# closing_lines VERSION — the maintainer's commit, tag and push, printed by the
-# real run and by --dry-run (with the previewed version). release.sh runs none
-# of them: the tag must point at the release commit, which does not exist yet.
-closing_lines() {
-    echo "  Review and commit:"
-    echo "    git add -A && git status"
-    echo "    git commit -m \"release: v$1\""
-    echo "    git tag v$1"
-    echo "    git push origin main v$1"
+# ── Publish ──────────────────────────────────────────────────────────
+# release.sh runs no git: GitHub is the record, read and written through gh
+# with the repo named outright. publish reads main on GitHub (its commit,
+# src/VERSION and CHANGELOG.md) and tags that commit, so only a release commit
+# the maintainer has pushed to main can become a release; a branch never can.
+# bump_preflight runs before the suite gate, so a bump that cannot ship changes
+# no file, and it requires the current version's tag on GitHub, so a release
+# left unpublished stops the next one. Installs pin their sync workflows to
+# that tag (setup.sh github_pin).
+RELEASE_REPO="${SPRINTBIAS_RELEASE_REPO:-jnun/sprintbias}"
+RELEASE_BRANCH="main"
+
+# gh_ready — 0 when gh can reach GitHub as a signed-in user.
+gh_ready() { command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; }
+
+# gh_main_sha — the commit at the tip of main on GitHub.
+gh_main_sha() { gh api "repos/$RELEASE_REPO/commits/$RELEASE_BRANCH" --jq .sha 2>/dev/null; }
+
+# gh_file REF PATH — a file's bytes at REF on GitHub.
+gh_file() { gh api -H "Accept: application/vnd.github.raw" "repos/$RELEASE_REPO/contents/$2?ref=$1" 2>/dev/null; }
+
+# gh_tag VERSION — 0 when tag v<VERSION> is on GitHub, 2 when absent, 1 when
+# GitHub could not be asked.
+gh_tag() {
+    local n
+    n="$(gh api "repos/$RELEASE_REPO/git/matching-refs/tags/v$1" \
+        --jq "map(select(.ref == \"refs/tags/v$1\")) | length" 2>/dev/null)" || return 1
+    case "$n" in 0) return 2 ;; 1) return 0 ;; *) return 1 ;; esac
+}
+
+# bump_preflight CUR NEW — print each reason the bump from CUR to NEW cannot
+# ship; return 1 when there is one.
+bump_preflight() {
+    local cur="$1" new="$2" rc=0 trc sha main_ver
+    gh_ready || { echo "gh is missing or signed out (gh auth login): a release checks GitHub"; return 1; }
+    sha="$(gh_main_sha)" || sha=""
+    [ -n "$sha" ] || { echo "could not read $RELEASE_BRANCH on github.com/$RELEASE_REPO (offline?)"; return 1; }
+    main_ver="$(gh_file "$sha" src/VERSION | tr -d '[:space:]')"
+    if [ "$main_ver" != "$cur" ]; then
+        echo "src/VERSION here is $cur, $RELEASE_BRANCH on GitHub has ${main_ver:-none}: pull $RELEASE_BRANCH, then release"; rc=1
+    fi
+    trc=0; gh_tag "$cur" || trc=$?
+    case "$trc" in
+        2) echo "v$cur is not published yet: ./release.sh publish"; rc=1 ;;
+        1) echo "could not list tags on github.com/$RELEASE_REPO"; rc=1 ;;
+    esac
+    trc=0; gh_tag "$new" || trc=$?
+    case "$trc" in
+        0) echo "tag v$new already exists on GitHub"; rc=1 ;;
+        1) echo "could not list tags on github.com/$RELEASE_REPO"; rc=1 ;;
+    esac
+    return "$rc"
+}
+
+# changelog_section VERSION — the body of "## VERSION — date" in the
+# CHANGELOG.md on stdin.
+changelog_section() {
+    awk -v ver="$1" '
+        done {next}
+        index($0, "## " ver " ") == 1 || $0 == "## " ver {on=1; next}
+        on && /^## / {done=1; next}
+        on {print}
+    '
+}
+
+# run_publish DRY — read main on GitHub, then gh creates tag v<VERSION> on its
+# commit and the GitHub Release with that version's CHANGELOG section.
+run_publish() {
+    local dry="$1" sha ver trc notes
+    echo -e "${BOLD}SprintBias — publish${NC}"
+    gh_ready || { echo -e "${RED}✗ gh is missing or signed out (gh auth login)${NC}" >&2; return 1; }
+    sha="$(gh_main_sha)" || sha=""
+    [ -n "$sha" ] || { echo -e "${RED}✗ Could not read $RELEASE_BRANCH on github.com/$RELEASE_REPO (offline?)${NC}" >&2; return 1; }
+    ver="$(gh_file "$sha" src/VERSION | tr -d '[:space:]')"
+    [ -n "$ver" ] || { echo -e "${RED}✗ $RELEASE_BRANCH on GitHub has no src/VERSION${NC}" >&2; return 1; }
+    trc=0; gh_tag "$ver" || trc=$?
+    case "$trc" in
+        0) echo -e "${YELLOW}v$ver is already published; $RELEASE_BRANCH on GitHub holds no new release.${NC}"
+           echo "  Commit and push the bump from ./release.sh first."; return 1 ;;
+        1) echo -e "${RED}✗ Could not list tags on github.com/$RELEASE_REPO${NC}" >&2; return 1 ;;
+    esac
+    notes="$(mktemp "${TMPDIR:-/tmp}/sb-notes.XXXXXX")"
+    gh_file "$sha" CHANGELOG.md | changelog_section "$ver" > "$notes"
+    if [ "$dry" -eq 1 ]; then
+        rm -f "$notes"
+        echo -e "${BLUE}▸ Would publish v${ver}${NC} on $RELEASE_BRANCH at ${sha:0:7}:"
+        echo "    gh release create v$ver -R $RELEASE_REPO --target $sha --title v$ver --notes-file <CHANGELOG section $ver>"
+        return 0
+    fi
+    if ! gh release create "v$ver" -R "$RELEASE_REPO" --target "$sha" --title "v$ver" --notes-file "$notes" >/dev/null; then
+        rm -f "$notes"
+        echo -e "${RED}✗ gh release create failed; v$ver is not published${NC}" >&2
+        return 1
+    fi
+    rm -f "$notes"
+    echo -e "${GREEN}${BOLD}✓ Published v${ver}${NC}: tag and GitHub Release on $RELEASE_BRANCH at ${sha:0:7}"
 }
 
 # ── Changelog helper ─────────────────────────────────────────────────
@@ -296,7 +403,7 @@ INSTALL_TMP=""
 install_gate() {
     local out step
     INSTALL_TMP="$(mktemp -d "${TMPDIR:-/tmp}/sprintbias-release.XXXXXX")"
-    trap 'rm -rf "$INSTALL_TMP"' EXIT
+    trap 'rc=$?; rm -rf "$INSTALL_TMP"; exit $rc' EXIT
     trap 'rm -rf "$INSTALL_TMP"; exit 130' INT
     trap 'rm -rf "$INSTALL_TMP"; exit 143' TERM
     for step in setup status version; do
@@ -329,6 +436,10 @@ for required in "setup.sh" "src" "docs/sprintbias" "src/VERSION" "docs/tests/run
     fi
 done
 
+if [ "$PUBLISH" -eq 1 ]; then
+    run_publish "$DRY_RUN"; exit $?
+fi
+
 # Fail fast on a malformed version BEFORE any files are touched — a bump we
 # can't compute must not leave a half-mirrored src/ behind. (Skipped when
 # --no-bump, since the version is then irrelevant.)
@@ -343,6 +454,22 @@ source docs/tests/lib-release-src.sh
 echo -e "${BOLD}SprintBias — release${NC}"
 [ "$DRY_RUN" -eq 1 ] && echo -e "${YELLOW}(dry run — no files will change)${NC}"
 echo ""
+
+# A version bump must be able to ship before anything changes.
+if [ "$NO_BUMP" -eq 0 ]; then
+    NEXT_VERSION="$(bump_version "$(cat src/VERSION)" "$BUMP")"
+    if ! preflight_out="$(bump_preflight "$(cat src/VERSION)" "$NEXT_VERSION")"; then
+        if [ "$DRY_RUN" -eq 1 ]; then
+            echo -e "${YELLOW}▸ Release would BLOCK v${NEXT_VERSION}:${NC}"
+            printf '%s\n' "$preflight_out" | sed 's/^/  /'
+            echo ""
+        else
+            echo -e "${RED}✗ v${NEXT_VERSION} cannot ship — nothing changed:${NC}" >&2
+            printf '%s\n' "$preflight_out" | sed 's/^/  /' >&2
+            exit 1
+        fi
+    fi
+fi
 
 # Exclude flags, built once and reused by rsync (mirror) and diff (preview +
 # verify). Keeping both in lockstep is what lets the preview, the copy, and the
@@ -434,10 +561,11 @@ if [ "$DRY_RUN" -eq 1 ]; then
     fi
     echo ""
     if [ "$NO_BUMP" -eq 0 ]; then
-        closing_lines "$(bump_version "$CUR" "$BUMP" 2>/dev/null || echo '?')"
+        echo -e "${BLUE}▸ Then:${NC} commit and push main yourself, then ./release.sh publish (tags v${NEXT_VERSION}, creates the GitHub Release)"
     else
-        closing_lines "$CUR"
+        echo -e "${BLUE}▸ Publish:${NC} none (--no-bump mirrors only)"
     fi
+    echo ""
     echo -e "${YELLOW}Dry run complete. Re-run without --dry-run to apply.${NC}"
     exit 0
 fi
@@ -601,5 +729,10 @@ fi
 echo ""
 
 # ── Done ─────────────────────────────────────────────────────────────
-echo -e "${GREEN}${BOLD}✓ Shipped.${NC}"
-closing_lines "$(cat src/VERSION)"
+if [ "$NO_BUMP" -eq 1 ]; then
+    echo -e "${GREEN}${BOLD}✓ Mirrored.${NC} --no-bump publishes nothing."
+    exit 0
+fi
+echo -e "${GREEN}${BOLD}✓ v${NEW_VERSION} is ready.${NC} Next:"
+echo "  1. Review, commit and push main yourself"
+echo "  2. ./release.sh publish   (tags v${NEW_VERSION} and creates the GitHub Release)"

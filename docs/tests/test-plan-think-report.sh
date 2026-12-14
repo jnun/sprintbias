@@ -249,6 +249,13 @@ SHAPE_OUT="$(cd "$P" && bash -c 'source "$1/docs/sprintbias/lib.sh" && sprintbia
 run complete
 ok    "exits 0" [ "$RC" -eq 0 ]
 has   "stub saved the prompt"                 "$PROMPT" "PLAN SHAPE"
+# Task 919: lens 4 asks for tests on the member's own failure paths; a path
+# across members goes to the completing member, a suite-only one to the test task.
+has   "lens 4: the member's own failure paths" "$PROMPT" "Each way the member's own change can fail"
+has   "lens 4: a test on each own path"       "$PROMPT" "and its Done when names a test on that path."
+has   "lens 4: a cross-member path"           "$PROMPT" "A failure path that spans members goes in the **Tests** of the member that completes the flow"
+has   "lens 4: a suite-only path"             "$PROMPT" "one only the whole suite can show goes to the plan's test task, which runs the full suite last."
+lacks "lens 4: no unscoped test per path"     "$PROMPT" "a test covers that path"
 ok    "helper prints a Shape block" [ -n "$SHAPE_OUT" ]
 ok    "prompt carries the Shape block plan check prints, byte for byte" \
       grep -qF -- "$SHAPE_OUT" <<<"$PROMPT"
@@ -329,18 +336,26 @@ has   "its detail moves to the member first"  "$PROMPT_SRC" "after moving into t
 has   "clean-ups count as changes"            "$PROMPT_SRC" "Three clean-ups always count as changes."
 has   "an order note the shell computes goes" "$PROMPT_SRC" "an order or parallelism note restates what plan check computes"
 has   "a pass log is history"                 "$PROMPT_SRC" "a line about what a past pass found, folded or deleted is history git keeps"
-has   "efficient: each member names its edits on one Touching line" "$PROMPT_SRC" "names the files it will edit on one **Touching:** line under its header fields"
-has   "Depends on is the build order"         "$PROMPT_SRC" "Its **Depends on** line is its build order"
-has   "order is never traded for speed"       "$PROMPT_SRC" "Order is never traded for speed"
+# guards #921: the architect questions live once, in lib.sh, read by plan think and plan start.
+ARCH="$(sed -n '/^sprintbias_architect_rule() {/,/^}/p' "$ROOT/docs/sprintbias/lib.sh")"
+has   "the architect questions are one lib.sh fragment" "$ARCH" "sprintbias_architect_rule()"
+has   "…carrying the build policy line"      "$ARCH" "sprintbias_policy build"
+for _q in "**Elegant?**" "**Efficient to build?**" "**Provable?**" "**More antifragile than before?**"; do
+    has "…asking $_q" "$ARCH" "$_q"
+done
+has   "plan think reads the fragment"         "$PROMPT_SRC" '$(sprintbias_architect_rule)'
+has   "plan start's organize pass reads it too" "$(cat "$ROOT/docs/sprintbias/scripts/plan-start.sh")" '$(sprintbias_architect_rule)'
+lacks "plan think keeps no inline copy"       "$PROMPT_SRC" "**Efficient to build?**"
+has   "plan think's rendered prompt carries the questions" "$PROMPT" "**More antifragile than before?**"
+has   "efficient: each member names its edits on one Touching line" "$ARCH" "names the files it will edit on one **Touching:** line under its header fields"
+has   "Depends on is the build order"         "$ARCH" "Its **Depends on** line is its build order"
+has   "order is never traded for speed"       "$ARCH" "Order is never traded for speed"
 lacks "no chain-shortening rule"              "$PROMPT_SRC" "shorten the chain"
 lacks "no dropping a false edge for speed"    "$PROMPT_SRC" "drop a false edge"
 lacks "no fixing order to fit the shape"      "$PROMPT_SRC" "when the computed shape is wrong"
 has   "a Depends on changes only to match real order" "$PROMPT_SRC" "Change a **Depends on** line only to match the real build order"
 has   "workers update the planned Touching line" "$(cat "$ROOT/docs/sprintbias/lib.sh")" "update the one it has, or add it to ## Grounding, since"
 PROMPT_BODY="$(awk '/^PROMPT="You think/,/marker cannot be confused/' "$SCRIPT")"
-_words="$(wc -w <<<"$PROMPT_BODY" | tr -d ' ')"
-# The cap keeps the prompt concise: new wording pays for itself with a cut.
-ok    "prompt stays at or under 1800 words ($_words)" [ "$_words" -le 1800 ]
 has   "solve the problem before judging the plan" "$PROMPT_BODY" "Solve it before you judge the plan"
 has   "the agent checks its own analysis"     "$PROMPT_BODY" "**Check before you finish.**"
 for _w in "this repo" "release.sh" "src/" "CONTRIBUTING" "jnun"; do

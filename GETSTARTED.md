@@ -85,14 +85,14 @@ docs/tasks/done/      signed off
 
 Tasks enter `next/` through the readiness check: `work 12`, `plan start`, or `chat backlog`.
 For other moves, use `git mv SRC DEST || mv SRC DEST`. Plain `work` builds
-next/ forward: it builds, polishes what is in review and
-ends with what is yours to sign off. `./sprint.sh status` shows the board.
+next/ forward: it builds and tests each task, runs each plan's tests once
+its members land, and ends with what is yours to sign off. `./sprint.sh status` shows the board.
 
 ## Going further
 
 ```bash
 ./sprint.sh newplan "Auth" 12 13 14   # group tasks into a plan
-./sprint.sh work plan 7               # start, build and polish the whole plan
+./sprint.sh work plan 7               # start, build and test the whole plan
 ./sprint.sh ship plan 7            # sign off the whole plan: one y
 
 ./sprint.sh crew add lead "Holds the plan" --lead # several named AI sessions

@@ -2,7 +2,7 @@
 # gate-to-next.sh — Gate-review one task file into next/ (or kick it back).
 #
 # The only agent-callable shell entry that may place a task into next/. Every
-# other path into next/ (plan start, chat-folder [w], polish)
+# other path into next/ (plan start, chat-folder [w])
 # uses the same gate-lib helper. Raw git mv into next/ is not supported.
 #
 # Usage (from project root):

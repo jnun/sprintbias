@@ -50,16 +50,19 @@ setup() {
     STUB="$SANDBOX/stub-cli"
     cat > "$STUB" <<'STUBEOF'
 #!/usr/bin/env bash
-prompt=""
+prompt="" sys=""
 while [ $# -gt 0 ]; do
-  case "$1" in -p) prompt="$2"; shift 2 ;; *) shift ;; esac
+  case "$1" in -p) prompt="$2"; shift 2 ;; --append-system-prompt) sys="$2"; shift 2 ;; *) shift ;; esac
 done
 printf '%s\n=====\n' "$prompt" >> docs/tmp/prompts.log
+# The rules ride in the system prompt (#905): the step reads from both.
+all="$prompt
+$sys"
 for f in docs/tasks/doing/*.md docs/tasks/review/*.md docs/tasks/done/*.md; do
   [ -f "$f" ] || continue
-  case "$prompt" in
+  case "$all" in
     *"You are the breaker"*)
-      grep -qF "Task file: $f" <<<"$prompt" || continue
+      grep -qF "$f" <<<"$all" || continue
       [ "${STUB_BREAK:-fix}" = "crash" ] && exit 3
       if [ "${STUB_BREAK:-fix}" = "unfixed" ]; then
         grep -v '^\*\*Proof\*\*:' "$f" > "$f.tmp" && mv "$f.tmp" "$f"

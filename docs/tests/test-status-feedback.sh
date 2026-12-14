@@ -190,9 +190,26 @@ task "$B" done 41
 plan "$B" 5 STARTED 41
 ends_with "signed off: plan done N"      "$(check "$B" 5)" "Next: ./sprint.sh plan done 5"
 
+# A review/ task with no proof line is proven, never reworked (#896):
+# a task built before Proof lines has the finished work, so the next step runs its tests.
 task "$B" review 51
 plan "$B" 6 STARTED 51
-ends_with "unproven: work <id>"          "$(check "$B" 6)" "Next: ./sprint.sh work 51"
+out="$(check "$B" 6)"
+has   "unproven: Needs you names proof"  "$out" "→ ./sprint.sh proof 51 \"<cmd>\""
+lacks "unproven: never work <id>"        "$out" "work 51"
+ends_with "unproven, no tests: proof placeholder" "$out" "Next: ./sprint.sh proof 51 \"<cmd>\""
+task "$B" review 52 "**Tests**: docs/tests/x.sh"
+plan "$B" 9 STARTED 52
+out="$(check "$B" 9)"
+has   "unproven with Tests: Needs you"   "$out" "→ ./sprint.sh proof 52"
+ends_with "unproven with Tests: bare proof" "$out" "Next: ./sprint.sh proof 52"
+# Tests none: one quoted command per test backticked on Done when, duplicates
+# dropped; a sprint.sh call and a doc path are no test.
+printf '# Task 53: t\n\n**Depends on**: none\n**Tests**: none\n\n## Done when (automated)\n\n- [ ] a `bash docs/tests/a.sh --only x` and `docs/tests/b.sh`\n- [ ] b `./docs/tests/a.sh --only x`, `./sprint.sh status`, `docs/project.md`\n' \
+    > "$B/docs/tasks/review/53-t.md"
+plan "$B" 10 STARTED 53
+ends_with "unproven, Done when tests: one per test" "$(check "$B" 10)" \
+    "Next: ./sprint.sh proof 53 \"bash docs/tests/a.sh --only x\" \"bash docs/tests/b.sh\""
 
 plan "$B" 7 DRAFT
 ends_with "empty plan: chat plan N"      "$(check "$B" 7)" "Next: ./sprint.sh chat plan 7"
@@ -277,7 +294,15 @@ ends_with "early end landed: promote N"  "$out" "Next: ./sprint.sh ship 28"
 out="$(st1 8)"
 has   "unproven: Tests when no proof"    "$out" "Tests:       docs/tests/x.sh"
 has   "unproven: cause record"           "$out" "#8     unproven: in review/ with no **Proof**: line"
-ends_with "review unproven: work N"      "$out" "Next: ./sprint.sh work 8"
+has   "unproven: cause names proof"      "$out" "→ ./sprint.sh proof 8"
+lacks "unproven: never work N"           "$out" "work 8"
+ends_with "review unproven: proof N"     "$out" "Next: ./sprint.sh proof 8"
+tf review 17 $'**Depends on**: none\n**Tests**: none' $'## Done when (automated)\n\n- [ ] it works `bash docs/tests/x.sh`'
+ends_with "unproven, Done when test: proof it" "$(st1 17)" "Next: ./sprint.sh proof 17 \"bash docs/tests/x.sh\""
+tf review 18 $'**Depends on**: none\n**Tests**: none' "$DW"
+out="$(st1 18)"
+has   "unproven, no test: cause placeholder" "$out" "→ ./sprint.sh proof 18 \"<cmd>\""
+ends_with "unproven, no test: proof placeholder" "$out" "Next: ./sprint.sh proof 18 \"<cmd>\""
 
 out="$(st1 9)"
 has   "held: waits on its fix"           "$out" "in review, but waits on fix #10"

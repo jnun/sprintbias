@@ -42,9 +42,9 @@ assert_eq "12 done by an earlier run: 13 (one behind it) leads" "13 10 11 14" "$
 chain_queue; run_order 14 >/dev/null
 assert_eq "work 14 runs 12, 13, then 14" "12 13 14" "$(order_of)"
 
-# BREAK=plan end to end (task 587, 668): a plan chain runs no breaker and no
-# audit, and the dependent launches on the poll its prerequisite lands.
-echo "BREAK=plan: a plan member lands on proof and its dependent launches at once"
+# A plan chain end to end (task 911): each member gets its own breaker and no
+# audit, and the dependent launches once its prerequisite lands.
+echo "A plan member gets its breaker at landing, and its dependent launches after it lands"
 order_setup; otask 20; otask 21 20
 mkdir -p "$ORDERBOX/docs/plans"
 printf '# Plan 7: probe\n\n## Member tasks\n\n- #20\n- #21\n' > "$ORDERBOX/docs/plans/7-probe.md"
@@ -56,7 +56,8 @@ out="$( (cd "$ORDERBOX" && SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$ORDERBOX/stub-c
     SPRINTBIAS_PROGRESS_SECS=0 SPRINTBIAS_RETRIES=0 SPRINTBIAS_ATTEMPT_TIMEOUT=0 \
     env -u SPRINTBIAS_FAST -u SPRINTBIAS_BREAK bash docs/sprintbias/scripts/work.sh --jobs 2 </dev/null 2>&1) || true)"
 lno() { printf '%s\n' "$out" | grep -nF -- "$1" | head -1 | cut -d: -f1; }
-assert_eq "no breaker runs on either plan member" "0" "$(printf '%s\n' "$out" | grep -c 'Breaker: running' || true)"
+# guards (#911): plan members landed with no adversarial pass once polish retired.
+assert_eq "the breaker runs on each plan member" "2" "$(printf '%s\n' "$out" | grep -c 'Breaker: running' || true)"
 assert_eq "no AI audit on a plan member" "0" "$(printf '%s\n' "$out" | grep -c 'Audit: running\|Read-only audit' || true)"
 assert_eq "20 lands, then 21 launches" "yes" \
     "$([ -n "$(lno 'Launched 2/2: 21-item.md')" ] && [ "$(lno 'Complete → docs/tasks/review/20-item.md')" -lt "$(lno 'Launched 2/2: 21-item.md')" ] && echo yes || echo no)"

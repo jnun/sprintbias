@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Test: the trimmed manual (tasks 517, 713) stays lean, positive and accurate.
 #
-#   1. Budget: at most 2,500 words; "never/do not/don't" on at most 2 lines;
-#      no maintainer-only text; one glossary, one line per term, each term
-#      defined there once; the deleted sections stay gone.
+#   1. Lean: no maintainer-only text; one glossary, one line per term, each
+#      term defined there once; the deleted sections stay gone. Clarity holds
+#      the manual, not a word count: test-policy.sh checks its negation-led
+#      lines by doc-style.md ## Instructions.
 #   2. Retired ideas stay gone: --why, the old live plan-state words.
 #   3. Pointers resolve: every docs/ path the manual names exists, every
 #      `help <cmd>` it sends a reader to has a page, every config key it
@@ -31,11 +32,7 @@ file_has() { if grep -qiE -- "$3" "$2"; then ok "$1"; else bad "$1 (missing /$3/
 
 flat="$(tr '\n' ' ' < "$MAN" | tr -s ' ')"
 
-echo "1. Budget"
-words=$(wc -w < "$MAN" | tr -d ' ')
-if [ "$words" -le 2500 ]; then ok "manual is $words words (<= 2500)"; else bad "manual is $words words (> 2500)"; fi
-nevers=$(grep -ciE '\bnever\b|\bdo not\b|\bdon.t\b' "$MAN" || true)
-if [ "$nevers" -le 2 ]; then ok "never-lines: $nevers (<= 2 listed)"; else bad "never-lines: $nevers (> 2)"; fi
+echo "1. Lean"
 if grep -nE 'ship\.sh|release\.sh|`src/|CONTRIBUTING|this repo' "$MAN" >/dev/null; then bad "maintainer text in manual"; else ok "no maintainer text"; fi
 # One glossary: the Words used here block, one physical line per term, and
 # each term it defines is bolded as a definition nowhere else in the manual.
@@ -53,7 +50,7 @@ done
 for h in '## Principles' '## Solo' '## Creating work' '## The run journal' '## Installing' '## Distinctions'; do
   if grep -qxF -- "$h" "$MAN"; then bad "deleted section is back: $h"; else ok "gone: $h"; fi
 done
-if grep -qF 'build, test, adjust, resolve, fix, submit, in that order;' "$MAN" \
+if grep -qF 'check each piece as it is built, fix what fails,' "$MAN" \
    && grep -qF '`docs/sprintbias/guides/test.md`' "$MAN" && ! grep -qF '**Edge cases** (' "$MAN"; then
   ok "Test loop / Edge cases is one pointer to test.md"
 else bad "Test loop / Edge cases is restated, or its test.md pointer is gone"; fi
@@ -121,7 +118,7 @@ file_has "help chat: folder-sweep card"      "$SRC/help/chat.md"    'NEEDS UPDAT
 file_has "help work: shared files and small tasks" "$SRC/help/work.md" 'PARALLEL_SHARED_FILES'
 file_has "help work: SPRINTBIAS_SLOT"        "$SRC/help/work.md"    'SPRINTBIAS_SLOT'
 file_has "guide build: Consequence calls"    "$SRC/guides/build.md" 'Consequence'
-file_has "guide test: loop steps"            "$SRC/guides/test.md"  'Build the smallest testable outcome'
+file_has "guide test: loop steps"            "$SRC/guides/test.md"  'Build each Done when item and run its targeted check'
 file_has "guide test: edge classes"          "$SRC/guides/test.md"  'Empty, one, many, malformed'
 file_has "lib.sh: run journal events"        "$SRC/lib.sh"          "^  \`session_started\`"
 file_has "GETSTARTED: install and update"    "$REPO/GETSTARTED.md"  'Run it again any time to update'

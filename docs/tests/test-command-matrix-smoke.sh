@@ -147,7 +147,7 @@ A rough idea waiting in the backlog.
 - [ ] Someday
 EOF
 
-    # A task in review/ — the `polish <file>` target.
+    # A task in review/.
     cat > "$TMPDIR/docs/tasks/review/61-review-beta.md" << 'EOF'
 # Task 61: Review beta
 
@@ -303,12 +303,6 @@ expect_ai "work <unvetted next/ id> (gates it)" work 63
 # **Tests** field → skipped, stays in review/, exit 0 — no provider banner.
 expect_noai "ship"               ship
 
-# ── polish — post-work quality, each argument shape ──
-echo "Polish modes:"
-# Bare polish: nothing landed with a proof line, so nothing to polish (no AI).
-expect_noai "polish (nothing landed)"  polish
-expect_ai "polish <task> (the pass)"   polish docs/tasks/review/61-review-beta.md
-
 # ── look — read, don't mutate (non-AI) ──
 echo "Look family — read-only, no AI banner:"
 expect_noai "status"          status
@@ -337,7 +331,8 @@ for _pair in "align:./sprint.sh plan think" "newtest:./sprint.sh newtask" \
              "shell:./setup.sh (it offers the AI status line)" \
              "model:./sprint.sh config show" "fast:./sprint.sh config set FAST on" \
              "agents:./sprint.sh crew" "gate:./sprint.sh work <id>" \
-             "polish --code:./sprint.sh polish <id>" \
+             "polish:./sprint.sh work plan N (its test task) or ./sprint.sh ship <id> (the breaker)" \
+             "work --safe:./sprint.sh work --no-break" \
              "ship --audit:./sprint.sh ship <id>"; do
     _cmd="${_pair%%:*}"; _want="${_pair#*:}"
     # shellcheck disable=SC2086  # a retired flag form is the command plus its flag
