@@ -550,6 +550,18 @@ case "${STUB_ORG:-good}:$repair" in
     sed -i.b '/the page renders/d' docs/tasks/backlog/202-m.md && rm -f docs/tasks/backlog/202-m.md.b
     printf '\n## Decided\n\n- Decided: #202 builds on #201, because both change the page\n' >> docs/plans/50-walk.md
     stub_end ORGANIZED "organized" ;;
+  part*:0)
+    t backlog/201-m.md Tests "bash t/ios.sh"; t backlog/201-m.md "Depends on" none
+    t backlog/202-m.md Tests "bash t/b.sh"; t backlog/202-m.md "Depends on" 201
+    stub_end ORGANIZED "organized" ;;
+  suite*:0)
+    t backlog/201-m.md Tests "bash t/run-all.sh"; t backlog/201-m.md "Depends on" none
+    t backlog/202-m.md Tests "bash t/b.sh"; t backlog/202-m.md "Depends on" 201
+    stub_end ORGANIZED "organized" ;;
+  suite-fix:1|part-fix:1)
+    printf '%s' "$prompt" > docs/tmp/org-repair
+    t backlog/201-m.md Tests "bash t/a.sh"
+    stub_end ORGANIZED "organized" ;;
   cycle*:*)
     t backlog/201-m.md Tests "bash t/a.sh"; t backlog/201-m.md "Depends on" 202
     t backlog/202-m.md Tests "bash t/b.sh"; t backlog/202-m.md "Depends on" 201
@@ -615,6 +627,35 @@ lacks "…with no failed check" "$OUT" "Organize check failed"
 org_board
 STUB_ORG=none start
 has "a pass that leaves a member with no targeted check is repaired, then stops" "$OUT" "✗ Organize check failed: #201 has no targeted check on its **Tests** line"
+is "…with exit 1" "$RC" "1"
+# guards #958: a member whose **Tests** named only the whole suite ran the full suite as its proof.
+SUITE_ONLY="#201 names only the whole suite on its **Tests** line → name the targeted test that proves it"
+org_board; printf 'TEST_SUITE=bash t/run-all.sh\n' > "$B/docs/sprintbias.conf"
+printf '# Map\n\n## Commands\n\n**Test one:** `bash t/test-<name>.sh` — one script\n' > "$B/docs/project.md"
+STUB_ORG=suite-fix start
+has "a suite-only member goes to the repair turn, with the map's Test one form" "$(cat "$B/docs/tmp/org-repair")" "$SUITE_ONLY (the map's **Test one:** form: bash t/test-<name>.sh)"
+is "…which fixes it, and the start goes on" "$RC" "0"
+lacks "…with no warning" "$OUT" "⚠ $SUITE_ONLY"
+org_board; printf 'TEST_SUITE=bash t/run-all.sh\n' > "$B/docs/sprintbias.conf"
+STUB_ORG=suite start
+is "a suite-only member left after the repair turn: one repair turn" "$(calls)" "2"
+has "…warns" "$OUT" "⚠ $SUITE_ONLY"
+lacks "…fails nothing" "$OUT" "Organize check failed"
+is "…and plan start goes on" "$RC" "0"
+has "…into next/" "$(ls "$B/docs/tasks/next/")" "201-m.md"
+# guards #965: a member whose **Tests** named only ios_test.sh, a script the wrapper suite runs,
+# passed as targeted and ran half the suite as its proof.
+org_board; printf 'TEST_SUITE=bash t/suite.sh
+TEST_ROOTS=t
+' > "$B/docs/sprintbias.conf"
+mkdir -p "$B/t"; printf '#!/usr/bin/env bash
+bash t/api.sh && bash t/ios.sh
+' > "$B/t/suite.sh"; : > "$B/t/api.sh"; : > "$B/t/ios.sh"
+STUB_ORG=part-fix start
+has "a member naming only a suite part goes to the repair turn" "$(cat "$B/docs/tmp/org-repair")" "$SUITE_ONLY"
+is "…which fixes it, and the start goes on" "$RC" "0"
+lacks "…with no warning" "$OUT" "⚠ $SUITE_ONLY"
+rm -rf "$B/t"
 org_board
 STUB_ORG=error start
 has "an AI session that errors prints one warning" "$OUT" "⚠ The organize pass returned no result; plan start goes on"

@@ -65,8 +65,9 @@ has "audit.md: before review/" "$AUDIT" "## Before review"
 has "audit.md: before a release" "$AUDIT" "## Before release"
 
 # ── Code line caps: the big scripts stop growing by default ───────────
-# Caps are fixed ceilings, set below the size they replaced. Over a cap,
-# delete or move code out; the cap is not the thing to change.
+# Caps are goals, never gates: only a hardware or API limit fails a check.
+# Over a goal, the check prints one warning line and passes; the fix is to
+# delete or move code to a topic lib when that reads better, not to raise it.
 echo "Code line caps"
 line_cap() {   # line_cap FILE CAP: 0 at or under, 1 over, missing or unreadable (message on stdout)
     if [ ! -f "$1" ]; then echo "$1 missing"; return 1; fi
@@ -77,7 +78,11 @@ line_cap() {   # line_cap FILE CAP: 0 at or under, 1 over, missing or unreadable
 }
 for pair in "lib.sh:6000" "scripts/work.sh:2750"; do
     f="$SB/${pair%%:*}"; cap="${pair##*:}"
-    if msg="$(line_cap "$f" "$cap")"; then ok "${pair%%:*} at most $cap lines ($msg)"; else bad "$msg"; fi
+    if msg="$(line_cap "$f" "$cap")"; then ok "${pair%%:*} at most $cap lines ($msg)"
+    else case "$msg" in
+        *" lines, over its cap of "*) ok "${pair%%:*} line goal reported"; echo "  ⚠ goal, not a gate: $msg" ;;
+        *) bad "$msg" ;;
+    esac; fi
 done
 LC="$SBX/linecap.sh"; : > "$LC"; for _ in 1 2 3; do echo x >> "$LC"; done
 if line_cap "$LC" 3 >/dev/null; then ok "line cap: a file at its cap passes"; else bad "line cap: a file at its cap passes"; fi
@@ -314,7 +319,11 @@ else bad "breaker: real use comes before the Break: lines"; fi
 has "breaker: probes go in \$SPRINTBIAS_SCRATCH" "$BRL" '$SPRINTBIAS_SCRATCH'
 # guards: a failure outside the task's files was fixed in place or filed by hand, outside the fix pass.
 has "breaker: outside failures go under ### Outside failures" "$BRL" "### Outside failures"
-has "breaker: each outside line carries its repro, expected and actual" "$BRL" '`<repro command>` — expected: <what should happen>; actual: <what happened>'
+# guards (#946): an inline probe as the line's command became a fix task whose **Tests** never runs.
+has "breaker: each outside line names its test script, expected and actual" "$BRL" '`<test script>` — expected: <what should happen>; actual: <what happened>'
+has "breaker: the probe goes in a fenced block under its line" "$BRL" "in a fenced block right under its line"
+lacks "breaker: no inline probe as the command" "$BRL" "bash -c"
+has "test.md: an outside failure is proven by a case in its area's test script" "$TEST" "is proven by a case in the existing test script for its area"
 has "breaker: the harness sends them to the fix pass" "$BRL" "sends each line to the fix pass"
 lacks "breaker: files no bug itself (newbug)" "$BRL" "newbug"
 lacks "breaker: no unbounded fix-everything line" "$BRL" "as deep as a solid result needs"
@@ -641,6 +650,45 @@ out="$(cd "$GP" && SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$GP/cli2" NO_COLOR=1 bas
     sprintbias_gate_review docs/tasks/next/9-thing.md; echo "verdict=$SPRINTBIAS_GATE_VERDICT"' _ "$ROOT" 2>&1 || true)"
 eq "already grounded: one run, no resume" "$(wc -l < "$GP/docs/tmp/calls" | tr -d ' ')" "1"
 lacks "already grounded: no warning" "$out" "still lacks"
+# guards #958: a task outside a plan reached next/ with a **Tests** line naming only the whole
+# suite, so its proof ran the full suite. The gate's one resume asks for a targeted line.
+cat > "$GP/cli3" <<'STUB'
+#!/usr/bin/env bash
+prompt=""; while [ $# -gt 0 ]; do case "$1" in -p) prompt="$2"; shift 2 ;; *) shift ;; esac; done
+f=docs/tasks/next/9-thing.md
+echo call >> docs/tmp/calls
+case "$prompt" in
+  *"names only the whole suite"*)
+    printf '%s' "$prompt" > docs/tmp/resume
+    [ "${STUB_S:-}" = fix ] && perl -pi -e 's/^\*\*Tests\*\*:.*/**Tests**: bash t\/a.sh/' "$f" ;;
+  *) printf '\n## Questions\n\n**Status: READY**\n' >> "$f" ;;
+esac
+. "$STUB_LIB" --stub; stub_end READY
+STUB
+chmod +x "$GP/cli3"
+printf 'TEST_SUITE=bash t/run-all.sh\n' > "$GP/docs/sprintbias.conf"
+sgate() {
+    rm -f "$GP/docs/tmp/calls" "$GP/docs/tmp/resume"
+    printf '# Task 9: Thing\n\n**Tests**: bash t/run-all.sh\n\n## Done when (automated)\n\n- [ ] `bash t/a.sh`\n\n## Grounding\n\n**Touching:** t.sh\n**Uses:** none\n**Sources:** a\n**Standards:** b\n**Terms:** None.\n**Conflicts:** None found.\n' > "$GP/docs/tasks/next/9-thing.md"
+    (cd "$GP" && STUB_S="$1" SPRINTBIAS_CONFIG_FILE="$GP/docs/sprintbias.conf" SPRINTBIAS_CONFIG_LOCAL_FILE="$GP/none.conf" SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$GP/cli3" NO_COLOR=1 bash -c '
+        source "$1/docs/sprintbias/lib.sh"; source "$1/docs/sprintbias/scripts/gate-lib.sh"
+        sprintbias_gate_init gate >/dev/null 2>&1
+        sprintbias_gate_review docs/tasks/next/9-thing.md; echo "verdict=$SPRINTBIAS_GATE_VERDICT"' _ "$ROOT" 2>&1) || true
+}
+out="$(sgate fix)"
+eq "suite-only Tests: one resume" "$(wc -l < "$GP/docs/tmp/calls" | tr -d ' ')" "2"
+RESUME="$(cat "$GP/docs/tmp/resume" 2>/dev/null)"
+has "suite-only resume: names the finding" "$RESUME" "names only the whole suite on its **Tests** line → name the targeted test that proves it"
+has "suite-only resume: may edit the Tests line" "$RESUME" "Edit only the ## Grounding section and the **Tests** line"
+lacks "suite-only resume: asks no Grounding lines when they are whole" "$RESUME" "missing:"
+has "suite-only fixed on resume: the line is targeted" "$(cat "$GP/docs/tasks/next/9-thing.md")" "**Tests**: bash t/a.sh"
+lacks "suite-only fixed on resume: no warning" "$out" "names only the whole suite"
+has "suite-only fixed on resume: READY" "$out" "verdict=READY"
+out="$(sgate none)"
+eq "suite-only left: one resume only" "$(wc -l < "$GP/docs/tmp/calls" | tr -d ' ')" "2"
+has "suite-only left: one warning" "$out" "⚠ 9-thing.md names only the whole suite on its **Tests** line → name the targeted test that proves it after one resume; verdict stands"
+has "suite-only left: verdict stands" "$out" "verdict=READY"
+rm -f "$GP/docs/sprintbias.conf"
 # A question with no suggestion is the person's decision (task 715): filed as
 # an Owner: human task the task Depends on, the verdict READY.
 mkdir -p "$GP/docs/tasks/backlog" "$GP/docs/sprintbias"

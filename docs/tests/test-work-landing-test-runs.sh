@@ -13,6 +13,9 @@
 #   2. Each counted task writes one test_runs event to the run journal with
 #      its counts and one field per script.
 #   3. A missing log reads skipped, never an error.
+#   4. A script word with an unexpanded $ (a for loop, ${…}, $(…), `…`, direct,
+#      bash, bash -c, pytest) counts as one (script loop) key, in neither total;
+#      a $ only in the folder of a whole-codebase script still reads whole.
 #
 # Sandboxed in a temp dir with a stub CLI; no live AI. Shared setup:
 # lib-work-landing.sh. Discovered by run-all.sh.
@@ -84,6 +87,82 @@ out="$(cd "$SANDBOX" && bash -c '
     WORKING_DIR=docs/tasks/doing; _task_where() { :; }
     _test_runs_step 700-item.md docs/tmp/no-such-log.json; echo "rc=$?"' _ "$REPO" 2>&1)"
 is    "missing log: skipped, exit 0" "$out" "$(printf '  · Test runs: skipped — not counted\nrc=0')"
+
+echo "Test 4: a script word with an unexpanded \$ counts as one (script loop)"
+setup
+mktests
+for id in 210 220 230; do task next "$id"; done
+# 210: a for loop over two scripts, ${…}, $(…), `…`, direct and bash -c forms, one plain path.
+STUB_CMDS_210="$(printf '%s\n' \
+    'for t in t-pass t-fail; do bash docs/tests/$t.sh; done' \
+    'bash ${dir}/x.sh' 'bash $(pwd)/docs/tests/x.sh' 'bash `pwd`/docs/tests/x.sh' \
+    'docs/tests/$t.sh' "bash -c 'bash docs/tests/\$t.sh'" 'bash docs/tests/t-pass.sh')"
+STUB_CMDS_220='for t in a b; do bash docs/tests/$t.sh; done'
+# 230 (breaker): a pytest loop, the suite run through a $PWD folder, and a quoted '$(' and '`'.
+STUB_CMDS_230="$(printf '%s\n' 'for f in a b; do pytest tests/test_$f.py; done' 'bash "$PWD/docs/tests/run-all.sh"' \
+    "grep -n '\$(' x.sh; bash docs/tests/t-pass.sh" "grep -n '\`' x.md && bash docs/tests/t-fail.sh")"
+export STUB_CMDS_210 STUB_CMDS_220 STUB_CMDS_230
+out="$(run_work)"
+unset STUB_CMDS_210 STUB_CMDS_220 STUB_CMDS_230
+j="$(cat "$SANDBOX"/docs/tmp/run-work-*.jsonl 2>/dev/null || true)"
+ev210="$(grep '"event":"test_runs","task":"210-item.md"' <<<"$j" || true)"
+ev220="$(grep '"event":"test_runs","task":"220-item.md"' <<<"$j" || true)"
+ev230="$(grep '"event":"test_runs","task":"230-item.md"' <<<"$j" || true)"
+# - fail: a loop journals a script named docs/tests/$t.sh that does not exist.
+has   "loop: one (script loop) key per run" "$ev210" '"(script loop)":"6"'
+lacks "loop: no literal \$t script key" "$ev210" 'docs/tests/$t.sh'
+# - fail: $(pwd)/x.sh splits and counts a stray /docs/tests/x.sh run.
+lacks "loop: \$(…) stays one word" "$ev210" 'x.sh'
+# - fail: a loop over suite scripts reads as targeted.
+has   "loop: in neither total, plain path as today" "$ev210" '"targeted":"1","whole":"0"'
+has   "loop: plain path key unchanged" "$ev210" '"docs/tests/t-pass.sh":"1"'
+has   "loop: the line names the loop" "$out" "  · Test runs: counted — 1 targeted · 0 whole-codebase · (script loop) ×6"
+# - fail: a session whose only test runs are loops reads none.
+has   "loop only: the for loop journals the key" "$ev220" '"(script loop)":"1"'
+lacks "loop only: no literal script key" "$ev220" '$t.sh'
+has   "loop only: the line names the loop" "$out" "  · Test runs: counted — 0 targeted · 0 whole-codebase · (script loop) ×1"
+# - fail (breaker): a pytest loop journals tests/test_$f.py as a targeted file.
+has   "pytest loop: the loop key" "$ev230" '"(script loop)":"1"'
+lacks "pytest loop: no literal \$f key" "$ev230" 'test_$f'
+# - fail (breaker): bash "$PWD/docs/tests/run-all.sh" hides a whole-codebase run as a loop.
+has   "suite through \$PWD: still whole" "$ev230" '"targeted":"2","whole":"1"'
+has   "suite through \$PWD: keyed by its name" "$ev230" '"run-all.sh":"1"'
+# - fail (breaker): a quoted, unclosed $( or ` swallows the rest of the line and its test run.
+has   "quoted \$( : the run after it counts" "$ev230" '"docs/tests/t-pass.sh":"1"'
+has   "quoted backtick: the run after it counts" "$ev230" '"docs/tests/t-fail.sh":"1"'
+
+echo "Test 5: a script the suite runs, with no filter, counts as whole (#965)"
+setup
+mkdir -p "$SANDBOX/docs/tests" "$SANDBOX/tools"
+printf '#!/usr/bin/env bash\nDIR="$(dirname "$0")"\nbash "$DIR/api_test.sh" && bash docs/tests/ios_test.sh\n' > "$SANDBOX/docs/tests/suite.sh"
+for s in api_test.sh ios_test.sh t-pass.sh; do : > "$SANDBOX/docs/tests/$s"; done
+printf 'TEST_SUITE=bash docs/tests/suite.sh\n' > "$SANDBOX/docs/sprintbias.conf"
+counts() {  # counts CMD... -> the Test runs line for one session that ran CMD...
+    local c i=0
+    : > "$SANDBOX/docs/tmp/tr.jsonl"
+    for c in "$@"; do
+        i=$((i + 1))
+        python3 -c 'import json, sys; print(json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": sys.argv[1], "name": "Bash", "input": {"command": sys.argv[2]}}]}}))' \
+            "t$i" "$c" >> "$SANDBOX/docs/tmp/tr.jsonl"
+    done
+    (cd "$SANDBOX" && SPRINTBIAS_CONFIG_FILE="$SANDBOX/docs/sprintbias.conf" bash -c '
+        source "$1/docs/sprintbias/lib.sh"; source "$1/docs/sprintbias/scripts/work-lib.sh"
+        _step_line() { echo "  $1 $2: $3 — $4"; }
+        WORKING_DIR=docs/tasks/doing; _task_where() { :; }
+        _test_runs_step 700-item.md docs/tmp/tr.jsonl' _ "$REPO" 2>&1)
+}
+# - fail (#965): a run of the 13-minute ios_test.sh the suite wraps counted as targeted.
+is    "suite parts, no filter: whole" "$(counts 'bash docs/tests/ios_test.sh' 'bash docs/tests/api_test.sh')" \
+      "  · Test runs: counted — 0 targeted · 2 whole-codebase (ios_test.sh ×1, api_test.sh ×1)"
+# - fail: one filtered case of a suite part reads as the whole suite.
+is    "suite part with a filter, other script: targeted" \
+      "$(counts 'bash docs/tests/ios_test.sh --only Login' 'bash docs/tests/t-pass.sh')" \
+      "  · Test runs: counted — 2 targeted · 0 whole-codebase"
+# - fail: a suite command with no readable script changes how runs count.
+printf 'TEST_SUITE=npm test\n' > "$SANDBOX/docs/sprintbias.conf"
+is    "npm test suite: a part counts as today" "$(counts 'bash docs/tests/ios_test.sh')" \
+      "  · Test runs: counted — 1 targeted · 0 whole-codebase"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

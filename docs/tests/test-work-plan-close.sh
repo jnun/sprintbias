@@ -12,6 +12,12 @@
 #      task's result and the fix tasks it filed; ship plan:N reads the test task alone.
 #  13. Every fan-out worker, the breaker's emit prompt included, carries the no-nesting rule.
 #  14. A spawned chain worker reports the next id back; the top level launches it.
+#  15. (#969) work plan N that starts its own plan runs the test task plan start
+#      added in the same run, and queues each id once.
+#  16. (#976) The test task runs after a follow-on that joined mid-run lands; a member
+#      with no task file holds it, named in the run's wait line and in plan check.
+#  17. (#971) Emit mode hands the test task back to the harness as one command, last; the
+#      command holds on unlanded members, files fixes red, and starts no AI session.
 #
 # Stops, no suite, and plan growth: test-work-plan-close-stop.sh.
 #
@@ -344,6 +350,158 @@ for t in claude-code grok-build; do
   has   "$t work emit: the worker builds a missing piece itself" "$out" "Build a missing piece yourself"
   hasnt "$t work emit: no fast spawn line" "$out" "Start a subagent"
 done
+
+echo "Test 15: (#969) work plan N that starts its plan runs its test task in the same run"
+# p2_board -> plan 2 (READY) with #301 and #302 in backlog/ and a suite that passes.
+p2_board() {
+  board
+  echo 'echo ok' > "$B/src/bug.sh"
+  mk 302 backlog 2
+  printf -- '- #302 — d\n' >> "$B/docs/plans/2-two.md"
+  (cd "$B" && git add -A && git -c user.email=t@t -c user.name=t commit -qm p2)
+}
+# started ID -> how many times this board's run journals started task ID.
+started() { cat "$B"/docs/tmp/run-*.jsonl 2>/dev/null | grep '"event":"task_started"' | grep -c "\"task\":\"$1-" || true; }
+p2_board
+out="$(run work plan 2 --no-break)"
+tt="$(ls "$B"/docs/tasks/*/*-tests-for-plan-2-*.md 2>/dev/null | head -1 || true)"
+TT="$(basename "${tt:-x-}" | cut -d- -f1)"
+# guards: the run read plan 2's members before plan start added the test task, so it ended with the test task in next/.
+has "the run starts the plan itself" "$out" "Plan 2 has members in backlog/ — starting it first."
+[ -n "$tt" ] && ok "…plan start adds the test task" || bad "…plan start adds the test task ($(ls "$B"/docs/tasks/*/))"
+eq  "both members land in review/ in one run" "$(ls "$B"/docs/tasks/review/ | grep -cE '^30[12]-' || true)" "2"
+has "…and so does the test task" "$tt" "/docs/tasks/review/"
+has "…run by the harness, with no session" "$out" "#$TT is the plan's test task: the harness runs its tests, no AI session."
+hasnt "…in no second run" "$out" "./sprint.sh work plan 2   # carry on"
+eq  "…each member started once" "$(started 301)$(started 302)" "11"
+# guards: a re-read list queued the test task twice, or a test task made before start came in again.
+eq  "…the test task started once" "$(started "$TT")" "1"
+p2_board
+run plan start 2 --commit-only >/dev/null
+tt="$(ls "$B"/docs/tasks/next/*-tests-for-plan-2-*.md 2>/dev/null | head -1 || true)"; TT="$(basename "${tt:-x-}" | cut -d- -f1)"
+mv "$B/docs/tasks/next/302-thing-302.md" "$B/docs/tasks/backlog/"
+out="$(run work plan 2 --no-break)"
+has "a test task made before this start: plan start runs again" "$out" "Plan 2 has members in backlog/ — starting it first."
+eq  "…still one test task" "$(ls "$B"/docs/tasks/*/ | grep -c 'tests-for-plan-2-')" "1"
+eq  "…started once" "$(started "$TT")" "1"
+has "…and it lands in the same run" "$(ls "$B"/docs/tasks/review/)" "$TT-"
+
+echo "Test 16: (#976) the test task runs after every member, a mid-run joiner included; a missing one holds it"
+# ok_board -> plan 1 (#101, #102 in next/) with a suite that passes, started: its test task in next/.
+ok_board() {
+  board
+  echo 'echo ok' > "$B/src/bug.sh"
+  (cd "$B" && git add -A && git -c user.email=t@t -c user.name=t commit -qm ok)
+  run plan start 1 --commit-only >/dev/null
+  tt="$(ls "$B"/docs/tasks/next/*-tests-for-plan-1-*.md 2>/dev/null | head -1 || true)"; TT="$(basename "${tt:-x-}" | cut -d- -f1)"
+}
+# first_start ID -> the journal line where task ID first started (0 = never).
+first_start() { cat "$B"/docs/tmp/run-*.jsonl 2>/dev/null | grep -n '"event":"task_started"' | grep "\"task\":\"$1-" | head -1 | cut -d: -f1 || true; }
+ok_board
+# #101's worker files #450, a follow-on on plan 1 that builds on it.
+cat > "$TMP/hook-$N.sh" <<'HOOK'
+if [ "$step" = worker ] && [ "$id" = 101 ]; then
+  printf '# Task 450: Follow on\n\n**Plan**: 1\n**Parent**: 101\n**Depends on**: 101\n\n## Problem\n\nX\n\n## Done when (automated)\n\n- [ ] `true`\n\n## Questions\n\n**Status: READY**\n' > docs/tasks/next/450-follow-on.md
+fi
+HOOK
+stub_cli "$TMP/stubf-$N" "$TMP/hook-$N.sh"
+STUB0="$STUB"; STUB="$TMP/stubf-$N"
+out="$(run work plan 1 --no-break)"
+STUB="$STUB0"
+# guards: a follow-on joined while the test task waited, and the plan's tests passed with it unbuilt.
+has "a follow-on joins the run" "$out" "#101 continued as #450 (joins this run"
+has "…and the plan's member list" "$(cat "$B/docs/plans/1-one.md")" "- #450"
+has "…it lands in review/" "$(ls "$B"/docs/tasks/review/)" "450-follow-on.md"
+f450="$(first_start 450)"; ftt="$(first_start "$TT")"
+[ -n "$f450" ] && [ -n "$ftt" ] && [ "$f450" -lt "$ftt" ] && ok "…and starts before the test task's pass" \
+  || bad "…and starts before the test task's pass (450 at ${f450:-never}, #$TT at ${ftt:-never})"
+has "…which lands in the same run" "$(ls "$B"/docs/tasks/review/)" "$TT-"
+ok_board
+printf -- '- #499 — gone\n' >> "$B/docs/plans/1-one.md"
+out="$( (cd "$B" && bash sprint.sh plan check 1 </dev/null 2>&1) || true)"
+# guards: plan check showed the test task ready while members it waits on were unbuilt or gone.
+has "plan check names the unlanded members the test task waits on, a missing one as missing" \
+  "$out" "waits on #101 (next/), #102 (next/), #499 (missing/)"
+out="$(run work plan 1 --no-break)"
+# guards: a member with no task file was read as archived and the plan's tests ran over the gap.
+has "a missing member holds the test task, named in the wait line" "$out" "⏸ #$TT waits: the plan's tests run once every member lands — #499 (missing/)"
+eq  "…the others land" "$(ls "$B"/docs/tasks/review/ | grep -cE '^10[12]-' || true)" "2"
+has "…the test task stays in next/" "$(ls "$B"/docs/tasks/next/)" "$TT-"
+eq  "…and never starts" "$(first_start "$TT")" ""
+# guards: the run's close called the held test task runnable ("launch cap reached. Run again").
+has "…the run's close lists it on hold, naming the missing member" "$out" "$TT-tests-for-plan-1-one.md  (needs: #499 (missing/))"
+hasnt "…not as a launch-cap leftover" "$out" "launch cap reached"
+
+echo "Test 17: (#971) emit mode hands the plan's test task back to the harness as one command"
+# A CLI that records each call: the test task's command must start no AI session.
+printf '#!/bin/sh\necho call >> "%s/calls"\nexit 1\n' "$TMP" > "$TMP/rec-cli"; chmod +x "$TMP/rec-cli"
+calls() { grep -c . "$TMP/calls" 2>/dev/null || echo 0; }
+emit() { (cd "$B" && SPRINTBIAS_MODE=emit SPRINTBIAS_PROVIDER=claude-code SPRINTBIAS_CLI="$TMP/rec-cli" \
+  SPRINTBIAS_PROGRESS_SECS=0 bash sprint.sh "$@" </dev/null 2>&1) || true; }
+ttcmd() { (cd "$B" && SPRINTBIAS_MODE=exec _SPRINTBIAS_PLAN_TESTS=1 SPRINTBIAS_CLI="$TMP/rec-cli" \
+  SPRINTBIAS_PROGRESS_SECS=0 bash sprint.sh work "$1" </dev/null 2>&1) || true; }
+ok_board; rm -f "$TMP/calls"
+CMD="SPRINTBIAS_MODE=exec _SPRINTBIAS_PLAN_TESTS=1 ./sprint.sh work $TT"
+out="$(emit work plan 1)"
+# guards: emit handed the test task to a worker subagent with the build prompt and a breaker.
+has   "members to build: the emit prompt names the test task's one command" "$out" "$CMD"
+eq    "…the workers count only the members" "$(grep -c 'task(s) to execute' <<<"$out" | tr -d ' ')$(grep -o '[0-9]* task(s) to execute' <<<"$out")" "12 task(s) to execute"
+hasnt "…the test task is not in the worker list" "$out" "- docs/tasks/next/$TT-"
+has   "…the members are" "$out" "- docs/tasks/next/102-thing-102.md"
+_ln() { grep -n -F -- "$2" <<<"$1" | head -1 | cut -d: -f1; }
+[ "$(_ln "$out" "$CMD")" -gt "$(_ln "$out" "- docs/tasks/next/102-thing-102.md")" ] \
+  && ok "…listed last, after the members" || bad "…listed last, after the members"
+has   "…run by the harness, with no subagent and no breaker" "$out" "the harness runs it, with no subagent and no breaker"
+out="$(ttcmd "$TT")"
+# guards: the command built the unlanded members with CLI sessions (work N's chain) or ran the tests over them.
+has   "run early, the command holds the test task and names the member" "$out" "$TT-tests-for-plan-1-one.md  (needs: 101 (next/"
+has   "…it stays in next/" "$(ls "$B"/docs/tasks/next/)" "$TT-"
+has   "…and the members stay unbuilt" "$(ls "$B"/docs/tasks/next/)" "101-thing-101.md"
+eq    "…with no AI CLI call" "$(calls)" "0"
+(cd "$B" && mv docs/tasks/next/101-thing-101.md docs/tasks/next/102-thing-102.md docs/tasks/done/)
+echo 'echo BUG' > "$B/src/bug.sh"
+out="$(emit work plan 1)"
+# guards: an emit run with only the test task left still spawned a worker and a breaker for it.
+has   "only the test task queued: emit prints its one command" "$out" "$CMD"
+hasnt "…and no worker prompt" "$out" "task(s) to execute"
+hasnt "…and no breaker prompt" "$out" "Breaker"
+out="$(ttcmd "$TT")"
+FX="$(sed -n "s/.*test task #$TT failed .*fix tasks: #\([0-9]*\).*/\1/p" <<<"$out" | head -1)"
+fix="$(ls "$B"/docs/tasks/*/"${FX:-x}"-*.md 2>/dev/null | head -1 || true)"
+# guards: the red path built its fixes with nested CLI sessions inside the agent's own.
+[ -n "$fix" ] && ok "red: the fix pass files a fix task" || bad "red: the fix pass files a fix task ($(ls "$B"/docs/tasks/*/))"
+hasnt "…and the command builds none of them" "$out" "launch cap reached"
+has   "…the test task stays in next/" "$(ls "$B"/docs/tasks/next/)" "$TT-"
+eq    "…with no AI CLI call" "$(calls)" "0"
+has   "…and the command names the plan run that builds the fixes" "$out" "./sprint.sh work plan 1"
+out="$(emit work plan 1)"
+has   "the next emit run hands the fix to a worker" "$out" "- docs/tasks/next/$FX-"
+[ "$(_ln "$out" "$CMD")" -gt "$(_ln "$out" "- docs/tasks/next/$FX-")" ] \
+  && ok "…and lists the test task's command after it" || bad "…and lists the test task's command after it"
+(cd "$B" && mv docs/tasks/*/$FX-*.md docs/tasks/done/)
+echo 'echo ok' > "$B/src/bug.sh"
+out="$(ttcmd "$TT")"
+has   "green: the command lands the test task in review/" "$(ls "$B"/docs/tasks/review/)" "$TT-"
+eq    "…with no AI CLI call" "$(calls)" "0"
+out="$(ttcmd 201)"
+has   "the command runs only a plan's test task" "$out" "#201 is not a plan's test task"
+# guards (breaker): pasted into interactive zsh (no comments), a trailing "# plan 1's …" note hung at quote> or
+# reached sprint.sh work as arguments; the command line ends at the id.
+ok_board; out="$(emit work plan 1)"
+eq    "the emitted command line ends at the test task's id" "$(grep -F -- "$CMD" <<<"$out" | sed 's/^ *//' | sort -u)" "$CMD"
+# guards (breaker): the command took over a test task another live work run held in doing/, running its tests twice.
+(cd "$B" && mv docs/tasks/next/101-thing-101.md docs/tasks/next/102-thing-102.md docs/tasks/done/ && mv docs/tasks/next/$TT-*.md docs/tasks/doing/)
+bash -c 'exec -a work.sh sleep 30' & LIVE=$!
+wait_for 5 sh -c "ps -p $LIVE -o command= | grep -q work.sh" || true
+printf '{"ts":"2026-12-15T00:00:00Z","event":"run","pid":"%s"}\n{"ts":"2026-12-15T00:00:01Z","event":"task_started","task":"%s"}\n' \
+  "$LIVE" "$(basename "$B"/docs/tasks/doing/$TT-*.md)" > "$B/docs/tmp/run-work-live.jsonl"
+out="$(ttcmd "$TT")"; kill "$LIVE" 2>/dev/null || true; wait "$LIVE" 2>/dev/null || true
+has   "a test task another live run holds: the command leaves it to that run" "$out" "#$TT is in flight"
+hasnt "…and runs no tests" "$out" "full suite:"
+# guards (breaker): a test task moved back to backlog/ read "the plan's tests already passed".
+(cd "$B" && mv docs/tasks/doing/$TT-*.md docs/tasks/backlog/)
+out="$(ttcmd "$TT")"
+has   "in backlog/: the command says the tests have not run and names the plan run" "$out" "have not run. Bring it in: ./sprint.sh work plan 1"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

@@ -162,6 +162,7 @@ printf '# Task 4\n\n## Completed\n\n### Files changed\n- api/shared.py\n' > "$L/
 printf '# Task 5\n\nNo list.\n' > "$L/5.md"
 printf '# Task 6\n\nNo list either.\n' > "$L/6.md"
 printf '# Task 7\n\n## Completed\n\n### Files changed\n- web/page.tsx\n' > "$L/7.md"
+eval "$(sed -n '/^sprintbias_break_lanes() {/,/^}/p' "$SRC/scripts/signoff-lib.sh")"
 lanes="$(sprintbias_break_lanes "$L"/{1,2,3,4,5,6,7}.md)"
 is  "shared code file chains 1, 2 and 7 (longest lane first)" "$(sed -n 1p <<<"$lanes")" "0 1 6"
 is  "tasks with no list share one lane" "$(grep -cx '4 5' <<<"$lanes")" "1"

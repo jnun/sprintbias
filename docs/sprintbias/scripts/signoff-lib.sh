@@ -66,7 +66,8 @@ sprintbias_file_fix_task() {
         plan=$(sprintbias_meta_value "$orig" "Plan")
         tests=$(sprintbias_task_tests "$orig")
         # The fix is proven by the command that failed.
-        [ -z "${SPRINTBIAS_FIX_CMD:-}" ] || tests="$SPRINTBIAS_FIX_CMD"
+        # SPRINTBIAS_FIX_TESTS, when set, replaces it (empty: the fix worker names it).
+        [ -z "${SPRINTBIAS_FIX_CMD:-}" ] || tests="${SPRINTBIAS_FIX_TESTS-$SPRINTBIAS_FIX_CMD}"
         _sprintbias_write_field "$fix" "Fixes" "#$orig_id" || true
     fi
     # Who found it: person by default; the fix pass and work's checks set agent.
@@ -257,11 +258,46 @@ _sprintbias_fail_files() {
     rm -f "$tmp"
 }
 
+# _sprintbias_files_overlap A B -> how many paths in list A (one per line) match one in list B:
+# the same path, or one a folder-suffix of the other (src/a.swift matches App/src/a.swift).
+_sprintbias_files_overlap() {
+    SB_A="$1" SB_B="$2" awk 'BEGIN {
+        na = split(ENVIRON["SB_A"], a, "\n"); nb = split(ENVIRON["SB_B"], b, "\n")
+        for (i = 1; i <= na; i++) for (j = 1; j <= nb; j++) {
+            if (a[i] == "" || b[j] == "") continue
+            if (a[i] == b[j] || substr(a[i], length(a[i]) - length(b[j])) == "/" b[j] \
+                || substr(b[j], length(b[j]) - length(a[i])) == "/" a[i]) { n++; break }
+        }
+        print n + 0 }'
+}
+
+# _sprintbias_changed_files FILE -> the paths FILE's ### Files changed lists, one per line.
+_sprintbias_changed_files() {
+    sprintbias_declared_files "$1" all | awk -F'\t' '$1 == "F" { print $2 }'
+}
+
+# _sprintbias_files_owner LINES IDS -> "ID<TAB>reason" for the member of IDS whose ### Files
+# changed share the most files with what LINES name (ties: list order); nothing when none does.
+# The files half of _sprintbias_fix_owner; work's proof step blames by this alone.
+_sprintbias_files_owner() {
+    local named id path files n best="" bestn=0
+    named=$(_sprintbias_fail_files "$1")
+    [ -n "$named" ] || return 0
+    for id in $2; do
+        path=$(sprintbias_task_path "$id" 2>/dev/null) || continue
+        files=$(_sprintbias_changed_files "$path")
+        [ -n "$files" ] || continue
+        n=$(_sprintbias_files_overlap "$named" "$files")
+        [ "$n" -gt "$bestn" ] && { best="$id"; bestn="$n"; }
+    done
+    [ -n "$best" ] && printf '%s\tthe failure names files it changed' "$best"
+    return 0
+}
+
 # _sprintbias_fix_owner CMD LINES IDS -> "ID<TAB>reason" for the member that owns a failing
-# command: the first whose **Tests** runs CMD, else the one whose ### Files changed share the
-# most files with what LINES name (ties: list order); nothing when none does.
+# command: the first whose **Tests** runs CMD, else _sprintbias_files_owner; nothing when none does.
 _sprintbias_fix_owner() {
-    local cmd="$1" lines="$2" id path k p a c key named files n best="" bestn=0 _sb_key
+    local cmd="$1" id path k p a c key _sb_key
     _sprintbias_cmd_key_v "$cmd"; key="$_sb_key"
     for id in $3; do
         path=$(sprintbias_task_path "$id" 2>/dev/null) || continue
@@ -274,23 +310,44 @@ _sprintbias_fix_owner() {
 $(sprintbias_tests_entries "$(sprintbias_task_tests "$path")")
 EOT
     done
-    named=$(_sprintbias_fail_files "$lines")
-    [ -n "$named" ] || return 0
-    for id in $3; do
-        path=$(sprintbias_task_path "$id" 2>/dev/null) || continue
-        files=$(sprintbias_declared_files "$path" all | awk -F'\t' '$1 == "F" { print $2 }')
-        [ -n "$files" ] || continue
-        n=$(SB_A="$named" SB_B="$files" awk 'BEGIN {
-                na = split(ENVIRON["SB_A"], a, "\n"); nb = split(ENVIRON["SB_B"], b, "\n")
-                for (i = 1; i <= na; i++) for (j = 1; j <= nb; j++) {
-                    if (a[i] == "" || b[j] == "") continue
-                    if (a[i] == b[j] || substr(a[i], length(a[i]) - length(b[j])) == "/" b[j] \
-                        || substr(b[j], length(b[j]) - length(a[i])) == "/" a[i]) { n++; break }
-                }
-                print n + 0 }')
-        [ "$n" -gt "$bestn" ] && { best="$id"; bestn="$n"; }
+    _sprintbias_files_owner "$2" "$3"
+}
+
+# sprintbias_proof_blame FILE PROOF_FAIL -> when the failure in PROOF_FAIL ("Failing command:
+# CMD (exit N)", then its lines) names files another member of FILE's plan, in review/ or done/,
+# changed (### Files changed) and FILE changed none of them, file the fix on that member
+# (sprintbias_fix_pass --among, so the plan's round cap holds) and add it to FILE's **Depends on**
+# (and FILE to its **Dependents**). Blamed by files alone: members often share a test script.
+# Sets SPRINTBIAS_BLAME_OWNER and SPRINTBIAS_FIX_ID; 0 filed, 1 not filed, 2 no such owner.
+sprintbias_proof_blame() {
+    local file="$1" plan pfile id self ids="" named own lines cmd how deps
+    SPRINTBIAS_BLAME_OWNER=""
+    plan=$(sprintbias_meta_value "$file" Plan); plan="${plan//[^0-9]/}"
+    [ -n "$plan" ] && pfile=$(sprintbias_find_plan "$plan" 2>/dev/null) && [ -f "$pfile" ] || return 2
+    # The harness's own rerun lines (↻ rerun …: CMD, ■ same failure) name the test, not the code.
+    lines=$(tail -n +2 "$2" 2>/dev/null | grep -vE '^[[:space:]]*(↻|■) ' || true)
+    named=$(_sprintbias_fail_files "$lines"); [ -n "$named" ] || return 2
+    own=$(_sprintbias_changed_files "$file")
+    [ -z "$own" ] || [ "$(_sprintbias_files_overlap "$named" "$own")" -eq 0 ] || return 2
+    self=$(task_id "$file"); self=$((10#$self))
+    for id in $(sprintbias_plan_member_ids "$pfile"); do
+        [ "$id" = "$self" ] && continue
+        case "$(sprintbias_task_stage "$id" 2>/dev/null)" in review|done) ids="$ids $id" ;; esac
     done
-    [ -n "$best" ] && printf '%s\tthe failure names files it changed' "$best"
+    SPRINTBIAS_BLAME_OWNER=$(_sprintbias_files_owner "$lines" "$ids")
+    SPRINTBIAS_BLAME_OWNER="${SPRINTBIAS_BLAME_OWNER%%$'\t'*}"
+    [ -n "$SPRINTBIAS_BLAME_OWNER" ] || return 2
+    cmd=$(head -n 1 "$2" | sed -E 's/^Failing command: //; s/ \(exit [0-9]+\)$//')
+    how=$(head -n 1 "$2" | sed -nE 's/.* \(exit ([0-9]+)\)$/\1/p')
+    # FILE is itself the open fix for CMD: the fix pass would note on it, and it would wait on itself.
+    [ "$(_sprintbias_open_fix_for "$cmd")" != "$file" ] || return 2
+    sprintbias_fix_pass --plan "$pfile" --among "$SPRINTBIAS_BLAME_OWNER" -- "$cmd" "${how:-1}" \
+        "$(tail -n +2 "$2")" || return 1
+    [ -n "$SPRINTBIAS_FIX_ID" ] || return 1
+    deps=$(sprintbias_meta_value "$file" "Depends on" | tr -d '\r')
+    case "$deps" in ""|[Nn][Oo][Nn][Ee]) deps="$SPRINTBIAS_FIX_ID" ;; *) deps="$deps, $SPRINTBIAS_FIX_ID" ;; esac
+    _sprintbias_write_field "$file" "Depends on" "$deps" || true
+    sprintbias_ensure_reciprocal "$SPRINTBIAS_FIX_ID" "$self" > /dev/null || true
     return 0
 }
 
@@ -340,26 +397,27 @@ _sprintbias_fill_task() {
         { print }' "$1" > "$1.tmp" && mv "$1.tmp" "$1"
 }
 
-# _sprintbias_fix_bug CMD HOW LINES FIX_ID [PLAN_ID] -> a bug report for a failure no member owns,
-# carrying '**Fix task**: #FIX_ID'; proof.sh removes it once that fix lands. Prints its path.
+# _sprintbias_fix_bug CMD HOW LINES FIX_ID [PLAN_ID] [SPAN] -> a bug report for a failure no member
+# owns, carrying '**Fix task**: #FIX_ID'; proof.sh removes it once that fix lands. SPAN is CMD as a
+# code span (default `CMD`). Prints its path.
 _sprintbias_fix_bug() {
     local out path what
     case "$2" in flaky*) what="Flaky test" ;; *) what="Failing test" ;; esac
     local where="no plan"; [ -z "$5" ] || where="plan $5"
-    out="$(bash "$_SPRINTBIAS_LIB_DIR/scripts/create-bug.sh" "$what: $1 ($where)" 2>&1 </dev/null)" || true
+    out="$(bash "$_SPRINTBIAS_LIB_DIR/scripts/create-bug.sh" "$what: ${1//\`/} ($where)" 2>&1 </dev/null)" || true
     where="the fix pass, and no task owns it"
     [ -z "$5" ] || where="plan $5's fix pass, and no member of the plan owns it"
     path="$(printf '%s\n' "$out" | LC_ALL=C tr -d '\033' | grep -o 'docs/bugs/[^[:space:]]*\.md' | tail -1)" || true
     if [ -z "$path" ] || [ ! -f "$path" ]; then
-        echo "⚠ Could not file the bug report for \`$1\` (./sprint.sh newbug: $(printf '%s' "$out" | LC_ALL=C tr -d '\033' | sed 's/\[[0-9;]*m//g' | head -1)); fix task #$4 tracks it." >&2
+        echo "⚠ Could not file the bug report for ${6:-\`$1\`} (./sprint.sh newbug: $(printf '%s' "$out" | LC_ALL=C tr -d '\033' | sed 's/\[[0-9;]*m//g' | head -1)); fix task #$4 tracks it." >&2
         return 0
     fi
-    SB_CMD="$1" SB_HOW="$2" SB_LINES="$3" SB_FID="$4" SB_WHERE="$where" LC_ALL=C awk '
+    SB_CMD="${6:-\`$1\`}" SB_HOW="$2" SB_LINES="$3" SB_FID="$4" SB_WHERE="$where" LC_ALL=C awk '
         BEGIN { c = ENVIRON["SB_CMD"]
             w = ENVIRON["SB_WHERE"]
-            body["## Problem"] = "`" c "` " ENVIRON["SB_HOW"] " at " w ". Fix task #" ENVIRON["SB_FID"] " fixes it; this report stays open until that fix lands.\n\nIts failure lines:\n\n" ENVIRON["SB_LINES"]
-            body["## Steps to reproduce"] = "1. From the project root, run `" c "`.\n2. Read the failure lines it prints."
-            body["## Success criteria"] = "- [ ] `" c "` passes on every run."
+            body["## Problem"] = c " " ENVIRON["SB_HOW"] " at " w ". Fix task #" ENVIRON["SB_FID"] " fixes it; this report stays open until that fix lands.\n\nIts failure lines:\n\n" ENVIRON["SB_LINES"]
+            body["## Steps to reproduce"] = "1. From the project root, run " c ".\n2. Read the failure lines it prints."
+            body["## Success criteria"] = "- [ ] " c " passes on every run."
             body["## Notes"] = "" }
         incom { if (index($0, "-->")) incom = 0; next }
         /^<!--/ { if (!index($0, "-->")) incom = 1; next }
@@ -422,15 +480,19 @@ _sprintbias_fix_lock() {
 # empty for one that failed to file), SPRINTBIAS_FIX_ID (the last) and SPRINTBIAS_RESEARCH_IDS.
 # Returns 0 when it filed or noted fixes, 3 when it filed research tasks (the caller ends its run
 # and names them), 1 when a failure could not be filed.
+# --case (the breaker's outside failures): a failing test script's fix adds a case for the failure
+# to it; a command that is no test script under the test roots is filed fenced in Problem, with
+# **Tests** left for the fix worker and a Done when that asks for a case in an existing test script.
 sprintbias_fix_pass() { _sprintbias_fix_lock _sprintbias_fix_pass_locked "$@"; }
 _sprintbias_fix_pass_locked() {
-    local plan_file="" owner="" among="" pid="" opath p rounds round today rc=0 stopped=0
-    local cmd how lines o why title fix fid first kind prob dw log tried f t entries="" rid tl
+    local plan_file="" owner="" among="" pid="" opath p rounds round today rc=0 stopped=0 casem=0
+    local cmd how lines o why title fix fid first kind prob dw log tried f t entries="" rid tl span tcmd
     while [ "$#" -gt 0 ]; do
         case "$1" in
             --plan) plan_file="$2"; shift 2 ;;
             --owner) owner="${2#\#}"; shift 2 ;;
             --among) among="$2"; shift 2 ;;
+            --case) casem=1; shift ;;
             --) shift; break ;;
             *) break ;;
         esac
@@ -470,6 +532,8 @@ _sprintbias_fix_pass_locked() {
             ''|*[!0-9]*) ;;
             *) how="exited $how" ;;
         esac
+        span=$(_sb_code_span "$cmd"); tcmd="$cmd"
+        [ "$casem" -eq 1 ] && ! _sb_is_test_script "$cmd" && tcmd=""
         case "$how" in
             flaky*) kind=flaky ;;
             "timed out"*) kind=hung ;;
@@ -478,8 +542,8 @@ _sprintbias_fix_pass_locked() {
 
         if [ -n "$pid" ] && [ "$rounds" -ge 10 ]; then
             # After round 10: study it, in place of an 11th fix.
-            title="Research: $cmd still fails after 10 fix rounds"
-            tried=$(awk -v c="\`$cmd\` → #" '/^## Fix pass[[:space:]]*$/ { on = 1; next } on && /^## / { on = 0 }
+            title="Research: ${cmd//\`/} still fails after 10 fix rounds"
+            tried=$(SB_C="$span → #" awk 'BEGIN { c = ENVIRON["SB_C"] } /^## Fix pass[[:space:]]*$/ { on = 1; next } on && /^## / { on = 0 }
                 on && /^- Round / { s = $0; while ((i = index(s, c)) > 0) { s = substr(s, i + length(c)); match(s, /^[0-9]+/); if (RLENGTH > 0) print substr(s, 1, RLENGTH) } }' "$plan_file" | awk '!seen[$0]++')
             f=$(_sprintbias_open_task_titled "$title")
             if [ -n "$f" ]; then
@@ -495,24 +559,24 @@ _sprintbias_fix_pass_locked() {
                     log="$log- fix #$t ($(sprintbias_task_stage "$t")):"$'\n\n'"$(awk '/^## Test log[[:space:]]*$/ { on = 1; next } on && /^## / { exit } on' "$f")"$'\n\n'
                 done
                 log="$log- $today · still fails after round $rounds ($how):"$'\n\n'"$lines"
-                SB_PROB="Plan $pid's fix pass ran $rounds rounds and \`$cmd\` still fails, so it needs study before another fix. The fix tasks already tried: $tl. Every round's failure lines are under ## Test log. Find why the fixes did not hold (a wrong owner, a cause outside the plan, a test that checks the wrong thing). This task is not a plan member; plan $pid stays open until \`$cmd\` passes." \
-                SB_DW="- [ ] The cause is named and \`$cmd\` passes, or a filled task names the change that makes it pass.
+                SB_PROB="Plan $pid's fix pass ran $rounds rounds and $span still fails, so it needs study before another fix. The fix tasks already tried: $tl. Every round's failure lines are under ## Test log. Find why the fixes did not hold (a wrong owner, a cause outside the plan, a test that checks the wrong thing). This task is not a plan member; plan $pid stays open until $span passes." \
+                SB_DW="- [ ] The cause is named and $span passes, or a filled task names the change that makes it pass.
 " SB_LOG="$log" _sprintbias_fill_task "$fix"
                 echo "✗ Research task #$rid → $fix"
             fi
             SPRINTBIAS_RESEARCH_IDS="${SPRINTBIAS_RESEARCH_IDS:+$SPRINTBIAS_RESEARCH_IDS }$rid"
             SPRINTBIAS_FIX_IDS+=("$rid")
-            entries="${entries:+$entries; }\`$cmd\` → research #$rid"
+            entries="${entries:+$entries; }$span → research #$rid"
             stopped=1; continue
         fi
 
-        f=$(_sprintbias_open_fix_for "$cmd")
+        f=""; [ -z "$tcmd" ] || f=$(_sprintbias_open_fix_for "$cmd")
         if [ -n "$f" ]; then
             fid=$(task_id "$f")
-            sprintbias_add_test_log "$f" "- $today · fix pass${pid:+ round $round of plan $pid}: \`$cmd\` $how again:"$'\n\n'"$lines"
-            echo "↺ \`$cmd\` $how; noted on open fix task #$fid"
+            sprintbias_add_test_log "$f" "- $today · fix pass${pid:+ round $round of plan $pid}: $span $how again:"$'\n\n'"$lines"
+            echo "↺ $span $how; noted on open fix task #$fid"
             SPRINTBIAS_FIX_IDS+=("$fid"); SPRINTBIAS_FIX_ID="$fid"
-            entries="${entries:+$entries; }\`$cmd\` → #$fid (noted)"
+            entries="${entries:+$entries; }$span → #$fid (noted)"
             continue
         fi
 
@@ -521,25 +585,32 @@ _sprintbias_fix_pass_locked() {
             o=$(_sprintbias_fix_owner "$cmd" "$lines" "$among"); why="${o#*$'\t'}"; o="${o%%$'\t'*}"
         fi
         case "$kind" in
-            flaky) prob="\`$cmd\` failed, then passed on its rerun ($how). A test that fails only sometimes hides real failures and trains everyone to ignore a red run. Find what makes it flaky (timing, order, shared state) and fix it, or delete it when another test proves the same behavior."
-                   dw="- [ ] \`$cmd\` passes on every run, or it is deleted and the test that proves the same behavior is named here."
+            flaky) prob="$span failed, then passed on its rerun ($how). A test that fails only sometimes hides real failures and trains everyone to ignore a red run. Find what makes it flaky (timing, order, shared state) and fix it, or delete it when another test proves the same behavior."
+                   dw="- [ ] $span passes on every run, or it is deleted and the test that proves the same behavior is named here."
                    title="flaky" ;;
-            hung)  prob="\`$cmd\` hung and was stopped ($how), with no rerun. A hang holds the whole run. Find what it waits on (a port, a prompt, a watcher) and fix it."
-                   dw="- [ ] \`$cmd\` finishes within TEST_TIMEOUT and passes."
+            hung)  prob="$span hung and was stopped ($how), with no rerun. A hang holds the whole run. Find what it waits on (a port, a prompt, a watcher) and fix it."
+                   dw="- [ ] $span finishes within TEST_TIMEOUT and passes."
                    title="hangs" ;;
-            *)     prob="\`$cmd\` $how. Fix what it reports: the code when the code is wrong, the test when the test is wrong."
-                   dw="- [ ] \`$cmd\` passes."
+            *)     prob="$span $how. Fix what it reports: the code when the code is wrong, the test when the test is wrong."
+                   dw="- [ ] $span passes."
                    title="fails" ;;
         esac
-        [ "$title" = flaky ] && title="$cmd is flaky" || title="$cmd $title"
-        log="fix pass${pid:+ round $round of plan $pid}: \`$cmd\` $how"
+        if [ "$casem" -eq 1 ] && [ -z "$tcmd" ]; then
+            prob="The breaker's repro $how. It is no test script under the test roots, so it cannot be **Tests**; the command, whole:"$'\n\n'"$(_sb_fenced "$cmd")"$'\n\n'"Add a case for this failure to the existing test script for its area, name that script in **Tests**, and fix what it reports."
+            dw="- [ ] An existing test script holds a case for this failure (the repro under ## Problem), passes, and is named in **Tests**."
+        elif [ "$casem" -eq 1 ] && [ "$kind" = fail ]; then
+            prob="$span $how. Add a case for this failure to it, then fix what it reports: the code when the code is wrong, the test when the test is wrong."
+            dw="- [ ] $span passes and holds a case for this failure."
+        fi
+        [ "$title" = flaky ] && title="${cmd//\`/} is flaky" || title="${cmd//\`/} $title"
+        log="fix pass${pid:+ round $round of plan $pid}: $span $how"
         if [ -n "$o" ]; then
             prob="$prob It is filed on #$o because $why. Its failure lines:"$'\n\n'"$lines"
-            if SPRINTBIAS_FIX_FOUND_BY=agent SPRINTBIAS_FIX_CMD="$cmd" SPRINTBIAS_FIX_DONE="$dw" \
-               SPRINTBIAS_FIX_PROBLEM="$prob" SPRINTBIAS_FIX_LOG="$log" SPRINTBIAS_FIX_SUMMARY="fix pass: \`$cmd\` $how" \
+            if SPRINTBIAS_FIX_FOUND_BY=agent SPRINTBIAS_FIX_CMD="$cmd" SPRINTBIAS_FIX_TESTS="$tcmd" SPRINTBIAS_FIX_DONE="$dw" \
+               SPRINTBIAS_FIX_PROBLEM="$prob" SPRINTBIAS_FIX_LOG="$log" SPRINTBIAS_FIX_SUMMARY="fix pass: $span $how" \
                sprintbias_file_fix_task "$o" "$lines" "Fix #$o: $(printf '%s' "$title" | cut -c1-70)"; then
                 SPRINTBIAS_FIX_IDS+=("$SPRINTBIAS_FIX_ID")
-                entries="${entries:+$entries; }\`$cmd\` → #$SPRINTBIAS_FIX_ID"
+                entries="${entries:+$entries; }$span → #$SPRINTBIAS_FIX_ID"
             else SPRINTBIAS_FIX_IDS+=(""); rc=1; fi
             continue
         fi
@@ -549,22 +620,22 @@ _sprintbias_fix_pass_locked() {
             fix=$(sprintbias_new_task "Fix: $(printf '%s' "$title" | cut -c1-70)") || { SPRINTBIAS_FIX_IDS+=(""); rc=1; continue; }
             fid=$(task_id "$fix")
             _sprintbias_write_field "$fix" "Found by" agent || true
-            _sprintbias_write_field "$fix" "Tests" "$cmd" || true
+            [ -z "$tcmd" ] || _sprintbias_write_field "$fix" "Tests" "$tcmd" || true
             SB_PROB="$prob" SB_DW="$dw"$'\n' SB_LOG="- $today · $log:"$'\n\n'"$lines" _sprintbias_fill_task "$fix"
             echo "✓ Filed fix task #$fid → $fix"
-            f=$(_sprintbias_fix_bug "$cmd" "$how" "$lines" "$fid" "")
+            f=$(_sprintbias_fix_bug "$cmd" "$how" "$lines" "$fid" "" "$span")
             [ -z "$f" ] || { echo "  Bug report: $f"; sprintbias_add_test_log "$fix" "- $today · bug report $f closes when this lands"; }
             SPRINTBIAS_FIX_ID="$fid"; SPRINTBIAS_FIX_IDS+=("$fid")
             continue
         fi
         prob="$prob No member's **Tests** runs it and its failure names no member's files, so it may predate the plan; a bug report tracks it until this fix lands. Its failure lines:"$'\n\n'"$lines"
         if SPRINTBIAS_FIX_FOUND_BY=agent SPRINTBIAS_FIX_CMD="$cmd" SPRINTBIAS_FIX_DONE="$dw" SPRINTBIAS_FIX_LOG="$log" \
-           sprintbias_file_fix_task "" "$lines" "Fix plan $pid: $(printf '%s' "$title" | cut -c1-70)" "$plan_file" "$cmd" "$prob"; then
+           sprintbias_file_fix_task "" "$lines" "Fix plan $pid: $(printf '%s' "$title" | cut -c1-70)" "$plan_file" "$tcmd" "$prob"; then
             fid="$SPRINTBIAS_FIX_ID"
-            f=$(_sprintbias_fix_bug "$cmd" "$how" "$lines" "$fid" "$pid")
+            f=$(_sprintbias_fix_bug "$cmd" "$how" "$lines" "$fid" "$pid" "$span")
             [ -z "$f" ] || { echo "  Bug report: $f"; sprintbias_add_test_log "$SPRINTBIAS_FIX_TASK" "- $today · bug report $f closes when this lands"; }
             SPRINTBIAS_FIX_ID="$fid"; SPRINTBIAS_FIX_IDS+=("$fid")
-            entries="${entries:+$entries; }\`$cmd\` → #$fid (bug)"
+            entries="${entries:+$entries; }$span → #$fid (bug)"
         else SPRINTBIAS_FIX_IDS+=(""); rc=1; fi
     done
 
@@ -588,6 +659,71 @@ sprintbias_plan_live_member() {
         sprintbias_run_live "$(basename "$f")" && { printf '%s' "$mid"; return 0; }
     done
     return 1
+}
+
+# sprintbias_break_lanes FILE… -> one line per lane (longest first) of 0-based FILE indexes run in
+# order; tasks sharing a ### Files changed code path, or with no list, share a lane.
+sprintbias_break_lanes() {
+    python3 - "$@" <<'PY' 2>/dev/null || { local i=0 f; for f in "$@"; do echo "$i"; i=$((i + 1)); done; }
+import re, sys
+files = sys.argv[1:]
+paths = []
+for f in files:
+    try:
+        text = open(f, errors="replace").read()
+    except OSError:
+        text = ""
+    m = re.search(r"^### Files changed[ \t]*\n(.*?)(?=^#|\Z)", text, re.M | re.S)
+    if not m:
+        paths.append(None)
+        continue
+    # List items or bare path lines, up to the first blank line after a path.
+    # A stray match only joins two lanes (safe); a missed path runs two
+    # breakers on one file at once, so read every line.
+    got = set()
+    for line in m.group(1).splitlines():
+        if not line.strip():
+            if got:
+                break
+            continue
+        for p in re.findall(r"[A-Za-z0-9_()./-]+", line.split(" (")[0]):
+            p = p.rstrip(".")
+            if ("/" in p or re.search(r"\.[A-Za-z0-9]{1,6}$", p)) and not p.lower().endswith(".md"):
+                got.add(p)
+    paths.append(got)
+parent = list(range(len(files)))
+def find(i):
+    while parent[i] != i:
+        parent[i] = parent[parent[i]]
+        i = parent[i]
+    return i
+unknown = [i for i, p in enumerate(paths) if p is None]
+for i in range(len(files)):
+    for j in range(i):
+        if (paths[i] is not None and paths[j] is not None and paths[i] & paths[j]) \
+           or (i in unknown and j in unknown):
+            parent[find(i)] = find(j)
+lanes = {}
+for i in range(len(files)):
+    lanes.setdefault(find(i), []).append(str(i))
+# Longest lane first, so it starts while the short ones fill the other slots.
+import os
+for n, lane in enumerate(sorted(lanes.values(), key=lambda l: (-len(l), int(l[0]))), 1):
+    if not os.environ.get("SB_AREAS"):
+        print(" ".join(lane))
+        continue
+    # The area: the deepest folder the lane's code paths share.
+    dirs = [os.path.dirname(p) for i in lane for p in (paths[int(i)] or ())]
+    if all(paths[int(i)] is None for i in lane):
+        area = "unlisted"
+    else:
+        try:
+            area = os.path.commonpath(dirs) if dirs else ""
+        except ValueError:
+            area = ""
+        area = area or "lane %d" % n
+    print(" ".join(lane) + "\t" + area)
+PY
 }
 
 # sprintbias_break_signoff JOBS DRY FILE… — breaker before sign-off on each FILE with no
@@ -624,15 +760,24 @@ sprintbias_break_signoff() {
         return 0
     fi
     mkdir -p docs/tmp
-    local tmp lane l=0 k pids=() held=() slot; tmp="$(mktemp -d "${TMPDIR:-/tmp}/sb-break.XXXXXX")"
+    local tmp lane l=0 k ps pids=() held=() live=() slot lanes; tmp="$(mktemp -d "${TMPDIR:-/tmp}/sb-break.XXXXXX")"
     [ "${jobs:-1}" -ge 1 ] 2>/dev/null || jobs=1
+    lanes="$(sprintbias_break_lanes "${todo[@]}")"
     # Tasks that changed a common file share a lane and run one after another,
-    # so two breakers never edit the same file at once; lanes run in parallel,
-    # each with its own SPRINTBIAS_SLOT so their tests keep data apart.
+    # so two breakers never edit the same file at once. Lanes run in parallel,
+    # each on its own claimed SPRINTBIAS_SLOT so their tests keep data apart;
+    # one lane at a time runs on this run's own slot.
+    [ "$(printf '%s\n' "$lanes" | grep -c .)" -gt 1 ] || jobs=1
     while IFS= read -r lane; do
         [ -n "$lane" ] || continue
-        slot=$(sprintbias_lane_slot "$jobs" ${held[@]+"${held[@]}"})
-        ( if [ -n "$slot" ]; then export SPRINTBIAS_SLOT="$slot"; else unset SPRINTBIAS_SLOT; fi
+        # A lane that ended frees its slot (its "pid:slot" leaves held).
+        live=()
+        for ps in ${held[@]+"${held[@]}"}; do
+            if kill -0 "${ps%%:*}" 2>/dev/null; then live+=("$ps"); else sprintbias_slot_release "${ps#*:}"; fi
+        done
+        held=(${live[@]+"${live[@]}"})
+        slot=""; [ "$jobs" -eq 1 ] || { sprintbias_slot_claim job; slot="$_sb_slot"; }
+        ( [ "$jobs" -eq 1 ] || sprintbias_slot_env "$slot"
           for k in $lane; do
             f="${todo[$k]}"
             had=0; sprintbias_has_proof "$f" && had=1
@@ -644,7 +789,7 @@ sprintbias_break_signoff() {
                 "$(sprintbias_log_path break "$(basename "$f")")" audit </dev/null >/dev/null 2>&1 || rc=$?
             printf '%s %s\n' "$had" "$rc" > "$tmp/$k"
           done ) &
-        pids+=("$!"); held+=("$!:$slot")
+        pids+=("$!"); [ "$jobs" -eq 1 ] || held+=("$!:$slot")
         # A free slot: wait until fewer than JOBS lanes run (bash 3.2 has no wait -n).
         while :; do
             l=0
@@ -653,9 +798,10 @@ sprintbias_break_signoff() {
             sleep 1
         done
     done <<EOT
-$(sprintbias_break_lanes "${todo[@]}")
+$lanes
 EOT
     wait
+    for ps in ${held[@]+"${held[@]}"}; do sprintbias_slot_release "${ps#*:}"; done
     today="${SPRINTBIAS_TODAY:-$(date +%Y-%m-%d)}"
     i=0
     for f in "${todo[@]}"; do
@@ -708,33 +854,91 @@ then: ▸ Breaker: <N> task(s) checked — next: ./sprint.sh ship (it files each
 }
 
 # sprintbias_break_route FILE — send each unfiled line under FILE's ### Outside failures (the
-# breaker's cases outside its task's files: - `CMD` — expected: E; actual: A) to the fix pass,
-# among the plan's other members, and mark the line → #N. A line already marked is skipped.
+# breaker's cases outside its task's files: - `SCRIPT` — expected: E; actual: A, with an optional
+# fenced probe right under it) to the fix pass in --case mode, among the plan's other members, and
+# mark the line → #N. A line already marked is skipped. The command is everything between the
+# line's first and last backtick before its last "expected:", so a backtick inside stays whole.
 # Only the section after ## Completed and outside fences counts, as the Proof line readers do,
 # so a fenced example elsewhere in the task never files a fix.
 # _SB_OUTSIDE_AWK sets sec=1 on each line of that section (the heading and fence lines excluded).
-_SB_OUTSIDE_AWK='{ isf = ($0 ~ /^(```|~~~)/); hdr = 0 }
+_SB_OUTSIDE_AWK="$SPRINTBIAS_AWK_FENCE"'{ hdr = 0; isf = sb_fence($0, fence) }
     isf { fence = !fence }
     !isf && !fence && /^## Completed[[:space:]]*$/ { done = 1 }
     !isf && !fence && /^#/ { on = (done && $0 ~ /^### Outside failures[[:space:]]*$/); hdr = 1 }
     { sec = (on && !isf && !fence && !hdr) }'
+
+# _sb_break_probe FILE N -> the body of the fence that follows line N (blank lines between
+# allowed), its indentation removed; nothing when the next non-blank line opens no fence.
+_sb_break_probe() {
+    LC_ALL=C awk -v k="$2" "$SPRINTBIAS_AWK_FENCE"'
+        NR <= k { next }
+        !inb && /^[ \t\r]*$/ { next }
+        !inb { if (!sb_fence($0, 0)) exit; inb = 1; t = $0; sub(/[^ \t].*/, "", t); ind = length(t); next }
+        sb_fence($0, 1) { exit }
+        { s = $0; i = 0; while (i < ind && substr(s, 1, 1) ~ /[ \t]/) { s = substr(s, 2); i++ }; print s }' "$1"
+}
+
+# _sb_tick_run STR -> the length of STR's longest backtick run (0 when none).
+_sb_tick_run() {
+    printf '%s\n' "$1" | LC_ALL=C awk '{ while (match($0, /`+/)) { if (RLENGTH > m) m = RLENGTH; $0 = substr($0, RSTART + RLENGTH) } }
+        END { print m + 0 }'
+}
+# _sb_code_span STR -> STR as one inline code span, whole whatever backticks it holds.
+_sb_code_span() {
+    local n f; n=$(_sb_tick_run "$1")
+    [ "$n" -eq 0 ] && { printf '`%s`' "$1"; return 0; }
+    f=$(printf "%$((n + 1))s" "" | tr ' ' '`'); printf '%s %s %s' "$f" "$1" "$f"
+}
+# _sb_fenced STR -> STR as a fenced block, its fence one backtick longer than any run inside.
+_sb_fenced() {
+    local n f; n=$(_sb_tick_run "$1"); [ "$n" -ge 3 ] && n=$((n + 1)) || n=3
+    f=$(printf "%${n}s" "" | tr ' ' '`'); printf '%s\n%s\n%s' "$f" "$1" "$f"
+}
+
+# _sb_is_test_script CMD -> 0 when CMD runs only test scripts under the test roots (with their
+# arguments), the one form **Tests** runs; 1 for anything else (an inline probe, a pipeline).
+_sb_is_test_script() {
+    local k p a any=1
+    # Ship passes a script's arguments as plain words, so shell syntax (a pipe, a redirect, an
+    # &&, a substitution, quotes) would reach the script as arguments, not run.
+    case "$1" in *[\|\&\<\>\$\`\'\"\(\)]*) return 1 ;; esac
+    while IFS=$'\t' read -r k p a; do
+        case "$k" in
+            check) sprintbias_test_in_root "$p" || return 1; any=0 ;;
+            prose) return 1 ;;
+        esac
+    done <<EOT
+$(sprintbias_tests_entries "$1")
+EOT
+    return "$any"
+}
+
 sprintbias_break_route() {
-    local file="$1" id plan among="" mid l cmd rest exp act how n=0 i fails=() lines=()
+    local file="$1" id plan among="" mid l nr cmd rest pre tail exp act how probe n=0 i fails=() lines=()
     [ -f "$file" ] && grep -q '^### Outside failures' "$file" || return 0
     id=$(task_id "$file")
     while IFS= read -r l; do
+        nr="${l%%$'\t'*}"; l="${l#*$'\t'}"
         case "$l" in *" → #"[0-9]*) continue ;; esac
-        cmd=$(printf '%s' "$l" | sed -n 's/^[-*][[:space:]]*`\([^`]*\)`.*/\1/p')
+        case "$l" in [-*]*\`*) ;; *) continue ;; esac
+        rest="${l#?}"; rest="${rest#"${rest%%[![:space:]]*}"}"
+        case "$rest" in \`*) ;; *) continue ;; esac
+        case "$rest" in *expected:*) pre="${rest%expected:*}"; tail="expected:${rest##*expected:}" ;; *) pre="$rest"; tail="" ;; esac
+        # The span ends at the last backtick before "expected:" (a dash or space may follow it).
+        pre="${pre%"${pre##*\`}"}"
+        cmd="${pre#"${pre%%[!\`]*}"}"; cmd="${cmd%"${cmd##*[!\`]}"}"
+        cmd="${cmd#"${cmd%%[![:space:]]*}"}"; cmd="${cmd%"${cmd##*[![:space:]]}"}"
         [ -n "$cmd" ] || continue
-        rest="${l#*\`"$cmd"\`}"
-        exp=$(printf '%s' "$rest" | sed -n 's/.*expected:[[:space:]]*\(.*\);[[:space:]]*actual:.*/\1/p')
-        act=$(printf '%s' "$rest" | sed -n 's/.*actual:[[:space:]]*//p')
+        exp=$(printf '%s' "$tail" | sed -n 's/.*expected:[[:space:]]*\(.*\);[[:space:]]*actual:.*/\1/p')
+        act=$(printf '%s' "$tail" | sed -n 's/.*actual:[[:space:]]*//p')
         case "$act" in [Ff]laky*) how="flaky: ${act#*: }" ;; *) how="failed: expected ${exp:-(not given)}, got ${act:-(not given)}" ;; esac
+        probe=$(_sb_break_probe "$file" "$nr")
+        [ -z "$probe" ] || probe=$'\n\n'"The breaker's probe:"$'\n\n'"$(_sb_fenced "$probe")"
         fails+=("$cmd" "$how" "      expected: ${exp:-(not given)}
       actual: ${act:-(not given)}
-      found by the breaker on #$id")
+      found by the breaker on #$id$probe")
         lines+=("$l")
-    done < <(awk "$_SB_OUTSIDE_AWK"' sec' "$file")
+    done < <(awk "$_SB_OUTSIDE_AWK"' sec { print NR "\t" $0 }' "$file")
     [ "${#fails[@]}" -gt 0 ] || return 0
     plan=$(sprintbias_meta_value "$file" Plan 2>/dev/null) || plan=""; plan="${plan//[^0-9]/}"
     [ -z "$plan" ] || plan=$(sprintbias_find_plan "$plan" 2>/dev/null) || plan=""
@@ -742,13 +946,13 @@ sprintbias_break_route() {
         for mid in $(sprintbias_plan_member_ids "$plan"); do [ "$mid" = "$id" ] || among="$among$mid "; done
     fi
     SPRINTBIAS_FIX_IDS=()
-    sprintbias_fix_pass ${plan:+--plan "$plan"} ${among:+--among "$among"} -- "${fails[@]}" >/dev/null || true
+    sprintbias_fix_pass --case ${plan:+--plan "$plan"} ${among:+--among "$among"} -- "${fails[@]}" >/dev/null || true
     for ((i = 0; i < ${#lines[@]}; i++)); do
         n="${SPRINTBIAS_FIX_IDS[$i]:-}"; [ -n "$n" ] || continue
         SB_OLD="${lines[$i]}" SB_NEW="${lines[$i]} → #$n" awk "$_SB_OUTSIDE_AWK"'
             sec && !d && $0 == ENVIRON["SB_OLD"] { print ENVIRON["SB_NEW"]; d = 1; next } { print }' "$file" > "$file.tmp" \
             && mv "$file.tmp" "$file"
-        echo "  #$id  outside failure → fix task #$n: \`${fails[$((i * 3))]}\`" | cut -c1-160
+        echo "  #$id  outside failure → fix task #$n: $(_sb_code_span "${fails[$((i * 3))]}")" | cut -c1-160
     done
     return 0
 }
@@ -1248,16 +1452,18 @@ EOT
 }
 
 # _sprintbias_plan_test_deps PLAN_FILE TT_PATH -> the test task's **Depends on**: every other
-# member but person work, in list order, then the ids it already waits on that are no member
-# (a research task), comma-separated; none when empty.
+# member but person work, in list order (a member with no task file kept, so plan check names it
+# missing), then the ids it already waits on that are no member (a research task),
+# comma-separated; none when empty.
 _sprintbias_plan_test_deps() {
     local mid path tid out="" members=" " id _sb_list_ids _sb_list_bad
     tid=$(task_id "$2")
     for mid in $(sprintbias_plan_member_ids "$1"); do
         members="$members$mid "
         [ "$mid" = "$tid" ] && continue
-        path=$(sprintbias_task_path "$mid" 2>/dev/null) || continue
-        sprintbias_is_human_task "$path" && continue
+        if path=$(sprintbias_task_path "$mid" 2>/dev/null); then
+            sprintbias_is_human_task "$path" && continue
+        fi
         out="${out:+$out, }$mid"
     done
     sprintbias_id_list "$(sprintbias_meta_value "$2" "Depends on")"

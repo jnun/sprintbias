@@ -399,22 +399,29 @@ sprintbias_gate_review() {
       sprintbias_set_review_status "$task_file" "$_verdict" \
         || printf '\n## Questions\n\n**Status: %s**\n' "$_verdict" >> "$task_file"
     fi
-    # A READY or COMPLETE task needs a full ## Grounding: one resume asks for
-    # only the missing lines; a gap left after it warns, and the verdict stands.
-    # It runs before the invariants below, so they judge the file as the resume
-    # left it, and the review's stamp is written back as the one stamp.
+    # A READY or COMPLETE task needs a full ## Grounding and a **Tests** line that names a
+    # targeted test (sprintbias_suite_only): one resume asks for only what is missing; a gap
+    # left after it warns, and the verdict stands. It runs before the invariants below, so
+    # they judge the file as the resume left it, and the review's stamp is written back as the one stamp.
     if [ "$_verdict" = "READY" ] || [ "$_verdict" = "COMPLETE" ]; then
       _gap="$(sprintbias_grounding_missing "$task_file")"
-      if [ -n "$_gap" ]; then
-        # A second session on the same review: the run's cost counts it a rerun.
-        SPRINTBIAS_SESSION_STEP=resume sprintbias_run -p "The gate review left ## Grounding incomplete in $task_file; missing: $_gap.
+      _only="$(sprintbias_suite_only "$task_file")"
+      if [ -n "$_gap" ] || [ -n "$_only" ]; then
+        _ask=""
+        [ -z "$_gap" ] || _ask="The gate review left ## Grounding incomplete in $task_file; missing: $_gap.
 Read the task file and the sources it touches, then add those lines.
 **Touching:** names the files the work will change; **Uses:** the files outside Touching whose change would break it (what its tests load), or none.
 $(sprintbias_policy build)
 
 $(sprintbias_grounding_rule)
-
-Edit only the ## Grounding section; leave every other section as it is.
+"
+        [ -z "$_only" ] || _ask="${_ask:+$_ask
+}The task in $task_file $_only.
+Rewrite its **Tests** line to name the test scripts (with their filter arguments) that prove its Done when; the whole suite runs on its own.
+"
+        # A second session on the same review: the run's cost counts it a rerun.
+        SPRINTBIAS_SESSION_STEP=resume sprintbias_run -p "$_ask
+Edit only the ## Grounding section and the **Tests** line; leave every other section as it is.
 You may only use Edit/Write on the task file at $task_file." \
           ${_model_args[@]+"${_model_args[@]}"} \
           --tools "$SPRINTBIAS_GATE_TOOLS" \
@@ -424,8 +431,10 @@ You may only use Edit/Write on the task file at $task_file." \
         sprintbias_set_review_status "$task_file" "$_verdict" || true
         _gap="$(sprintbias_grounding_missing "$task_file")"
         [ -n "$_gap" ] && echo "  ⚠ $task_name: ## Grounding still lacks $_gap after one resume; verdict stands" >&2
+        _only="$(sprintbias_suite_only "$task_file")"
+        [ -n "$_only" ] && echo "  ⚠ $task_name $_only after one resume; verdict stands" >&2
       fi
-      unset _gap
+      unset _gap _only _ask
     fi
     # An older reviewer's BLOCKED is read as READY with its question: the
     # decision path below holds the task on the person's answer.
@@ -655,15 +664,18 @@ sprintbias_promote_summary() {
   esac
 }
 
-# sprintbias_fast_parallel [STEADY] — settle the caller's PARALLEL / MAX_JOBS
-# for work. STEADY=1 (a --steady flag) runs sequentially; with no
-# parallel flag in fast mode, run in parallel at 4 jobs; otherwise the flags
-# stand (--jobs N keeps its count).
+# sprintbias_fast_parallel [STEADY] [PLAN_ID] — settle the caller's PARALLEL / MAX_JOBS
+# for work. STEADY=1 (a --steady flag) runs sequentially; with no parallel flag,
+# fast mode runs 4 jobs and a plan run (PLAN_ID set) runs MAX_JOBS (2 by default);
+# otherwise the flags stand (--jobs N keeps its count).
 sprintbias_fast_parallel() {
     if [ "${1:-0}" -eq 1 ]; then
         PARALLEL=0
     elif [ "${PARALLEL:-0}" -eq 0 ] && sprintbias_fast_on; then
         PARALLEL=1; MAX_JOBS=4
+    elif [ "${PARALLEL:-0}" -eq 0 ] && [ -n "${2:-}" ]; then
+        # plan start organized the members and checked them for overlap; the holds keep the rest apart.
+        PARALLEL=1
     fi
 }
 

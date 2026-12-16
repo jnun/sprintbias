@@ -1017,9 +1017,10 @@ $(sprintbias_break_attack)
 - A failing case outside the task's files, a flaky test (it fails, then passes
   on rerun), or a defect in its own files you cannot fix: list it under
   ### Outside failures in ## Completed, one line each, and leave that code as it is:
-  - \`<repro command>\` — expected: <what should happen>; actual: <what happened>
-  The repro command runs from the project root without \$SPRINTBIAS_SCRATCH: name
-  the failing test, or inline the probe (bash -c '…'). The harness sends each
+  - \`<test script>\` — expected: <what should happen>; actual: <what happened>
+  Name the project's existing test script for that area, run from the project
+  root, as the line's command. Put the probe that shows the failure, when you
+  have one, in a fenced block right under its line. The harness sends each
   line to the fix pass, which files its fix task.
 - For a defect in its own files you cannot fix, also run
   ./sprint.sh proof $id "<the failing test>": it logs the failure under
@@ -1262,85 +1263,6 @@ open(p, "w").write("\n".join(lines))
 PY
 }
 
-# sprintbias_lane_slot JOBS PID:SLOT… -> the lowest SPRINTBIAS_SLOT from 1 no live lane holds;
-# empty when JOBS is 1.
-sprintbias_lane_slot() {
-    local jobs="$1" s ps used; shift
-    [ "$jobs" -gt 1 ] 2>/dev/null || return 0
-    for ((s=1; ; s++)); do
-        used=0
-        for ps in "$@"; do
-            [ "${ps#*:}" = "$s" ] && kill -0 "${ps%%:*}" 2>/dev/null && { used=1; break; }
-        done
-        [ "$used" -eq 0 ] && { echo "$s"; return 0; }
-    done
-}
-
-# sprintbias_break_lanes FILE… -> one line per lane (longest first) of 0-based FILE indexes run in
-# order; tasks sharing a ### Files changed code path, or with no list, share a lane.
-sprintbias_break_lanes() {
-    python3 - "$@" <<'PY' 2>/dev/null || { local i=0 f; for f in "$@"; do echo "$i"; i=$((i + 1)); done; }
-import re, sys
-files = sys.argv[1:]
-paths = []
-for f in files:
-    try:
-        text = open(f, errors="replace").read()
-    except OSError:
-        text = ""
-    m = re.search(r"^### Files changed[ \t]*\n(.*?)(?=^#|\Z)", text, re.M | re.S)
-    if not m:
-        paths.append(None)
-        continue
-    # List items or bare path lines, up to the first blank line after a path.
-    # A stray match only joins two lanes (safe); a missed path runs two
-    # breakers on one file at once, so read every line.
-    got = set()
-    for line in m.group(1).splitlines():
-        if not line.strip():
-            if got:
-                break
-            continue
-        for p in re.findall(r"[A-Za-z0-9_()./-]+", line.split(" (")[0]):
-            p = p.rstrip(".")
-            if ("/" in p or re.search(r"\.[A-Za-z0-9]{1,6}$", p)) and not p.lower().endswith(".md"):
-                got.add(p)
-    paths.append(got)
-parent = list(range(len(files)))
-def find(i):
-    while parent[i] != i:
-        parent[i] = parent[parent[i]]
-        i = parent[i]
-    return i
-unknown = [i for i, p in enumerate(paths) if p is None]
-for i in range(len(files)):
-    for j in range(i):
-        if (paths[i] is not None and paths[j] is not None and paths[i] & paths[j]) \
-           or (i in unknown and j in unknown):
-            parent[find(i)] = find(j)
-lanes = {}
-for i in range(len(files)):
-    lanes.setdefault(find(i), []).append(str(i))
-# Longest lane first, so it starts while the short ones fill the other slots.
-import os
-for n, lane in enumerate(sorted(lanes.values(), key=lambda l: (-len(l), int(l[0]))), 1):
-    if not os.environ.get("SB_AREAS"):
-        print(" ".join(lane))
-        continue
-    # The area: the deepest folder the lane's code paths share.
-    dirs = [os.path.dirname(p) for i in lane for p in (paths[int(i)] or ())]
-    if all(paths[int(i)] is None for i in lane):
-        area = "unlisted"
-    else:
-        try:
-            area = os.path.commonpath(dirs) if dirs else ""
-        except ValueError:
-            area = ""
-        area = area or "lane %d" % n
-    print(" ".join(lane) + "\t" + area)
-PY
-}
-
 # sprintbias_test_roots -> the folders a **Tests** script may live in, one per line, ending in /:
 # docs/tests/ plus config TEST_ROOTS. Read once per process.
 _sb_test_roots=""
@@ -1526,6 +1448,162 @@ sprintbias_is_suite() {
     [ -n "$key" ] || return 1
     _sprintbias_cmd_key_v "$1"
     [ "$_sb_key" = "$key" ]
+}
+
+# sprintbias_suite_parts_v [SUITE_CMD] -> _sb_parts set to " path path ", cached per directory and command.
+_sb_parts_for=$'\x01'
+_sb_parts_v=""
+sprintbias_suite_parts_v() {
+    local cmd _sb_suite
+    if [ "$#" -ge 1 ]; then cmd="$1"; else sprintbias_suite_v; cmd="$_sb_suite"; fi
+    if [ "$_sb_parts_for" != "$PWD"$'\t'"$cmd" ]; then
+        _sb_parts_for="$PWD"$'\t'"$cmd"
+        _sb_parts_v=" $(sprintbias_suite_parts "$cmd" | tr '\n' ' ')"
+    fi
+    _sb_parts="$_sb_parts_v"
+}
+# sprintbias_suite_parts [SUITE_CMD] -> the test scripts the suite command runs, one repo-relative path
+# per line, read one level deep under a test root; a wrapper-built path matches by file name beside it.
+# Nothing for a command with no readable script (`npm test`, a missing file) or one that names none.
+sprintbias_suite_parts() {
+    local cmd _sb_suite
+    if [ "$#" -ge 1 ]; then cmd="$1"; else sprintbias_suite_v; cmd="$_sb_suite"; fi
+    [ -n "$cmd" ] && command -v python3 >/dev/null 2>&1 || return 0
+    _sprintbias_test_roots_load
+    python3 - "$cmd" "$_sb_test_roots" <<'PY' 2>/dev/null || true
+import os, re, shlex, sys
+cmd, roots = sys.argv[1], sys.argv[2].split()
+HEADS = {"bash", "sh", "zsh", "python", "python3", "exec", "time", "env", "command", "nohup"}
+SEP = {";", "&&", "||", "|", "&", "(", ")", ";;", "{", "}", "!", "then", "do", "else", "elif", "if", "while", "until"}
+
+def rel(p):
+    p = os.path.normpath(p)
+    return None if p.startswith(("/", "..")) else p
+
+def script_word(words):
+    for w in words:
+        if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", w) or w in HEADS or w.startswith("-"):
+            continue
+        return w
+    return None
+
+try:
+    suite = rel(script_word(shlex.split(cmd)) or "")
+except ValueError:
+    suite = None
+if not suite or not os.path.isfile(suite):
+    sys.exit(0)
+here = os.path.dirname(suite)
+
+def resolve(w):
+    if not w.endswith((".sh", ".py")):
+        return None
+    if "$" in w:
+        tail = re.sub(r"^\$\{?[A-Za-z_][A-Za-z0-9_]*\}?/", "", w)
+        cands = ([tail] if "$" not in tail else []) + [os.path.join(here, w.rsplit("/", 1)[-1])]
+    else:
+        cands = [w, os.path.join(here, w)]
+    for c in cands:
+        c = rel(c)
+        if c and c != suite and "$" not in c and os.path.isfile(c) and any(c.startswith(r) for r in roots):
+            return c
+    return None
+
+out, skip, quote, carry = [], None, False, ""
+for line in open(suite, encoding="utf-8", errors="replace"):
+    s = line.strip()
+    if skip is not None:
+        if s == skip:
+            skip = None
+        continue
+    s, carry = (carry + " " + s).strip(), ""
+    if not s.startswith("#") and (len(s) - len(s.rstrip("\\"))) % 2:
+        carry = s[:-1]
+        continue
+    if quote:
+        try:
+            shlex.split(s, comments=True)
+        except ValueError:
+            quote = False
+        continue
+    if not s or s.startswith("#"):
+        continue
+    m = re.search(r"<<-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)", s)
+    if m:
+        skip = m.group(1)
+    if re.search(r"=\(\s*$", s):
+        skip = ")"
+        continue
+    try:
+        lex = shlex.shlex(s, posix=True, punctuation_chars=";&|()")
+        lex.whitespace_split = True
+        lex.commenters = "#"
+        toks = list(lex)
+    except ValueError:
+        quote = True
+        continue
+    state, prev = "start", ""
+    for t in toks:
+        if state == "array":
+            state = "array" if t != ")" else "rest"
+        elif t == "(" and prev.endswith("="):
+            state = "array"
+        elif t in SEP:
+            state = "start"
+        elif state == "start" and t == "for":
+            state = "forvar"
+        elif state == "forvar":
+            state = "forname"
+        elif state == "forname":
+            state = "forin" if t == "in" else "rest"
+        elif state == "forin":
+            c = resolve(t)
+            if c and c not in out:
+                out.append(c)
+        elif state == "start" and (t in HEADS or t.startswith("-") or re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", t)):
+            pass
+        elif state == "start":
+            state = "rest"
+            if t in ("source", "."):
+                break
+            c = resolve(t)
+            if c and c not in out:
+                out.append(c)
+        prev = t
+print("\n".join(out))
+PY
+}
+
+# sprintbias_suite_only FILE [SUITE_KEY [PARTS]] -> one finding when every **Tests** check is the whole
+# suite or, with no filter arguments, a script it runs (PARTS: a cached " path path " list); else nothing.
+# Leaves _sb_sn/_sb_ss/_sb_sp set (checks, suite or part checks, an entry that is the suite itself).
+sprintbias_suite_only() {
+    local file="$1" key parts kind p args _sb_meta _sb_meta_found _sb_tests _sb_suite _sb_key _sb_mapc _sb_parts
+    _sb_sn=0; _sb_ss=0; _sb_sp=""
+    if [ "$#" -ge 2 ]; then key="$2"; else sprintbias_suite_v; _sprintbias_cmd_key_v "$_sb_suite"; key="$_sb_key"; fi
+    [ -n "$key" ] && [ -f "$file" ] || return 0
+    sprintbias_meta_get "$file" Owner
+    case "$_sb_meta" in *[Hh][Uu][Mm][Aa][Nn]*) return 0 ;; esac
+    sprintbias_is_plan_test_task "$file" && return 0
+    sprintbias_tests_get "$file"
+    [ -n "$_sb_tests" ] || return 0
+    if [ "$#" -ge 3 ]; then parts="$3"; else sprintbias_suite_parts_v; parts="$_sb_parts"; fi
+    while IFS=$'\t' read -r kind p args; do
+        [ "$kind" = check ] || continue
+        _sb_sn=$((_sb_sn + 1))
+        if sprintbias_is_suite "$p${args:+ $args}" "$key" || sprintbias_is_suite "$(sprintbias_test_cmd "$p")${args:+ $args}" "$key"; then
+            _sb_ss=$((_sb_ss + 1)); _sb_sp="$p"
+        elif [ -z "$args" ]; then
+            case "$parts" in *" ${p#./} "*) _sb_ss=$((_sb_ss + 1)) ;; esac
+        fi
+    done <<EOF
+$(sprintbias_tests_entries "$_sb_tests")
+EOF
+    [ "$_sb_ss" -gt 0 ] && [ "$_sb_ss" -eq "$_sb_sn" ] || return 0
+    sprintbias_map_command_v 'Test one'
+    printf 'names only the whole suite on its **Tests** line → name the targeted test that proves it'
+    [ -z "$_sb_mapc" ] || printf ' (the map%ss **Test one:** form: %s)' "'" "$_sb_mapc"
+    printf '\n'
 }
 
 # sprintbias_test_cmd PATH -> the command that runs one **Tests** file: bash for .sh, else config
@@ -2374,6 +2452,7 @@ sprintbias_log_path() {
   `task_waiting`: task, reason (`files`, `deps`). `run_cost`: wall_s, ai_s, sessions, reruns, repairs, wait_files_s, wait_deps_s (fix_tasks on a plan run). `run`: pid, count, parallel, jobs, plan; `run_end`.
   `task_claimed`: task (a named run holds it in doing/ before launch). `task_started`, `post_land_started`, `skipped`: task (mode, reason; batch, the batch's ids joined by +, on each member of one shared session). `task_landed`: task, folder, proof. `test_runs`: task, targeted, whole, and each test script's path with its run count. `result_missing`: task, folder (a finished session gave no JSON result). `proof_waiting`: task, exit, seconds, wait (a session ended its turn while a tool command it started ran; the run waited for the command and resumes the session with its result, at most 3 times). `routed`: task, dest, outcome, reason/note (rc, decision).
   `crashed`: task, outcome, rc, reason/log. `follow_on`: task, parent, joined, reason. `plan_joined`: task, plan, reason. `plan_tests_failed`: task, failed, fixes (research) — a plan's test task went red. `stall_resumed`: task, age. `decision_filed`: task, decision, question.
+  `step`: task, step (`proof`, `checks`, `breaker`, `files`, `new files`), result (`pass`, `findings`, `held`, `skipped`, `timed out`), seconds — one per landing step result line; a step that did not run, Files and New files write 0 seconds.
 EVENTS
 _SB_JOURNAL="${_SB_JOURNAL:-}"
 _SB_JOURNAL_T="${_SB_JOURNAL_T:-$(date +%Y%m%d-%H%M%S 2>/dev/null || echo 0)}"
@@ -2670,6 +2749,101 @@ sprintbias_run_lock() {
     printf '%s %s %s%s\n' "$$" "$kind" "$(date +%H:%M:%S)" "${scope:+ $scope}" > "$lock" 2>/dev/null || true
     export SPRINTBIAS_RUN_LOCK="$$"
     [ "${SPRINTBIAS_KEEP_AWAKE:-$(sprintbias_cfg KEEP_AWAKE)}" = off ] || ! command -v caffeinate >/dev/null 2>&1 || (set -m; caffeinate -i -s -w "$$" </dev/null >/dev/null 2>&1 &)
+}
+
+# ── Test slots ───────────────────────────────────────────────────────
+# SPRINTBIAS_SLOT keeps tests' data apart: one pid lock per slot in a per-user 0700 folder, so runs
+# on one machine never share a slot; #961 ## Completed holds the calls (hard-linked locks, .reap).
+
+# _sprintbias_slot_dir -> 0 with _sb_slot_dir set to this user's writable lock folder; else 1 and
+# one ⚠ line a shell: slots then count per run, as before machine-wide locks.
+_sprintbias_slot_dir() {
+    _sb_slot_dir="${SPRINTBIAS_SLOT_DIR:-${TMPDIR:-/tmp}/sprintbias-slots-$(id -u 2>/dev/null || echo 0)}"
+    _sb_slot_dir="${_sb_slot_dir%/}"
+    { mkdir -p -m 700 "$_sb_slot_dir" && [ -O "$_sb_slot_dir" ] && [ -w "$_sb_slot_dir" ]; } 2>/dev/null && return 0
+    [ -n "${_sb_slot_warned:-}" ] || echo "⚠ Test slot folder $_sb_slot_dir is not writable: slots count per run, so another run on this machine may share one (set SPRINTBIAS_SLOT_DIR)." >&2
+    _sb_slot_warned=1
+    return 1
+}
+
+# _sprintbias_slot_take NAME -> 0 when this shell took slot NAME's lock (free, or its holder's pid
+# is dead); 1 when a live process holds it, this shell included (another of its jobs).
+_sprintbias_slot_take() {
+    local f="$_sb_slot_dir/$1" pid r lock n k
+    for n in 1 2 3 4; do
+        printf '%s\n' "$$" > "$f.new.$$" 2>/dev/null || return 1
+        if ln "$f.new.$$" "$f" 2>/dev/null; then rm -f "$f.new.$$"; return 0; fi
+        pid=""; { read -r pid < "$f"; } 2>/dev/null || true
+        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then rm -f "$f.new.$$"; return 1; fi
+        # Dead holder D: only NAME.reap.D's holder removes NAME, on reading D again; a dead reaper
+        # R's lock stays (NAME.reap.D.R is next), since clearing one lets two reapers each remove
+        # a fresh claim. A lock gone or empty stays; after four passes the claimer moves on.
+        lock="$f.reap.$pid"
+        for k in 1 2 3 4; do
+            [ -n "$pid" ] || break
+            if ln "$f.new.$$" "$lock" 2>/dev/null; then
+                r=""; { read -r r < "$f"; } 2>/dev/null || true
+                [ "$r" = "$pid" ] && ! kill -0 "$r" 2>/dev/null && rm -f "$f"
+                rm -f "$lock"; break
+            fi
+            r=""; { read -r r < "$lock"; } 2>/dev/null || true
+            [ -n "$r" ] && ! kill -0 "$r" 2>/dev/null || break
+            lock="$lock.$r"
+        done
+        rm -f "$f.new.$$"
+    done
+    return 1
+}
+
+# sprintbias_slot_claim default|job -> _sb_slot ("" = default), held until release or exit. default
+# (sequential run, ship): the default slot if free, else the lowest free number, exported; it keeps a
+# live claimer's inherited slot. job (each parallel job): the lowest free number; the job exports it.
+sprintbias_slot_claim() {
+    local mode="$1" s pid=""
+    _sb_slot=""
+    if [ "$mode" = default ] && [ -n "${SPRINTBIAS_SLOT_PID:-}" ] && kill -0 "$SPRINTBIAS_SLOT_PID" 2>/dev/null; then
+        if _sprintbias_slot_dir; then { read -r pid < "$_sb_slot_dir/${SPRINTBIAS_SLOT:-default}"; } 2>/dev/null || true
+        else pid="$SPRINTBIAS_SLOT_PID"; fi
+        [ "$pid" = "$SPRINTBIAS_SLOT_PID" ] && { _sb_slot="${SPRINTBIAS_SLOT:-}"; return 0; }
+    fi
+    if _sprintbias_slot_dir; then
+        if [ "$mode" = default ] && _sprintbias_slot_take default; then :
+        else
+            for ((s=1; s<=100; s++)); do _sprintbias_slot_take "$s" && { _sb_slot="$s"; break; }; done
+        fi
+    fi
+    # Per-run numbering: no folder, or (never seen) 100 live slots.
+    if [ -z "$_sb_slot" ] && [ "$mode" = job ]; then
+        for ((s=1; ; s++)); do
+            case " ${_sb_slots_mine:-} " in *" $s "*) ;; *) _sb_slot="$s"; break ;; esac
+        done
+    fi
+    _sb_slots_mine="${_sb_slots_mine:-} ${_sb_slot:-default}"
+    [ "$mode" = default ] && sprintbias_slot_env "$_sb_slot"
+    return 0
+}
+
+# sprintbias_slot_env SLOT -> export SLOT as SPRINTBIAS_SLOT (unset when empty) with this run's
+# pid as SPRINTBIAS_SLOT_PID, for the shell that runs on it and its children.
+sprintbias_slot_env() {
+    if [ -n "$1" ]; then export SPRINTBIAS_SLOT="$1"; else unset SPRINTBIAS_SLOT; fi
+    export SPRINTBIAS_SLOT_PID="$$"
+}
+
+# sprintbias_slot_release [SLOT] -> free SLOT ("" = default) when this shell claimed it; with no
+# argument, every slot it claimed (its EXIT trap). Call it from the claiming shell, not a subshell.
+sprintbias_slot_release() {
+    local s pid keep=""
+    for s in ${_sb_slots_mine:-}; do
+        if [ $# -eq 0 ] || [ "$s" = "${1:-default}" ]; then
+            pid=""; { read -r pid < "${_sb_slot_dir:-/nonexistent}/$s"; } 2>/dev/null || true
+            [ "$pid" = "$$" ] && rm -f "$_sb_slot_dir/$s"
+        else
+            keep="$keep $s"
+        fi
+    done
+    _sb_slots_mine="$keep"
+    return 0
 }
 
 # sprintbias_new_task TITLE -> create a backlog task via create-task.sh and print its path;
@@ -3254,6 +3428,22 @@ sprintbias_unmet_deps() {
     [ -n "$unmet" ] && printf '%s' "$unmet" | tr ' ' '\n' \
         | grep -E '^[0-9]+$' | sort -un | tr '\n' ' ' | sed 's/[[:space:]]*$//'
     return 0
+}
+
+# sprintbias_plan_test_waits TT_FILE [PLAN_FILE] -> the plan's other members not yet landed, in list
+# order, space-separated; empty = clear. A member with no task file still waits (open plans archive none).
+sprintbias_plan_test_waits() {
+    local plan="${2:-}" tid id out="" _sb_meta _sb_meta_found _sb_members _sb_title _sb_tid
+    if [ -z "$plan" ]; then
+        sprintbias_meta_get "$1" "From plan"
+        plan="$(sprintbias_find_plan "${_sb_meta//[^0-9]/}")" || return 0
+    fi
+    sprintbias_id "$(task_id "$1")" || true; tid="$_sb_tid"
+    _sprintbias_plan_read "$plan"
+    for id in $_sb_members; do
+        [ "$id" = "$tid" ] || sprintbias_dep_landed "$id" || out="${out:+$out }$id"
+    done
+    printf '%s' "$out"
 }
 
 # sprintbias_deps_not_sprint_ready FILE -> the **Depends on** ids still in backlog/, so the
@@ -4679,6 +4869,12 @@ sprintbias_member_why() {
             fi ;;
         next)
             deps="$(sprintbias_unmet_deps "$file")"
+            # A plan's test task also waits on each member not landed, a missing one included.
+            if sprintbias_is_plan_test_task "$file"; then
+                for q in $(sprintbias_plan_test_waits "$file"); do
+                    case " $deps " in *" $q "*) ;; *) deps="${deps:+$deps }$q" ;; esac
+                done
+            fi
             q="$(sprintbias_first_rework "$file")"
             if [ -n "$deps" ]; then
                 SPRINTBIAS_WHY_TEXT="waits on $(sprintbias_dep_list "$deps")"

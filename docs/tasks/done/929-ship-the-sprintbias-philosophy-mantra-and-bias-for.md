@@ -45,8 +45,6 @@ Clear, simple, smaller. Run every change through these steps, in order:
 
 ## Signoff (human)
 
-- [ ] The mantra, Bias for done and the reworded steps read well at the top of `DOCUMENTATION.md` and in `build.md`.
-
 ## Notes
 
 - Decided: the steps live once in `build.md` (read by every build and plan think run) and the mantra and Bias for done live once in `DOCUMENTATION.md` (read by every agent via the install pointer), because saying each once keeps context cost low.

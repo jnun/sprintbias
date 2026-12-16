@@ -140,9 +140,9 @@ done
 
 # ── Fast runs work in parallel ───────────────────────────────────────
 echo "Parallel"
-par() {  # par FAST PARALLEL MAX_JOBS STEADY → "PARALLEL MAX_JOBS" after fast mode
+par() {  # par FAST PARALLEL MAX_JOBS STEADY [PLAN_ID] → "PARALLEL MAX_JOBS" after fast mode
     (cd "$B" && env SPRINTBIAS_FAST="$1" PARALLEL="$2" MAX_JOBS="$3" bash -c \
-        'source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/gate-lib.sh; sprintbias_fast_parallel '"$4"'; echo "$PARALLEL $MAX_JOBS"')
+        'source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/gate-lib.sh; sprintbias_fast_parallel "$1" "$2"; echo "$PARALLEL $MAX_JOBS"' _ "$4" "${5:-}")
 }
 check "fast on, no flag → parallel at 4"   '[ "$(par on 0 2 0)" = "1 4" ]'
 check "fast off, no flag → sequential"     '[ "$(par off 0 2 0)" = "0 2" ]'
@@ -150,7 +150,18 @@ check "fast on, --jobs 6 → 6 jobs"         '[ "$(par on 1 6 0)" = "1 6" ]'
 check "fast on, --parallel → 2 jobs"       '[ "$(par on 1 2 0)" = "1 2" ]'
 check "fast on, --steady → sequential"     '[ "$(par on 0 2 1)" = "0 2" ]'
 check "--steady beats --parallel"          '[ "$(par off 1 2 1)" = "0 2" ]'
-check "work settles via sprintbias_fast_parallel"   'grep -q "sprintbias_fast_parallel \"\$_STEADY\"" "$W"'
+# guards #960: a client's `work plan N` ran parallel: 0, jobs: 1, two independent tasks in line for two hours.
+check "plan run, no flag → parallel at 2"   '[ "$(par off 0 2 0 7)" = "1 2" ]'
+check "plan run, --steady → sequential"     '[ "$(par off 0 2 1 7)" = "0 2" ]'
+check "plan run, --jobs 6 → 6 jobs"         '[ "$(par off 1 6 0 7)" = "1 6" ]'
+check "plan run, fast on → 4 jobs"          '[ "$(par on 0 2 0 7)" = "1 4" ]'
+check "plain queue or work <id>, fast off → sequential" '[ "$(par off 0 2 0 "")" = "0 2" ]'
+check "work settles via sprintbias_fast_parallel with the plan id"   'grep -q "sprintbias_fast_parallel \"\$_STEADY\" \"\$PLAN_ID\"" "$W"'
+# guards #960: the manual promised a parallel plan run the command did not keep.
+check "help work: a plan run is parallel by default, --steady runs one at a time" \
+    'grep -q "plan run.*parallel by default" "$ROOT/docs/sprintbias/help/work.md" && grep -q -- "--steady" "$ROOT/docs/sprintbias/help/work.md"'
+check "the manual: a plan run is parallel by default, --steady runs one at a time" \
+    'grep -q "parallel by default.*--steady\|--steady.*parallel by default" "$ROOT/DOCUMENTATION.md"'
 check "work --jobs sets the count after flags" 'grep -q "\[ -n \"\$_JOBS\" \] && MAX_JOBS=\"\$_JOBS\"" "$W"'
 out="$(sb work --jobs abc)" || true
 check "work --jobs still validates"        '[[ "$out" == *"--jobs needs a number"* ]]'

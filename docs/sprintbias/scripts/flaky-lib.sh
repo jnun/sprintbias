@@ -43,6 +43,31 @@ sprintbias_tail_block() {
         }' | LC_ALL=C sed -E 's/^([[:space:]]*)(```|~~~)/\1\\\2/; s/^/      /'
 }
 
+# sprintbias_setup_line FILE -> the first of FILE's failure lines (as _step_proof writes them)
+# that names missing local setup, trimmed to 200 characters: an unset variable (`X is not set`,
+# X in capitals), a required one (`X is required`, X shaped like an environment name: `$X`, an
+# underscore, or the word env on the line), `command not found`, a refused connection, no
+# simulator or device. Prints nothing for any other failure, a line that asserts or expects or
+# a test's own title (a test about such a message), or a missing or empty FILE.
+sprintbias_setup_line() {
+    [ -s "${1:-}" ] || return 0
+    LC_ALL=C tr -d '\r' < "$1" | LC_ALL=C awk '
+        /^Failing command: / { next }
+        { l = tolower($0) }
+        index(l, "assert") || index(l, "expected") { next }
+        /^[[:space:]]*(●|✕|✗|✘|×|not ok|FAIL|--- FAIL|[0-9]+\) )/ { next }
+        /(^|[^A-Za-z0-9_])\$?[A-Z][A-Z0-9_]+ (is not set|is unset|must be set|not set)/ \
+          || /(^|[^A-Za-z0-9_])(\$[A-Z][A-Z0-9_]*|[A-Z][A-Z0-9]*_[A-Z0-9_]+) is required/ \
+          || (l ~ /env/ && /(^|[^A-Za-z0-9_])[A-Z][A-Z0-9_]+ is required/) \
+          || index(l, "command not found") || index(l, "connection refused") || index(l, "econnrefused") \
+          || l ~ /(^|[^a-z])no (available |connected |matching )?(simulator|device)s?( |\.|:|!|\/|$)/ \
+          || l ~ /unable to find (a|any) (available |connected |matching )?(simulator|device|destination)s?( |\.|:|$)/ \
+          || l ~ /(simulator|device)s? (not found|unavailable)/ {
+            sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "")
+            print substr($0, 1, 200); exit
+        }'
+}
+
 # _sprintbias_sig_default CMD… -> run CMD with SIGINT/SIGQUIT/SIGPIPE at their defaults
 # (an agent's shell or a background step can start with them ignored).
 _sprintbias_sig_default() {

@@ -36,7 +36,10 @@ simulated flow, an emulated device, a rendered page) becomes a Done when line
 with its test; the kept ones say why only a person can judge them. Each change
 is a `- Decided:` line in the plan. The shell then checks the result (no
 **Depends on** cycle, a targeted check per member); a failure gets one repair
-turn, then plan start stops, names the check, and moves nothing. A re-run on
+turn, then plan start stops, names the check, and moves nothing. A **Tests**
+line that names only the whole suite, or only scripts the suite's own script
+runs (with no filter arguments), goes to the repair turn too; one left
+after it prints a ⚠ and the start goes on. A re-run on
 unchanged members prints `Organized: unchanged since <time>`; `--commit-only`
 skips the pass. `plan think` is the deeper, optional pass; both read the same
 architect questions. Then each member goes through the readiness check:

@@ -19,6 +19,10 @@
 #      one run; every other end stops the session's jobs; a fourth wait holds
 #      the task in doing/. These wait cases live here, beside the resumes.
 #
+#   0. The suite's waits: wait_for (lib-work-stub.sh) ends an event that never
+#      comes at its cap with one line naming it; this script and its two libs
+#      wait only through it, with no polling loop or fixed sleep of their own.
+#
 # Mid-run stalls (Test 5): test-work-resume-stall.sh. Run cleanup,
 # WORK_TIMEOUT, the landing path and the attempt limit (Tests 6–9) live in
 # test-work-landing*.sh; the shared setup in lib-work-resume.sh.
@@ -30,6 +34,42 @@ set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-resume.sh"
 
 echo "=== test-work-resume.sh ==="
+
+echo "Test 0: waits end on events, and a missing event ends at its cap"
+# Guards: a wait on a file that never comes hung the script, or passed silently.
+d="$(mktemp -d)"
+t0=$SECONDS; rc=0
+line="$(wait_for 1 test -f "$d/never" 2>&1)" || rc=$?
+rmdir "$d"
+is  "cap: the wait returns non-zero" "$rc" "1"
+is  "cap: one line names the event" "$line" "  wait_for: no event after 1s: test -f $d/never"
+[ $((SECONDS - t0)) -lt 10 ] && ok "cap: ends at its cap, never a hang" || bad "cap: took $((SECONDS - t0))s"
+rc=0; wait_for 1 true || rc=$?
+is  "an event already there returns at once, 0" "$rc" "0"
+# own_waits FILE -> each line of FILE that waits on its own: a sleep the shell
+# runs in the foreground (a fixed sleep, or a polling loop's). Stub scripts the
+# file writes (heredoc bodies, printf lines, quoted script lines), comments and
+# a backgrounded sleep (a live process to test against) are left out.
+own_waits() {
+    awk '
+        hd != "" { if ($0 ~ "^" hd "$") hd = ""; next }
+        /^[[:space:]]*(#|printf |")/ { next }
+        match($0, /<<-?\047?[A-Za-z_]+\047?/) { hd = substr($0, RSTART, RLENGTH); gsub(/[<\047-]/, "", hd) }
+        /sleep [^;|]*[^&>]&([^&]|$)/ { next }
+        /(^|[;&|({]|do|then|else)[[:space:]]*sleep [0-9$"][^;&|)#<>]*($|;|\)|&&|\|\||[0-9]*[<>]|#)/ { print FILENAME ":" FNR ": " $0 }
+    ' "$@"
+}
+# Guards: a fixed sleep or private poll loop came back and a busy machine failed the check again.
+own="$(own_waits "$REPO/docs/tests/lib-work-resume.sh" "$REPO/docs/tests/lib-work-parallel.sh" "$REPO/docs/tests/test-work-resume.sh")"
+is  "the three files wait only through wait_for" "$own" ""
+probe="$(mktemp)"
+printf 'for i in 1 2; do sleep 0.1; done\nwhile x; do\n  sleep 1\ndone\nsleep 2\nsleep 30 & P=$!\nsleep 60 >/dev/null 2>&1 & P=$!\n# sleep 3\n' > "$probe"
+is  "…the check sees a poll loop and a fixed sleep" "$(own_waits "$probe" | wc -l | tr -d ' ')" "3"
+# Guards (breaker): a fixed wait written with || true, a redirect, a quoted
+# count or a trailing comment slipped past the check.
+printf 'sleep 1 || true\nsleep 0.5 && x\nsleep "$n"\ndo sleep 0.2 2>/dev/null; done\n  sleep 2   # settle\n' > "$probe"
+is  "…and sees a fixed sleep with ||, &&, a redirect, a quoted count or a comment" "$(own_waits "$probe" | wc -l | tr -d ' ')" "5"
+rm -f "$probe"
 
 echo "Test 1: work resumes doing/ first, in place, before next/"
 setup
@@ -130,13 +170,15 @@ has "names the failing script and the end" "$(cat "$f")" "session ended crashed 
 has "counted failed" "$out" "0 completed, 1 failed"
 has "next step resumes it" "$out" "Next: ./sprint.sh work 200"
 is  "the queue stops" "$(where 300)" "next"
-# Again-and-after: the next run resumes it (never sweeps it to review/), and a
-# clean finish with passing Tests lands it with the failed stamp gone.
+# Again-and-after: the next run proves it first (never sweeps it to review/
+# unproven); with its Tests now passing it lands with no new session and the
+# failed stamp gone (#966).
 printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/docs/tests/t-fail.sh"
 out="$(STUB_200=silent run_work)"
 lacks "resume: not swept as already complete" "$out" "200-item.md already has ## Completed"
-is  "resume: the worker runs again" "$(ncalls 200)" "2"
+is  "resume: the proof passes, so no worker runs again" "$(ncalls 200)" "1"
 is  "resume: lands" "$(where 200)" "review"
+has "resume: …with a fresh Proof line" "$(cat "$SANDBOX/docs/tasks/review/200-item.md")" "**Proof**: "
 lacks "resume: failed stamp gone" "$(cat "$SANDBOX/docs/tasks/review/200-item.md")" "**Result**: failed"
 
 echo "Test 2d: an early end with no ## Completed stays failed, with the resume hint"
@@ -169,6 +211,8 @@ task doing 200
 task next 100
 printf 'sleep 30\n' > "$SANDBOX/fake-work.sh"
 bash "$SANDBOX/fake-work.sh" & LIVE=$!
+# The journal's pid reads as work only once the child runs fake-work.sh.
+wait_for 10 eval 'ps -p "$LIVE" -o args= | grep -q fake-work' || true
 journal 200-item.md "$LIVE"
 out="$(run_work)"
 has "live: named as in flight" "$out" "#200 is in flight in another work run"
@@ -235,7 +279,7 @@ is  "wait: the session and one resume" "$(ncalls 200)" "2"
 p2="$(cat "$SANDBOX/docs/tmp/stub-prompt-200-2" 2>/dev/null)"
 has "wait: the resume gets the exit code" "$p2" "Exit code: 4"
 has "wait: the resume gets the output tail" "$p2" "job tail $SBT"
-has "wait: the resume names the command" "$p2" "Command: : $SBT; sleep 3"
+has "wait: the resume names the command" "$p2" "Command: : $SBT; while kill -0"
 has "wait: the resume carries the wait rule" "$p2" "poll a background run in this turn until it exits"
 has "wait: the run says it waited" "$out" "ended its turn while its command ran; the run waited"
 lacks "wait: no nudge resume" "$out" "resuming it once to finish"
@@ -251,7 +295,7 @@ setup; mktests
 task next 200
 printf '\n**Tests**: docs/tests/t-pass.sh\n' >> "$SANDBOX/docs/tasks/next/200-item.md"
 t0=$SECONDS
-out="$(STUB_200=wait:3:0 STUB_STAY=1 run_work)"
+out="$(STUB_200=wait:1:0 STUB_STAY=1 run_work)"
 is  "wait, CLI stays up: lands in review/" "$(where 200)" "review"
 has "wait, CLI stays up: the resume gets the exit code" "$(cat "$SANDBOX/docs/tmp/stub-prompt-200-2" 2>/dev/null)" "Exit code: 0"
 [ $((SECONDS - t0)) -lt 25 ] && ok "wait, CLI stays up: the CLI was stopped, not waited out" || bad "wait, CLI stays up: took $((SECONDS - t0))s"
@@ -290,8 +334,7 @@ set -m
     SPRINTBIAS_BREAK=off STUB_200=job:hang bash "$WORK" </dev/null > "$SANDBOX/ctrl-c.out" 2>&1) &
 wp=$!
 set +m
-for _i in $(seq 1 100); do [ -f "$SANDBOX/docs/tmp/stub-bg-ready" ] && break; sleep 0.1; done
-sleep 0.3
+wait_for 10 test -f "$SANDBOX/docs/tmp/stub-hang" || true
 kill -INT -- -"$wp" 2>/dev/null || true
 wait "$wp" 2>/dev/null || true
 has "Ctrl-C: work says it was interrupted" "$(cat "$SANDBOX/ctrl-c.out")" "▸ Interrupted"

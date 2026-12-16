@@ -859,6 +859,61 @@ assert_contains "Set: names any difference" "$prompt" "name the difference in on
 assert_not_contains "Set: no config set call" "$prompt" "config set TEST_SUITE"
 if [ -n "$_conf_saved" ]; then printf '%s\n' "$_conf_saved" > "$TMPDIR/docs/sprintbias.conf"; else rm -f "$TMPDIR/docs/sprintbias.conf"; fi
 
+echo "Test 14c: profile offers a Check: line for each fast check the project has"
+# guards (task 964): a project's fast rule checks become Check: lines that work runs on
+# every task; only a person adds one, and the full suite never becomes one.
+_CHK_FIND="find the project's fast checks (a lint, a grep guard, a registry or contract
+  test, a compile that runs in about a minute or less)"
+_CHK_WRITE='add each `Check:` line the person confirmed, with the one-line rule
+  it needs, under its rule in a policy doc the map'"'"'s ## Policy names outside docs/sprintbias/
+  (setup.sh replaces that folder), inside the section its line names when it names one,
+  and nothing else.'
+_CHK_ONESHOT='This pass has no live person: list the offers in your
+  reply and write no `Check:` line.'
+_CHK_NOPOLICY="When the map's ## Policy names no policy doc outside docs/sprintbias/,
+  list the offers with one line that no policy doc holds them yet, and write none."
+_emit() { prompt=$(cd "$TMPDIR" && env -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID -u AI_AGENT -u SPRINTBIAS_IN_AGENT \
+    SPRINTBIAS_MODE=emit NO_COLOR=1 bash docs/sprintbias/scripts/profile.sh </dev/null 2>&1 || true); }
+_render
+assert_contains "One-shot: finds the fast checks" "$prompt" "$_CHK_FIND"
+assert_contains "One-shot: offer goes under the rule it enforces" "$prompt" 'Offer each as a `Check:` line
+  indented under the policy rule it enforces'
+assert_contains "One-shot: a check with no rule gets one" "$prompt" "give a check that enforces no written rule a one-line rule of its own."
+assert_contains "One-shot: suite and device runs stay with TEST_SUITE" "$prompt" "The full suite
+  and simulator or device runs stay with TEST_SUITE, so every \`Check:\` line stays fast."
+assert_contains "One-shot: lists the offers, writes none" "$prompt" "$_CHK_ONESHOT"
+assert_not_contains "One-shot: no Check: write clause" "$prompt" "$_CHK_WRITE"
+assert_not_contains "One-shot: no confirm-then-write" "$prompt" "write each one once the person"
+assert_contains "One-shot: no ## Policy doc lists, writes none" "$prompt" "$_CHK_NOPOLICY"
+assert_contains "One-shot: the map write rule stays" "$prompt" "Do not modify any other files."
+_emit
+assert_contains "Live: finds the fast checks" "$prompt" "$_CHK_FIND"
+assert_contains "Live: writes once the person confirms" "$prompt" "Only a person changes a rule: write each one once the person
+  confirms it."
+assert_contains "Live: write rule allows the confirmed Check: line" "$prompt" "$_CHK_WRITE"
+assert_contains "Live: no ## Policy doc lists, writes none" "$prompt" "$_CHK_NOPOLICY"
+assert_not_contains "Live: not told it is one-shot" "$prompt" "$_CHK_ONESHOT"
+assert_not_contains "Live: rendered prompt carries no stray backslash" "$prompt" '\`'
+# Breaker: the TEST_SUITE line no longer claims to be the one write outside the map.
+assert_not_contains "TEST_SUITE no longer the only outside write" "$prompt" "the one write outside the map"
+# Update mode (an existing map with ## Policy) carries the same rule and clause.
+printf '# Project Profile\n**Language:** Go\n\n## Policy\n**Build:** `docs/guides/build.md`\n\n**Checked:** 2026-09-29\n' > "$TMPDIR/docs/project.md"
+_emit
+assert_contains "Live update: map-only rule, then the Check: clause" "$prompt" "You may only write to docs/project.md. Do not modify any other files.
+- Beyond that rule, add each \`Check:\` line"
+_render
+assert_contains "One-shot update: lists, writes none" "$prompt" "$_CHK_ONESHOT"
+# Breaker (task 964): a ## Policy line may name a framework guide (setup.sh replaces it) or
+# one section of a doc (sprintbias_policy_checks reads only that section); a Check: line
+# written there is lost or never runs, so the write clause names both limits.
+printf '# Project Profile\n**Language:** Go\n\n## Policy\n**Build:** `docs/sprintbias/guides/build.md`\n**Test:** `docs/guides/rules.md` (## Testing)\n\n**Checked:** 2026-09-29\n' > "$TMPDIR/docs/project.md"
+_emit
+assert_contains "Breaker: Check: lines go outside the framework folder" "$prompt" "names outside docs/sprintbias/
+  (setup.sh replaces that folder)"
+assert_contains "Breaker: Check: lines stay inside the named section" "$prompt" "inside the section its line names when it names one"
+assert_contains "Breaker: only framework guides counts as no policy doc" "$prompt" "names no policy doc outside docs/sprintbias/"
+rm -f "$TMPDIR/docs/project.md"
+
 echo "Test 15: a docs/project.md the person wrote keeps its text"
 printf '# Cake shop\n\nWe sell cakes to neighbours.\n' > "$TMPDIR/docs/project.md"
 _render

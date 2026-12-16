@@ -1,15 +1,15 @@
-# Task 942: test-no-stale-refs.sh lines 315-317 grep the deleted promote.md, promote.sh and edges.sh, so every run prints 'No such file or directory' noise
+# Task 985: A plan member in docs/tasks/blocked/ reads 'missing — no task file' in ship plan:N and plan check, because the task lookup (_sprintbias_locate_scan, SPRINTBIAS_STAGES) skips blocked/
 
 **Feature**: none
-**Created**: 2026-12-13
+**Created**: 2026-12-15
 **Plan**: none
-**From plan**: 72
+**From plan**: 76
 **Depends on**: none
 **Dependents**: none
 **Parent**: none
 **Fixes**: none
 **Crew**: none
-**Tests**: bash docs/tests/test-no-stale-refs.sh
+**Tests**: bash docs/tests/test-promote-plan.sh
 **Refined**: 0
 **Reworked**: 0
 
@@ -22,11 +22,19 @@
 
 ## Problem
 
-`docs/tests/test-no-stale-refs.sh` lines 315-317 list `docs/sprintbias/help/promote.md`, `scripts/promote.sh` and `scripts/edges.sh`, which no longer exist, so each run prints three `grep: … No such file or directory` lines and that check scans files that are gone (promote became ship; its pages are ship.md, ship.sh, signoff-lib.sh). Found by #928.
+A plan member moved to `docs/tasks/blocked/` reads `#N  missing — no task file` in `ship plan:N` (and anywhere `sprintbias_member_standing` is used), because `_sprintbias_locate_scan` walks only `SPRINTBIAS_STAGES` (backlog next doing review done). The person is told a file is missing when it sits in blocked/. Found building #970 (its Test 11c).
 
 ## Done when (automated)
 
-- [ ] `bash docs/tests/test-no-stale-refs.sh` prints no `No such file or directory` line, and the check at line 315 scans the live ship files in place of promote and edges. `bash docs/tests/test-no-stale-refs.sh`
+<!-- sb:hint  Each outcome is an observable check that names, in backticks,
+     the targeted test that proves it: the test file, class or case, with its
+     filter arguments (`bash docs/tests/test-login.sh`,
+     `docs/tests/ios_test.sh --only RetryAfterTests`). The whole-codebase
+     suite runs on its own, outside the task (the platform suite, and before
+     a release). An example stands for its class (other formats, re-runs,
+     empty input). -->
+
+- [ ] A plan member in blocked/ reads as blocked (its folder named) in `ship plan:N`'s open list, not missing. `bash docs/tests/test-promote-plan.sh`
 
 ## Signoff (human)
 

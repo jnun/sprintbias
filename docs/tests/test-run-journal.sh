@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Test: the run journal (sprintbias_journal in lib.sh and its event list; was DOCUMENTATION.md "The
 # run journal"). A stub CLI stands in for claude and grok; no AI, no network.
+# Section 4b covers the landing steps' `step` events (#968).
 # Covers the writer and its escaping, the session events both launchers write
 # for each provider, emit writing none, a command's own journal against a work
 # run's, task_landed, and the edge cases (malformed, unwritable, many, again,
@@ -62,7 +63,13 @@ while [ $# -gt 0 ]; do case "$1" in -p) prompt="$2"; shift 2 ;; *) shift ;; esac
 f="$(printf '%s\n' "$prompt" | sed -n 's/^Task file: \([^ ]*\.md\).*/\1/p' | head -1)"
 if [ -n "$f" ] && [ -f "$f" ] && ! grep -q '^## Completed' "$f"; then
     printf '\n## Completed\n\n**Summary**: did it\n\n**Proof**: 2026-11-27 · true · pass\n' >> "$f"
+    [ -z "${STUB_FILES:-}" ] || printf '\n### Files changed\n- %s\n' "$STUB_FILES" >> "$f"
 fi
+# A proof repair round fixes docs/tests/flip.sh; STUB_FILES names a path under
+# ### Files changed; STUB_RO_JOURNAL makes the run's journals read-only, so
+# every later write fails.
+case "$prompt" in *"The harness ran this task's"*) : > docs/tmp/fixed ;; esac
+[ -z "${STUB_RO_JOURNAL:-}" ] || chmod 444 docs/tmp/run-*.jsonl 2>/dev/null || true
 echo "stub said hello"
 . "$STUB_LIB" --stub; [ -n "$f" ] && stub_end REVIEW "did it"; stub_end --raw "VERDICT: PASS"
 exit "${STUB_RC:-0}"
@@ -266,6 +273,63 @@ sb claude chat 24
 check "chat: a chat session for task 24" \
     'jl "$(journals chat | tail -n 1)" "e[\"event\"]+\"|\"+e.get(\"step\",\"\")+\"|\"+e.get(\"task\",\"\")" | grep -q "^session_started|chat|24-thing-24.md"'
 
+# ── 4b. Landing steps: one `step` event per result line (#968) ───────
+echo "-- each landing step journals its step, result and seconds"
+# flip_task ID -> a next/ task whose **Tests** (docs/tests/flip.sh) fails until
+# the proof repair round writes docs/tmp/fixed; guides/build.md holds one Check:
+# that outlasts BREAK_TIMEOUT=1, so Checks times out.
+flip_task() {
+    mkdir -p "$B/docs/tests"; rm -f "$B/docs/tmp/fixed"
+    printf '#!/usr/bin/env bash\n[ -f docs/tmp/fixed ] && exit 0\necho "FAIL: not fixed yet"\nexit 1\n' > "$B/docs/tests/flip.sh"
+    printf '# Task %s: Thing %s\n\n**Depends on**: none\n**Tests**: bash docs/tests/flip.sh\n\n## Problem\n\nX\n\n## Done when (automated)\n\n- [ ] `true`\n\n## Questions\n\n**Status: READY**\n' \
+        "$1" "$1" > "$B/docs/tasks/next/$1-thing-$1.md"
+}
+cp "$B/docs/sprintbias/guides/build.md" "$TMP/build.md.keep"
+printf '# Build\n\n- The change builds.\n  Check: `sleep 4`\n' > "$B/docs/sprintbias/guides/build.md"
+clean; flip_task 31
+SPRINTBIAS_BREAK_TIMEOUT=1 STUB_FILES=docs/tests/flip.sh sb claude work 31 --no-break
+out1="$(cat "$TMP/run.out")"
+j="$(grep -l '"event":"run",' $(journals work) 2>/dev/null | tail -n 1)"
+steps="$(jl "$j" "e[\"event\"]+\"|\"+e.get(\"task\",\"\")+\"|\"+e.get(\"step\",\"\")+\"|\"+e.get(\"result\",\"\") if e[\"event\"] in (\"step\",\"session_ended\") else \"\"" | grep .)"
+# guards: a 13-minute proof, a repair round that changed nothing and a duplicate proof were readable only from worker logs.
+check "the journal stays valid JSON" 'valid "$j"'
+check "proof findings, the repair session, then proof pass, in order" \
+    'grep -E "\|(proof|repair)\|" <<<"$steps" | tr "\n" " " | grep -q "^step|31-thing-31.md|proof|findings session_ended|31-thing-31.md|repair|[^ ]* step|31-thing-31.md|proof|pass $"'
+check "files and new files journal their result with seconds 0" \
+    '[ "$(jl "$j" "e[\"step\"]+\"|\"+e[\"seconds\"] if e[\"event\"]==\"step\" and e[\"step\"] in (\"files\",\"new files\") else \"\"" | grep . | tr "\n" " ")" = "files|0 new files|0 " ]'
+# guards: a step stopped at its time limit read as an ordinary skip with no time.
+check "a timed-out Checks step journals timed out with its seconds" \
+    '[ "$(jl "$j" "e[\"result\"]+\"|\"+str(int(e[\"seconds\"])>=1) if e[\"event\"]==\"step\" and e[\"step\"]==\"checks\" else \"\"" | grep .)" = "timed out|True" ]'
+check "…while its result line still reads skipped" '[[ "$out1" == *"· Checks: skipped — timed out after 1s"* ]]'
+check "a step that did not run (Breaker off) journals skipped with seconds 0" \
+    '[ "$(jl "$j" "e[\"result\"]+\"|\"+e[\"seconds\"] if e[\"event\"]==\"step\" and e[\"step\"]==\"breaker\" else \"\"" | grep .)" = "skipped|0" ]'
+check "every step event has task, step, result and seconds, in order" \
+    '[ "$(jl "$j" "\" \".join(e) if e[\"event\"]==\"step\" else \"\"" | grep . | sort -u)" = "ts event task step result seconds" ]'
+check "the task lands in review/" '[ -f "$B/docs/tasks/review/31-thing-31.md" ]'
+# guards: the Last run line read the new events as cost.
+last="$(cd "$B" && bash -c 'source docs/sprintbias/lib.sh; sprintbias_cost_last' 2>/dev/null || true)"
+for f in "$B"/docs/tmp/run-*.jsonl; do grep -v '"event":"step"' "$f" > "$f.t" || true; mv "$f.t" "$f"; done
+check "status's Last run line is the same with the step events removed" \
+    '[ -n "$last" ] && [ "$last" = "$(cd "$B" && bash -c "source docs/sprintbias/lib.sh; sprintbias_cost_last" 2>/dev/null || true)" ]'
+echo "-- a journal that cannot be written leaves the step lines and the landing unchanged"
+clean; flip_task 31
+SPRINTBIAS_BREAK_TIMEOUT=1 STUB_FILES=docs/tests/flip.sh STUB_RO_JOURNAL=1 sb claude work 31 --no-break
+out2="$(cat "$TMP/run.out")"
+marks() { grep -E '^  [✓⚠·✗] (Proof|Files|New files|Checks|Breaker): ' <<<"$1" | sed 's/ — .*//'; }
+check "the run's journal took no step event" '! grep -q "\"event\":\"step\"" $(journals work)'
+check "the same step result lines" '[ -n "$(marks "$out1")" ] && [ "$(marks "$out2")" = "$(marks "$out1")" ]'
+check "…and the task still lands in review/" '[ -f "$B/docs/tasks/review/31-thing-31.md" ]'
+chmod u+w "$B"/docs/tmp/run-*.jsonl 2>/dev/null || true
+cp "$TMP/build.md.keep" "$B/docs/sprintbias/guides/build.md"
+echo "-- a breaker that left no result journals skipped, not pass"
+# guards: the stub breaker ends with no JSON result (its line reads "not run"), which read ✓ pass.
+clean; task 32 next
+sb claude work 32
+j="$(grep -l '"event":"run",' $(journals work) 2>/dev/null | tail -n 1)"
+check "the not-run breaker's line reads skipped" 'grep -q "· Breaker: skipped — not run (no result" "$TMP/run.out"'
+check "…and journals skipped" \
+    '[ "$(jl "$j" "e[\"result\"] if e[\"event\"]==\"step\" and e[\"step\"]==\"breaker\" else \"\"" | grep .)" = "skipped" ]'
+
 # ── 5. Round trip: every event the code writes is in the manual ──────
 echo "-- round trip: the event list beside sprintbias_journal names every event"
 # The schema lives beside the writer (task 713); the manual points at it.
@@ -286,7 +350,7 @@ check "the event list names task_waiting's reasons" 'grep -q "files" <<<"$sectio
 check "the event list names the resume and repair steps" 'grep -q "resume" <<<"$section" && grep -q "repair" <<<"$section"'
 # Polish (#686, #694): every key a call writes is named too, not only the event.
 keys="$(grep -rhE 'sprintbias_journal [a-z_]+ ' "$ROOT/docs/sprintbias" | grep -vE '^[[:space:]]*#' \
-    | grep -oE '(^|[ {:+])(task|mode|reason|batch|dest|outcome|rc|note|decision|folder|proof|log|parent|joined|age|question|pid|count|parallel|jobs|plan) ' \
+    | grep -oE '(^|[ {:+])(task|mode|reason|batch|dest|outcome|rc|note|decision|folder|proof|log|parent|joined|age|question|pid|count|parallel|jobs|plan|step|result|seconds) ' \
     | tr -d ' {:+' | sort -u)"
 for key in $keys; do
     check "the event list names the key $key" 'grep -qw "$key" <<<"$section"'

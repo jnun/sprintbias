@@ -6,7 +6,7 @@
 #
 #   . lib-work-stub.sh --stub   load the stub alone: stub_result, stub_end,
 #                               stub_cli and STUB_LIB, for tests with their own
-#                               sandbox. Builds nothing.
+#                               sandbox, and wait_for. Builds nothing.
 #   . lib-work-stub.sh          the parallel-pool setup (test-work-parallel,
 #                               test-work-backlog-prereq): the above, plus
 #                               counters, $STUB, a board in $B and its helpers.
@@ -20,6 +20,8 @@
 #   overrides a top-level key with a JSON value; --drop removes one.
 # stub_end [ARGS]  stub_result ARGS, then exit ${STUB_RC:-0}.
 # stub_cli PATH [HOOK]  writes the step stub CLI to PATH (SPRINTBIAS_CLI).
+# wait_for CAP CMD…  polls CMD until it succeeds; at CAP seconds, one line
+#   naming the event (stderr) and return 1. The suite's one event wait.
 #
 # A fake CLI of its own (a provider-surface test) prints its result with
 #   . "$STUB_LIB" --stub; stub_result …
@@ -255,6 +257,23 @@ _stub_worker() {
     exit "${STUB_RC:-0}"
 }
 
+# wait_for CAP CMD… — the suite's one event wait: runs CMD every 0.1 s until it
+# succeeds (0), or until CAP whole seconds of tries pass; then prints one line
+# naming the event on stderr and returns 1, so the check that follows fails
+# instead of the run hanging. A test waits on the event its check needs (a
+# file, a pid, a line in a log) through this, never on a fixed sleep.
+wait_for() {
+    local cap="$1" n=0; shift
+    until "$@"; do
+        n=$((n + 1))
+        if [ "$n" -ge $((cap * 10)) ]; then
+            echo "  wait_for: no event after ${cap}s: $*" >&2
+            return 1
+        fi
+        sleep 0.1
+    done
+}
+
 [ "${1:-}" = --stub ] && return 0
 
 # --- The parallel-pool setup ------------------------------------------------
@@ -280,7 +299,11 @@ cp -R "$ROOT/docs/sprintbias/." "$B/docs/sprintbias/"
 cp "$ROOT/sprint.sh" "$B/sprint.sh"
 rm -f "$B/docs/sprintbias.local.conf"
 (cd "$B" && git init -q)
-unset SPRINTBIAS_FAST SPRINTBIAS_CONFIG_FILE SPRINTBIAS_CONFIG_LOCAL_FILE SPRINTBIAS_BREAK SPRINTBIAS_RUN_LOCK
+unset SPRINTBIAS_FAST SPRINTBIAS_CONFIG_FILE SPRINTBIAS_CONFIG_LOCAL_FILE SPRINTBIAS_BREAK SPRINTBIAS_RUN_LOCK \
+    SPRINTBIAS_SLOT SPRINTBIAS_SLOT_PID
+# The board's own test-slot locks: a live run outside the sandbox (this
+# suite inside a work run) holds no slot here.
+export SPRINTBIAS_SLOT_DIR="$TMP/slots"
 # Pool workers take a second unless a case sets its own pause.
 export NO_COLOR=1 STUB_EVENTS="$TMP/events" STUB_PAUSE="${STUB_PAUSE:-1}"
 

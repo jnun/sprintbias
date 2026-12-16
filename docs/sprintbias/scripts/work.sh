@@ -7,6 +7,7 @@ set -euo pipefail
 
 _sb_here="${BASH_SOURCE[0]%/*}"; [ "$_sb_here" != "${BASH_SOURCE[0]}" ] || _sb_here=.
 source "$_sb_here/../lib.sh"
+PROOF_SCRIPT="$_sb_here/proof.sh"
 # The shared gate (gate-lib.sh, also run by `plan start`); work N screens a task through it.
 source "$_SPRINTBIAS_LIB_DIR/scripts/gate-lib.sh"
 source "$_SPRINTBIAS_LIB_DIR/scripts/work-lib.sh"
@@ -94,9 +95,6 @@ WORKING_DIR="docs/tasks/doing"
 REVIEW_DIR="docs/tasks/review"
 BACKLOG_DIR="docs/tasks/backlog"
 LOG_DIR="docs/tmp"
-# SPRINTBIAS_SLOT is set only per parallel job (_free_slot), so every other
-# run uses the project's default test setup.
-unset SPRINTBIAS_SLOT
 # Basenames that land in review/ this run (human sign-off or ship).
 TO_REVIEW=()
 # Tasks that did NOT complete this run (hard fail, incomplete, budget, or
@@ -107,10 +105,10 @@ TO_FAIL=()
 
 # ── Config ───────────────────────────────────────────────────────────
 
-# Fast mode runs the queue in parallel at 4 jobs with no flag. --jobs N sets
-# the count (whatever its position); --steady runs one task at a time.
+# Fast mode runs the queue in parallel at 4 jobs with no flag, and a plan run at 2.
+# --jobs N sets the count (whatever its position); --steady runs one task at a time.
 [ -n "$_JOBS" ] && MAX_JOBS="$_JOBS"
-sprintbias_fast_parallel "$_STEADY"
+sprintbias_fast_parallel "$_STEADY" "$PLAN_ID"
 unset _STEADY _JOBS
 
 # Breaker: BREAK=on (the default) runs it after every task lands, plan members
@@ -282,6 +280,18 @@ _stamp_outcome() {
 # The Reason words that mark a task held in doing/ because its **Tests** failed
 # after an early end; the doing/ sweeps resume such a task instead of routing it.
 _UNPROVEN_WHY="its **Tests** failed"
+# … and the words of one held because its proof failed on missing local setup
+# (sprintbias_setup_line): the person sets it, then ./sprint.sh proof ID.
+_SETUP_WHY="$_UNPROVEN_WHY on local setup"
+# _proof_first FILE -> 0 when FILE was held for failing **Tests** with its
+# ## Completed written, no Done when box left open, and proof.sh present: a
+# re-run proves it first, with no session, and starts one only if the proof
+# still fails (_work_task). An open box (a session that ended early mid-task)
+# resumes with a session, since a passing proof would land unfinished work.
+_proof_first() {
+  _held_for_tests "$1" && grep -q '^## Completed' "$1" && [ -f "$PROOF_SCRIPT" ] \
+    && ! sprintbias_done_when "$1" | grep -qE '^[[:space:]]*[-*] \[ \]'
+}
 # … and the words of a task held for new files it left unnamed (_hold_strays); it resumes too.
 _STRAY_WHY="left new files it does not name"
 
@@ -419,6 +429,9 @@ if [ -n "$PLAN_ID" ]; then
       echo "▸ Run the readiness check above, then re-run: ./sprint.sh work plan $PLAN_ID"
       exit 0
     fi
+    # Plan start adds members (its test task last): read the list again so
+    # this run's queue and stall watch hold them.
+    _PLAN_MEMBERS=" $(sprintbias_plan_member_ids "$_plan_file" | tr '\n' ' ')"
     break
   done
   unset _plan_file _id
@@ -655,6 +668,7 @@ if [ "$_SINGLE" -eq 0 ]; then
     for f in "${_DOING_RESUME[@]}"; do
       _oc="$(_outcome_brief "$f")"
       sprintbias_proven_complete "$f" && _oc="complete and proven: lands with no session"
+      _proof_first "$f" && _oc="held for failing Tests: its proof runs first, with no session"
       echo "    #$(task_id "$f")  ${f##*/}${_oc:+  ($_oc)}"
     done
     echo ""
@@ -1142,7 +1156,6 @@ FAILED=0
 INCOMPLETE=0
 HARD_FAIL=0
 TOTAL_START=$SECONDS
-PROOF_SCRIPT="$_sb_here/proof.sh"
 
 # The command that closes a review/ task: ship runs its Tests, --accept
 # closes one whose Tests is none.
@@ -1230,10 +1243,11 @@ _report_failures() {
     echo "      Where: $dir/$name"
     [ "$result" = "failed" ] && echo "      Log:   $LOG_DIR/log-work-${name%.md}-*.json"
     _print_decisions "$dir/$name" "      "
-    case "$result" in
-      failed|incomplete) echo "      → ./sprint.sh work ${id:-$name}   # resume it where it stopped" ;;
-      budget) echo "      → ./sprint.sh work ${id:-$name}   # resume it (raise BUDGET_WORK, or split it with ./sprint.sh chat ${id:-$name})" ;;
-      decision) echo "      → answer it under ## Decision, then ./sprint.sh ship --accept $(printf '%s' "$reason" | sed -nE 's/^held on #([0-9]+).*/\1/p')" ;;
+    case "$result:$reason" in
+      "failed:$_SETUP_WHY"*) echo "      → ./sprint.sh proof ${id:-$name}   # once the setting is in place; then work ${id:-$name} lands it" ;;
+      failed:*|incomplete:*) echo "      → ./sprint.sh work ${id:-$name}   # resume it where it stopped" ;;
+      budget:*) echo "      → ./sprint.sh work ${id:-$name}   # resume it (raise BUDGET_WORK, or split it with ./sprint.sh chat ${id:-$name})" ;;
+      decision:*) echo "      → answer it under ## Decision, then ./sprint.sh ship --accept $(printf '%s' "$reason" | sed -nE 's/^held on #([0-9]+).*/\1/p')" ;;
       *) echo "      → ./sprint.sh chat ${id:-$name}   # rework or redefine with AI assistance" ;;
     esac
   done
@@ -1336,12 +1350,15 @@ done
 # Without --jobs, or with one task, the pool runs one job at a time and shows each step live.
 _LIVE=0; _MODE=parallel; _RULE="━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 if [ "$PARALLEL" -eq 0 ] || [ "$COUNT" -le 1 ]; then PARALLEL=0; _LIVE=1; _MODE=sequential; MAX_JOBS=1; fi
+# Test slots (sprintbias_slot_claim): a sequential run asks for the default; a
+# parallel run's jobs each claim a number, and the run itself tests nothing.
+if [ "$_LIVE" -eq 1 ]; then sprintbias_slot_claim default; else unset SPRINTBIAS_SLOT SPRINTBIAS_SLOT_PID; fi
 
 sprintbias_journal run pid "$$" count "$COUNT" parallel "$PARALLEL" jobs "$MAX_JOBS" \
   plan "${_journal_plan# }"
 unset _journal_plan _ji
 trap 'sprintbias_journal run_end; rm -f "$LOG_DIR"/.batch-*-$$ "$LOG_DIR"/.result-*-$$ "$LOG_DIR"/.post-land-*-$$.out "$LOG_DIR"/.unproven-*-$$ "$LOG_DIR"/.wait-*-$$* "$LOG_DIR"/.waits-*-$$
-  [ "$(cut -d" " -f1 docs/tmp/run.lock 2>/dev/null)" = "$$" ] && rm -f docs/tmp/run.lock || true' EXIT
+  sprintbias_slot_release; [ "$(cut -d" " -f1 docs/tmp/run.lock 2>/dev/null)" = "$$" ] && rm -f docs/tmp/run.lock || true' EXIT
 
 # _note_wait NAME REASON -> journal task_waiting (reason files or deps) the
 # first time this run holds task NAME back; its task_started, or the run's
@@ -1478,6 +1495,15 @@ _work_task() {
     _no_session_mark "$log"; : > "$_NSM"
     return 0
   fi
+  # Held for failing **Tests** once finished: the code is done and a cause
+  # outside it (setup, a stack that was down, another task's fix) is the usual
+  # hold, so the landing steps rerun its proof with no session. A setup failure
+  # holds it again; any other failure gets _proof_step's one repair session.
+  if _proof_first "$WORKING_DIR/$name"; then
+    echo "  ↻ #$(task_id "$name") was held for failing Tests — running its proof first, with no session."
+    _no_session_mark "$log"; : > "$_NSM"
+    return 0
+  fi
   # A plan's test task builds nothing: the harness runs its tests, no session.
   if sprintbias_is_plan_test_task "$WORKING_DIR/$name"; then
     _no_session_mark "$log"; : > "$_NSM"
@@ -1559,7 +1585,7 @@ _batch_result() {
 # a log, one result line; returns 0 pass, 1 findings, 2 skipped (last line says why); no step
 # moves the file or fails the queue.
 _step() {
-  local label="$1" name="$2" fn="$3" why="${4:-}" log out rc=0 limit secs detail
+  local label="$1" name="$2" fn="$3" why="${4:-}" log out rc=0 limit secs detail t0
   _STEP_RESULT=skipped
   if [ -z "$fn" ]; then
     _step_line "·" "$label" skipped "$why"
@@ -1577,7 +1603,9 @@ _step() {
   # then; the margin lets it.
   [ "$label" = Breaker ] && [ "$limit" -gt 0 ] && limit=$((limit + 30))
   echo "  ▸ $label: running (log: $log)"
+  t0=$SECONDS
   sprintbias_run_bounded "$limit" - "$fn" "$name" "$log" > "$out" 2>> "$log" || rc=$?
+  t0=$((SECONDS - t0))
   # The step's non-blank lines, read in the shell: the last is its detail, the rest its notes.
   local l; local -a notes=()
   if [ -f "$out" ]; then
@@ -1590,11 +1618,11 @@ _step() {
     detail="${notes[${#notes[@]}-1]}"; unset "notes[${#notes[@]}-1]"
   fi
   case "$rc" in
-    0) _STEP_RESULT=pass; _step_line "✓" "$label" pass "${detail:-done}" ;;
-    1) _STEP_RESULT=findings; _step_line "⚠" "$label" findings "${detail:-see $log}" ;;
-    2) _step_line "·" "$label" skipped "${detail:-did not finish} (log: $log)" ;;
-    124) _step_line "·" "$label" skipped "timed out after ${secs}s and was stopped (log: $log)" ;;
-    *) _step_line "·" "$label" skipped "did not finish (exit $rc; log: $log)" ;;
+    0) _STEP_RESULT=pass; _step_line "✓" "$label" pass "${detail:-done}" "$t0" ;;
+    1) _STEP_RESULT=findings; _step_line "⚠" "$label" findings "${detail:-see $log}" "$t0" ;;
+    2) _step_line "·" "$label" skipped "${detail:-did not finish} (log: $log)" "$t0" ;;
+    124) _step_line "·" "$label" skipped "timed out after ${secs}s and was stopped (log: $log)" "$t0" "timed out" ;;
+    *) _step_line "·" "$label" skipped "did not finish (exit $rc; log: $log)" "$t0" ;;
   esac
   # A step's notes (every line before its last) follow its result line.
   for l in ${notes[@]+"${notes[@]}"}; do printf '    %s\n' "$l"; done
@@ -1602,10 +1630,16 @@ _step() {
   return 0
 }
 
-# One result line, on stdout and in the landing report when one is open.
+# _step_line MARK LABEL RESULT DETAIL [SECONDS [JOURNAL_RESULT]] -> one result
+# line on stdout, and one `step` event in the run journal (task from the
+# caller's NAME, seconds 0 unless _step timed it; rc 124 journals `timed out`).
+# Test runs journals its own `test_runs` event instead.
 _step_line() {
-  local line="  $1 $2: $3 — $4"
-  echo "$line"
+  local _sb_lower
+  echo "  $1 $2: $3 — $4"
+  [ "$2" != "Test runs" ] || return 0
+  _sprintbias_lower "$2"
+  sprintbias_journal step task "${name:-}" step "$_sb_lower" result "${6:-$3}" seconds "${5:-0}"
 }
 
 # The steps. Each takes NAME LOG, sends its tool's output to LOG, prints what
@@ -1657,7 +1691,8 @@ _step_breaker() {
   esac
   b="$(sprintbias_break_line "$file")"
   echo "${b:-no **Breaker**: line written}"
-  case "$b" in *" 0 filed"*|*"nothing broke"*|"") return 0 ;; *filed*) return 1 ;; esac
+  # A breaker that left no result did not run: skipped, as its line says, never pass.
+  case "$b" in "not run"*) return 2 ;; *" 0 filed"*|*"nothing broke"*|"") return 0 ;; *filed*) return 1 ;; esac
 }
 _proof_nudge() {
   printf "The harness ran this task's **Tests** as its proof, and they fail:
@@ -1673,13 +1708,34 @@ a Check: line: policy docs are governing sources, so a check you believe is
 wrong goes under ### Doc follow-ups." "$(cat "$LOG_DIR/checks-fail-$1.report" 2>/dev/null)"
 }
 
+# _proof_blame NAME LOG -> 0 when the proof failed in another plan member's files and a
+# fix was filed on it (sprintbias_proof_blame): .unproven-NAME-PID's third line reads
+# "fix #N on #B" for _hold_unproven. 1 runs the repair round.
+_proof_blame() {
+  local rc=0 out o
+  out="$(mktemp "${TMPDIR:-/tmp}/sprintbias-blame.XXXXXX")"
+  sprintbias_proof_blame "$WORKING_DIR/$1" "$LOG_DIR/proof-fail-$1" > "$out" 2>&1 || rc=$?
+  o="#$SPRINTBIAS_BLAME_OWNER"
+  if [ "$rc" -eq 0 ]; then
+    sed 's/^/    /' "$out"
+    { head -n 1 "$LOG_DIR/proof-fail-$1" | sed 's/^Failing command: //'; echo; echo "fix #$SPRINTBIAS_FIX_ID on $o"; } > "$LOG_DIR/.unproven-${1%.md}-$$"
+    echo "    fails in $o's files, no repair round: fix #$SPRINTBIAS_FIX_ID filed on $o; #$(task_id "$1") waits on it"
+  elif [ "$rc" -eq 1 ]; then
+    cat "$out" >> "$2"; echo "    fails in $o's files, but the fix on $o could not be filed: repair round instead"
+  fi
+  rm -f "$out"; [ "$rc" -eq 0 ]
+}
+
 # _proof_step NAME OUTCOME LOG — the Proof landing step: the harness runs
 # ./sprint.sh proof on the task's **Tests**, whatever Proof line the session
 # wrote. A failing proof after a clean end gets one repair round (the failing
 # command and its lines), then one more proof; still failing, it leaves
 # .unproven-NAME-PID with that command, and _land_completed holds the task.
+# One failing on missing local setup (sprintbias_setup_line) skips the repair
+# round: .unproven-NAME-PID carries the setup line as its second line. One
+# failing in another plan member's files skips it too (_proof_blame).
 _proof_step() {
-  local name="$1" outcome="$2" log="$3" file _sb_tests
+  local name="$1" outcome="$2" log="$3" file _sb_tests setup
   file="$WORKING_DIR/$name"; [ -f "$file" ] || file="$(_task_where "$name")"
   if [ ! -f "$PROOF_SCRIPT" ]; then _step Proof "$name" "" "proof.sh not found"; return 0; fi
   sprintbias_tests_get "$file"
@@ -1690,6 +1746,16 @@ _proof_step() {
   [ "$_STEP_RESULT" = pass ] && return 0
   _clean_end "$outcome" || return 0
   [ -s "$LOG_DIR/proof-fail-$name" ] || return 0
+  # Missing local setup is the person's to fix: no repair round can win it.
+  setup="$( ( source "$_SPRINTBIAS_LIB_DIR/scripts/flaky-lib.sh" && sprintbias_setup_line "$LOG_DIR/proof-fail-$name" ) || true)"
+  if [ -n "$setup" ]; then
+    { head -n 1 "$LOG_DIR/proof-fail-$name" | sed 's/^Failing command: //'; printf '%s\n' "$setup"; } \
+      > "$LOG_DIR/.unproven-${name%.md}-$$"
+    echo "    fails on local setup, no repair round: $setup"
+    return 0
+  fi
+  # Another member's files failed: a fix on that member, and this task waits on it.
+  _proof_blame "$name" "$log" && return 0
   echo "  ↻ Proof: repair round 1 of 1:"
   head -n 12 "$LOG_DIR/proof-fail-$name" | sed 's/^/    /' || true
   _run_task "$name" 0 "$log" "$(_proof_nudge "$name")" repair || true
@@ -1913,17 +1979,26 @@ _hold_strays() {
 # command, as _held_for_tests reads it, so the next work resumes it. The
 # failure lines are in ## Test log (proof.sh wrote them).
 _hold_unproven() {
-  local name="$1" cur="$2" f="$LOG_DIR/.unproven-${1%.md}-$$" cmd why
-  cmd="$(head -n 1 "$f" 2>/dev/null)"; rm -f "$f"
+  local name="$1" cur="$2" f="$LOG_DIR/.unproven-${1%.md}-$$" cmd setup fix why id
+  id="$(task_id "$name")"
+  cmd="$(head -n 1 "$f" 2>/dev/null)"; setup="$(sed -n 2p "$f" 2>/dev/null)"; fix="$(sed -n 3p "$f" 2>/dev/null)"; rm -f "$f"
   [ "$cur" = "$WORKING_DIR/$name" ] || { move_file "$cur" "$WORKING_DIR/$name"; cur="$WORKING_DIR/$name"; }
   why="$_UNPROVEN_WHY after one repair round: ${cmd:-see ## Test log}"
+  [ -z "$setup" ] || why="$_SETUP_WHY: $setup"
+  [ -z "$fix" ] || why="held: $fix — $_UNPROVEN_WHY in #${fix##*#}'s files: ${cmd:-see ## Test log}"
   _stamp_outcome "$cur" failed "$why"
   FAILED=$((FAILED + 1))
   _note_fail "$name" failed "$WORKING_DIR" "$why"
   sprintbias_journal routed task "$name" dest doing outcome finished reason unproven
-  echo "  ✗ Held: #$(task_id "$name") $why"
+  if [ -n "$fix" ]; then echo "  ✗ #$id $why"; else echo "  ✗ Held: #$id $why"; fi
   echo "    Left in $WORKING_DIR/$name (## Outcome stamped: failed; the failure is in its ## Test log)."
-  echo "    Resume: ./sprint.sh work $(task_id "$name")"
+  if [ -n "$fix" ]; then
+    echo "    It waits on ${fix%% on *}: once that lands, ./sprint.sh work $id proves it first and lands it on a pass."
+  elif [ -n "$setup" ]; then
+    echo "    Set it up, then: ./sprint.sh proof $id (then ./sprint.sh work $id lands it, with no session)"
+  else
+    echo "    Resume: ./sprint.sh work $id (proves it first; a session starts only if it still fails)"
+  fi
 }
 
 # Land a task once _post_land has run: doing/ → review/ (one already in
@@ -2196,6 +2271,9 @@ _report_held() {
         _advise_dep "$id" "$stage" "$(sprintbias_task_path "$id" 2>/dev/null || true)" && continue
         [ "$stage" = review ] && _held_unproven+=("$id")
       done
+    elif sprintbias_is_plan_test_task "$f" && unmet="$(sprintbias_plan_test_waits "$f")" && [ -n "$unmet" ]; then
+      # Held by _plan_test_hold: a member on the plan's list not landed, a missing one included.
+      _held_dep+=("${f##*/}  (needs: $(sprintbias_dep_list "$unmet"))")
     else
       _held_cap+=("${f##*/}")
     fi
@@ -2306,7 +2384,7 @@ NTASK=${#TASK_FILES[@]}
 STATE=(); PIDS=()                       # STATE[i]: 0 pending, 1 running, 3 post-landing, 2 done
 LOGS=(); STARTS=(); OUTCOMES=(); RCS=()  # each task's live log, launch time, run outcome, exit code
 POST_OUT=(); WAIT_NOTE=()               # post-landing output file; last shared path noted
-SLOTS=()                                # each job's SPRINTBIAS_SLOT (_free_slot)
+SLOTS=()                                # each job's SPRINTBIAS_SLOT (sprintbias_slot_claim)
 MARKS=()                                # each live job's run mark (sprintbias_run_mark)
 BATCHOF=()                              # a batch member's lead index (_work_batch), else -1
 # _pool_add FILE -> a pending pool entry (a follow-on or a stalled resume).
@@ -2318,18 +2396,16 @@ for ((i=0; i<NTASK; i++)); do
   STATE+=(0); PIDS+=(0); LOGS+=(""); STARTS+=(0); OUTCOMES+=(""); RCS+=(0); POST_OUT+=(""); WAIT_NOTE+=(""); SLOTS+=(0); BATCHOF+=(-1)
 done
 
-# _free_slot -> the lowest SPRINTBIAS_SLOT no live job holds (worker, landing
-# job and audit share one), so a --jobs N run uses only 1 to N.
-# - Decided: slots count per run, in memory, because a pool shared across
-#   runs and crew members' slots are #597's.
-_free_slot() {
+# _free_slots -> release each claimed slot no live job holds (worker, landing job
+# and audit share one), so other runs on this machine can take it.
+_free_slots() {
   local s k used
-  for ((s=1; ; s++)); do
+  for s in ${_sb_slots_mine:-}; do
     used=0
     for ((k=0; k<NTASK; k++)); do
-      case "${STATE[$k]}" in 1|3) [ "${SLOTS[$k]}" -eq "$s" ] && { used=1; break; } ;; esac
+      case "${STATE[$k]}" in 1|3) [ "${SLOTS[$k]}" = "$s" ] && { used=1; break; } ;; esac
     done
-    [ "$used" -eq 0 ] && { echo "$s"; return 0; }
+    [ "$used" -eq 1 ] || sprintbias_slot_release "$s"
   done
 }
 # Every SPRINTBIAS_PROGRESS_SECS (default 60; 0 = off) the pulse prints each
@@ -2433,6 +2509,7 @@ _overlaps_running() {
 # changes, waits (said once per file and reason).
 _try_launch() {
   local idx j name hit why rid rby rpath; _HELD_OUT=0
+  [ "$_LIVE" -eq 1 ] || _free_slots
   while [ "$RUNNING" -lt "$MAX_JOBS" ] && [ "$LAUNCHED" -lt "$COUNT" ] && [ "$HARD_FAIL" -eq 0 ]; do
     idx=-1
     for ((j=0; j<NTASK; j++)); do
@@ -2450,6 +2527,7 @@ _try_launch() {
         continue
       fi
       _waits_on_post_land "${TASK_FILES[$j]}" && { _note_wait "${TASK_FILES[$j]##*/}" deps; continue; }
+      _plan_test_hold "$j" && { _note_wait "${TASK_FILES[$j]##*/}" deps; continue; }
       _alone_hold "$j" && { _note_wait "${TASK_FILES[$j]##*/}" files; continue; }
       if hit="$(_overlaps_running "$j")"; then
         _note_wait "${TASK_FILES[$j]##*/}" files
@@ -2467,7 +2545,8 @@ _try_launch() {
     local -a mem=("$idx" ${_BATCH[@]+"${_BATCH[@]}"}) names=()
     local bkey="" k slot mark log=""
     [ ${#mem[@]} -gt 1 ] && bkey="$(_batch_key "${mem[@]}")"
-    slot="$(_free_slot)"; sprintbias_run_mark; mark="$_sb_mark"
+    slot=""; [ "$_LIVE" -eq 1 ] || { sprintbias_slot_claim job; slot="$_sb_slot"; }
+    sprintbias_run_mark; mark="$_sb_mark"
     for k in "${mem[@]}"; do
       name="$(_ensure_in_doing "${TASK_FILES[$k]}")"; names+=("$name")
       TASK_FILES[$k]="$WORKING_DIR/$name"
@@ -2484,7 +2563,7 @@ _try_launch() {
     else
       echo "  ▸ Launched $LAUNCHED/$COUNT${bkey:+ in one session (small, sharing files)}: ${names[*]}"
     fi
-    ( trap 'echo >&9' EXIT; [ "$_LIVE" -eq 1 ] || export SPRINTBIAS_SLOT="$slot"; sprintbias_mark_env "$mark"
+    ( trap 'echo >&9' EXIT; [ "$_LIVE" -eq 1 ] || sprintbias_slot_env "$slot"; sprintbias_mark_env "$mark"
       _BATCH_LAND=1 _work_batch "$_LIVE" "$log" "${names[@]}" 9>&- || exit $? ) &
     for k in "${mem[@]}"; do PIDS[$k]=$!; STATE[$k]=1; done
   done
@@ -2577,7 +2656,7 @@ while [ "$RUNNING" -gt 0 ] || [ "$_HELD_OUT" -eq 1 ]; do
         # task when it exits, below.
         [ "$_LIVE" -eq 1 ] || POST_OUT[$i]="$LOG_DIR/.post-land-${_name%.md}-$$.out"
         sprintbias_run_mark; MARKS[$i]="$_sb_mark"
-        ( trap 'echo >&9' EXIT; [ "$_LIVE" -eq 1 ] || { export SPRINTBIAS_SLOT="${SLOTS[$i]}"; exec > "${POST_OUT[$i]}" 2>&1; }
+        ( trap 'echo >&9' EXIT; [ "$_LIVE" -eq 1 ] || { sprintbias_slot_env "${SLOTS[$i]}"; exec > "${POST_OUT[$i]}" 2>&1; }
           sprintbias_mark_env "${MARKS[$i]}"; _post_land "$_name" "${OUTCOMES[$i]}" "${LOGS[$i]}" 9>&- ) &
         PIDS[$i]=$!
         STATE[$i]=3
@@ -2677,12 +2756,13 @@ unset _done_extra
 # Inside the pipeline, it prints and journals the cost of the whole run.
 [ -n "$_IN_PIPELINE" ] || [ "$_SB_JOURNAL" = "-" ] || sprintbias_cost_report "$TOTAL_ELAPSED" "$PLAN_ID" "$RUN_JOURNAL"
 _next_cmd() {
-  local rec name id n=0 first=""
+  local rec name id why n=0 first=""
   if [ ${#TO_FAIL[@]} -gt 0 ]; then
-    IFS="$FAIL_DELIM" read -r name rec _ _ <<< "${TO_FAIL[0]}"
+    IFS="$FAIL_DELIM" read -r name rec _ why <<< "${TO_FAIL[0]}"
     id=$(printf '%s' "$name" | grep -oE '^[0-9]+' || true)
-    case "$rec" in
-      failed|incomplete) printf './sprint.sh work %s   # resume what did not finish' "${id:-$name}" ;;
+    case "$rec:$why" in
+      "failed:$_SETUP_WHY"*) printf './sprint.sh proof %s   # once the setting is in place' "${id:-$name}" ;;
+      failed:*|incomplete:*) printf './sprint.sh work %s   # resume what did not finish' "${id:-$name}" ;;
       *) printf './sprint.sh chat %s   # rework what did not finish' "${id:-$name}" ;;
     esac
     return 0

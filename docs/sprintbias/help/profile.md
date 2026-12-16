@@ -29,6 +29,10 @@ layers again. Ask any agent to "adopt the auth standard" any time. Once the
 map has a ## Policy or a standard, profile offers once to file the task
 "Audit the code against our policy docs".
 
+Check: lines: profile offers each fast check the project already has (a lint,
+a grep guard, a registry or contract test, a compile of about a minute) as a
+Check: line under the policy rule it enforces, and writes it once you confirm.
+
 profile check runs before work and plan start (silent when current). It flags:
   - no map yet
   - a listed path that no longer exists (a glob counts while it matches)

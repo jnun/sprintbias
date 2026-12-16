@@ -4,7 +4,7 @@
 **Plan**: 72
 **From plan**: 72
 **Depends on**: 928, 929, 931, 944, 945
-**Tests**: bash docs/tests/test-no-stale-refs.sh, bash docs/tests/test-policy.sh, bash docs/tests/test-five-steps.sh, bash docs/tests/test-docs.sh, bash docs/tests/test-manual-lean.sh, bash docs/tests/test-run-all-summary.sh, bash docs/tests/test-run-all-pool.sh, bash docs/tests/test-run-all.sh, bash docs/tests/run-all.sh
+**Tests**: bash docs/tests/test-no-stale-refs.sh, bash docs/tests/test-policy.sh, bash docs/tests/test-person-only.sh, bash docs/tests/test-work-parallel.sh, bash docs/tests/test-five-steps.sh, bash docs/tests/test-docs.sh, bash docs/tests/test-manual-lean.sh, bash docs/tests/test-run-all-summary.sh, bash docs/tests/test-run-all-pool.sh, bash docs/tests/test-run-all.sh, bash docs/tests/run-all.sh
 
 ## Problem
 
@@ -35,4 +35,4 @@ members. An agent with no harness runs each command in order and records them:
 
 **Summary**: Every member's tests and the full suite passed on the plan as built.
 
-**Proof**: 2026-12-13 · bash docs/tests/test-work-parallel.sh; bash docs/tests/test-no-stale-refs.sh; bash docs/tests/test-policy.sh; bash docs/tests/test-person-only.sh; bash docs/tests/test-five-steps.sh; bash docs/tests/test-docs.sh; bash docs/tests/test-manual-lean.sh; bash docs/tests/test-run-all-summary.sh; bash docs/tests/test-run-all-pool.sh; bash docs/tests/test-run-all.sh; bash docs/tests/run-all.sh · pass
+**Proof**: 2026-12-14 · bash docs/tests/test-no-stale-refs.sh; bash docs/tests/test-policy.sh; bash docs/tests/test-person-only.sh; bash docs/tests/test-work-parallel.sh; bash docs/tests/test-five-steps.sh; bash docs/tests/test-docs.sh; bash docs/tests/test-manual-lean.sh; bash docs/tests/test-run-all-summary.sh; bash docs/tests/test-run-all-pool.sh; bash docs/tests/test-run-all.sh; bash docs/tests/run-all.sh · pass

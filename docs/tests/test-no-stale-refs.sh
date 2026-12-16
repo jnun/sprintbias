@@ -311,17 +311,43 @@ fi
 
 # "not started" as a plan state, over the files that taught it. The backlog/
 # folder row ("planned, not started") names a task folder and stays.
-_not_started_hits=$(grep -nH 'not started' DOCUMENTATION.md \
-        docs/sprintbias/help/{plan,status,promote,crew,chat,newplan}.md docs/sprintbias/help/_registry \
+# A name in the list that is gone fails by name, so a rename is caught the day
+# it lands instead of the grep going quiet on it.
+not_started_hits() {
+    local f _gone=0
+    for f in "$@"; do
+        if [ ! -f "$f" ]; then
+            echo "$f: missing; update the \"not started\" file list in test-no-stale-refs.sh"
+            _gone=1
+        fi
+    done
+    [ "$_gone" -eq 1 ] && return 0
+    grep -nH 'not started' "$@" | grep -v 'planned, not started' || true
+}
+_not_started_hits=$(not_started_hits DOCUMENTATION.md \
+        docs/sprintbias/help/{plan,status,ship,crew,chat,newplan}.md docs/sprintbias/help/_registry \
         docs/sprintbias/guides/crew.md docs/sprintbias/ai/crew-setup.md docs/guides/command-matrix.md \
-        docs/sprintbias/scripts/{promote,plan-check,crew,chat-folder,edges}.sh docs/sprintbias/lib.sh \
-    | grep -v 'planned, not started' || true)
+        docs/sprintbias/scripts/{ship,plan-check,crew,chat-folder,signoff-lib}.sh docs/sprintbias/lib.sh)
 if [ -z "$_not_started_hits" ]; then
     echo "  PASS: no \"not started\" plan state in the manual, help, guides, scripts or demos"
     PASS=$((PASS + 1))
 else
     echo "  FAIL: \"not started\" as a plan state (a plan not yet started reads backlog):"
     printf '%s\n' "$_not_started_hits" | sed 's/^/        /'
+    FAIL=$((FAIL + 1))
+fi
+# guards (942): a file the list names that is gone fails by name, so the next
+# rename is caught instead of the grep skipping it with a stderr line.
+_nsfix="$(mktemp -d)"
+printf 'A plan reads backlog.\n' > "$_nsfix/here.md"
+_ns_gone="$(cd "$_nsfix" && not_started_hits here.md gone.md 2>&1)"
+rm -rf "$_nsfix"
+if [ "$_ns_gone" = 'gone.md: missing; update the "not started" file list in test-no-stale-refs.sh' ]; then
+    echo "  PASS: a \"not started\" list naming a missing file fails with one line naming it"
+    PASS=$((PASS + 1))
+else
+    echo "  FAIL: a missing file in the \"not started\" list did not fail by name:"
+    printf '        %s\n' "${_ns_gone:-<none>}"
     FAIL=$((FAIL + 1))
 fi
 

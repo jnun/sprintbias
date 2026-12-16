@@ -37,6 +37,13 @@ assert_contains "the open fix keeps the plan from review" "$OUT" "fix #$FIXID fo
 assert_contains "the held original reads held: fix #N" "$OUT" "#742  held: fix #$FIXID"
 assert_eq "the held original is listed once" "1" "$(printf '%s\n' "$OUT" | grep -c '^    #742 ' || true)"
 assert_eq "the open fix is listed once, not also as a plain member" "1" "$(printf '%s\n' "$OUT" | grep -c "#$FIXID " || true)"
+# guards: an open fix task counts as agent work, so ship plan:N names work plan N to land it.
+assert_contains "the open fix names work plan N" "$OUT" "Next: ./sprint.sh work plan 90, then ./sprint.sh ship plan:90"
+# guards (breaker #970): a person's open fix got the work plan N step, but work skips **Owner**: human tasks.
+perl -0pi -e 's/(\*\*Fixes\*\*)/**Owner**: human\n$1/' "$FIX"
+run_promote plan:90 </dev/null
+assert_contains "a person's open fix keeps the rerun line" "$OUT" "Re-run once they land:  ./sprint.sh ship plan:90"
+assert_not_contains "a person's open fix names no work plan" "$OUT" "work plan"
 run_promote plan:90 742
 assert_eq "plan:N refuses other arguments" "2" "$RC"
 run_promote plan:90 --fresh

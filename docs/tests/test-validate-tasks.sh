@@ -886,9 +886,75 @@ assert_contains "suite beside a narrow check: Tests warned, with the fix" "$outp
 assert_contains "suite beside a narrow check: the Done when line warned by number" "$output" "#40  Done when line 9 cites the whole suite \`bash docs/tests/suite.sh\` → cite the targeted test that proves the line; the platform suite runs on its own"
 assert_not_contains "a narrow check: clean" "$output" "#41  "
 assert_not_contains "a human test: clean" "$output" "#42  "
-assert_not_contains "a suite-only task: clean" "$output" "#43  "
+# fail (#958): a task whose only **Tests** entry was the whole suite passed clean, so its proof ran the suite.
+assert_contains "a suite-only Tests line: warned, with the fix" "$output" "#43  names only the whole suite on its **Tests** line → name the targeted test that proves it"
+assert_contains "…its Done when citation too" "$output" "#43  Done when line 8 cites the whole suite"
 assert_not_contains "the suite with filter arguments: clean" "$output" "#44  "
-assert_contains "the summary counts each citation" "$output" "Suite cites:    2 (report only)"
+assert_contains "the summary counts each citation" "$output" "Suite cites:    5 (report only)"
+# sprintbias_suite_only, the one rule plan start, the gate and validate share (#958).
+so() { (cd "$TMPDIR" && source docs/sprintbias/lib.sh && sprintbias_suite_only "docs/tasks/backlog/$1-t.md"); }
+assert_contains "suite_only: the suite by path" "$(so 43)" "names only the whole suite on its **Tests** line"
+assert_not_contains "suite_only: no Test one form without a map" "$(so 43)" "Test one"
+assert_exit_code "suite_only: the suite beside a targeted check prints nothing" "" "$(so 40)"
+assert_exit_code "suite_only: a targeted check prints nothing" "" "$(so 41)"
+assert_exit_code "suite_only: the suite with filter arguments prints nothing" "" "$(so 44)"
+st 45 "docs/tests/suite.sh" 'Testers sign off.' human
+assert_exit_code "suite_only: a human test prints nothing" "" "$(so 45)"
+st 46 "bash docs/tests/suite.sh" 'It works.'
+assert_contains "suite_only: the suite as a command" "$(so 46)" "names only the whole suite"
+printf '# Map\n\n## Commands\n\n**Test one:** `bash docs/tests/test-<name>.sh` — one script\n' > "$TMPDIR/docs/project.md"
+assert_contains "suite_only: the map's Test one form joins the finding" "$(so 43)" "(the map's **Test one:** form: bash docs/tests/test-<name>.sh)"
+rm -f "$TMPDIR/docs/tasks/backlog/45-t.md" "$TMPDIR/docs/tasks/backlog/46-t.md"
+# fail: a .py **Tests** path runs through pytest, so the suite matches by its command, not its path.
+printf 'TEST_SUITE=python3 -m pytest -q tests/suite.py\n' > "$TMPDIR/docs/sprintbias.conf"
+st 47 "tests/suite.py" 'It works.'
+assert_contains "suite_only: the suite by sprintbias_test_cmd" "$(so 47)" "names only the whole suite"
+# fail (breaker #958): validate's quick filter looked for the whole pytest command, so it skipped this task.
+output=$(cd "$TMPDIR" && bash docs/sprintbias/scripts/validate-tasks.sh 2>&1) || true
+assert_contains "validate: a .py suite-only Tests line warned" "$output" "#47  names only the whole suite"
+rm -f "$TMPDIR/docs/tasks/backlog/47-t.md"
+# fail (breaker #958): a suite configured with its own arguments never matched a Tests entry.
+printf 'TEST_SUITE=bash docs/tests/suite.sh --all\n' > "$TMPDIR/docs/sprintbias.conf"
+st 48 "docs/tests/suite.sh --all" 'It works.'
+assert_contains "suite_only: a suite with its own arguments" "$(so 48)" "names only the whole suite"
+assert_exit_code "suite_only: other arguments are a targeted run" "" "$(so 44)"
+rm -f "$TMPDIR/docs/tasks/backlog/48-t.md"
+printf 'TEST_SUITE=bash docs/tests/suite.sh\n' > "$TMPDIR/docs/sprintbias.conf"
+rm -f "$TMPDIR/docs/project.md"
+# Test (#965): a wrapper suite's parts. suite.sh runs api.sh through its own folder and ios.sh by path;
+# it mentions skip.sh only in a comment, and continues its one run line with a trailing \.
+# fail: a task naming only ios.sh (13 minutes, half the suite) passed as targeted.
+# fail: a line ending in \ hid that line's parts and every part after it.
+printf '#!/usr/bin/env bash\n# not skip.sh\nDIR="$(dirname "$0")"\nbash "$DIR/api.sh" \\\n  && bash docs/tests/ios.sh\n' > "$TMPDIR/docs/tests/suite.sh"
+for s in api ios skip; do : > "$TMPDIR/docs/tests/$s.sh"; done
+assert_exit_code "suite_parts: the scripts the suite runs, in order" \
+    "$(printf 'docs/tests/api.sh\ndocs/tests/ios.sh')" \
+    "$(cd "$TMPDIR" && source docs/sprintbias/lib.sh && sprintbias_suite_parts)"
+st 50 "docs/tests/ios.sh" 'It works. `bash docs/tests/ios.sh`'
+sed -i.bak '/full suite stays green/d' "$TMPDIR/docs/tasks/backlog/50-t.md"; rm -f "$TMPDIR"/docs/tasks/backlog/*.bak
+st 51 "docs/tests/api.sh, ./docs/tests/ios.sh" 'It works.'
+st 52 "docs/tests/ios.sh --only Login" 'It works.'
+st 53 "docs/tests/ios.sh, docs/tests/ok.sh" 'It works.'
+st 54 "docs/tests/skip.sh" 'It works.'
+assert_contains "suite_only: a suite part alone" "$(so 50)" "names only the whole suite on its **Tests** line"
+assert_contains "suite_only: every part, one with ./" "$(so 51)" "names only the whole suite"
+assert_exit_code "suite_only: a part with a filter prints nothing" "" "$(so 52)"
+assert_exit_code "suite_only: a part beside a targeted check prints nothing" "" "$(so 53)"
+assert_exit_code "suite_only: a script named only in a comment prints nothing" "" "$(so 54)"
+output=$(cd "$TMPDIR" && bash docs/sprintbias/scripts/validate-tasks.sh 2>&1) || true
+assert_contains "validate: a part-only Tests line warned, though it never spells the suite" "$output" "#50  names only the whole suite"
+assert_not_contains "validate: a part beside a targeted check is no whole-suite citation" "$output" "#53  Tests:"
+# fail: a suite command with no readable script, or one naming no script, finds parts that are not there.
+printf '#!/usr/bin/env bash\necho all\n' > "$TMPDIR/docs/tests/suite.sh"
+assert_exit_code "suite_parts: a script that names no script lists nothing" "" "$(so 50)"
+for cmd in 'npm test' 'bash docs/tests/missing.sh'; do
+    printf 'TEST_SUITE=%s\n' "$cmd" > "$TMPDIR/docs/sprintbias.conf"
+    assert_exit_code "suite_parts: $cmd lists nothing" "" "$(cd "$TMPDIR" && source docs/sprintbias/lib.sh && sprintbias_suite_parts)"
+    assert_exit_code "suite_only: with $cmd, a would-be part prints nothing" "" "$(so 50)"
+done
+printf '#!/usr/bin/env bash\n' > "$TMPDIR/docs/tests/suite.sh"
+printf 'TEST_SUITE=bash docs/tests/suite.sh\n' > "$TMPDIR/docs/sprintbias.conf"
+rm -f "$TMPDIR"/docs/tasks/backlog/5[0-4]-t.md "$TMPDIR"/docs/tests/{api,ios,skip}.sh
 # fail: a project with no TEST_SUITE but a map **Test:** line got no warning.
 rm -f "$TMPDIR/docs/sprintbias.conf"
 printf '# Map\n\n## Commands\n\n**Test:** `bash docs/tests/suite.sh` — the full suite\n' > "$TMPDIR/docs/project.md"
@@ -897,6 +963,7 @@ assert_contains "TEST_SUITE unset: the map's **Test:** command is the suite" "$o
 rm -f "$TMPDIR/docs/project.md"
 output=$(cd "$TMPDIR" && bash docs/sprintbias/scripts/validate-tasks.sh 2>&1) || true
 assert_not_contains "no suite named anywhere: no warning" "$output" "whole suite"
+assert_exit_code "suite_only: no suite configured prints nothing" "" "$(so 43)"
 
 # Test (#918): a **Tests** file not written yet is new work on open work; the plan's test
 # task names the whole suite as its own last command.

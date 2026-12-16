@@ -1017,9 +1017,10 @@ $(sprintbias_break_attack)
 - A failing case outside the task's files, a flaky test (it fails, then passes
   on rerun), or a defect in its own files you cannot fix: list it under
   ### Outside failures in ## Completed, one line each, and leave that code as it is:
-  - \`<repro command>\` — expected: <what should happen>; actual: <what happened>
-  The repro command runs from the project root without \$SPRINTBIAS_SCRATCH: name
-  the failing test, or inline the probe (bash -c '…'). The harness sends each
+  - \`<test script>\` — expected: <what should happen>; actual: <what happened>
+  Name the project's existing test script for that area, run from the project
+  root, as the line's command. Put the probe that shows the failure, when you
+  have one, in a fenced block right under its line. The harness sends each
   line to the fix pass, which files its fix task.
 - For a defect in its own files you cannot fix, also run
   ./sprint.sh proof $id "<the failing test>": it logs the failure under

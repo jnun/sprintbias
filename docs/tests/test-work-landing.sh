@@ -15,6 +15,17 @@
 #      task's **Tests** whether or not the session wrote a Proof line, outside
 #      BREAK_TIMEOUT; a failure gets one repair round with the failing command
 #      and lines, then a second proof; still failing, the task stays in doing/.
+#  10. Missing local setup (#959): a proof failing on a setup line (an unset
+#      variable, command not found, …) is held in doing/ with the line named
+#      and no repair round; a re-run proves first with no session.
+#  11. Proof first (#966): work on any task held for failing **Tests** with
+#      ## Completed runs its proof with no session; a session starts only if
+#      the proof still fails off setup, and missing proof.sh or ## Completed
+#      resumes with a session as before.
+#  12. Blame by files (#963): a proof failing only in files another landed
+#      member of the plan changed files a fix on that member and holds the
+#      task on it, with no repair round; own files, no member's files, no
+#      plan, or a fix that cannot be filed keep the repair round.
 #
 # Sandboxed in a temp dir with a stub CLI; no live AI. Shared setup:
 # lib-work-landing.sh. Discovered by run-all.sh.
@@ -46,17 +57,21 @@ else
         SPRINTBIAS_BREAK=off STUB_BG="$BG" STUB_200=hang bash "$WORK" </dev/null > "$SANDBOX/ctrl-c.out" 2>&1) &
     wp=$!
     set +m
-    for _i in $(seq 1 100); do [ -f "$SANDBOX/docs/tmp/stub-bg-ready" ] && break; sleep 0.1; done
-    sleep 0.3
+    # INT lands once the session runs its hang (the stub's -fg command), so
+    # it always meets a live session, however slow the machine (#957).
+    for _i in $(seq 1 300); do pgrep -f "$BG-fg" >/dev/null 2>&1 && break; sleep 0.1; done
     t0=$SECONDS
     kill -INT -- -"$wp" 2>/dev/null || true
     wait "$wp" 2>/dev/null || true
+    took=$((SECONDS - t0))
     out="$(cat "$SANDBOX/ctrl-c.out")"
     has "Ctrl-C: work says it was interrupted" "$out" "▸ Interrupted"
     is  "Ctrl-C: no background child left, the session's own command included" "$(left)" ""
     is  "Ctrl-C: the stub CLI is gone" "$(pgrep -f "$SANDBOX/stub-cli" || true)" ""
-    [ $((SECONDS - t0)) -lt 20 ] && ok "Ctrl-C: work ends at once, not when the session would" \
-        || bad "Ctrl-C: work took $((SECONDS - t0))s to end"
+    # The session would hang 60 s; ending in under half that proves work
+    # stopped it. The clock stops at work's exit, before the scans above.
+    [ "$took" -lt 30 ] && ok "Ctrl-C: work ends at once, not when the session would" \
+        || bad "Ctrl-C: work took ${took}s to end"
     is  "Ctrl-C: the task stays in doing/" "$(where 200)" "doing"
     pkill -KILL -f "$BG" 2>/dev/null || true
 
@@ -246,6 +261,204 @@ setup; task next 200
 out="$(run_work)"
 has "no **Tests** checks: the step says so" "$out" "· Proof: skipped — no **Tests** checks to run"
 is  "…the task lands" "$(where 200)" "review"
+
+echo "Test 10: a proof failing on missing local setup is held with the setting named, no repair round (#959)"
+# Guards: the detector (sprintbias_setup_line) names setup lines only; every
+# other failure, a line that asserts on such a message, and a missing or
+# empty file print nothing.
+setup_line() {  # LINE -> what the detector prints for a failure file holding LINE
+    printf 'Failing command: bash t.sh (exit 1)\n      %s\n' "$1" > "$SANDBOX/fail-lines"
+    bash -c 'source "$1/docs/sprintbias/lib.sh"; source "$1/docs/sprintbias/scripts/flaky-lib.sh"
+        sprintbias_setup_line "$2"' _ "$REPO" "$SANDBOX/fail-lines"
+}
+setup
+l='Error: SEED_PASSWORD is not set. Add SEED_PASSWORD=local_seed_password to api/.env.'
+is  "unset variable: named" "$(setup_line "$l")" "$l"
+is  "required variable: named" "$(setup_line 'DATABASE_URL is required')" "DATABASE_URL is required"
+is  "command not found: named" "$(setup_line 'bash: line 1: pytest: command not found')" "bash: line 1: pytest: command not found"
+is  "refused connection: named" "$(setup_line 'Error: connect ECONNREFUSED 127.0.0.1:5432')" "Error: connect ECONNREFUSED 127.0.0.1:5432"
+is  "…in words too" "$(setup_line 'psql: Connection refused')" "psql: Connection refused"
+is  "no simulator: named" "$(setup_line 'No simulator available for iPhone 15')" "No simulator available for iPhone 15"
+is  "no device: named" "$(setup_line 'xcodebuild: error: Unable to find a destination matching the specifier')" \
+    "xcodebuild: error: Unable to find a destination matching the specifier"
+is  "assertion: nothing" "$(setup_line 'FAIL: expected 3, got 4')" ""
+is  "assertion quoting a setup message: nothing" "$(setup_line 'AssertionError: expected "API_KEY is not set" to equal ""')" ""
+is  "compile error: nothing" "$(setup_line "src/a.ts(3,5): error TS2304: Cannot find name 'foo'.")" ""
+is  "crash: nothing" "$(setup_line 'Segmentation fault (core dumped)')" ""
+is  "a lower-case field is required (validation): nothing" "$(setup_line 'Error: name is required')" ""
+# Guards (breaker, #959): a failing test's own title that names a setup
+# message, a short capitals field, or a word ending in "no" kept its repair round.
+is  "a test title naming an unset variable (jest ●): nothing" "$(setup_line '● config › throws when API_KEY is not set')" ""
+is  "…(TAP not ok): nothing" "$(setup_line 'not ok 3 errors when DATABASE_URL is required')" ""
+is  "…(✕ … no devices): nothing" "$(setup_line '✕ shows empty state when no devices (5 ms)')" ""
+is  "a capitals field is required (validation): nothing" "$(setup_line 'Error: ID is required')" ""
+is  "a word ending in no (casino devices): nothing" "$(setup_line 'Error: casino devices closed')" ""
+is  "no destination outside xcodebuild: nothing" "$(setup_line 'Error: no destination for message')" ""
+is  "a required variable by env name: named" "$(setup_line 'Error: env var PORT is required')" "Error: env var PORT is required"
+is  "no devices/emulators: named" "$(setup_line 'error: no devices/emulators found')" "error: no devices/emulators found"
+: > "$SANDBOX/empty-lines"
+is  "empty file: nothing" "$(bash -c 'source "$1/docs/sprintbias/scripts/flaky-lib.sh"; sprintbias_setup_line "$2"' _ "$REPO" "$SANDBOX/empty-lines")" ""
+is  "missing file: nothing" "$(bash -c 'source "$1/docs/sprintbias/scripts/flaky-lib.sh"; sprintbias_setup_line "$2"' _ "$REPO" "$SANDBOX/no-such")" ""
+
+# Guards: client #222 spent a repair session and a second proof on a missing
+# setting no code change could fix. t-setup.sh fails on setup until
+# docs/tmp/seed exists (the person sets it).
+setup; mkdir -p "$SANDBOX/docs/tests"
+printf '#!/usr/bin/env bash\n[ -f docs/tmp/seed ] && exit 0\necho "%s"\nexit 1\n' "$l" > "$SANDBOX/docs/tests/t-setup.sh"
+task next 200; tests_line 200 docs/tests/t-setup.sh
+out="$(run_work)"
+is  "setup: held in doing/" "$(where 200)" "doing"
+lacks "…no repair round" "$out" "Proof: repair round"
+is  "…the worker session only" "$(calls | grep -c '^200 ')" "1"
+f200="$(cat "$SANDBOX/docs/tasks/doing/200-item.md")"
+has "…stamped with the setup line" "$f200" "its **Tests** failed on local setup: $l"
+has "…the result line names it" "$out" "Held: #200 its **Tests** failed on local setup: $l"
+has "…the next command is proof" "$out" "Next: ./sprint.sh proof 200"
+lacks "…no step runs after the failed proof" "$out" "Checks:"
+out="$(run_work 200)"
+is  "re-run, still unset: held again" "$(where 200)" "doing"
+has "…proof first" "$out" "held for failing Tests — running its proof first, with no session"
+is  "…with no session" "$(calls | grep -c '^200 ')" "1"
+lacks "…and no repair round" "$out" "Proof: repair round"
+has "…named again" "$(cat "$SANDBOX/docs/tasks/doing/200-item.md")" "its **Tests** failed on local setup: $l"
+: > "$SANDBOX/docs/tmp/seed"
+out="$(run_work 200)"
+is  "re-run once it is set: lands in review/" "$(where 200)" "review"
+is  "…with no session" "$(calls | grep -c '^200 ')" "1"
+has "…proven" "$(cat "$SANDBOX/docs/tasks/review/200-item.md")" "· bash docs/tests/t-setup.sh · pass"
+lacks "…the hold is gone" "$(cat "$SANDBOX/docs/tasks/review/200-item.md")" "on local setup"
+
+echo "Test 11: work on a held task proves it first; a session starts only if it still fails (#966)"
+# Guards: client #222's 18-minute session that only reran a proof whose cause
+# (not setup) had cleared. t-flip.sh fails, not on setup, until docs/tmp/ok exists.
+held200() {  # a #200 held in doing/ after its repair round, on t-flip.sh
+    setup; mkdir -p "$SANDBOX/docs/tests"
+    printf '#!/usr/bin/env bash\n[ -f docs/tmp/ok ] && exit 0\necho "FAIL: stack was down"\nexit 1\n' > "$SANDBOX/docs/tests/t-flip.sh"
+    task next 200; tests_line 200 docs/tests/t-flip.sh
+    out="$(run_work)"
+}
+held200
+is  "held after its repair round" "$(where 200)" "doing"
+is  "…worker plus repair session" "$(calls | grep -c '^200 ')" "2"
+has "the resume line says the proof runs first" "$out" "Resume: ./sprint.sh work 200 (proves it first; a session starts only if it still fails)"
+: > "$SANDBOX/docs/tmp/ok"
+out="$(run_work 200)"
+has "cause cleared: proof first" "$out" "#200 was held for failing Tests — running its proof first, with no session."
+is  "…lands in review/" "$(where 200)" "review"
+is  "…with no session: the call count is unchanged" "$(calls | grep -c '^200 ')" "2"
+has "…proven" "$(cat "$SANDBOX/docs/tasks/review/200-item.md")" "· bash docs/tests/t-flip.sh · pass"
+held200
+out="$(run_work 200)"
+has "still failing off setup: proof first" "$out" "running its proof first, with no session"
+is  "…then one resume session" "$(calls | grep -c '^200 ')" "3"
+p3="$(sed -n "/The harness ran this task's/,\$p" "$SANDBOX"/docs/tmp/stub-prompt-200-3 2>/dev/null)"
+has "…its nudge names the failing command" "$p3" "Failing command: bash docs/tests/t-flip.sh"
+has "…and its lines" "$p3" "FAIL: stack was down"
+is  "…the landing proves once after it" "$(grep -c '▸ Proof: running' <<<"$out")" "2"
+is  "…still failing: held again" "$(where 200)" "doing"
+held200
+sed -i.b '/^## Completed/,/^## Outcome/{/^## Outcome/!d;}' "$SANDBOX/docs/tasks/doing/200-item.md"; rm -f "$SANDBOX/docs/tasks/doing/200-item.md.b"
+: > "$SANDBOX/docs/tmp/ok"
+out="$(run_work 200)"
+lacks "no ## Completed: no proof first" "$out" "running its proof first"
+is  "…a session resumes it" "$(calls | grep -c '^200 ')" "3"
+# Guards (breaker): a session that ended early with ## Completed but a Done when
+# box open landed in review/ unfinished once its old tests passed.
+held200; : > "$SANDBOX/docs/tmp/ok"
+awk '/^## Completed/ { print "## Done when (automated)\n\n- [x] a\n- [ ] b\n" } { print }' \
+  "$SANDBOX/docs/tasks/doing/200-item.md" > "$SANDBOX/t.md" && mv "$SANDBOX/t.md" "$SANDBOX/docs/tasks/doing/200-item.md"
+out="$(run_work 200)"
+lacks "a Done when box open: no proof first" "$out" "running its proof first"
+is  "…a session resumes it" "$(calls | grep -c '^200 ')" "3"
+held200; : > "$SANDBOX/docs/tmp/ok"
+mkdir -p "$SANDBOX/fw"; cp -R "$REPO/docs/sprintbias" "$SANDBOX/fw/"; rm -f "$SANDBOX/fw/sprintbias/scripts/proof.sh"
+WORK0="$WORK"; WORK="$SANDBOX/fw/sprintbias/scripts/work.sh"
+out="$(run_work 200)"
+WORK="$WORK0"
+lacks "proof.sh missing: no proof first" "$out" "running its proof first"
+is  "…a session resumes it" "$(calls | grep -c '^200 ')" "3"
+
+echo "Test 12: a proof failing in another member's files files a fix on it, with no repair round (#963)"
+# Guards: client #222's proof failed in TwoFactorModel.swift, which only #171
+# (landed) changed; the repair round on #222 could not win and #171 never heard.
+# t-model.sh fails naming App/TwoFactorModel.swift until docs/tmp/fixed exists.
+plan76() {  # [PLAN] — plan 9 with #200 (to work) and landed #201 (changed App/TwoFactorModel.swift)
+    setup; mkdir -p "$SANDBOX/docs/tests" "$SANDBOX/docs/plans"
+    cp "$REPO/docs/tasks/.TEMPLATE-task.md" "$SANDBOX/docs/tasks/"
+    printf '#!/usr/bin/env bash\n[ -f docs/tmp/fixed ] && exit 0\necho "App/TwoFactorModel.swift:12:5: error: no member named code"\nexit 1\n' \
+        > "$SANDBOX/docs/tests/t-model.sh"
+    printf '# Plan 9: Two factor\n\n## Member tasks\n\n- #200 — Item 200\n- #201 — Item 201\n- #202 — Item 202\n' \
+        > "$SANDBOX/docs/plans/9-two-factor.md"
+    task next 200; tests_line 200 docs/tests/t-model.sh
+    [ "${1:-9}" = none ] || printf '**Plan**: %s\n' "${1:-9}" >> "$SANDBOX/docs/tasks/next/200-item.md"
+    task done 201; printf '\n**Plan**: 9\n\n## Completed\n\n### Files changed\n- App/TwoFactorModel.swift\n' >> "$SANDBOX/docs/tasks/done/201-item.md"
+    # #202 shares the failing **Tests** but changed other files: never blamed.
+    task done 202; printf '\n**Plan**: 9\n**Tests**: docs/tests/t-model.sh\n\n## Completed\n\n### Files changed\n- App/Login.swift\n' >> "$SANDBOX/docs/tasks/done/202-item.md"
+}
+fixof() { grep -lE '^\*\*Fixes\*\*: #201' "$SANDBOX"/docs/tasks/*/*.md 2>/dev/null || true; }
+plan76
+out="$(STUB_200=list STUB_LIST=App/TwoFactorView.swift run_work)"
+lacks "blame: no repair round" "$out" "Proof: repair round"
+is  "…the worker session only" "$(calls | grep -c '^200 ')" "1"
+is  "…one fix task on #201" "$(fixof | grep -c .)" "1"
+is  "…none on #202 (same **Tests**, other files)" "$(grep -lE '^\*\*Fixes\*\*: #202' "$SANDBOX"/docs/tasks/*/*.md 2>/dev/null | grep -c .)" "0"
+fx="$(fixof)"; fid="$(basename "$fx" | cut -d- -f1)"
+has "…the fix runs the failing command" "$(cat "$fx")" "**Tests**: bash docs/tests/t-model.sh"
+has "…its Problem names the files" "$(cat "$fx")" "the failure names files it changed"
+has "…and carries the failure lines" "$(cat "$fx")" "App/TwoFactorModel.swift:12:5: error"
+has "…its **Dependents** names #200" "$(cat "$fx")" "**Dependents**: 200"
+has "…the plan records a fix-pass round" "$(cat "$SANDBOX/docs/plans/9-two-factor.md")" "- Round 1 ·"
+is  "#200 held in doing/" "$(where 200)" "doing"
+f200="$(cat "$SANDBOX/docs/tasks/doing/200-item.md")"
+has "…waits on the fix" "$f200" "**Depends on**: $fid"
+has "…stamped with the unproven reason" "$f200" "its **Tests** failed in #201's files: bash docs/tests/t-model.sh"
+has "…the result line" "$out" "held: fix #$fid on #201"
+has "…the run names the wait" "$out" "It waits on fix #$fid"
+lacks "…no step runs after it" "$out" "Checks:"
+out="$(run_work 200)"
+is  "re-run before the fix lands: no session" "$(calls | grep -c '^200 ')" "1"
+lacks "…no proof" "$out" "▸ Proof: running"
+has "…names the wait" "$out" "$fid"
+is  "…still in doing/" "$(where 200)" "doing"
+out="$(run_work)"
+lacks "queue re-run before the fix lands: no proof" "$out" "▸ Proof: running"
+is  "…no session for #200" "$(calls | grep -c '^200 ')" "1"
+mv "$fx" "$SANDBOX/docs/tasks/done/"; : > "$SANDBOX/docs/tmp/fixed"
+out="$(run_work 200)"
+has "fix landed: proof first" "$out" "running its proof first, with no session"
+is  "…lands in review/" "$(where 200)" "review"
+is  "…with no session" "$(calls | grep -c '^200 ')" "1"
+
+# The failure names #200's own file too: its own code, its repair round.
+plan76
+out="$(STUB_200=list STUB_LIST=App/TwoFactorModel.swift run_work)"
+has "own file named: repair round" "$out" "Proof: repair round 1 of 1"
+is  "…no fix filed" "$(fixof | grep -c .)" "0"
+# No member changed the named file.
+plan76; sed -i.b 's#App/TwoFactorModel.swift$#App/Other.swift#' "$SANDBOX/docs/tasks/done/201-item.md"
+out="$(STUB_200=list STUB_LIST=App/TwoFactorView.swift run_work)"
+has "no member's files: repair round" "$out" "Proof: repair round 1 of 1"
+is  "…no fix filed" "$(fixof | grep -c .)" "0"
+# A task outside any plan.
+plan76 none
+out="$(STUB_200=list STUB_LIST=App/TwoFactorView.swift run_work)"
+has "no plan: repair round" "$out" "Proof: repair round 1 of 1"
+is  "…no fix filed" "$(fixof | grep -c .)" "0"
+# The owner still in next/ (not landed) is no candidate.
+plan76; mv "$SANDBOX/docs/tasks/done/201-item.md" "$SANDBOX/docs/tasks/next/"
+out="$(STUB_200=list STUB_LIST=App/TwoFactorView.swift run_work 200)"
+has "owner not landed: repair round" "$out" "Proof: repair round 1 of 1"
+# Breaker: #200 is itself the open fix for the failing command (Found by: agent, same
+# **Tests**): blaming would note the failure on #200 and make it depend on itself.
+plan76; printf '**Found by**: agent\n' >> "$SANDBOX/docs/tasks/next/200-item.md"
+out="$(STUB_200=list STUB_LIST=App/TwoFactorView.swift run_work 200)"
+has "the open fix itself: repair round" "$out" "Proof: repair round 1 of 1"
+lacks "…never waits on itself" "$(cat "$SANDBOX"/docs/tasks/*/200-item.md)" "**Depends on**: 200"
+# The fix pass cannot file (no task template to file it from): repair round, one line.
+plan76; rm "$SANDBOX/docs/tasks/.TEMPLATE-task.md"
+out="$(STUB_200=list STUB_LIST=App/TwoFactorView.swift run_work 200)"
+has "fix not filed: one plain line" "$out" "the fix on #201 could not be filed: repair round instead"
+has "…then the repair round" "$out" "Proof: repair round 1 of 1"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

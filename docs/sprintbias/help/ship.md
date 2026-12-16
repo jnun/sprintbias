@@ -102,7 +102,9 @@ proved. `--dry-run` says when ship runs the test task first, and moves nothing.
    `- filed #N: …`; nothing moves, exit 1. This runs at any plan state.
 1. The plan must read **review** (`help plan`). Otherwise ship names each
    open, unproven or missing member, each `held: fix #N`, and each open fix
-   task, then stops.
+   task, then stops. When a member or fix waits in `backlog/`, `next/` or
+   `doing/`, its last line is `Next: ./sprint.sh work plan N, then
+   ./sprint.sh ship plan:N`; otherwise each line names its own step.
 2. A live work run on a member, or a prerequisite outside the plan not yet
    in review, holds the sign-off; then the Checks run; a failing one exits 1
    before the test task.

@@ -7,10 +7,11 @@
 #            reach it; pty_wait sees the terminal's output
 #   ctrl-c → a typed \003 is a SIGINT the command can trap
 #   grep   → no `script -q` in docs/tests/*.sh outside lib-pty.sh
-#   leftover → past the limit, a $(pty_run … | tr) capture ends within 5 s and
-#            nothing is left: a command that never ends, a child that left its
-#            parent, one that left its parent and its session, a typist that
-#            never ends
+#   leftover → past the limit, a $(pty_run … | tr) capture ends in under 30 s
+#            (a margin a loaded machine meets; a capture held by a leftover
+#            waits on its 900+ s sleep) and nothing is left: a command that
+#            never ends, a child that left its parent, one that left its
+#            parent and its session, a typist that never ends
 # Skips without script(1).
 # Discovered by run-all.sh (test-*.sh). Dev-only (does not ship).
 
@@ -78,8 +79,8 @@ leftover() {  # leftover NAME CMD [TYPIST] — CMD outlives a 3 s limit
     local t0=$SECONDS took
     out="$(PTY_TIMEOUT=3 pty_run "$2" "${3:-}" 2>/dev/null | tr -d '\r')"
     took=$((SECONDS - t0))
-    [ "$took" -le 8 ] && ok "leftover $1: capture ends within 5 s of the limit (${took}s)" \
-        || bad "leftover $1: capture ends within 5 s of the limit (${took}s)"
+    [ "$took" -lt 30 ] && ok "leftover $1: capture ends in under 30 s (${took}s)" \
+        || bad "leftover $1: capture ends in under 30 s (${took}s)"
     has "leftover $1: output names the timeout" "$out" "pty_run: timed out after 3s"
     if pgrep -f "sleep 9?$LEFT\$" >/dev/null; then bad "leftover $1: no process left"; else ok "leftover $1: no process left"; fi
     pkill -f "sleep 9?$LEFT\$" 2>/dev/null

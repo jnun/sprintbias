@@ -23,10 +23,22 @@ _fast="$(sprintbias_fast_rules worker)"
 
 ${_fast}"
 
-_task_list=""
+# A plan's test task builds nothing: it goes back to the harness as one shell
+# command (exec's path, no AI session, no breaker), run after the worker tasks.
+# _SPRINTBIAS_PLAN_TESTS=1 runs that task alone and ends after its fix pass
+# files fixes, so the agent's next emit run builds them with fresh subagents.
+_task_list="" _tt_cmds="" _workers=0
 for ((i=0; i<COUNT; i++)); do
   _tf="${TASK_FILES[$i]}"
   _tn="${_tf##*/}"
+  if sprintbias_is_plan_test_task "$_tf"; then
+    _tp="$(_test_task_plan "$_tf")"
+    _tt_cmds="${_tt_cmds}
+     SPRINTBIAS_MODE=exec _SPRINTBIAS_PLAN_TESTS=1 ./sprint.sh work $(task_id "$_tn")
+       the test task of plan ${_tp} · when it files fix tasks, next: ./sprint.sh work plan ${_tp}"
+    continue
+  fi
+  _workers=$((_workers + 1))
   case "$_tf" in
     "$WORKING_DIR"/*)
       _task_list="${_task_list}
@@ -38,7 +50,13 @@ for ((i=0; i<COUNT; i++)); do
       ;;
   esac
 done
-unset _tf _tn
+unset _tf _tn _tp
+_tt_how="the harness runs it, with no subagent and no breaker. From the project root, run:$_tt_cmds
+   It runs each member's Tests, then the full suite, with no AI session, and
+   lands the test task in review/ when they pass. A member still short of
+   review/ holds it, and its wait line names that member. When it files fix
+   tasks, run the ./sprint.sh work plan command after it: that run lists the
+   fixes, then the test task last."
 
 _jobs_hint="in parallel, a few at a time"
 
@@ -172,7 +190,15 @@ $_proof$_check_step$_break_step
 3. Route it:
    a. you wrote a '## Completed' section"
 fi
-sprintbias_run -p "You are running the SprintBias task queue: $COUNT task(s) to execute.
+_tt_step=""
+[ -z "$_tt_cmds" ] || _tt_step="
+
+Last, once every task above is routed — the plan's test task: $_tt_how"
+if [ "$_workers" -eq 0 ]; then
+  echo ""
+  echo "▸ The plan's test task: $_tt_how"
+else
+sprintbias_run -p "You are running the SprintBias task queue: $_workers task(s) to execute.
 ${_orient}
 
 $_how
@@ -201,6 +227,7 @@ $_do → first DELETE any stale '## Outcome'
         **Reason**: <one line — why it stopped short>
         **At**: <today, YYYY-MM-DD>
 
-Tasks (in order):$_task_list
+Tasks (in order):$_task_list$_tt_step
 
 $_EMIT_REPORT"
+fi

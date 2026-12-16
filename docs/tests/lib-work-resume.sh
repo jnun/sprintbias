@@ -22,7 +22,6 @@ is()    { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (expected '$3', got '$2
 
 SANDBOX=""
 LIVE=""
-LIVE=""
 cleanup() {
     [ -n "$LIVE" ] && kill "$LIVE" 2>/dev/null || true
     [ -n "$SANDBOX" ] && rm -rf "$SANDBOX"
@@ -38,15 +37,16 @@ trap cleanup EXIT
 #   slow   — backdates its own file, then takes 3 s (a task this run holds)
 # The wait cases (task 920) start a tool command the way Claude Code does
 # (stub_tool) and save each prompt to docs/tmp/stub-prompt-<id>-<call>:
-#   wait:SECS:RC — backgrounds a SECS s tool command that prints a tail line
-#            and exits RC, then ends with no JSON result; a resume prompt that
+#   wait:SECS:RC — backgrounds a tool command that runs SECS s once this CLI
+#            has exited, prints a tail line and exits RC, then ends with no
+#            JSON result; a resume prompt that
 #            names an exit code finishes the task (## Completed, no proof line)
 #   waitall:SECS — the same, and every resume ends that way too; with
 #            STUB_STAY=1 the CLI stays up after its result
 #   waitonce:SECS — the first session waits; each later one ends with no JSON
 #            result and nothing running
 #   job:END — backgrounds a 60 s tool command, then ends END: done, crash or
-#            hang (60 s in the foreground)
+#            hang (60 s in the foreground, after it writes docs/tmp/stub-hang)
 #   fgjob  — one tool command in the foreground, then an end with no JSON result
 # Each tool command carries $SBT in its text, so pgrep -f finds what is left.
 SBT="sbt920-$$"
@@ -70,6 +70,15 @@ printf '%s' "$prompt" > "docs/tmp/stub-prompt-$id-$(wc -l < docs/tmp/stub-calls 
 # stub_tool CMD — one tool command as Claude Code runs it: through
 # CLAUDE_CODE_SHELL_PREFIX, in a shell that leads its own session.
 stub_tool() { python3 -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' "$CLAUDE_CODE_SHELL_PREFIX" "$1"; }
+# tool_up — wait (5 s at most) until tool-shell.sh has written the command's
+# group record, the event the run reads to find a command still running.
+tool_up() {
+  local _ f
+  for _ in $(seq 1 50); do
+    for f in ${SPRINTBIAS_RUN_GROUPS//:/ }; do grep -qsF ": $SBT" "$f" && return 0; done
+    sleep 0.1
+  done
+}
 mode="$(eval "printf '%s' \"\${STUB_$id:-done}\"")"
 case "$mode" in
   wait:*|waitall:*|waitonce:*)
@@ -80,20 +89,21 @@ case "$mode" in
     fi
     # waitonce: after the wait, every session ends with no result and nothing running.
     if [ "${mode%%:*}" = waitonce ] && [ -f docs/tmp/stub-bg-ready ]; then . "$STUB_LIB" --stub; stub_end; fi
-    stub_tool ": $SBT; sleep $secs; echo 'tests: 1 passed'; echo 'job tail $SBT'; exit $jrc" \
+    # The command outlasts the session on an event: its SECS start once this CLI has exited.
+    stub_tool ": $SBT; while kill -0 $$ 2>/dev/null; do sleep 0.1; done; sleep $secs; echo 'tests: 1 passed'; echo 'job tail $SBT'; exit $jrc" \
       </dev/null > "docs/tmp/job-out-$id" 2>&1 &
-    sleep 0.5; : > docs/tmp/stub-bg-ready
+    tool_up; : > docs/tmp/stub-bg-ready
     . "$STUB_LIB" --stub; stub_result
     # STUB_STAY: the CLI stays up after its result (the run's result watch ends it).
     [ -z "${STUB_STAY:-}" ] || sleep 30
     exit 0 ;;
   job:*)
     stub_tool ": $SBT; sleep 60" </dev/null > "docs/tmp/job-out-$id" 2>&1 &
-    sleep 0.5; : > docs/tmp/stub-bg-ready
+    tool_up; : > docs/tmp/stub-bg-ready
     case "${mode#job:}" in
       done)  printf '\n## Completed\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n' >> "$f"; . "$STUB_LIB" --stub; stub_end REVIEW ;;
       crash) exit 3 ;;
-      hang)  sleep 60; exit 0 ;;
+      hang)  : > docs/tmp/stub-hang; sleep 60; exit 0 ;;
     esac ;;
   fgjob)
     stub_tool ": $SBT; echo quick" </dev/null > "docs/tmp/job-out-$id" 2>&1

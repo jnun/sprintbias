@@ -14,8 +14,11 @@
 # that is a builtin is not seen, so the count reads low by a constant few.
 # Bash 3.2 has neither BASHPID nor BASH_XTRACEFD, so the pid comes from a
 # child sh's PPID, and a trace on stderr would lose the lines a script sends to
-# /dev/null. The counted run is slow (three process starts per command); the
-# count is exact under any load.
+# /dev/null. The counted run is slow (three process starts per command).
+# Two kinds of start depend on timing, so the count leaves them out and
+# reads the same under any load: `sleep` (work.sh's _wait_wake polls in
+# 0.05 s steps until a job is gone) and the `ps` in _sprintbias_marked_pids
+# (a sweep looks a mark up only while a marked process is still alive).
 #
 # Baseline: 637 process starts (2026-12-11: 371 bash processes, 266
 # external commands). The check fails above half of it.
@@ -44,15 +47,17 @@ cat > "$TMP/count.rc" <<'RC'
 # $0 reads "bash" while BASH_ENV loads, so the stub is known by its command line.
 case "$(ps -o args= -p $$)" in *"$FK_SKIP"*) ;; *)
     set -T
-    trap '_fk_c=$BASH_COMMAND; [ -n "${_fk_p[BASH_SUBSHELL]:-}" ] || _fk_p[BASH_SUBSHELL]=$(exec /usr/bin/env -i /bin/sh -c "echo \$PPID"); printf "%s %s\n" "${_fk_p[BASH_SUBSHELL]}" "${_fk_c%%[[:space:]]*}" >> "$FK_OUT"' DEBUG ;;
+    trap '_fk_c=$BASH_COMMAND; [ -n "${_fk_p[BASH_SUBSHELL]:-}" ] || _fk_p[BASH_SUBSHELL]=$(exec /usr/bin/env -i /bin/sh -c "echo \$PPID"); printf "%s %s %s\n" "${_fk_p[BASH_SUBSHELL]}" "${_fk_c%%[[:space:]]*}" "${FUNCNAME[0]:-}" >> "$FK_OUT"' DEBUG ;;
 esac
 RC
 out2="$(FK_OUT="$FK_OUT" FK_SKIP="$STUB" BASH_ENV="$TMP/count.rc" work)"
 check "the counted run lands its task too" '[ -f "$B/docs/tasks/review/902-thing-902.md" ]'
 
 forks=$(awk '{ print $1 }' "$FK_OUT" | sort -u | grep -c . || true)
-# Words that read as a program on PATH, in a shell with no functions defined.
-words="$(awk '$2 ~ /^[A-Za-z0-9_.\/+-]+$/ { print $2 }' "$FK_OUT" | sort | uniq -c)"
+# Words that read as a program on PATH, in a shell with no functions defined;
+# the timing-bound starts (see the header) are left out.
+words="$(awk '$2 ~ /^[A-Za-z0-9_.\/+-]+$/ && $2 != "sleep" &&
+    !($2 == "ps" && $3 == "_sprintbias_marked_pids") { print $2 }' "$FK_OUT" | sort | uniq -c)"
 ext=$(printf '%s\n' "$words" | env -i PATH="$PATH" /bin/bash -c '
     n=0
     while read -r c w; do

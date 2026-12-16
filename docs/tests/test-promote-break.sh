@@ -124,6 +124,67 @@ OUT=$(route docs/tasks/review/791-no-plan.md)
 assert_eq "examples file no fix task" "1" "$(fix_count)"
 assert_eq "…and stay as written" "0" "$(grep -c ' → #' "$F791")"
 
+fix_file() { find "$BOARD/docs/tasks" -name '*-fix-*.md' | head -1; }
+section() { awk -v h="$2" '$0 == h { on = 1; next } on && /^## / { exit } on' "$1"; }
+# The probe holds backticks and a ``` run, so only a longer fence keeps it whole.
+PROBE='out=$(./sprint.sh newtask "a `tick` b"); grep -n "```" <<<"$out"'
+
+echo "Test 7: a script line with a probe holding backticks: the script is **Tests**, the probe whole in Problem"
+break_board
+F790="$BOARD/docs/tasks/review/790-plan-member.md"
+{ printf '\n## Completed\n\n### Outside failures\n'
+  printf '%s\n' '- `bash docs/tests/other.sh` — expected: the title whole; actual: cut at the tick' '  ````sh' "  $PROBE" '  ````'; } >> "$F790"
+OUT=$(route docs/tasks/review/790-plan-member.md)
+FX=$(fix_file)
+# guards (#943): the breaker's command was cut at its first backtick and became a **Tests** that never runs.
+assert_eq "one fix task filed" "1" "$(fix_count)"
+assert_eq "its **Tests** is the script" "1" "$(grep -cx '\*\*Tests\*\*: bash docs/tests/other.sh' "$FX" || true)"
+assert_eq "the probe is whole in Problem" "1" "$(section "$FX" '## Problem' | grep -cxF -- "$PROBE" || true)"
+assert_contains "Done when asks for a case in the script" "$(section "$FX" '## Done when (automated)')" '`bash docs/tests/other.sh` passes and holds a case for this failure.'
+assert_eq "the line is marked, the probe kept" "1" "$(grep -c 'cut at the tick → #' "$F790")"
+assert_eq "…the probe stays in the task" "1" "$(grep -cxF -- "  $PROBE" "$F790" || true)"
+
+echo "Test 8: a command that is no test script is filed fenced, **Tests** left for the fix worker"
+break_board
+F790="$BOARD/docs/tasks/review/790-plan-member.md"
+INLINE='bash -c '\''grep -n "`" docs/x.md'\'''
+{ printf '\n## Completed\n\n### Outside failures\n'; printf '%s\n' "- \`$INLINE\` — expected: no match; actual: a match"; } >> "$F790"
+OUT=$(route docs/tasks/review/790-plan-member.md)
+FX=$(fix_file)
+# guards (#943): an inline probe became **Tests**, which ship reads as prose, so the plan's test task waited forever.
+assert_eq "one fix task filed" "1" "$(fix_count)"
+assert_eq "its **Tests** is left for the fix worker" "1" "$(grep -cx '\*\*Tests\*\*: none' "$FX" || true)"
+assert_eq "the command is whole in Problem" "1" "$(section "$FX" '## Problem' | grep -cxF -- "$INLINE" || true)"
+assert_contains "Done when asks for a case in an existing test script" "$(section "$FX" '## Done when (automated)')" "An existing test script holds a case for this failure"
+OUT=$(route docs/tasks/review/790-plan-member.md)
+assert_eq "a second route files nothing" "1" "$(fix_count)"
+# guards (breaker on #946): a script piped to grep read as the script with arguments "| grep FAIL",
+# so **Tests** handed the pipe to the script as words and never ran the pipeline.
+break_board
+F790="$BOARD/docs/tasks/review/790-plan-member.md"
+{ printf '\n## Completed\n\n### Outside failures\n'; printf '%s\n' '- `bash docs/tests/other.sh | grep FAIL` — expected: no match; actual: a match'; } >> "$F790"
+OUT=$(route docs/tasks/review/790-plan-member.md)
+FX=$(fix_file)
+assert_eq "a pipeline is no test script: **Tests** left for the fix worker" "1" "$(grep -cx '\*\*Tests\*\*: none' "$FX" || true)"
+assert_eq "…and the pipeline is whole in Problem" "1" "$(section "$FX" '## Problem' | grep -cxF -- 'bash docs/tests/other.sh | grep FAIL' || true)"
+
+echo "Test 9: a second line on the same script lands its probe on the open fix; a re-route adds nothing"
+break_board
+F790="$BOARD/docs/tasks/review/790-plan-member.md"
+{ printf '\n## Completed\n\n### Outside failures\n'
+  printf '%s\n' '- `bash docs/tests/other.sh` — expected: a; actual: b' '```' 'probe-one `x`' '```' \
+      '- `bash docs/tests/other.sh` — expected: c; actual: d' '' '```' "$PROBE" '```'; } >> "$F790"
+OUT=$(route docs/tasks/review/790-plan-member.md)
+FX=$(fix_file)
+# guards (#946): one fix task per command dropped the second line's probe.
+assert_eq "one fix task for the script" "1" "$(fix_count)"
+assert_eq "both lines marked with it" "2" "$(grep -c ' → #' "$F790")"
+assert_eq "the second probe is whole in its ## Test log" "1" "$(section "$FX" '## Test log' | grep -cxF -- "$PROBE" || true)"
+OUT=$(route docs/tasks/review/790-plan-member.md)
+# guards: every ship re-noted the same probe.
+assert_eq "a re-route files nothing" "1" "$(fix_count)"
+assert_eq "…and adds no probe" "1" "$(grep -cxF -- "$PROBE" "$FX" || true)"
+
 echo "Test 6: ship plan:N waits for a live work run"
 plan_board
 set_suite 0 "all green"

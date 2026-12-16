@@ -130,7 +130,7 @@ AI			A stub CLI on PATH or emit mode; no network in tiers 0-2; a faked AI step p
 Terminal	Drive a pseudo-terminal only through docs/tests/lib-pty.sh: pty_run, then pty_tally before Results
 Env		Unset inherited SPRINTBIAS_* at the start
 Processes	Scope process checks to the script's own pids or a unique mark
-Waits		Wait on a condition with a deadline, not a fixed sleep
+Waits		Wait through wait_for CAP CMD… from docs/tests/lib-work-stub.sh: an event with a cap, never a fixed sleep
 Coverage	The header comment says what the script covers
 Timing		Assert event order (sequence numbers, a log's line order, or a marker the slow side writes only when it finishes), not elapsed seconds; speed is a count of work done; a duration the code promises (a timeout, a wake before a poll) is checked against a margin a loaded machine still meets
 

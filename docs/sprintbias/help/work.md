@@ -71,12 +71,21 @@ context, a worker files the rest as a follow-on (`↳ #12 continued as #15`).
                                  ## Completed and its Tests pass, else doing/
 
 **Landing steps**: **Test runs** (how many times the session ran a targeted
-test and the whole-codebase suite, read from its log; a whole-codebase run in a
+test and the whole-codebase suite (or a script the suite's own script runs, with
+no filter arguments), read from its log; a whole-codebase run in a
 plan member is a finding, and nothing holds the task); **Proof** (the harness
 runs `./sprint.sh proof <id>` on its **Tests**, whatever Proof line the session wrote; each run stops at
 TEST_TIMEOUT; a failure goes back to the worker for one repair round, then a
 second proof; still failing, the task stays in doing/ with the failure in its
-## Test log); **Files** (changed paths
+## Test log. A failure on missing local setup (an unset variable, `command not
+found`, a refused connection, no simulator) skips the repair round: the task
+stays in doing/ with that line named; set it up, then `./sprint.sh proof <id>`.
+A failure that names only files another member of the task's plan (in
+review/ or done/) changed skips it too: a fix task is filed on that member,
+the task stays in doing/ (`held: fix #N on #B`) with the fix in its
+**Depends on**, and goes to review once the fix does.
+`work <id>` on a held task proves it first; a session starts only if it still
+fails); **Files** (changed paths
 Touching, Uses and Tests leave out) and **New files** (an unnamed new file
 outside `docs/tmp/` holds it in doing/), one repair round each; **Checks**
 (`Check:` commands, 2 repair rounds); then the **Breaker**. Sessions try
@@ -116,11 +125,17 @@ flaky test and gets a fix task. Another suite on red: each script its log names
 as `script FAIL (<name>)` runs once more, alone (a pass is flaky); a log that
 names none, or a suite past TEST_TIMEOUT, is the suite's own failure.
 
-**Parallel and fast.** Fast mode (`config set FAST on`, or `--fast`) skips
-permission prompts and runs 4 jobs. Tasks take turns when one changes a file
+**Parallel and fast.** A plan run (`work plan N`) is parallel by default at 2
+jobs, since `plan start` checked its members for overlap; `--steady` runs it one
+task at a time, and `--jobs N` sets the count. A plain queue and `work <id>` run
+one task at a time. Fast mode (`config set FAST on`, or `--fast`) skips
+permission prompts and runs 4 jobs on any run. Tasks take turns when one changes a file
 the other changes or uses (**Touching:**, **Uses:**, or its **Tests** scripts); `PARALLEL_SHARED_FILES` lists files every task shares, and up
 to 4 `**Size**: small` tasks sharing a file run in one session. Each job gets
-`SPRINTBIAS_SLOT` to keep test data apart (`TEST_ENV_NUMBER=$SPRINTBIAS_SLOT`). `work N` can run beside a queue run.
+`SPRINTBIAS_SLOT` to keep test data apart (`TEST_ENV_NUMBER=$SPRINTBIAS_SLOT`):
+runs at once on one machine never share a slot, and a lone run uses the default test setup
+(the slot unset). Slot locks live in a per-user temp folder (`SPRINTBIAS_SLOT_DIR` moves it).
+`work N` can run beside a queue run.
 
 **The sign-off list** ends every run, with the cost (a plan run counts its
 **Fixes** tasks) and one next command:

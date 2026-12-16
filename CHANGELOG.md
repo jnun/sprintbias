@@ -9,10 +9,43 @@ renames that section to the new version and date on each bump.
 
 ## Unreleased
 
+### Added
+
+- `./sprint.sh profile` offers each fast check the project already has (a lint, a grep guard, a registry or contract test, a compile of about a minute) as a `Check:` line under the policy rule it enforces, so `work` runs it as every task lands. It writes the line once you confirm; a one-shot pass, or a map with no policy doc, lists the offers and writes none. The full suite and simulator or device runs stay with `TEST_SUITE`.
+
+- The run journal (`docs/tmp/run-work-*.jsonl`) records each landing step: one `step` event per result line with the task, the step (`proof`, `checks`, `breaker`, `files`, `new files`), its result (`pass`, `findings`, `held`, `skipped`, `timed out`) and its seconds, so a slow proof or a repair round that changed nothing reads from the journal instead of the worker logs.
+
+### Changed
+
+- `ship plan:N` on a plan with members or fix tasks still in backlog/, next/ or doing/ now ends with `Next: ./sprint.sh work plan N, then ./sprint.sh ship plan:N` instead of only telling you to re-run `ship plan:N`. When only held, unproven, missing or person-owned members or fixes are open, it keeps the plain re-run line.
+- `work plan N` now runs its tasks in parallel by default at 2 jobs, as the manual says; `--steady` runs it one task at a time, `--jobs N` sets the count and fast mode keeps 4. A plain `work` queue and `work <id>` still run one task at a time.
+- A task whose harness proof fails on missing local setup (an unset variable such as `SEED_PASSWORD is not set`, `command not found`, a refused connection, no simulator or device) skips the repair round it cannot win: `work` holds it in doing/ with that line named and points at `./sprint.sh proof <id>`. Once the setting is in place, `work <id>` reruns its proof with no session and lands it.
+- A task whose harness proof fails only in files another member of its plan (in review/ or done/) changed (named in that member's ### Files changed, not in its own) no longer gets a repair round it cannot win: `work` files a fix task on that member, holds the task in doing/ with `held: fix #N on #B`, and adds the fix to its **Depends on**, so it waits with no session and is proven and moved to review once the fix is. A failure in its own files, in no member's files, or on a task outside a plan keeps its repair round.
+- `work <id>` on any task held in doing/ for failing **Tests** (with its ## Completed written and no Done when box left open) now runs its proof first, with no session, and lands it when it passes; a session starts only if the proof still fails, and its nudge carries the failing command and lines. The hold's resume line says so: `Resume: ./sprint.sh work <id> (proves it first; a session starts only if it still fails)`.
+- A task whose **Tests** line names only the whole suite no longer slips through to run the full suite as its proof. `plan start`'s organize check sends it back to the repair turn (with the map's **Test one:** form when there is one); a line still suite-only after it prints a ⚠ and the start goes on. The readiness gate's one resume asks for a targeted **Tests** line too, and `validate` reports a suite-only line. A plan's test task and a human test stay exempt.
+
+### Fixed
+
+- A **Tests** entry that names a script your suite wrapper runs (`TEST_SUITE="bash docs/tests/suite.sh"`, where `suite.sh` runs `ios_test.sh`), with no filter arguments, now counts as the whole suite: `plan start`'s organize check, the readiness gate and `validate` send a line naming only such scripts back for a targeted test, and the Test runs line counts such a run as whole-codebase, not targeted. A suite command with no readable script (`npm test`) or one that names no other script changes nothing.
+- The Test runs line counts a looped test script (`for t in …; do bash docs/tests/$t.sh; done`, `${dir}/x.sh`, `$(pwd)/x.sh`, `pytest tests/test_$f.py`) under one `(script loop)` key, in neither the targeted nor the whole total, instead of naming a script called `$t`; a suite run through a variable folder (`bash "$PWD/docs/tests/run-all.sh"`) still counts whole.
+- A plan's test task now runs only once every other member has landed, read from the plan's member list at launch: a follow-on that joins mid-run is built and lands first, and a member with no task file holds it. The run's wait line and `plan check` name each member it waits on, a missing one as `(missing/)`.
+- A breaker that ended without its result now reads `· Breaker: skipped — not run …` at landing, and the run journal records it as skipped, instead of `✓ Breaker: pass`.
+- `work` inside an agent session (emit mode) now hands a plan's test task back to the harness as one shell command, listed after the tasks it builds, instead of giving it to a worker subagent and a breaker. The command runs the plan's tests with no AI session, waits while a member has not landed, and when tests fail files the fix tasks and points to the next `./sprint.sh work plan N`, whose subagents build them.
+- `work plan N` on a plan whose members are still in backlog/ now runs the plan's test task in the same run, after the members land, instead of ending with it untouched in next/ and needing a second `work plan N`.
+- Runs at once on one machine (`work N` beside a queue run, two projects) no longer share a `SPRINTBIAS_SLOT`, so their tests stop colliding on one database or simulator; a lone run still uses the default test setup. Slot locks live in a per-user temp folder; `SPRINTBIAS_SLOT_DIR` moves it.
+- Runs starting together after a crash no longer sometimes share a `SPRINTBIAS_SLOT`: a lock is cleared only when it holds a dead pid, an empty one is left in place, and a run that crashed while clearing one no longer lets two later runs take the same slot.
+
+## 0.0.173 — 2026-12-14
+
+### Fixed
+
+- A breaker's outside failure always becomes a fix task whose **Tests** can run: the breaker names the existing test script for that area and puts its probe in a fenced block under the line. The fix task gets the script as **Tests** and the probe whole, backticks included, and its Done when asks for a case for this failure. A command that is not a test script is filed whole in a fenced block, with **Tests** left for the fix worker to name, so a plan no longer stalls on a fix that can never pass.
+
 ## 0.0.172 — 2026-12-13
 
 ### Changed
 
+- The manual's Structure map now shows where the docs live: the manual, the project map, the framework's guides, help and standards, and your own docs.
 - `DOCUMENTATION.md` now opens with the SprintBias philosophy: the mantra "Agents finish it. People judge it. Every change leaves it smaller." and three Bias for done points, so every agent reads it. The five steps in `docs/sprintbias/guides/build.md` are reworded as Question, Delete, Simplify, Speed up and Automate, each with one concrete rule. Manual rule 6 now points at Bias for done point 1 for the `Decided:` record.
 
 ## 0.0.171 — 2026-12-13

@@ -20,12 +20,14 @@
 #      task that declares nothing runs alongside.
 #  2b. (#757) Uses: a task waits while a running task changes a file it uses,
 #      or uses a file it changes; tasks that only use the same file, a Uses:
-#      none task and a shared file (CHANGELOG.md) run side by side: 236 and
-#      237 each wait for the other to start, so a loaded machine still passes.
-#      (2b and 2c hold the running task with STUB_UNTIL, never a fixed pause.)
+#      none task and a shared file (CHANGELOG.md) run side by side.
+#      2b, 2c, 2d, 9's held pair and 17's holds call the deciding functions
+#      (sprintbias_task_overlap, sprintbias_doing_hold, sprintbias_hold_why,
+#      the --dry-run launch order); section 2 proves the pool honors a hold.
 #  2c. (#760) A task's own Tests scripts naming a file another task changes
 #      count as a use (path or file name); a missing or folder Tests path,
-#      and a task with no lines, run as before.
+#      and a task with no lines, run as before. A task whose Tests script is
+#      missing is held in doing/ by the harness proof (#888).
 #  2d. (#857) A task folder (where newtask files) and the state files hold
 #      nothing: three audit-shaped tasks launch together. A task file matches
 #      by id whatever folder it names, and each task holds its own file.
@@ -58,13 +60,18 @@
 #      under an old BREAK=plan, and no AI audit; --no-break skips it.
 #  13. (#590) Each pool job runs with SPRINTBIAS_SLOT, the lowest free from 1
 #      to --jobs (pool slots: section 8); its proof run sees the same number; sequential work and promote run with it unset.
+#      (#961) Slots hold across the machine: sprintbias_slot_claim's cases
+#      (default, beside a live holder, jobs, a child, a dead pid, no folder),
+#      a sequential run beside a default holder on 1, two parallel runs apart.
 #  14. One run owns the checkout; a task moved out of next/ mid-run is skipped.
 #  15. (#686) Small tasks (**Size**: small) that share a **Touching:** file run
 #      in one worker session, sequential and --jobs; each lands with its own
 #      Proof line and shares one journal batch key. A failing member stays in
-#      doing/ with its resume line while the others land. Edges: no small task,
-#      one, six (4 then 2), Size blank or another word, a member that depends
-#      on another, and a small task resumed from doing/.
+#      doing/ with its resume line while the others land. Edges, proved by
+#      calling _batchable and _batch_from: no small task, one, six (4 then 2),
+#      Size blank or another word, a member that depends on another, a small
+#      task resumed from doing/, one on another file, and a batch inside
+#      `work count N`.
 #  17. (#785) A doing/ task a live crew member holds (its **Crew** names a
 #      member with a live session here) holds a queued task sharing its file:
 #      the wait line names the task and the member, the run polls on, and the
@@ -94,7 +101,11 @@
 #      its task lands, and a task sharing its Touching file starts in the freed
 #      slot while the other slot is still busy.
 # Timing checks compare event order (at: the event's line in $STUB_EVENTS);
-# only 7b and 8 measure a duration (sec), each against a wide fixed margin.
+# only 8 measures a duration (sec), against a wide fixed margin.
+# Each wait is on an event, through wait_for (lib-work-stub.sh) or a stub's
+# STUB_UNTIL_<id>; a test step the stub cannot see (a file moved by hand,
+# a timed-out stop) logs its own event ("moved ID", "stopped ID") for a worker
+# to wait on and a check to compare order against.
 #
 # Discovered by run-all.sh (test-*.sh). Stub CLI, no live AI.
 
@@ -115,6 +126,28 @@ tests() { f="$(ls "$B"/docs/tasks/next/"$1"-*.md)"
     if [ -n "${3:-}" ]; then mkdir -p "$B/${2%/*}"; printf '%s\nexit 0\n' "$3" > "$B/$2"; fi; }
 # overlap A B -> 0 when A's and B's work runs overlapped in time
 overlap() { [ "$(at work-start "$1")" -lt "$(at work-end "$2")" ] && [ "$(at work-start "$2")" -lt "$(at work-end "$1")" ]; }
+# seen EVENT ID -> 0 once the stub has logged EVENT for ID: the event a wait_for waits on.
+seen() { [ -n "$(at "$1" "$2")" ]; }
+
+# The pool's decisions, made by the functions that make them, with no work run
+# (test.md: prove a decision at the smallest unit that makes it). A section
+# keeps a whole run only for what the pool itself does: slots, landing, waking,
+# stopping, and honoring a hold (section 2).
+# lb CMD… -> CMD with lib.sh loaded, on the board
+lb() { (cd "$B" && . docs/sprintbias/lib.sh && "$@"); }
+# tf ID -> task ID's file, from the board's root
+tf() { (cd "$B" && ls docs/tasks/*/"$1"-*.md 2>/dev/null | head -1); }
+# ov A B -> 0 when queued task A is held by running task B (sprintbias_task_overlap,
+# the rule _try_launch applies); prints "<shares|uses|changes> PATH"
+ov() { lb sprintbias_task_overlap "$(tf "$1")" "$(tf "$2")"; }
+# why A B -> the reason in A's wait line while B runs ("#A waits: <why>")
+why() { local h; h="$(ov "$1" "$2")" || return 1; lb sprintbias_hold_why "${h%% *}" "${h#* }" "running #$2"; }
+# apart A B -> 0 when both tasks exist and neither holds the other: they run
+# side by side. Guards (breaker): a missing task file read as "apart", so a
+# typo'd id passed.
+apart() { [ -n "$(tf "$1")" ] && [ -n "$(tf "$2")" ] && ! ov "$1" "$2" >/dev/null && ! ov "$2" "$1" >/dev/null; }
+# order -> the launch order work --dry-run prints (_rank_tasks), space-joined
+order() { work --dry-run | sed -n "s/^    #\([0-9]*\) .*/\1/p" | tr "\n" " "; }
 
 # ── 1. A slow breaker does not stall the pool ─────────────────────────
 s1() {
@@ -147,7 +180,8 @@ s2() {
     task 201 none "src/app.sh, docs/a.md"
     task 202 none "\`src/app.sh\` (the main loop)"
     task 203
-    out="$(STUB_PAUSE_201=4 work --jobs 3 --no-break)"
+    # 201 runs until 203 starts (60 s at most), so 203 always runs alongside it.
+    out="$(STUB_UNTIL_201="work-start 203" work --jobs 3 --no-break)"
     check "202 waits on 201's file (one line)" \
         '[ "$(printf "%s\n" "$out" | grep -cF "#202 waits: shares src/app.sh with running #201")" -eq 1 ]'
     check "202 starts after 201 ends" '[ "$(at work-start 202)" -ge "$(at work-end 201)" ]'
@@ -166,22 +200,19 @@ s2b() {
     task 233; uses 233 "src/cfg.sh"; task 234; uses 234 "src/cfg.sh"
     task 235 none "docs/b.md"; uses 235 none
     task 236 none "CHANGELOG.md, docs/c.md"; task 237; uses 237 "CHANGELOG.md"
-    out="$(STUB_UNTIL_231="work-start 235" STUB_UNTIL_233="work-start 234" STUB_UNTIL_234="work-start 233" STUB_UNTIL_236="work-start 237" STUB_UNTIL_237="work-start 236" work --jobs 7 --no-break)"
-    check "232 waits on the file it uses (one line)" \
-        '[ "$(printf "%s\n" "$out" | grep -cF "#232 waits: uses src/lib.sh, which running #231 changes")" -eq 1 ]'
-    check "232 starts after 231 ends" '[ "$(at work-start 232)" -ge "$(at work-end 231)" ]'
-    check "233 and 234 (both use src/cfg.sh) run side by side" 'overlap 233 234'
-    check "235 (Uses: none) runs alongside 231" '[ "$(at work-start 235)" -lt "$(at work-end 231)" ]'
-    check "236 and 237 (a shared file) run side by side" 'overlap 236 237'
-    check "all seven land" '[[ "$out" == *"▸ Done: 7 completed, 0 failed, 0 incomplete"* ]]'
-    rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
+    check "232 waits on the file it uses, said in its wait line" \
+        '[ "$(why 232 231)" = "uses src/lib.sh, which running #231 changes" ]'
+    check "233 and 234 (both use src/cfg.sh) run side by side" 'apart 233 234'
+    check "235 (Uses: none) runs alongside 231" 'apart 235 231'
+    check "236 and 237 (a shared file) run side by side" 'apart 236 237'
+    check "apart needs both tasks: a missing id is no pair" '! apart 231 999'
+    rm -f "$B"/docs/tasks/*/[0-9]*.md
     task 241; uses 241 "src/core.sh"; task 242 none "src/core.sh"; task 243 241
-    out="$(STUB_PAUSE_241=4 work --jobs 3 --no-break)"
-    check "241 launches first: its chain outranks 242's users" '[ "$(at work-start 241)" -le "$(at work-start 242)" ]'
-    check "242 waits on the file 241 uses (one line)" \
-        '[ "$(printf "%s\n" "$out" | grep -cF "#242 waits: changes src/core.sh, which running #241 uses")" -eq 1 ]'
-    check "242 starts after 241 ends" '[ "$(at work-start 242)" -ge "$(at work-end 241)" ]'
-    check "all three land" '[[ "$out" == *"▸ Done: 3 completed, 0 failed, 0 incomplete"* ]]'
+    ord="$(order)"
+    check "241 launches first: its chain outranks 242's users ($ord)" '[ "${ord%% *}" = 241 ]'
+    check "242 waits on the file 241 uses, said in its wait line" \
+        '[ "$(why 242 241)" = "changes src/core.sh, which running #241 uses" ]'
+    rm -f "$B"/docs/tasks/*/[0-9]*.md
 }
 
 # ── 2c. A task's own Tests scripts count as uses (#760) ───────────────
@@ -195,32 +226,33 @@ s2c() {
     task 265; tests 265 docs/tests/
     task 266; tests 266 docs/tests/t266.sh 'source src/other.sh'
     task 267
-    out="$(STUB_UNTIL_261="work-start 264,work-start 265,work-start 266,work-start 267" work --jobs 7 --no-break)"
     check "262 waits: its Tests script names src/lib.sh (reads as a Uses hold)" \
-        '[ "$(printf "%s\n" "$out" | grep -cF "#262 waits: uses src/lib.sh, which running #261 changes")" -eq 1 ]'
-    check "262 starts after 261 ends" '[ "$(at work-start 262)" -ge "$(at work-end 261)" ]'
+        '[ "$(why 262 261)" = "uses src/lib.sh, which running #261 changes" ]'
     check "263 waits: its Tests script names cfg.sh by file name" \
-        '[ "$(printf "%s\n" "$out" | grep -cF "#263 waits: uses src/cfg.sh, which running #261 changes")" -eq 1 ]'
-    check "264 (missing Tests path) runs alongside 261" '[ "$(at work-start 264)" -lt "$(at work-end 261)" ]'
-    check "265 (a folder as Tests) runs alongside 261" '[ "$(at work-start 265)" -lt "$(at work-end 261)" ]'
-    check "266 (its script names another file) runs alongside 261" '[ "$(at work-start 266)" -lt "$(at work-end 261)" ]'
-    check "267 (no Touching, Uses or Tests) runs alongside 261" '[ "$(at work-start 267)" -lt "$(at work-end 261)" ]'
+        '[ "$(why 263 261)" = "uses src/cfg.sh, which running #261 changes" ]'
+    check "264 (missing Tests path) runs alongside 261" 'apart 264 261'
+    check "265 (a folder as Tests) runs alongside 261" 'apart 265 261'
+    check "266 (its script names another file) runs alongside 261" 'apart 266 261'
+    check "267 (no Touching, Uses or Tests) runs alongside 261" 'apart 267 261'
     # 264's **Tests** script does not exist: the harness proof holds it in doing/ (#888).
-    check "six land; 264 (missing Tests script) is held" '[[ "$out" == *"▸ Done: 6 completed, 1 failed, 0 incomplete"* ]]'
     rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
+    task 264; tests 264 docs/tests/nope-264.sh
+    out="$(work --jobs 2 --no-break)"
+    check "264 (missing Tests script) is held in doing/" \
+        '[ -f "$B/docs/tasks/doing/264-thing-264.md" ] && [[ "$out" == *"▸ Done: 0 completed, 1 failed, 0 incomplete"* ]]'
+    rm -f "$B"/docs/tasks/*/[0-9]*.md
     task 271; tests 271 docs/tests/t271.sh 'bash src/x.sh'; task 272 none "src/x.sh"
-    out="$(STUB_PAUSE_272=4 work --jobs 2 --no-break)"
-    check "272 launches first: 271's Tests script uses its file" '[ "$(at work-start 272)" -le "$(at work-start 271)" ]'
+    ord="$(order)"
+    check "272 launches first: 271's Tests script uses its file ($ord)" '[ "${ord%% *}" = 272 ]'
     check "271 waits on the file its Tests script names" \
-        '[ "$(printf "%s\n" "$out" | grep -cF "#271 waits: uses src/x.sh, which running #272 changes")" -eq 1 ]'
-    rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
+        '[ "$(why 271 272)" = "uses src/x.sh, which running #272 changes" ]'
+    rm -f "$B"/docs/tasks/*/[0-9]*.md
     task 281; tests 281 docs/tests/t281.sh 'bash src/y.sh'; task 282 none "src/y.sh"; task 283 281
-    out="$(STUB_PAUSE_281=4 work --jobs 3 --no-break)"
     check "282 waits while running 281's Tests script names its file" \
-        '[ "$(printf "%s\n" "$out" | grep -cF "#282 waits: changes src/y.sh, which running #281 uses")" -eq 1 ]'
+        '[ "$(why 282 281)" = "changes src/y.sh, which running #281 uses" ]'
     # The helper alone (lib.sh): a word match, so homework.sh does not name work.sh.
     printf '**Tests**: `docs/tests/t9.sh`\n' > "$B/docs/tmp/t9.md"; printf 'bash homework.sh\n' > "$B/docs/tests/t9.sh"
-    tu() { (cd "$B" && . docs/sprintbias/lib.sh && sprintbias_tests_use docs/tmp/t9.md "$1"); }
+    tu() { lb sprintbias_tests_use docs/tmp/t9.md "$1"; }
     check "helper: a longer name holding the file name is no match" '! tu docs/scripts/work.sh'
     check "helper: the full name matches, printed as given" '[ "$(tu "a.sh
 docs/x/homework.sh")" = docs/x/homework.sh ]'
@@ -235,28 +267,20 @@ s2d() {
     for i in 251 252 253; do
         task "$i" none "docs/tasks/backlog/, docs/tasks/next/$i-thing-$i.md, docs/sprintbias.state, docs/sprintbias/DOC_STATE.md"
     done
-    # Each holds until the other two start: they finish only if all three run at once.
-    out="$(STUB_UNTIL_251="work-start 252,work-start 253" STUB_UNTIL_252="work-start 251,work-start 253" \
-        STUB_UNTIL_253="work-start 251,work-start 252" work --jobs 3 --no-break)"
     check "three audit-shaped tasks (backlog folder, own file, state files) launch together" \
-        'overlap 251 252 && overlap 251 253 && overlap 252 253 && [[ "$out" != *"waits:"* ]]'
-    check "all three land" '[[ "$out" == *"▸ Done: 3 completed, 0 failed, 0 incomplete"* ]]'
-    rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
+        'apart 251 252 && apart 251 253 && apart 252 253'
+    rm -f "$B"/docs/tasks/*/[0-9]*.md
     task 254 none "src/z.sh"
     task 255 none "docs/tasks/backlog/254-thing-254.md"
     task 256 none "docs/tasks/next/256-thing-256.md, docs/tasks/backlog/"
-    out="$(STUB_UNTIL_254="work-start 256" STUB_PAUSE_254=3 work --jobs 3 --no-break)"
-    check "255 waits on #254's file, named from another folder (one line)" \
-        '[ "$(printf "%s\n" "$out" | grep -cF "#255 waits: shares task file #254 with running #254")" -eq 1 ]'
-    check "255 starts after 254 ends" '[ "$(at work-start 255)" -ge "$(at work-end 254)" ]'
-    check "256 (its own file and the backlog folder) runs alongside 254" 'overlap 254 256'
-    check "255 waits only on 254" '[ "$(printf "%s\n" "$out" | grep -c "#255 waits")" -eq 1 ]'
-    check "all three land" '[[ "$out" == *"▸ Done: 3 completed, 0 failed, 0 incomplete"* ]]'
+    check "255 waits on #254's file, named from another folder" \
+        '[ "$(why 255 254)" = "shares task file #254 with running #254" ]'
+    check "256 (its own file and the backlog folder) runs alongside 254" 'apart 254 256'
+    check "255 waits only on 254" 'apart 255 256'
     # The reader and the rule alone (lib.sh).
     printf '**Touching:** docs/tasks/backlog/, docs/tasks/next, docs/tasks/, docs/sprintbias.state, docs/sprintbias/DOC_STATE.md, docs/tasks/.TEMPLATE-task.md, docs/tasks/next/9-x.md\n' > "$B/docs/tasks/next/8-own.md"
     printf '**Touching:** docs/tasks/review/8-own.md\n' > "$B/docs/tasks/next/7-edit.md"
     printf '**Touching:** docs/tasks/next/6-alone.md, src/q.sh\n' > "$B/docs/tasks/next/6-alone.md"
-    lb() { (cd "$B" && . docs/sprintbias/lib.sh && "$@"); }
     check "reader: task folders and state files drop; the template stays; a task file reads by its id" \
         '[ "$(lb sprintbias_declared_files docs/tasks/next/8-own.md | tr "\n" "|")" = "docs/tasks/.TEMPLATE-task.md|task file #9|" ]'
     check "reader: all mode keeps the task file's path (Files changed checks)" \
@@ -277,29 +301,37 @@ s17() {
     rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
     local reg="$TMP/claude-17" here spid out17="$TMP/out17"
     mkdir -p "$reg/sessions"; here="$(cd "$B" && pwd -P)"
-    sleep 60 >/dev/null 2>&1 & spid=$!; sleep 1
+    sleep 60 >/dev/null 2>&1 & spid=$!
     printf '{"pid":%s,"cwd":"%s","name":"dill"}\n' "$spid" "$here" > "$reg/sessions/$spid.json"
+    export CLAUDE_CONFIG_DIR="$reg"
+    wait_for 10 lb sprintbias_crew_live dill || true
     held_by_member 290 "src/hold.sh"
     task 291 none "src/hold.sh"; task 292
-    (CLAUDE_CONFIG_DIR="$reg" work --jobs 2 --no-break > "$out17") &
-    local wpid=$! n=0
-    while [ -z "$(at work-end 292)" ] && [ "$n" -lt 30 ]; do sleep 1; n=$((n + 1)); done; sleep 2
-    check "291 has not started while dill holds 290" '[ -z "$(at work-start 291)" ]'
+    check "the hold names the task and the member" \
+        '[ "$(lb sprintbias_doing_hold "$(tf 291)")" = "shares 290 crew:dill src/hold.sh" ]'
+    check "292 (no lines) is held by nothing" '! lb sprintbias_doing_hold "$(tf 292)" >/dev/null'
+    # The pool polls on while dill holds 290 and starts 291 once 290 leaves doing/.
+    (work --jobs 2 --no-break > "$out17") &
+    local wpid=$!
+    wait_for 60 seen work-end 292 || true
+    wait_for 30 grep -qF "#291 waits" "$out17" || true
     mv "$B/docs/tasks/doing/290-thing-290.md" "$B/docs/tasks/review/"
-    n=0; while kill -0 "$wpid" 2>/dev/null && [ "$n" -lt 40 ]; do sleep 1; n=$((n + 1)); done
+    echo "moved 290 $(date +%s)" >> "$STUB_EVENTS"
+    wait_for 120 eval '! kill -0 "$wpid" 2>/dev/null' || true
     out="$(cat "$out17")"
     check "the wait line names the task and the member (one line)" \
         '[ "$(printf "%s\n" "$out" | grep -cF "#291 waits: shares src/hold.sh with #290 (crew: dill)")" -eq 1 ]'
-    check "292 (no lines) runs while dill holds 290" '[ -n "$(at work-end 292)" ]'
-    check "291 runs once 290 leaves doing/" '[ -n "$(at work-start 291)" ]'
+    check "292 (no lines) runs while dill holds 290" '[ -n "$(at work-end 292)" ] && [ "$(at work-end 292)" -lt "$(at moved 290)" ]'
+    check "291 runs only once 290 leaves doing/" '[ -n "$(at work-start 291)" ] && [ "$(at work-start 291)" -gt "$(at moved 290)" ]'
     check "both land" '[[ "$out" == *"▸ Done: 2 completed, 0 failed, 0 incomplete"* ]]'
     rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
     kill "$spid" 2>/dev/null; wait "$spid" 2>/dev/null || true
     held_by_member 293 "src/hold.sh"; task 294 none "src/hold.sh"
-    out="$(CLAUDE_CONFIG_DIR="$reg" work --jobs 2 --no-break)"
-    check "a dead member's claim holds nothing: 294 runs" '[ -n "$(at work-end 294)" ] && [[ "$out" != *"#294 waits"* ]]'
+    check "a dead member's claim holds nothing: 294 runs" '! lb sprintbias_doing_hold "$(tf 294)" >/dev/null'
+    out="$(work --dry-run)"
     check "…and the claim stays with its member (#786)" \
-        '[ -f "$B/docs/tasks/doing/293-thing-293.md" ] && [ -z "$(at work-start 293)" ] && [[ "$out" == *"#293 is routed to a crew member (crew: dill)"* ]]'
+        '[[ "$out" == *"#293 is routed to a crew member (crew: dill)"* ]] && [[ "$out" != *"#293  Thing 293"* ]]'
+    unset CLAUDE_CONFIG_DIR
     rm -f "$B"/docs/tasks/*/[0-9]*.md; rm -rf "$reg"
 }
 
@@ -318,7 +350,9 @@ esac
 HOOK
     stub_cli "$STUB" "$hook"
     task 501 none "src/a501.sh"; task 502 none "src/w-501.sh"
-    out="$(STUB_WORK_FILES=1 STUB_PAUSE=0 STUB_PAUSE_502=4 work --jobs 2 --no-break)"
+    # 502 runs until 501's repair round starts, so 501 always lands while 502
+    # declares the file (a fixed pause lost that race on a loaded machine).
+    out="$(STUB_WORK_FILES=1 STUB_PAUSE=0 STUB_UNTIL_502=files-repair work --jobs 2 --no-break)"
     check "501 gets one repair round" '[ "$(grep -c "^files-repair 501" "$STUB_EVENTS")" -eq 1 ]'
     check "…whose nudge names the file and the task" \
         'grep -qF -- "- src/w-501.sh (#502)" "$STUB_EVENTS.files-501"'
@@ -354,23 +388,22 @@ s18() {
 
     rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
     plantask 411; route 411 dill; plantask 412 411; plantask 413; plan 411 412 413
-    local out18="$TMP/out18" wpid n=0
+    local out18="$TMP/out18" wpid
     (SPRINTBIAS_BREAK=off work plan 5 > "$out18") & wpid=$!
-    while ! grep -qF "#412 waits on #411 (crew: dill)" "$out18" 2>/dev/null && [ "$n" -lt 30 ]; do sleep 1; n=$((n + 1)); done
-    n=0
-    while [ -z "$(at work-end 413)" ] && [ "$n" -lt 30 ]; do sleep 1; n=$((n + 1)); done; sleep 2
+    wait_for 60 grep -qF "#412 waits on #411 (crew: dill)" "$out18" || true
+    wait_for 60 seen work-end 413 || true
     check "plan run: 412 waits, named with the routed task and its member" 'grep -qF "#412 waits on #411 (crew: dill)" "$out18"'
-    check "plan run: still running while 411 sits with dill" 'kill -0 "$wpid" 2>/dev/null && [ -z "$(at work-start 412)" ]'
+    check "plan run: still running while 411 sits with dill" 'kill -0 "$wpid" 2>/dev/null'
     check "plan run: never claims 411" '[ -f "$B/docs/tasks/next/411-thing-411.md" ]'
     # dill lands 411 by hand: review/ with a proof line.
     printf '\n## Completed\n\n**Proof**: 2026-12-04 · bash t.sh · PASS\n' >> "$B/docs/tasks/next/411-thing-411.md"
     mv "$B/docs/tasks/next/411-thing-411.md" "$B/docs/tasks/review/"
-    # The cap only bounds a hung run: the loop ends when the run does, and a
-    # loaded machine (several suites at once) has needed more than 40 s.
-    n=0; while kill -0 "$wpid" 2>/dev/null && [ "$n" -lt 120 ]; do sleep 1; n=$((n + 1)); done
+    echo "moved 411 $(date +%s)" >> "$STUB_EVENTS"
+    # The cap only bounds a hung run: the wait ends when the run does.
+    wait_for 120 eval '! kill -0 "$wpid" 2>/dev/null' || true
     out="$(cat "$out18")"
-    check "plan run: 412 starts once 411 lands, and the run ends" \
-        '[ -n "$(at work-end 412)" ] && ! kill -0 "$wpid" 2>/dev/null && [ -f "$B/docs/tasks/review/412-thing-412.md" ]'
+    check "plan run: 412 starts only once 411 lands, and the run ends" \
+        '[ -n "$(at work-end 412)" ] && [ "$(at work-start 412)" -gt "$(at moved 411)" ] && ! kill -0 "$wpid" 2>/dev/null && [ -f "$B/docs/tasks/review/412-thing-412.md" ]'
     check "plan run: both of work's tasks land" '[[ "$out" == *"▸ Done: 2 completed, 0 failed, 0 incomplete"* ]]'
     out="$(cd "$B" && bash docs/sprintbias/scripts/plan-check.sh 5 </dev/null 2>&1 || true)"
     check "plan check names ship plan:5 once work lands the last task" '[[ "$out" == *"./sprint.sh ship plan:5"* ]]'
@@ -479,16 +512,13 @@ s4() {
         SPRINTBIAS_RETRIES=0 SPRINTBIAS_PROGRESS_SECS=0 STUB_BREAK_PAUSE_401=60 STUB_BREAK_PAUSE_402=60 \
         exec bash docs/sprintbias/scripts/work.sh --jobs 2 </dev/null > "$TMP/term.out" 2>&1) &
     wpid=$!
-    for _ in $(seq 1 80); do
-        [ -n "$(at break-start 401)" ] && [ -n "$(at break-start 402)" ] && break
-        sleep 0.25
-    done
+    wait_for 30 eval 'seen break-start 401 && seen break-start 402' || true
     kill -TERM "$wpid" 2>/dev/null || true
     wait "$wpid" 2>/dev/null || true
     # The 60 s pause outlasts any wait for both to start on a loaded machine, so
     # a break-end means the run let a breaker finish. Wait for the stubs to go;
     # one still alive means the TERM missed it.
-    for _ in $(seq 1 100); do [ -z "$(pgrep -f "$STUB" || true)" ] && break; sleep 0.1; done
+    wait_for 10 eval '! pgrep -f "$STUB" >/dev/null' || true
     out="$(cat "$TMP/term.out")"
     check "the breaker had started in the background" '[[ "$out" == *"Landing steps running in the background"* ]]'
     check "the run says it was interrupted" '[[ "$out" == *"Interrupted — killing background tasks"* ]]'
@@ -505,7 +535,9 @@ s6() {
     echo "A dependent waits for a prerequisite that moved itself and keeps running"
     rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
     task 601; task 602; task 603 601
-    out="$(STUB_SELF_MOVE=601 STUB_LINGER_601=5 STUB_PAUSE_602=2 work --jobs 2)"
+    # 601 moves itself only once 602 ends, so its linger is the window where a
+    # slot is free and 603's prerequisite already sits in review/.
+    out="$(STUB_SELF_MOVE=601 STUB_UNTIL_601="work-end 602" STUB_LINGER_601=5 work --jobs 2)"
     check "603 starts only after 601's run and breaker end" \
         '[ "$(at work-start 603)" -ge "$(at work-end 601)" ] && [ "$(at work-start 603)" -ge "$(at break-end 601)" ]'
     check "all three land" '[[ "$out" == *"▸ Done: 3 completed, 0 failed, 0 incomplete"* ]]'
@@ -530,17 +562,24 @@ s7() {
 s7b() {
     echo "A worker past WORK_TIMEOUT is stopped; the other slots run to their end"
     rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
-    # 711 hangs; 712 ends at once and frees its slot; 713 starts ~2 s in and runs
-    # 5 s, past 711's stop at 6 s but inside its own limit.
+    # 711 hangs until its 20 s WORK_TIMEOUT; 712 runs 5 s and frees its slot;
+    # 713 starts there and runs until the stop is logged (711's task file
+    # reads timed out). Load stretches both 712's landing (713 starts later)
+    # and the stop's stamp (713 waits longer) by up to ~10 s, so 713 starts
+    # 6-17 s into 711's 20 s and sees the stop inside its own 20 s. 713 waits
+    # on the stop, so its end always follows it; the check reads its start.
     task 711; task 712; task 713
-    out="$(SPRINTBIAS_KILL_GRACE=1 SPRINTBIAS_WORK_TIMEOUT=6 STUB_PAUSE_711=600 STUB_PAUSE_713=5 work --jobs 2 --no-break)"
+    ( wait_for 60 grep -qsF "**Reason**: timed out" "$B/docs/tasks/doing/711-thing-711.md" \
+        && echo "stopped 711 $(date +%s)" >> "$STUB_EVENTS" ) &
+    out="$(SPRINTBIAS_KILL_GRACE=1 SPRINTBIAS_WORK_TIMEOUT=20 STUB_PAUSE_711=600 STUB_PAUSE_712=5 \
+        STUB_UNTIL_713="stopped 711" work --jobs 2 --no-break)"; wait
     check "the hung slot is stopped and named once" \
-        '[ "$(grep -c "#711 timed out (WORK_TIMEOUT 6s) and was stopped" <<<"$out")" -eq 1 ]'
+        '[ "$(grep -c "#711 timed out (WORK_TIMEOUT 20s) and was stopped" <<<"$out")" -eq 1 ]'
     check "the hung worker never finished (killed)" '[ -z "$(at work-end 711)" ]'
     check "it stays in doing/, failed" \
-        'grep -qF "**Reason**: timed out (WORK_TIMEOUT 6s)" "$B/docs/tasks/doing/711-thing-711.md"'
+        'grep -qF "**Reason**: timed out (WORK_TIMEOUT 20s)" "$B/docs/tasks/doing/711-thing-711.md"'
     check "713 was still running when 711 stopped, and ran to its end" \
-        '[ -n "$(at work-end 713)" ] && [ "$(sec work-end 713)" -ge $(( $(sec work-start 711) + 6 )) ]'
+        '[ -n "$(at stopped 711)" ] && [ -n "$(at work-end 713)" ] && [ "$(at work-start 713)" -lt "$(at stopped 711)" ]'
     check "the other slots land" '[ -f "$B/docs/tasks/review/712-thing-712.md" ] && [ -f "$B/docs/tasks/review/713-thing-713.md" ]'
     check "no stub worker is left running" '[ -z "$(pgrep -f "$STUB" || true)" ]'
 }
@@ -644,10 +683,9 @@ s9() {
     check "--dry-run moves nothing" '[ "$(ls "$B/docs/tasks/next" | grep -c "^91")" -eq 5 ]'
     rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
     task 920 none "src/x.sh"; task 921 none "src/x.sh"; task 922 921
-    out="$(STUB_PAUSE_921=3 work --jobs 2 --no-break)"
-    check "the chain head (921) launches first; 920 waits on its shared file" \
-        '[ "$(at work-start 921)" -le "$(at work-start 920)" ] && [ "$(at work-start 920)" -ge "$(at work-end 921)" ]'
-    check "…and the run still drains" '[[ "$out" == *"▸ Done: 3 completed, 0 failed, 0 incomplete"* ]]'
+    ord="$(order)"
+    check "the chain head (921) launches first; 920 waits on its shared file ($ord)" \
+        '[ "${ord%% *}" = 921 ] && [ "$(why 920 921)" = "shares src/x.sh with running #921" ]'
     rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
     task 950; task 951 none "src/a.sh src/b.sh"; uses 951 "src/z.sh"; task 952 none "src/z.sh"; task 953 950
     out="$(work --dry-run)"
@@ -686,11 +724,15 @@ s11() {
     local mode="$1" jobs=()
     echo "A worker that splits its task hands the rest on as a follow-on ($mode)"
     mkdir -p "$B/docs/plans"
-    [ "$mode" = parallel ] && jobs=(--jobs 2)
+    # A plan run is parallel by default (#960): sequential mode asks for --steady.
+    if [ "$mode" = parallel ]; then jobs=(--jobs 2); else jobs=(--steady); fi
     rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
     plantask 301; plantask 302; plan 301 302
     out="$(SPRINTBIAS_BREAK=off work plan 5 ${jobs[@]+"${jobs[@]}"})"
     check "$mode: no follow-on, no ↳ line" '[[ "$out" != *"↳"* && "$out" == *"▸ Done: 2 completed, 0 failed"* ]]'
+    # guards: the default turning parallel (#960) left this sequential case running in parallel.
+    check "$mode: the run is the mode it names" \
+        'if [ "$mode" = parallel ]; then [[ "$out" == *"▸ Launched"* ]]; else [[ "$out" == *"▸ Task 1/2"* && "$out" != *"▸ Launched"* ]]; fi'
 
     rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
     plantask 311; plantask 312; plan 311 312
@@ -830,8 +872,95 @@ s13() {
     (cd "$B" && SPRINTBIAS_SLOT=3 SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$STUB" bash docs/sprintbias/scripts/ship.sh 531 </dev/null >/dev/null 2>&1 || true)
     check "promote runs a task's Tests with SPRINTBIAS_SLOT unset" \
         '[ -n "$(at promote-test 531)" ] && [ -z "$(slot_at promote-test 531)" ]'
+    check "the lone runs leave no slot lock behind" '[ -z "$(ls "$SPRINTBIAS_SLOT_DIR")" ]'
     rm -f "$B"/docs/tasks/*/[0-9]*.md "$B/docs/tests/slot-"*.sh
+
+    # (#961) One claim for the whole machine: sprintbias_slot_claim, called
+    # directly, each case on its own lock folder. A live holder is a sleep.
+    sleep 300 & live=$!
+    sh -c 'exit 0' & dead=$!; wait "$dead" || true
+    d="$TMP/su1"
+    r="$(sc "$d" 'sprintbias_slot_claim default; echo "[$_sb_slot] [${SPRINTBIAS_SLOT:-}] [$SPRINTBIAS_SLOT_PID] $(cat "$d/default")"')"
+    check "a lone sequential run or ship gets the default, its lock holding its pid: $r" '[ "$r" = "[] [] [$$] $$" ]'
+    d="$TMP/su2"; mkdir -p "$d"; echo "$live" > "$d/default"
+    r="$(sc "$d" 'sprintbias_slot_claim default; echo "$_sb_slot ${SPRINTBIAS_SLOT:-} $(cat "$d/1")"')"
+    check "a sequential run beside a live default holder gets slot 1: $r" '[ "$r" = "1 1 $$" ]'
+    d="$TMP/su3"; mkdir -p "$d"; echo "$live" > "$d/1"
+    r="$(sc "$d" 'sprintbias_slot_claim job; a=$_sb_slot; sprintbias_slot_claim job; b=$_sb_slot
+        sprintbias_slot_release "$a"; sprintbias_slot_claim job; echo "$a $b $_sb_slot ${SPRINTBIAS_SLOT:-unset} $([ -f "$d/default" ] && echo default)"')"
+    check "parallel jobs take the lowest free numbers from 1 past another run's, a released one is reused, and none is exported: $r" \
+        '[ "$r" = "2 3 2 unset " ]'
+    d="$TMP/su4"; mkdir -p "$d"; echo "$live" > "$d/default"
+    r="$(sc "$d" 'sprintbias_slot_claim default; c="$(bash -c ". docs/sprintbias/lib.sh; sprintbias_slot_claim default; echo \$_sb_slot")"; echo "$c $(ls "$d" | tr "\n" " ")"')"
+    check "a child of a claimer keeps its parent's slot and claims none: $r" '[ "$r" = "1 1 default " ]'
+    r="$(SPRINTBIAS_SLOT=3 SPRINTBIAS_SLOT_PID="$dead" sc "$TMP/su5" 'sprintbias_slot_claim default; echo "[$_sb_slot] [${SPRINTBIAS_SLOT:-}]"')"
+    check "a slot inherited from a dead claimer is dropped: $r" '[ "$r" = "[] []" ]'
+    d="$TMP/su6"; mkdir -p "$d"; echo "$dead" > "$d/default"; echo "$dead" > "$d/1"
+    r="$(sc "$d" 'sprintbias_slot_claim default; a="[$_sb_slot]"; sprintbias_slot_claim job; echo "$a $_sb_slot $(cat "$d/default") $(ls "$d" | wc -l | tr -d " ")"')"
+    check "a lock left by a dead pid is free: default and 1 are taken over: $r" '[ "$r" = "[] 1 $$ 2" ]'
+    # Guards (#973): the reaper removed a lock it read empty, which could be a claim linked in that instant.
+    d="$TMP/su6e"; mkdir -p "$d"; : > "$d/default"
+    r="$(sc "$d" 'sprintbias_slot_claim default; echo "$_sb_slot $([ -f "$d/default" ] && [ ! -s "$d/default" ] && echo empty-kept)"')"
+    check "a lock with no pid stays and the claimer moves on to the next slot: $r" '[ "$r" = "1 empty-kept" ]'
+    # Breaker (#961): runs starting together after a crash both won one dead holder's slot.
+    # Guards (#973 breaker): a claimer that died holding a reap lock left it for the next
+    # reapers to clear, and two reapers then removed each other's fresh claims: default and 1
+    # carry dead reap locks, old (.reap) and new (.reap.PID) names.
+    d="$TMP/su7"; mkdir -p "$d"; for s in default 1 2 3; do echo "$dead" > "$d/$s"; done
+    for s in default 1; do echo "$dead" > "$d/$s.reap"; echo "$dead" > "$d/$s.reap.$dead"; done
+    # Each claimer holds its slot by blocking on the go fifo, and one line per
+    # claimer written to fd 3 releases them all, so no claimer polls or sleeps.
+    # fd 3 stays open until every claimer exits. Guards (breaker): closing fd 3
+    # to release them left a claimer slower than the 30 s cap blocked opening
+    # the fifo with no writer, and the suite hung on wait in place of failing.
+    cl=(); mkfifo "$TMP/go"; exec 3<> "$TMP/go"
+    for k in 1 2 3 4 5 6 7 8 9 10 11 12; do
+        (cd "$B" && SPRINTBIAS_SLOT_DIR="$d" bash -c '. docs/sprintbias/lib.sh; sprintbias_slot_claim default
+            exec 4< "$1/go"; echo "${_sb_slot:-default}" >> "$1/out"; read -r -t 60 _ <&4' _ "$TMP" 2>> "$TMP/su7.err") 3>&- &
+        cl+=("$!")
+    done
+    wait_for 30 sh -c '[ "$(wc -l < "$1/out" 2>/dev/null)" -ge 12 ]' _ "$TMP" || true
+    printf '\n%.0s' "${cl[@]}" >&3; wait "${cl[@]}" 2>/dev/null || true; exec 3>&-
+    r="$(sort "$TMP/out" | uniq -d | tr '\n' ' ')"
+    check "claimers starting together over dead holders' locks never share a slot: ${r:-none shared}" \
+        '[ "$(wc -l < "$TMP/out" | tr -d " ")" -eq 12 ] && [ -z "$r" ] && [ ! -s "$TMP/su7.err" ]'
+    : > "$TMP/afile"
+    r="$(sc "$TMP/afile/slots" 'sprintbias_slot_claim default; a="[$_sb_slot]"; sprintbias_slot_claim job; b=$_sb_slot; sprintbias_slot_claim job; echo "$a $b $_sb_slot"' 2> "$TMP/su.err")"
+    check "an unwritable lock folder falls back to per-run numbering: $r" '[ "$r" = "[] 1 2" ]'
+    check "... with one ⚠ line" '[ "$(grep -c "⚠" "$TMP/su.err")" -eq 1 ] && [ "$(wc -l < "$TMP/su.err" | tr -d " ")" -eq 1 ]'
+
+    # A sequential run started while another run holds the default tests on 1,
+    # and frees it at exit.
+    : > "$STUB_EVENTS"; echo "$live" > "$SPRINTBIAS_SLOT_DIR/default"
+    task 532
+    out="$(work --no-break)"
+    check "a sequential run beside a live default holder runs its worker on slot 1" \
+        '[ "$(slot_at work-start 532)" = 1 ] && [ ! -e "$SPRINTBIAS_SLOT_DIR/1" ]'
+    rm -f "$SPRINTBIAS_SLOT_DIR/default" "$B"/docs/tasks/*/[0-9]*.md
+
+    # Two parallel runs at once, in two checkouts, share no number: each
+    # worker waits until all four have started, so all four run together.
+    : > "$STUB_EVENTS"
+    B2="$TMP/board2"; rm -rf "$B2"; cp -R "$B" "$B2"; rm -f "$B2/docs/tmp/run.lock"
+    task 571; task 572; mv "$B"/docs/tasks/next/57[12]-*.md "$TMP/"
+    task 573; task 574; mv "$B"/docs/tasks/next/57[34]-*.md "$B2/docs/tasks/next/"; mv "$TMP"/57[12]-*.md "$B/docs/tasks/next/"
+    all="work-start 571,work-start 572,work-start 573,work-start 574"
+    export STUB_UNTIL_571="$all" STUB_UNTIL_572="$all" STUB_UNTIL_573="$all" STUB_UNTIL_574="$all"
+    work --jobs 2 --no-break > "$TMP/run-a.out" & pa=$!
+    out="$(B="$B2" work --jobs 2 --no-break)"; wait "$pa" || true
+    unset STUB_UNTIL_571 STUB_UNTIL_572 STUB_UNTIL_573 STUB_UNTIL_574
+    slots="$(for i in 571 572 573 574; do slot_at work-start "$i"; done | sort | tr '\n' ' ')"
+    check "two parallel runs at once never share a number: $slots" '[ "$slots" = "1 2 3 4 " ]'
+    check "both runs land their tasks" '[[ "$out" == *"▸ Done: 2 completed"* ]] && grep -q "▸ Done: 2 completed" "$TMP/run-a.out"'
+    check "... and free every slot at exit" '[ -z "$(ls "$SPRINTBIAS_SLOT_DIR")" ]'
+    { kill "$live"; wait "$live"; } 2>/dev/null || true
+    rm -rf "$B2" "$B"/docs/tasks/*/[0-9]*.md
+
+    check "help work says runs at once never share a slot and a lone run uses the default" \
+        'grep -q "runs at once on one machine never share" "$B/docs/sprintbias/help/work.md" && grep -q "lone run uses the default test setup" "$B/docs/sprintbias/help/work.md"'
 }
+# sc DIR SCRIPT -> SCRIPT run with lib.sh loaded on the board, slot locks in DIR
+sc() { local d="$1"; shift; (cd "$B" && . docs/sprintbias/lib.sh && export SPRINTBIAS_SLOT_DIR="$d" && d="$d" && eval "$1"); }
 
 # ── 14. One run owns the checkout; a task moved out mid-run is skipped ─
 s14() {
@@ -856,10 +985,11 @@ s14() {
     rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
     for mode in "--jobs 2" ""; do
         task 551; task 552 551
-        # The move lands once 551 runs (it holds 552 for 3 s), not on a clock.
-        ( for _ in $(seq 1 200); do [ -n "$(at work-start 551)" ] && break; sleep 0.1; done
-          mv "$B/docs/tasks/next/552-thing-552.md" "$B/docs/tasks/backlog/" ) &
-        out="$(STUB_PAUSE_551=3 work --no-break $mode)"; wait
+        # The move lands once 551 runs, and 551 runs until the move is logged.
+        ( wait_for 20 seen work-start 551 || true
+          mv "$B/docs/tasks/next/552-thing-552.md" "$B/docs/tasks/backlog/"
+          echo "moved 552 $(date +%s)" >> "$STUB_EVENTS" ) &
+        out="$(STUB_UNTIL_551="moved 552" work --no-break $mode)"; wait
         check "${mode:-sequential}: a task moved to backlog/ mid-run is skipped, not launched" \
             '[[ "$out" == *"#552 left the queue (now in docs/tasks/backlog/); skipped"* ]] && [ -z "$(at work-start 552)" ] && [ -f "$B/docs/tasks/backlog/552-thing-552.md" ]'
         rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
@@ -901,30 +1031,59 @@ s15() {
             '[ -f "$B/docs/tasks/doing/622-thing-622.md" ] && [[ "$out" == *"Resume: ./sprint.sh work 622"* ]]'
     done
 }
+# The batch edges, decided by _batchable and _batch_from themselves (no work
+# run; test.md ## Proving work): s15 keeps the pool's whole runs.
+BATCH_FNS="_is_runnable _declared_files _batchable _batch_from"
+# batch [IDX] [LAUNCHED] [COUNT] -> the ids _batch_from puts in one session
+# with the lead at IDX, over the board's doing/ then next/ files in id order,
+# space-joined; empty when the lead runs alone. COUNT defaults to the queue
+# length; WORKING_DIR and BATCH_MAX are s15b's, read from work.sh's own lines.
+batch() { lb _bf "$@"; }
+_bf() {
+    local TASK_FILES _BATCH LAUNCHED="${2:-0}" COUNT k out
+    TASK_FILES=($(ls docs/tasks/doing/*.md docs/tasks/next/*.md 2>/dev/null))
+    COUNT="${3:-${#TASK_FILES[@]}}"
+    _open() { return 0; }
+    _batch_from "${1:-0}" _open
+    [ "${#_BATCH[@]}" -gt 0 ] || return 0
+    out="$(task_id "${TASK_FILES[${1:-0}]}")"
+    for k in "${_BATCH[@]}"; do out="$out $(task_id "${TASK_FILES[$k]}")"; done
+    printf '%s' "$out"
+}
 s15b() {
-    echo "Batch edges: empty, one, many, malformed, dependent, again"
+    echo "Batch edges: empty, one, many, malformed, dependent, again, count"
+    local fn missing="" WORKING_DIR="" BATCH_MAX=""
+    unset -f $BATCH_FNS
+    # A one-liner's closing } ends it on its first line; s3's /^\}/ alone runs on.
+    eval "$(awk '/^(_is_runnable|_declared_files|_batchable|_batch_from)\(\) \{/ { g = 1; print; if (/\}$/) g = 0; next }
+        g { print } g && /^\}/ { g = 0 }' "$WORK")"
+    # fail (breaker, #951): a copied BATCH_MAX=4 passed while work.sh batched 3 or 8.
+    eval "$(grep -E '^(WORKING_DIR|BATCH_MAX)=' "$WORK")"
+    for fn in $BATCH_FNS; do declare -F "$fn" >/dev/null || missing="$missing $fn"; done
+    for fn in WORKING_DIR BATCH_MAX; do [ -n "${!fn}" ] || missing="$missing $fn"; done
+    if [ -n "$missing" ]; then
+        check "work.sh defines the batch functions (missing:$missing)" false; return 0
+    fi
     clean; task 631 none src/one.sh; task 632 none src/one.sh
-    work --no-break >/dev/null
-    check "empty: no small task runs one session per task" '[ "$(sessions)" = "631|632" ] && landed 631 632'
+    check "empty: no small task forms no batch" '[ -z "$(batch)" ]'
     clean; small 641
-    work --no-break >/dev/null
-    check "one: a lone small task runs a normal session" '[ "$(sessions)" = "641" ] && [ -z "$(bkeys)" ] && landed 641'
+    check "one: a lone small task runs alone" '[ -z "$(batch)" ]'
     clean; for i in 651 652 653 654 655 656; do small $i; done
-    work --no-break --jobs 2 >/dev/null
-    check "many: six small tasks on one file run as a batch of 4, then 2" '[ "$(sessions)" = "651 652 653 654|655 656" ] && landed 651 652 653 654 655 656'
+    check "many: six small tasks on one file batch as 4, then 2" \
+        '[ "$(batch)" = "651 652 653 654" ] && [ "$(batch 4 4)" = "655 656" ]'
     clean; small 661; small 662 none src/one.sh ""; small 663 none src/one.sh medium; small 664 none src/one.sh " Small "
-    work --no-break >/dev/null
-    check "malformed: Size blank or another word is not small; ' Small ' is" '[ "$(sessions)" = "661 664|662|663" ]'
+    check "malformed: Size blank or another word is not small; ' Small ' is" '[ "$(batch)" = "661 664" ]'
     clean; small 671; small 672 671; small 673
-    work --no-break >/dev/null
-    check "a member that depends on another waits for a later session" '[ "$(sessions)" = "671 673|672" ] && landed 671 672 673'
-    clean; small 681; small 682
+    check "a member that depends on another is left for a later session" '[ "$(batch)" = "671 673" ]'
+    clean; small 681; small 682; small 683
     mv "$B/docs/tasks/next/681-thing-681.md" "$B/docs/tasks/doing/"
-    work --no-break >/dev/null
-    check "again: a batch member left in doing/ resumes alone" '[ "$(sessions)" = "681|682" ] && landed 681 682'
+    check "again: a small task in doing/ resumes alone; the queued ones batch" \
+        '[ -z "$(batch)" ] && ! lb _batchable docs/tasks/doing/681-thing-681.md && lb _batchable docs/tasks/next/682-thing-682.md && [ "$(batch 1)" = "682 683" ]'
     clean; small 691; small 692; small 693 none src/other.sh
-    work --no-break >/dev/null
-    check "a small task on another file is not batched" '[ "$(sessions)" = "691 692|693" ]'
+    check "a small task on another file is not batched" '[ "$(batch)" = "691 692" ] && [ -z "$(batch 2)" ]'
+    clean; for i in 701 702 703 704; do small $i; done
+    check "count: under COUNT=2 a batch holds one member beside the lead" '[ "$(batch 0 0 2)" = "701 702" ]'
+    check "no worker session started" '! grep -qE "^(session|work-start) " "$STUB_EVENTS"'
 }
 # ── 20. Several named ids run as one queue (#801) ─────────────────────
 s20() {
@@ -932,7 +1091,8 @@ s20() {
     rm -f "$B"/docs/tasks/*/*.md; : > "$STUB_EVENTS"
     # fail: `work 12 13` stopped with "work takes one task id".
     task 801 none src/a.sh; task 802 none src/b.sh; task 803 none src/a.sh; task 804
-    out="$(STUB_PAUSE_801=2 work 801 802 803 801 --jobs 3 --no-break)"
+    # 801 runs until 802 starts (60 s at most), so the two always overlap.
+    out="$(STUB_UNTIL_801="work-start 802" work 801 802 803 801 --jobs 3 --no-break)"
     check "two named ids with disjoint Touching run together" 'overlap 801 802'
     check "two named ids sharing a file run in sequence" '[ "$(at work-start 803)" -ge "$(at work-end 801)" ]'
     check "a repeated id runs once" '[ "$(grep -c "^work-start 801 " "$STUB_EVENTS")" -eq 1 ]'
@@ -1019,8 +1179,6 @@ hold() { printf '%s\n' "if [ \"\$step\" = gate ] && [ \"\${g##*/}\" = $1-thing-$
     "  _stub_log \"gate-hold $1 \$(date +%s)\"" \
     "  for _ in \$(seq 1 600); do [ -f \"$B/release\" ] && break; sleep 0.1; done" \
     "fi" > "$TMP/hold-$1.sh"; printf '%s' "$TMP/hold-$1.sh"; }
-# until_event EVENT ID -> wait (30 s at most) for the stub to log it.
-until_event() { for _ in $(seq 1 300); do [ -n "$(at "$1" "$2")" ] && return 0; sleep 0.1; done; return 1; }
 s21() {
     echo "A named run claims each task before a slow readiness check"
     # fail: work 861 862 moved 861 into doing/, then a second run resumed it
@@ -1031,7 +1189,7 @@ s21() {
     mv "$B/docs/tasks/next/862-thing-862.md" "$B/docs/tasks/backlog/"
     STUB_HOOK="$(hold 862)" work 861 862 --no-break > "$TMP/s21a.out" &
     bg=$!
-    until_event gate-hold 862 || true
+    wait_for 30 seen gate-hold 862 || true
     out="$(work 861)"
     check "a named id another run claimed reads as in flight" '[[ "$out" == *"861 is in flight"* ]]'
     out="$(work --no-break)"
@@ -1050,7 +1208,7 @@ s21() {
         SPRINTBIAS_RETRIES=0 SPRINTBIAS_PROGRESS_SECS=0 \
         exec bash docs/sprintbias/scripts/work.sh 871 872 --no-break </dev/null >/dev/null 2>&1) &
     bg=$!
-    until_event gate-hold 872 || true
+    wait_for 30 seen gate-hold 872 || true
     kill -9 "$bg" 2>/dev/null || true; wait "$bg" 2>/dev/null || true
     touch "$B/release"
     check "the killed run left its task in doing/" '[ -f "$B/docs/tasks/doing/871-thing-871.md" ]'

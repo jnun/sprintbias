@@ -8,4 +8,4 @@
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-parallel.sh"
 
-run_groups "s1 s3" "s2b s16" "s2 s4 s6" "s2c" "s2d" "s17" "s19" "plan s18" "s7 s7b" "s8"
+run_groups "s1 s3" "s2b s2c s2d s16" "s2 s4" "s6 s19" "s17" "plan s18" "s7 s7b" "s8"

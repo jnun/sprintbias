@@ -35,6 +35,31 @@ assert_eq "not-review exits 0" "0" "$RC"
 assert_contains "says the plan is not review" "$OUT" "Plan 90 reads doing, not review"
 assert_contains "names the open member and its folder" "$OUT" "#743  open — doing/"
 assert_eq "suite did not run" "0" "$(suite_runs)"
+# guards: ship plan:N told the person to re-run ship plan:N without naming work plan N, the step that lands open agent work.
+assert_eq "last line names work plan N, then ship plan:N" \
+    "  Next: ./sprint.sh work plan 90, then ./sprint.sh ship plan:90" "$(printf '%s\n' "$OUT" | tail -1)"
+assert_not_contains "agent work drops the plain rerun line" "$OUT" "Re-run once they land"
+
+echo "Test 11b: only an unproven member open keeps the ship plan:N rerun and names no work plan"
+plan_board
+set_suite 0 "all green"
+sed -i.bak '/^\*\*Proof\*\*:/d' "$BOARD/docs/tasks/review/743-ui.md" && rm -f "$BOARD/docs/tasks/review/743-ui.md.bak"
+run_promote plan:90 </dev/null
+assert_eq "exit 0" "0" "$RC"
+assert_contains "names the Proof line step" "$OUT" "add its **Proof**: line"
+# guards: a member only a Proof line lands got pointed at work plan N, which cannot land it.
+assert_contains "keeps the rerun line" "$OUT" "Re-run once they land:  ./sprint.sh ship plan:90"
+assert_not_contains "names no work plan" "$OUT" "work plan"
+
+echo "Test 11c: a member in blocked/ is not agent work work plan N lands"
+plan_board
+set_suite 0 "all green"
+mkdir -p "$BOARD/docs/tasks/blocked"
+mv "$BOARD/docs/tasks/review/743-ui.md" "$BOARD/docs/tasks/blocked/743-ui.md"
+run_promote plan:90 </dev/null
+# guards: a blocked member (which work skips) got the work plan N next step.
+assert_contains "keeps the rerun line" "$OUT" "Re-run once they land:  ./sprint.sh ship plan:90"
+assert_not_contains "names no work plan" "$OUT" "work plan"
 
 echo "Test 12: a plan with no test task runs no suite, shows the combined checklist, and moves nothing without an answer"
 plan_board

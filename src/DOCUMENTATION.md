@@ -109,15 +109,22 @@ it, follow `docs/sprintbias/ai/start.md` in this chat, running its steps.
 ## Structure
 
 ```
+DOCUMENTATION.md         # this manual: start here
+GETSTARTED.md            # install and update
+sprint.sh                # the one command (./sprint.sh help)
 docs/
-├── sprintbias/          # framework (rule 3)
-├── sprintbias.conf      # team settings; .local.conf: yours (gitignored)
+├── project.md           # project map: where this project's knowledge lives
+├── sprintbias/          # the framework; setup.sh updates it (rule 3)
+│   ├── guides/          #   how every change is built, tested and audited
+│   ├── help/            #   one page per command
+│   └── standards/       #   published standards to adopt
+├── tasks/               # backlog/ next/ doing/ review/ done/: folder = status
+├── plans/               # one file per plan, listing task IDs
+├── ideas/  features/  bugs/   # rough ideas, defined features, bug reports
+├── crew/  history/      # one file per AI session; one record per finished plan
+├── guides/  designs/  tests/  examples/  data/   # your project's own docs, tests and data
+├── sprintbias.conf      # team settings; .local.conf is yours (gitignored)
 ├── sprintbias.state     # ID counters
-├── ideas/  features/    # rough concepts; fully defined specs
-├── tasks/{backlog,next,doing,review,done}/   # work: folder = status
-├── plans/  history/     # lists of task IDs; one record per retired plan
-├── crew/  bugs/         # one file per AI session; the bug inbox
-├── guides/  tests/  designs/  examples/  data/   # your content
 └── tmp/                 # scratch (gitignored)
 ```
 

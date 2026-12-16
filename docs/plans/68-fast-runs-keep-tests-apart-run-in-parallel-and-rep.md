@@ -9,7 +9,7 @@
      the theme that makes these tasks one plan. Aim for well-defined,
      non-conflicting work, ordered so dependencies run first. -->
 
-`--fast` runs tasks in parallel only where their tests keep data apart, holds tasks apart on shared code but never on shared docs, names the file that serialized a run.
+`--fast` builds tasks in parallel and runs tests that share data one at a time, and holds tasks apart on shared code while shared docs are edited in place.
 
 ## Why
 
@@ -23,8 +23,8 @@ A client project's fast runs broke each other's test database (plan 3), ran one 
 <!-- One "- #ID — short title" line per task; [x] means the task is in done/.
      IDs are references — resolve each against docs/tasks/*/ for location. -->
 
-- #897 — Fast mode checks the tests keep their data apart before it runs them in parallel
-- #898 — Fast mode holds tasks apart on shared code only, and names the file that serialized a run
+- #897 — Fast mode builds in parallel and runs tests that share data one at a time
+- #898 — Fast mode holds tasks apart on shared code, and shared docs are edited in place
 
 ## Signoff (human)
 
