@@ -137,7 +137,7 @@ assert_not_contains "help/plan.md drops read-only for plan check" \
 
 # --- Task 507: one plan line in the folder words, shared by status and check ---
 echo "Test: the plan board — one plan per word and per cause that needs you"
-FIXTURE="$SPRINTBIAS_SRC/../tests/fixtures/plan-board"
+FIXTURE="$(cd "$(dirname "$0")" && pwd)/fixtures/plan-board"
 GOLDEN="$FIXTURE/clean.golden"
 setup
 cp "$SPRINTBIAS_SRC/../../sprint.sh" "$TMPDIR/sprint.sh"

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Test: open-question detector, accept-suggestions, hold READY+openQ on a decision task
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-SPRINTBIAS="$ROOT/docs/sprintbias"
+SPRINTBIAS="$SB_SRC/docs/sprintbias"
 # shellcheck source=/dev/null
 source "$SPRINTBIAS/lib.sh"
 # shellcheck source=/dev/null
@@ -34,7 +35,7 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/docs/tasks/next" "$TMP/docs/tasks/backlog" "$TMP/docs/sprintbias"
 # create-task (the decision task) reads the template and the ID counter.
-cp "$ROOT/docs/tasks/.TEMPLATE-task.md" "$TMP/docs/tasks/"
+cp "$SB_SRC/docs/tasks/.TEMPLATE-task.md" "$TMP/docs/tasks/"
 printf 'TASK_ID=700\n' > "$TMP/docs/sprintbias.state"
 cd "$TMP"
 

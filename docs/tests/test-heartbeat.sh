@@ -10,6 +10,7 @@
 #      mid-sleep (left past its stop) still ends within 1 s of CMD.
 # The ticker needs a terminal, so the checks run under script(1) (this script
 # runs itself with --inner there); skips without one.
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 set +e -uo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -34,7 +35,7 @@ alive() { kill -0 "$1" 2>/dev/null; }
 
 { true >/dev/tty; } 2>/dev/null || { echo "  SKIP: no terminal"; echo "Results: 0 passed, 0 failed"; exit 0; }
 # shellcheck source=/dev/null
-source "$ROOT/docs/sprintbias/lib.sh"
+source "$SB_SRC/docs/sprintbias/lib.sh"
 export SPRINTBIAS_HEARTBEAT_SECS=1
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 

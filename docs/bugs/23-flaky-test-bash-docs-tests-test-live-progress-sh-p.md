@@ -24,4 +24,4 @@ The failing run exited 1. Its failing output:
 ## Notes
 
 - 2026-12-07 16:32 · polish · 1 of 2 runs failed · 2 scripts failed in the run
-
+- Closed by #987: the check now waits on the stub's first step and holds the stub until the log is read, in place of a fixed 1.5 s sleep.

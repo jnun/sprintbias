@@ -13,11 +13,12 @@
 # Fake CLIs on PATH, built on the shared stub (lib-work-stub.sh); no network.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 PASS=0
 FAIL=0
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-SB="$ROOT/docs/sprintbias"
+SB="$SB_SRC/docs/sprintbias"
 
 ok()  { echo "  PASS: $1"; PASS=$((PASS + 1)); }
 bad() { echo "  FAIL: $1"; FAIL=$((FAIL + 1)); }

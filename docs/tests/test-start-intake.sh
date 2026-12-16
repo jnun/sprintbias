@@ -8,6 +8,7 @@
 # protocol's drop-in rules, and the help line.
 
 set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS + 1)); echo "  PASS: $1"; }
@@ -15,7 +16,7 @@ bad() { FAIL=$((FAIL + 1)); echo "  FAIL: $1"; }
 has()   { if grep -qF -- "$3" <<<"$2"; then ok "$1"; else bad "$1 (missing: $3)"; fi; }
 lacks() { if grep -qF -- "$3" <<<"$2"; then bad "$1 (found: $3)"; else ok "$1"; fi; }
 
-SB="$ROOT/docs/sprintbias"
+SB="$SB_SRC/docs/sprintbias"
 PASS=0; FAIL=0
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
@@ -26,7 +27,7 @@ echo "=== start <file|folder> ==="
 B="$TMP/proj"
 mkdir -p "$B/docs/tasks"/{backlog,next,doing,review,done,blocked} "$B/docs/ideas" "$B/docs/features" "$B/docs/plans" "$B/docs/tmp"
 cp -R "$SB" "$B/docs/sprintbias"
-cp "$ROOT/sprint.sh" "$B/sprint.sh"
+cp "$SB_SRC/sprint.sh" "$B/sprint.sh"
 rm -f "$B/docs/sprintbias.local.conf"
 git -C "$B" init -q
 

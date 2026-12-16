@@ -20,9 +20,10 @@
 # Discovered by run-all.sh.
 
 set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-LIVE="${STANDARDS_DIR:-$ROOT/docs/sprintbias/standards}"
+LIVE="${STANDARDS_DIR:-$SB_SRC/docs/sprintbias/standards}"
 
 # Words that never appear in a shipped standard: maintainer-only names, and
 # the domain nouns of the build the field decisions came from.

@@ -4,6 +4,7 @@
 # Does NOT test end-to-end dispatch (covered by individual create-script tests)
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 PASS=0
 FAIL=0
@@ -25,7 +26,7 @@ setup() {
     # Mirror a real install: copy the whole framework tree (scripts, lib.sh,
     # cli/ profiles, ai/, help/, config) so the launcher and every helper resolve
     # their dependencies exactly as they would in a deployed project.
-    cp -R "$(cd "$(dirname "$0")/../sprintbias" && pwd)/." "$TMPDIR/docs/sprintbias/"
+    cp -R "$SB_SRC/docs/sprintbias/." "$TMPDIR/docs/sprintbias/"
 
     # sprint.sh is the root launcher; place it at the sandbox project root so its
     # own resolution (SCRIPT_DIR/docs/sprintbias/scripts exists -> PROJECT_ROOT=here)

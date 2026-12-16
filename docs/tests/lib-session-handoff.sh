@@ -4,6 +4,7 @@
 # claude (a transcript in Claude Code's shape, then the --settings hook as a
 # PostToolUse event), task / reset / sb / logs. Source it after
 # set -euo pipefail. Dev-only (does not ship).
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh" --stub  # the shared AI stub: stub_result, STUB_LIB
 
@@ -61,8 +62,8 @@ chmod +x "$BIN/claude"
 
 B="$TMP/board"
 mkdir -p "$B/docs/sprintbias" "$B/docs/tasks"/{backlog,next,doing,review,done,blocked} "$B/docs/tmp" "$B/docs/plans"
-cp -R "$ROOT/docs/sprintbias/." "$B/docs/sprintbias/"
-cp "$ROOT/sprint.sh" "$B/sprint.sh"
+cp -R "$SB_SRC/docs/sprintbias/." "$B/docs/sprintbias/"
+cp "$SB_SRC/sprint.sh" "$B/sprint.sh"
 rm -f "$B/docs/sprintbias.local.conf"
 (cd "$B" && git init -q && echo 'echo hi' > app.sh)
 unset SPRINTBIAS_FAST SPRINTBIAS_CONFIG_FILE SPRINTBIAS_CONFIG_LOCAL_FILE SPRINTBIAS_BREAK SPRINTBIAS_PROVIDER \

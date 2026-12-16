@@ -7,6 +7,7 @@
 #   ./setup.sh ~/code/my-app    # ~ is expanded (target must already exist)
 #   SPRINT_TARGET=./my-app ./setup.sh
 #   ./setup.sh --force .        # update even while a work or ship run is live
+#   ./setup.sh --unreleased .   # install a src/ changed since its last release
 #
 # One-liner from any project (fetches source, then runs this):
 #   curl -fsSL https://raw.githubusercontent.com/jnun/sprintbias/main/install.sh | bash
@@ -165,8 +166,9 @@ fi
 # is_sprintbias_source DIR — true when DIR is, or sits inside, the SprintBias
 # source repo: the folder this setup.sh lives in, or any checkout shaped like it
 # (release.sh, or ship.sh in an older checkout, beside src/VERSION and
-# src/docs/sprintbias/). Installing there would overwrite the framework's own
-# source or its src/ mirror with the shipped copy, so the installer refuses it.
+# src/docs/sprintbias/). A hand run there would overwrite src/ or the repo's
+# own work with the shipped copy, so the installer refuses it; the one
+# exception is release.sh, which installs src/ here through sb_release_install.
 # Sets SB_SOURCE_ROOT to the repo found.
 is_sprintbias_source() {
     local dir="$1" real src
@@ -181,6 +183,172 @@ is_sprintbias_source() {
     done
     SB_SOURCE_ROOT=""
     return 1
+}
+
+# sb_src_skip REL — 0 when the src/ path REL is never a plain install copy:
+# src/'s metadata (VERSION, .gitignore.template, .release-manifest), the AI pointers setup.sh
+# writes (CLAUDE.md, AGENTS.md), .github/ (installed after the walk, with sync
+# on) and Python bytecode, which is generated and embeds the path and brand it
+# was compiled from (stale bytecode once carried a retired framework path into
+# every install).
+sb_src_skip() {
+    case "$1" in
+        VERSION|.gitignore.template|.release-manifest|CLAUDE.md|AGENTS.md|.github/*) return 0 ;;
+        *__pycache__/*|*.pyc|*.pyo|*.DS_Store) return 0 ;;
+    esac
+    return 1
+}
+
+# ── Release install: the one way the source repo installs itself ─────
+# The SprintBias source repo runs SprintBias as an installed project does:
+# docs/sprintbias/ and the root shipped files are its installed copy, and all
+# editing happens in src/. release.sh, after its gates, calls
+# sb_release_install, the one entry that installs src/ here; a hand-run
+# ./setup.sh still refuses this repo (is_sprintbias_source). It lays down the
+# framework files an install copies and nothing else: the repo's own work,
+# settings, counters and dev instruction files stay as they are, and no
+# pointer block is written. Each function runs from the repo root.
+
+# The record of the last release install: one "cksum size path" line per file.
+SB_RELEASE_RECORD="docs/sprintbias.installed"
+
+# sb_release_files DIR — the files a release install lays down, one path per
+# line relative to DIR (src/, or the repo for its installed copy): every file
+# under DIR/docs/sprintbias/, then each other file an install copies from
+# src/ (the launcher, the manual, GETSTARTED.md, the .TEMPLATE-* files), by
+# src/'s names. Leaves out sb_src_skip, .gitkeep placeholders and tmp/.
+sb_release_files() {
+    local dir="$1" rel
+    {
+        ( cd "$dir" 2>/dev/null && find docs/sprintbias -type f 2>/dev/null )
+        ( cd "$SPRINTBIAS_SOURCE_DIR/src" 2>/dev/null && find . -type f ! -path './docs/sprintbias/*' 2>/dev/null )
+    } | while IFS= read -r rel; do
+        rel="${rel#./}"
+        sb_src_skip "$rel" && continue
+        case "$rel" in .gitkeep|*/.gitkeep|tmp/*|*/tmp/*) continue ;; esac
+        printf '%s\n' "$rel"
+    done | LC_ALL=C sort -u
+}
+
+# sb_release_sums — "cksum size path" for each installed release file, the
+# record's format; a file that is gone reads "missing - path".
+sb_release_sums() {
+    local rel
+    sb_release_files . | while IFS= read -r rel; do
+        if [ -f "$rel" ]; then cksum "$rel"; else printf 'missing - %s\n' "$rel"; fi
+    done
+}
+
+# ── Release manifest: other projects get released code only ──────────
+# release.sh writes src/.release-manifest, one "cksum size path" line per file
+# under src/ (the manifest itself, bytecode, .DS_Store and tmp/ left out).
+# A run of setup.sh into a project installs only when src/ still matches it.
+SB_RELEASE_MANIFEST_HEAD="# SprintBias release manifest: cksum size path of each src/ file"
+
+# sb_manifest_sums [SRC] — the manifest's lines for SRC (default: this
+# setup.sh's src/), sorted by path.
+sb_manifest_sums() {
+    local src="${1:-$SPRINTBIAS_SOURCE_DIR/src}"
+    ( cd "$src" 2>/dev/null || exit 1
+      find . -type f ! -name .release-manifest ! -name .DS_Store ! -name '*.pyc' ! -name '*.pyo' \
+          ! -path '*/__pycache__/*' ! -path './docs/sprintbias/tmp/*' 2>/dev/null \
+          | sed 's|^\./||' | LC_ALL=C sort | while IFS= read -r p; do cksum "$p"; done )
+}
+
+# sb_manifest_write [SRC] — record SRC's files as released.
+sb_manifest_write() {
+    local src="${1:-$SPRINTBIAS_SOURCE_DIR/src}" sums
+    sums="$(sb_manifest_sums "$src")" || return 1
+    { printf '%s\n' "$SB_RELEASE_MANIFEST_HEAD"; printf '%s\n' "$sums"; } > "$src/.release-manifest.tmp" \
+        && mv -f "$src/.release-manifest.tmp" "$src/.release-manifest"
+}
+
+# sb_manifest_released [SRC] — 0 when SRC matches its manifest. A missing
+# manifest, or one that does not parse, reads as unreleased.
+sb_manifest_released() {
+    local src="${1:-$SPRINTBIAS_SOURCE_DIR/src}" m
+    m="$src/.release-manifest"
+    [ -f "$m" ] && [ "$(head -1 "$m")" = "$SB_RELEASE_MANIFEST_HEAD" ] || return 1
+    tail -n +2 "$m" | grep -q . || return 1
+    ! tail -n +2 "$m" | grep -qvE '^[0-9]+ [0-9]+ [^ ].*$' || return 1
+    [ "$(tail -n +2 "$m")" = "$(sb_manifest_sums "$src")" ]
+}
+
+# sb_release_install — install this repo's src/ into the repo itself. Stages
+# every file under docs/tmp/, checks the stage byte for byte against src/,
+# then swaps it in: docs/sprintbias/ as one folder rename, each other file by
+# its own rename, modes as src/ keeps them. A failure before the swap leaves
+# the previous install whole; one after it is finished by a re-run. On a
+# failure it prints one ✗ line naming the file and returns 1. Then the state
+# file's VERSION takes src/VERSION (its counters only rise) and the record is
+# rewritten. With nothing to replace it says so and installs nothing.
+sb_release_install() {
+    local root stage rel list dir prev gone="" n=0
+    root="$(cd "$SPRINTBIAS_SOURCE_DIR" 2>/dev/null && pwd -P)" || return 1
+    if ! is_sprintbias_source "$root" || [ "$SB_SOURCE_ROOT" != "$root" ]; then
+        echo "✗ $root is not the SprintBias source repo; sb_release_install installs only there." >&2
+        return 1
+    fi
+    cd "$root" || return 1
+    list="$(sb_release_files src)"
+    [ -n "$list" ] || { echo "✗ src/ holds no framework files; nothing was installed." >&2; return 1; }
+    while IFS= read -r rel; do
+        cmp -s "src/$rel" "$rel" || n=$((n + 1))
+    done <<< "$list"
+    n=$((n + $(sb_release_files . | LC_ALL=C comm -23 - <(printf '%s\n' "$list") | wc -l)))
+    # A file the last release installed outside docs/sprintbias/ that src/ no longer ships.
+    if [ -f "$SB_RELEASE_RECORD" ]; then
+        while IFS= read -r rel; do
+            case "$rel" in ''|docs/sprintbias/*) continue ;; esac
+            printf '%s\n' "$list" | grep -qxF -- "$rel" && continue
+            [ -f "$rel" ] && gone="$gone$rel"$'\n'
+        done <<< "$(sed -n 's/^[^#][^ ]* [^ ]* //p' "$SB_RELEASE_RECORD")"
+        [ -z "$gone" ] || n=$((n + $(printf '%s' "$gone" | wc -l)))
+    fi
+    if [ "$n" -eq 0 ]; then
+        echo "  Nothing to install: the installed copy already matches src/."
+    else
+        stage="docs/tmp/release-install"
+        rm -rf "$stage" 2>/dev/null
+        mkdir -p "$stage/new" 2>/dev/null || { echo "✗ Could not make $stage; nothing was installed." >&2; return 1; }
+        while IFS= read -r rel; do
+            dir="$stage/new"; case "$rel" in */*) dir="$stage/new/${rel%/*}" ;; esac
+            mkdir -p "$dir" 2>/dev/null && cp -p "src/$rel" "$stage/new/$rel" 2>/dev/null \
+                && cmp -s "src/$rel" "$stage/new/$rel" \
+                || { rm -rf "$stage"; echo "✗ Could not copy src/$rel; nothing was installed." >&2; return 1; }
+        done <<< "$list"
+        while IFS= read -r rel; do
+            case "$rel" in docs/sprintbias/*) dir=docs ;; */*) dir="${rel%/*}" ;; *) dir=. ;; esac
+            mkdir -p "$dir" 2>/dev/null
+            [ -w "$dir" ] || { rm -rf "$stage"; echo "✗ Could not install $rel: $dir is not writable; nothing was installed." >&2; return 1; }
+        done <<< "$list"
+        if [ -d docs/sprintbias ] && ! mv docs/sprintbias "$stage/old" 2>/dev/null; then
+            rm -rf "$stage"; echo "✗ Could not move docs/sprintbias aside; nothing was installed." >&2; return 1
+        fi
+        if ! mv "$stage/new/docs/sprintbias" docs/sprintbias 2>/dev/null; then
+            [ -d "$stage/old" ] && mv "$stage/old" docs/sprintbias 2>/dev/null
+            rm -rf "$stage"; echo "✗ Could not install docs/sprintbias; nothing was installed." >&2; return 1
+        fi
+        while IFS= read -r rel; do
+            case "$rel" in docs/sprintbias/*) continue ;; esac
+            mv -f "$stage/new/$rel" "$rel" 2>/dev/null \
+                || { echo "✗ Could not install $rel; re-run ./release.sh --no-bump to finish the install." >&2; return 1; }
+        done <<< "$list"
+        while IFS= read -r rel; do
+            [ -n "$rel" ] || continue
+            rm -f "$rel" 2>/dev/null && echo "  removed $rel (src/ no longer ships it)"
+        done <<< "$gone"
+        rm -rf "$stage"
+        echo "  Installed $n file(s) from src/."
+    fi
+    if [ -f docs/sprintbias.state ]; then
+        prev="$(sed -n 's/^VERSION=//p' docs/sprintbias.state | head -1)"
+        [ "$prev" = "$CURRENT_VERSION" ] || sb_state_write docs/sprintbias.state "$CURRENT_VERSION" 0 0 0 \
+            || { echo "✗ Could not write docs/sprintbias.state; re-run ./release.sh --no-bump to finish the install." >&2; return 1; }
+    fi
+    { printf '# What ./release.sh last installed from src/ (cksum, size, path). A release stops when one of these files changed here.\n'
+      sb_release_sums; } > "$SB_RELEASE_RECORD.tmp" && mv -f "$SB_RELEASE_RECORD.tmp" "$SB_RELEASE_RECORD" \
+        || { rm -f "$SB_RELEASE_RECORD.tmp"; echo "✗ Could not write $SB_RELEASE_RECORD; re-run ./release.sh --no-bump to finish the install." >&2; return 1; }
 }
 
 # ============================================================================
@@ -1200,11 +1368,13 @@ echo "================================================"
 echo "  Version: $CURRENT_VERSION"
 echo ""
 
-# --force (before or after the path) installs over a live work or ship run.
+# --force (before or after the path) installs over a live work or ship run;
+# --unreleased installs a src/ changed since its last release.
 SB_FORCE=false
+SB_UNRELEASED=false
 _sb_args=()
 for _sb_a in "$@"; do
-    case "$_sb_a" in --force) SB_FORCE=true ;; *) _sb_args+=("$_sb_a") ;; esac
+    case "$_sb_a" in --force) SB_FORCE=true ;; --unreleased) SB_UNRELEASED=true ;; *) _sb_args+=("$_sb_a") ;; esac
 done
 set -- "${_sb_args[@]}"
 
@@ -1240,8 +1410,9 @@ TARGET_PATH="$(cd "$TARGET_PATH" 2>/dev/null && pwd)" || {
     exit 1
 }
 
-# The SprintBias source repo is never an install target: setup.sh would copy
-# the shipped src/ over the live framework in docs/ and wipe unshipped work.
+# A hand run never installs into the SprintBias source repo: it would write
+# pointer blocks into the dev files and rewrite the repo's settings. Only
+# release.sh installs there, through sb_release_install.
 if is_sprintbias_source "$TARGET_PATH"; then
     if [ "$SB_SOURCE_ROOT" = "$(cd "$TARGET_PATH" && pwd -P)" ]; then
         msg_warning "$TARGET_PATH is the SprintBias source repo (it holds release.sh, src/VERSION and src/docs/sprintbias/, or it is where this setup.sh lives)."
@@ -1279,6 +1450,23 @@ if ! $SB_FORCE && [ -f "$SPRINTBIAS_SOURCE_DIR/src/docs/sprintbias/lib.sh" ] \
    && [ -n "${_sb_pid:-}" ]; then
     echo "✗ A $_sb_kind${_sb_scope:+ $_sb_scope} run (pid $_sb_pid, started $_sb_started) is live in this checkout." >&2
     echo "  Let it finish (or stop it: kill $_sb_pid), or rerun with ${SPRINTBIAS_SETUP_CMD:-./setup.sh} --force $TARGET_PATH." >&2
+    exit 1
+fi
+
+# Other projects get released code only: src/ must match the manifest its
+# last release wrote. A missing or unreadable manifest reads as unreleased.
+# The path is shell-quoted (printf %q), so the named command pastes as is.
+# A curl install (install.sh sets SPRINTBIAS_SETUP_CMD) has no release.sh: it
+# names a released ref to install instead. A clone names a release tag to check
+# out first (a user's clone, as GETSTARTED shows), then release.sh for a maintainer.
+if ! $SB_UNRELEASED && ! sb_manifest_released; then
+    _sb_path="$(printf '%q' "$TARGET_PATH")"
+    if [ -n "${SPRINTBIAS_SETUP_CMD:-}" ]; then
+        echo "✗ This ref's src/ has changes since its last release; nothing was written. Install a release: rerun the one-liner as is for the latest, or pin one with ${SPRINTBIAS_SETUP_CMD/| bash/| SPRINT_REF=<tag> bash} $_sb_path; or rerun with $SPRINTBIAS_SETUP_CMD --unreleased $_sb_path to install these changes anyway." >&2
+    else
+        _sb_src="$(printf '%q' "$SPRINTBIAS_SOURCE_DIR")"
+        echo "✗ src/ has changes since its last release; nothing was written. Install a release: git -C $_sb_src checkout <tag> (git -C $_sb_src tag lists them), then rerun; or release them with ./release.sh; or rerun with ./setup.sh --unreleased $_sb_path to install them anyway." >&2
+    fi
     exit 1
 fi
 
@@ -1496,24 +1684,13 @@ FILES_COPIED=0
 # matches its destination in the target project. The walk below copies each
 # file, with behavior determined by list membership, not per-file routing.
 #
-# Behavior lists (relative paths under src/):
-#   SKIP_FILES       — metadata, never copied (VERSION, .gitignore.template)
-#   .github/**       — only copied when platform is github-based
+# Behavior (relative paths under src/):
+#   sb_src_skip      — never a plain copy: metadata, the AI pointers, .github/
+#                      (copied with sync on), Python bytecode
+#   GETSTARTED.md, DOCUMENTATION.md — the silent scaffold batch (marker-guarded)
 #   Everything else  — standard overwrite via safe_copy
 
 msg_header "Installing distribution files..."
-
-# Handled by the silent scaffold batch (marker-guarded), not the plain walk:
-# GETSTARTED.md, DOCUMENTATION.md, and the CLAUDE.md / AGENTS.md pointers.
-# Skipping them here keeps the walk from overwriting a user-owned copy.
-SKIP_FILES=(
-    "VERSION"
-    ".gitignore.template"
-    "GETSTARTED.md"
-    "DOCUMENTATION.md"
-    "CLAUDE.md"
-    "AGENTS.md"
-)
 
 
 # --- Sync off: remove SprintBias's sync workflows left from prior installs ---
@@ -1532,20 +1709,10 @@ exec 3< "$_find_fifo"
 while IFS= read -r -d '' src_file <&3; do
     rel_path="${src_file#"$SRC_DIR"/}"
 
-    # Skip metadata files
-    if _in_list "$rel_path" "${SKIP_FILES[@]}"; then continue; fi
-
-    # Never install compiled Python artifacts. The learning demos are plain .py
-    # run in place; bytecode is generated, and its bytes embed the source path
-    # and brand it was compiled from (stale bytecode once carried a retired
-    # pre-rebrand framework path into every install). release.sh already excludes
-    # these from src/ — this is the second line of defence at install time.
-    case "$rel_path" in
-        *__pycache__/*|*.pyc|*.pyo) continue ;;
-    esac
-
-    # .github/** installs after the walk (install_github_files), with sync on
-    if [[ "$rel_path" == .github/* ]]; then continue; fi
+    # Metadata, AI pointers, .github/ and bytecode (sb_src_skip); the manual
+    # and GETSTARTED.md install in the scaffold batch, which keeps a user's own.
+    if sb_src_skip "$rel_path"; then continue; fi
+    case "$rel_path" in GETSTARTED.md|DOCUMENTATION.md) continue ;; esac
 
     # Standard copy
     # safe_copy sets the mode (755 for .sh and .py) before the rename.

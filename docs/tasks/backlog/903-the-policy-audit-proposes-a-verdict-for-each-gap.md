@@ -30,9 +30,9 @@ A client project's policy audit filed nine "Decide the <layer> guide gaps" tasks
 
 ## References
 
-docs/sprintbias/guides/audit.md (## Standards)
+src/docs/sprintbias/guides/audit.md (## Standards)
 docs/tests/test-policy.sh
 
 ## Grounding
 
-**Touching:** docs/sprintbias/guides/audit.md, docs/tests/test-policy.sh, CHANGELOG.md
+**Touching:** src/docs/sprintbias/guides/audit.md, docs/tests/test-policy.sh, CHANGELOG.md

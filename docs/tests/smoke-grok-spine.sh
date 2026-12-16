@@ -8,7 +8,7 @@
 # that already works under Claude Code — chat / work / gate / config — under the
 # grok-build tier.
 #
-# Safe to run on the dev repo:
+# Runs on a project installed from src/ in a temp folder:
 #   - Never rewrites docs/sprintbias/config (grok is selected per-run with -g).
 #   - Emit-wording checks force MODE=emit (print-only; no files move, no network).
 #   - Exec-argv checks use a fake `grok` on PATH (no network, no real model call).
@@ -20,12 +20,13 @@
 # instead.
 
 set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 PASS=0
 FAIL=0
 SKIP=0
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-SPRINTBIAS="$ROOT/docs/sprintbias"
+SPRINTBIAS="$SB_SRC/docs/sprintbias"
 
 pass() { echo "  PASS: $1"; PASS=$((PASS + 1)); }
 fail() { echo "  FAIL: $1"; FAIL=$((FAIL + 1)); }
@@ -53,7 +54,15 @@ assert_not_contains() {
 FAKE=$(mktemp -d)
 printf '#!/bin/sh\nprintf "ARGV:[%%s]\\n" "$*"\n' > "$FAKE/grok"
 chmod +x "$FAKE/grok"
-trap 'rm -rf "$FAKE"' EXIT
+# The commands run on a project installed from src/: two READY tasks give
+# work's emit its multi-task orchestration.
+BOX="$(mktemp -d)"
+trap 'rm -rf "$FAKE" "$BOX"' EXIT
+cp -R "$SB_SRC/." "$BOX/"; mkdir -p "$BOX/docs/tasks"/{backlog,next,doing,review,done,blocked}; (cd "$BOX" && git init -q)
+for t in 1-a 2-b; do
+  printf '# Task %s\n\n## Done when (automated)\n\n- [ ] `true`\n\n## Questions\n\n**Status: READY**\n' "${t%%-*}" \
+    > "$BOX/docs/tasks/next/$t.md"
+done
 
 # Run lib.sh under the grok tier with a clean agent env. Returns the stub argv.
 grok_exec_argv() {
@@ -68,16 +77,18 @@ echo ""
 
 # ── 1. Config / doctor: tier + mode ──────────────────────────────────
 echo "1. Config/doctor — tier grok-build; mode exec outside agent, emit with GROK_AGENT"
-show="$(cd "$ROOT" && SPRINTBIAS_MODE= ./sprint.sh -g config show 2>&1)"
+show="$(cd "$BOX" && SPRINTBIAS_MODE= ./sprint.sh -g config show 2>&1)"
 assert_contains "config show reports PROVIDER grok-build" "$show" "grok-build"
 assert_contains "config show reports CLI grok"            "$show" "grok"
-mode_agent="$(SPRINTBIAS_CLI=grok SPRINTBIAS_PROVIDER=grok-build GROK_AGENT=1 CLAUDECODE= \
+# Auto-detect only: an explicit SPRINTBIAS_MODE (a work run exports exec to its tests) or a
+# config MODE wins over the agent markers (provider-reality KK-04), so clear both.
+mode_agent="$(cd "$BOX" && SPRINTBIAS_CLI=grok SPRINTBIAS_PROVIDER=grok-build SPRINTBIAS_MODE= GROK_AGENT=1 CLAUDECODE= \
   bash -c "source '$SPRINTBIAS/lib.sh' >/dev/null 2>&1; sprintbias_ai_mode" 2>/dev/null)"
 assert_eq "GROK_AGENT=1 → emit" "emit" "$mode_agent"
 if command -v grok >/dev/null 2>&1; then
   # Clear the FULL agent-detection env set (lib.sh checks all of these), so the
   # "outside an agent" claim is honest even when this smoke runs inside one.
-  mode_term="$(SPRINTBIAS_CLI=grok SPRINTBIAS_PROVIDER=grok-build \
+  mode_term="$(cd "$BOX" && SPRINTBIAS_CLI=grok SPRINTBIAS_PROVIDER=grok-build SPRINTBIAS_MODE= \
     GROK_AGENT= CLAUDECODE= CLAUDE_CODE_SESSION_ID= \
     CURSOR_TRACE_ID= CURSOR_SESSION_ID= AI_AGENT= SPRINTBIAS_IN_AGENT= \
     bash -c "source '$SPRINTBIAS/lib.sh' >/dev/null 2>&1; sprintbias_ai_mode" 2>/dev/null)"
@@ -125,7 +136,7 @@ assert_not_contains "unknown tool → --tools omitted (fail-open)" "$argv_bad" "
 
 # ── 4. Emit: multi-task orchestration wording (work) ─────────────────
 echo "4. Emit — work multi-task orchestration wording + spawn language"
-work_emit="$(cd "$ROOT" && SPRINTBIAS_MODE=emit ./sprint.sh -g work 2>&1)"
+work_emit="$(cd "$BOX" && SPRINTBIAS_MODE=emit ./sprint.sh -g work 2>&1)"
 assert_contains "work emit says spawn_subagent"        "$work_emit" "spawn_subagent"
 assert_contains "work emit names general-purpose type" "$work_emit" "general-purpose"
 assert_contains "work emit carries no-nest guard"      "$work_emit" "nesting depth is one"
@@ -135,7 +146,7 @@ assert_not_contains "work emit never says Claude Task tool" "$work_emit" "Task t
 # plan start's multi-member review (sprintbias_gate_parallel), called directly
 # so the wording is checked whatever state this checkout's queue is in.
 echo "5. Emit — gate multi-member parallel review wording"
-gate_emit="$(cd "$ROOT" && SPRINTBIAS_MODE=emit SPRINTBIAS_CLI=grok SPRINTBIAS_PROVIDER=grok-build bash -c '
+gate_emit="$(cd "$BOX" && SPRINTBIAS_MODE=emit SPRINTBIAS_CLI=grok SPRINTBIAS_PROVIDER=grok-build bash -c '
   source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/gate-lib.sh
   sprintbias_gate_init gate; sprintbias_gate_parallel docs/tasks/next/1-a.md docs/tasks/next/2-b.md' 2>&1)"
 assert_contains "gate emit orchestrates via spawn_subagent" "$gate_emit" "spawn_subagent"
@@ -146,7 +157,7 @@ assert_not_contains "gate emit never says Claude Task tool"  "$gate_emit" "Task 
 echo "6. config show / models"
 assert_contains "config show: every role resolves to grok-4.5 tier default" "$show" "grok-4.5"
 if command -v grok >/dev/null 2>&1; then
-  mlist="$(cd "$ROOT" && SPRINTBIAS_MODE= timeout 30 ./sprint.sh -g config models 2>&1 || true)"
+  mlist="$(cd "$BOX" && SPRINTBIAS_MODE= timeout 30 ./sprint.sh -g config models 2>&1 || true)"
   assert_contains "config models names grok-build provider" "$mlist" "grok-build"
   if grep -qF "grok-4.5" <<<"$mlist"; then
     pass "config models surfaces grok-4.5 (live \`grok models\` or known aliases)"

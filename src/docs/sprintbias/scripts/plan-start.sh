@@ -203,8 +203,11 @@ EOT
 
 # _org_check -> one line per failed check; nothing when the plan passes. A cycle counts only when
 # it holds a member the pass may edit: doing/, review/ and done/ members are context it leaves as is.
+# A suite-only **Tests** line (sprintbias_suite_only) is a finding the repair turn fixes; one left
+# after it only warns, since its proof is right, only slow.
 _org_check() {
-  local cyc id p _sb_tests eds
+  local cyc id p _sb_tests eds key only _sb_suite _sb_key _sb_sn _sb_ss _sb_sp
+  sprintbias_suite_v; _sprintbias_cmd_key_v "$_sb_suite"; key="$_sb_key"
   eds=" $(_org_editable | cut -d' ' -f1 | tr '\n' ' ')"
   cyc="$(sprintbias_plan_shape "$PLAN_FILE" | sed -n 's/^[[:space:]]*Cycle:[[:space:]]*//p' | sed 's/ — .*//')"
   for id in $cyc; do
@@ -215,8 +218,10 @@ _org_check() {
     sprintbias_tests_get "$p"
     case "$(sprintbias_tests_entries "$_sb_tests")" in
       check*|*$'\n'check*) ;;
-      *) echo "#$id has no targeted check on its **Tests** line" ;;
+      *) echo "#$id has no targeted check on its **Tests** line"; continue ;;
     esac
+    only="$(sprintbias_suite_only "$p" "$key")"
+    [ -z "$only" ] || echo "#$id $only"
   done <<EOT
 $(_org_editable)
 EOT
@@ -310,6 +315,9 @@ The shell checked your last pass over these files and found:
 $_org_fail
 Fix exactly these in the member files, record each fix as a - Decided: line in the plan, and end with the result." repair || true
       _org_fail="$(_org_check)"
+      # A suite-only line left warns and the start goes on: a project with no targeted form still starts.
+      printf '%s\n' "$_org_fail" | grep -F 'names only the whole suite' | sed 's/^/  ⚠ /' || true
+      _org_fail="$(printf '%s\n' "$_org_fail" | grep -vF 'names only the whole suite' || true)"
       if [ -n "$_org_fail" ]; then
         printf '%s\n' "$_org_fail" | sed 's/^/  ✗ Organize check failed: /'
         echo "  Nothing moved. Fix the members (./sprint.sh chat plan $PLAN_ID), then: ./sprint.sh plan start $PLAN_ID"

@@ -8,12 +8,13 @@
 # for byte, refresh copies a changed script, and setup.sh's own glue.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 PASS=0
 FAIL=0
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-SHELL_DIR="$ROOT/docs/sprintbias/shell"
-PY="$ROOT/docs/sprintbias/scripts/shell_ai.py"
+SHELL_DIR="$SB_SRC/docs/sprintbias/shell"
+PY="$SB_SRC/docs/sprintbias/scripts/shell_ai.py"
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT

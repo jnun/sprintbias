@@ -29,11 +29,12 @@
 # Sandboxed: real lib, stub AI only. Discovered by run-all.sh.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 PASS=0
 FAIL=0
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
-SRC="$REPO/docs/sprintbias"
+SRC="$SB_SRC/docs/sprintbias"
 export NO_COLOR=1 SPRINTBIAS_TODAY=2026-10-25
 # No AI in the sandbox, whoever runs it: from a person's terminal the mode
 # would read exec and a breaker would start a real AI session.
@@ -56,7 +57,7 @@ board() {
     rm -f "$B/docs/sprintbias.local.conf" "$B/docs/project.md"
     # New tasks (the human test) take ids far above the fixtures' own.
     printf 'TASK_ID=700\n' > "$B/docs/sprintbias.state"
-    cp "$REPO/docs/tasks/.TEMPLATE-task.md" "$B/docs/tasks/"
+    cp "$SB_SRC/docs/tasks/.TEMPLATE-task.md" "$B/docs/tasks/"
 }
 # member ID DIR TITLE DEPENDS [SIGNOFF_LINES] [ASSUMPTION_LINES]
 member() {
@@ -679,7 +680,7 @@ has "…and the result contract" "$OUT" "verdict is one of: ORGANIZED."
 echo "7. prompts and manual"
 lacks "task-creation leaves the layout to the human test builder" "$(cat "$SRC/ai/task-creation.md")" "**Before you start.**"
 has "task-creation puts go-live steps in the person-only task" "$(tr '\n' ' ' < "$SRC/ai/task-creation.md")" "nothing in a person-only task joins the human test"
-has "manual glossary says walkthrough" "$(grep -A1 -F '**human test**' "$REPO/DOCUMENTATION.md")" "walkthrough"
+has "manual glossary says walkthrough" "$(grep -A1 -F '**human test**' "$SB_SRC/DOCUMENTATION.md")" "walkthrough"
 # guards: help/plan.md named only `plan check N` as the refresh that moves a later check,
 # while work plan N and ship move it too (signoff-lib.sh sprintbias_plan_ensure_human_test).
 _plan_help="$(tr '\n' ' ' < "$SRC/help/plan.md")"
@@ -687,7 +688,7 @@ has "help plan names every refresh that moves a later check" "$_plan_help" "move
 has "help plan: plan start organizes the plan" "$_plan_help" "First, one AI pass organizes the plan"
 has "help plan: a human test only when a person is needed, after all automated work" "$_plan_help" "A human test exists only when a check needs a person, and it comes after all automated work"
 has "help ship: the human test comes after the tests" "$(tr '\n' ' ' < "$SRC/help/ship.md")" "With the tests green, it makes or refreshes the human test, last"
-has "manual glossary: made after every automated check" "$(grep -F '**human test**' "$REPO/DOCUMENTATION.md")" "after every automated check and task is done"
+has "manual glossary: made after every automated check" "$(grep -F '**human test**' "$SB_SRC/DOCUMENTATION.md")" "after every automated check and task is done"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

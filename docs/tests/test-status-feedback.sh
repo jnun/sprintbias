@@ -15,6 +15,7 @@
 # Sandboxed boards, no AI. Discovered by run-all.sh.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 PASS=0
 FAIL=0
@@ -40,9 +41,9 @@ trap 'rm -rf "$TMP"' EXIT
 board() {  # board NAME: a fresh install-shaped board
     local b="$TMP/$1"
     mkdir -p "$b/docs/tasks"/{backlog,next,doing,review,done} "$b/docs/plans"
-    cp -R "$ROOT/docs/sprintbias" "$b/docs/sprintbias"
+    cp -R "$SB_SRC/docs/sprintbias" "$b/docs/sprintbias"
     rm -f "$b/docs/sprintbias.local.conf"
-    cp "$ROOT/sprint.sh" "$b/sprint.sh"
+    cp "$SB_SRC/sprint.sh" "$b/sprint.sh"
     git -C "$b" init -q
     printf '%s' "$b"
 }
@@ -89,7 +90,7 @@ lacks "no 'sign off to done/'"           "$out" "sign off to done/"
 lacks "no 'Close with eyes'"             "$out" "Close with eyes"
 has   "result line before Next"          "$out" "1 task(s) in review/ name Tests; ship runs them"
 ends_with "status ends in Next: promote" "$out" "Next: ./sprint.sh ship"
-lacks "sprint.sh source keeps no hand-move wording" "$(cat "$ROOT/sprint.sh")" "Close with eyes"
+lacks "sprint.sh source keeps no hand-move wording" "$(cat "$SB_SRC/sprint.sh")" "Close with eyes"
 
 # ── status: the one Next line, by priority ───────────────────────────
 echo "status: Next picks the best step"

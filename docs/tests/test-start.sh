@@ -6,8 +6,9 @@
 # start <file|folder> (the intake) is test-start-intake.sh.
 
 set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-SB="$ROOT/docs/sprintbias"
+SB="$SB_SRC/docs/sprintbias"
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS + 1)); echo "  PASS: $1"; }
 bad() { FAIL=$((FAIL + 1)); echo "  FAIL: $1"; }
@@ -22,7 +23,7 @@ echo "=== test-start.sh ==="
 B="$TMP/proj"
 mkdir -p "$B/docs/tasks"/{backlog,next,doing,review,done,blocked} "$B/docs/ideas" "$B/docs/features" "$B/docs/plans" "$B/docs/tmp"
 cp -R "$SB" "$B/docs/sprintbias"
-cp "$ROOT/sprint.sh" "$B/sprint.sh"
+cp "$SB_SRC/sprint.sh" "$B/sprint.sh"
 rm -f "$B/docs/sprintbias.local.conf"
 git -C "$B" init -q
 
@@ -212,7 +213,7 @@ has "missing: intake names it" "$OUT" "docs/ideas/nope.md: no such file or folde
 
 echo "Test: the template and a sources file are sources, never resumed"
 for form in docs/ideas/.TEMPLATE-idea.md docs/ideas/sources/2026-01-01-0900/notes.md; do
-    [ -f "$B/$form" ] || cp "$ROOT/docs/ideas/.TEMPLATE-idea.md" "$B/$form"
+    [ -f "$B/$form" ] || cp "$SB_SRC/docs/ideas/.TEMPLATE-idea.md" "$B/$form"
     rm -f "$B/docs/tmp/start-log"
     run exec "$form"
     LOG="$(cat "$B/docs/tmp/start-log" 2>/dev/null || true)"
@@ -355,14 +356,14 @@ has "chat: no nested session" "$CHAT" "no new session and no
 has "chat: imports files with import-doc.py" "$CHAT" "\`import-doc.py\`"
 has "chat: writes with the create commands" "$CHAT" "\`newidea\`, \`newfeature\`, \`newtask\`, \`newplan\`"
 has "chat: asks Build it now? itself" "$CHAT" "ask \"Build it now?\" yourself"
-M="$ROOT/DOCUMENTATION.md"
+M="$SB_SRC/DOCUMENTATION.md"
 trig="$(sed -n '/^## Rules for AI agents/,/^1\. /p' "$M")"
 has "manual: trigger near the top of the rules" "$trig" "follow \`docs/sprintbias/ai/start.md\` in this chat"
 has "manual: trigger covers notes and files" "$trig" "hands over notes or files"
 n="$(grep -n 'follow `docs/sprintbias/ai/start.md` in this chat' "$M" | cut -d: -f1)"
 [ -n "$n" ] && sed -n "$((n - 1))p" "$M" | grep -qF "When a person describes what they want built" \
     && ok "manual: trigger is two lines" || bad "manual: trigger is two lines"
-G="$ROOT/GETSTARTED.md"
+G="$SB_SRC/GETSTARTED.md"
 first_h2="$(grep -m1 '^## ' "$G")"
 [ "$first_h2" = "## New to this?" ] && ok "GETSTARTED opens with New to this?" || bad "GETSTARTED opens with New to this? (got $first_h2)"
 NEW="$(sed -n '/^## New to this?/,/^## What you need/p' "$G")"
@@ -376,8 +377,8 @@ echo "Test: every surface names start"
 REG="$(grep -vE '^#|^$' "$SB/help/_registry")"
 first="$(awk -F'|' '{gsub(/ /,"",$2); if ($2=="create") {gsub(/ /,"",$1); print $1; exit}}' <<<"$REG")"
 [ "$first" = start ] && ok "registry: start leads create" || bad "registry: start leads create (got $first)"
-has "manual Commands line" "$(cat "$ROOT/DOCUMENTATION.md")" "./sprint.sh start "
-has "manual rule 6 names start" "$(grep -F '6. **Chat asks; work finishes.**' "$ROOT/DOCUMENTATION.md")" "\`start\`, \`chat\`"
+has "manual Commands line" "$(cat "$SB_SRC/DOCUMENTATION.md")" "./sprint.sh start "
+has "manual rule 6 names start" "$(grep -F '6. **Chat asks; work finishes.**' "$SB_SRC/DOCUMENTATION.md")" "\`start\`, \`chat\`"
 has "command matrix row" "$(cat "$ROOT/docs/guides/command-matrix.md")" "start [words]"
 has "command matrix placement row" "$(cat "$ROOT/docs/guides/command-matrix.md")" "walks a newcomer through several create steps"
 

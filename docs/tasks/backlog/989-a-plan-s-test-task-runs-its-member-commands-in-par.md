@@ -43,12 +43,12 @@ None — the scripts prove it.
 
 ## References
 
-docs/sprintbias/scripts/signoff-lib.sh (`sprintbias_plan_test_run`, `sprintbias_run_reruns`)
-docs/sprintbias/lib.sh (`sprintbias_slot_claim`)
+src/docs/sprintbias/scripts/signoff-lib.sh (`sprintbias_plan_test_run`, `sprintbias_run_reruns`)
+src/docs/sprintbias/lib.sh (`sprintbias_slot_claim`)
 
 ## Grounding
 
-**Touching:** docs/sprintbias/scripts/signoff-lib.sh, docs/tests/test-work-plan-close.sh, CHANGELOG.md
+**Touching:** src/docs/sprintbias/scripts/signoff-lib.sh, docs/tests/test-work-plan-close.sh, CHANGELOG.md
 
 <!-- sb:hint  After work only: copy these headings to column 0 (indented so an
      unworked task reads unfinished), then run ./sprint.sh proof <id> "<test>".

@@ -31,10 +31,10 @@
 
 ## References
 
-docs/sprintbias/lib.sh (sprintbias_dead_pointers)
-docs/sprintbias/guides/doc-style.md
+src/docs/sprintbias/lib.sh (sprintbias_dead_pointers)
+src/docs/sprintbias/guides/doc-style.md
 docs/tests/test-profile.sh
 
 ## Grounding
 
-**Touching:** docs/sprintbias/lib.sh, docs/sprintbias/guides/doc-style.md, docs/tests/test-profile.sh, CHANGELOG.md
+**Touching:** src/docs/sprintbias/lib.sh, src/docs/sprintbias/guides/doc-style.md, docs/tests/test-profile.sh, CHANGELOG.md

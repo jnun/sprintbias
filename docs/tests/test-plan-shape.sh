@@ -4,10 +4,11 @@
 # sprintbias_plan_shape. Sandboxed project, no AI.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 PASS=0
 FAIL=0
-SPRINTBIAS_SRC="$(cd "$(dirname "$0")/../sprintbias" && pwd)"
+SPRINTBIAS_SRC="$SB_SRC/docs/sprintbias"
 TMPDIR=$(mktemp -d)
 trap 'rm -rf "$TMPDIR"' EXIT
 mkdir -p "$TMPDIR/docs/plans" "$TMPDIR/docs/tasks"/{backlog,next,doing,review,done,blocked}

@@ -9,6 +9,7 @@
 # docs/sprintbias/default.conf.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 PASS=0
 FAIL=0
@@ -23,8 +24,8 @@ check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 
 B="$TMP/board"
 mkdir -p "$B/docs/sprintbias" "$B/docs/tasks"/{backlog,next,doing,review,done,blocked}
-cp -R "$ROOT/docs/sprintbias/." "$B/docs/sprintbias/"
-cp "$ROOT/sprint.sh" "$B/sprint.sh"
+cp -R "$SB_SRC/docs/sprintbias/." "$B/docs/sprintbias/"
+cp "$SB_SRC/sprint.sh" "$B/sprint.sh"
 # A fresh install's team file: a header and only what the project changed.
 printf '# SprintBias settings for this project.\n' > "$B/docs/sprintbias.conf"
 for v in $(env | sed -n 's/^\(SPRINTBIAS_[A-Z_]*\)=.*/\1/p; s/^\(SPRINTMD_[A-Z_]*\)=.*/\1/p'); do unset "$v"; done
@@ -41,7 +42,7 @@ line() { printf '%s\n' "$OUT" | grep -E "^  $1 " || true; }
 cnt() { grep -c "^$1=" "$2" || true; }
 
 echo "Syntax"
-check "config.sh parses" 'bash -n "$ROOT/docs/sprintbias/scripts/config.sh"'
+check "config.sh parses" 'bash -n "$SB_SRC/docs/sprintbias/scripts/config.sh"'
 
 echo "show"
 sb config show
@@ -225,11 +226,11 @@ sb config
 check "bare config needs a terminal: exit 1" '[ "$RC" = 1 ] && [[ "$OUT" == *"needs a terminal"* && "$OUT" == *"config set"* ]]'
 # Guards: the walk's "(tier default)" choice stores no pin, so a one-run
 # -c/-g switch never warns about a model the person did not choose.
-eval "$(sed -n '/^walk_model_value() {/,/^}/p' "$ROOT/docs/sprintbias/scripts/config.sh")"
+eval "$(sed -n '/^walk_model_value() {/,/^}/p' "$SB_SRC/docs/sprintbias/scripts/config.sh")"
 check "walk choice [1] (claude tier default) saves MODEL_DEFAULT empty" '[ -z "$(walk_model_value 1 opus claude-opus-5-5 claude-sonnet-5-5)" ]'
 check "walk choice [1] (grok tier default) saves MODEL_DEFAULT empty"   '[ -z "$(walk_model_value 1 grok-4.5 grok-4)" ]'
 check "walk choice [3] saves its id"                                    '[ "$(walk_model_value 3 opus claude-opus-5-5 claude-sonnet-5-5)" = claude-sonnet-5-5 ]'
-check "the walk saves through walk_model_value"                         'grep -q "new_model=\"\$(walk_model_value" "$ROOT/docs/sprintbias/scripts/config.sh"'
+check "the walk saves through walk_model_value"                         'grep -q "new_model=\"\$(walk_model_value" "$SB_SRC/docs/sprintbias/scripts/config.sh"'
 sb config --help
 check "--help lists show / set / models"     '[ "$RC" = 0 ] && [[ "$OUT" == *"config show"* && "$OUT" == *"config set"* && "$OUT" == *"config models"* ]]'
 sb config bogus

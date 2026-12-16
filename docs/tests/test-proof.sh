@@ -23,14 +23,15 @@
 # Sandboxed in a temp dir with a stub CLI; no live AI. Discovered by run-all.sh.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh" --stub  # the shared AI stub: stub_result, STUB_LIB
 
 PASS=0
 FAIL=0
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
-WORK="$REPO/docs/sprintbias/scripts/work.sh"
+WORK="$SB_SRC/docs/sprintbias/scripts/work.sh"
 # shellcheck source=/dev/null
-source "$REPO/docs/sprintbias/lib.sh"
+source "$SB_SRC/docs/sprintbias/lib.sh"
 
 assert_contains() {
     if grep -qF -- "$3" <<<"$2"; then
@@ -67,7 +68,7 @@ trap '[ -n "$SANDBOX" ] && rm -rf "$SANDBOX"' EXIT
 # decision_inputs: what create-task needs to file the person's decision task.
 decision_inputs() {
     mkdir -p "$SANDBOX/docs/sprintbias"
-    cp "$REPO/docs/tasks/.TEMPLATE-task.md" "$SANDBOX/docs/tasks/.TEMPLATE-task.md"
+    cp "$SB_SRC/docs/tasks/.TEMPLATE-task.md" "$SANDBOX/docs/tasks/.TEMPLATE-task.md"
     printf 'TASK_ID=200\nPLAN_ID=1\n' \
         > "$SANDBOX/docs/sprintbias.state"
 }
@@ -111,7 +112,7 @@ echo "=== test-proof.sh ==="
 
 echo "Test 1: the rule states the loop and its proof format passes has_proof"
 rule="$(sprintbias_proof_rule)"
-testmd="$(cat "$REPO/docs/sprintbias/guides/test.md")"
+testmd="$(cat "$SB_SRC/docs/sprintbias/guides/test.md")"
 # Task 570: the loop's judgment lives in test.md; the rule names the steps and
 # the output contract, and points at test.md through the test policy line.
 assert_contains "Rule carries the test policy line" "$rule" "$(sprintbias_policy test)"
@@ -195,11 +196,11 @@ assert_missing "Rule carries no edge-case class list" "$rule" "Empty, one, many,
 loop_phrase="build, test, adjust, resolve, fix, submit, in that order"
 assert_contains "Rule names the six steps in order" "$rule" "$loop_phrase"
 # Work's worker (#888): the manual and help name the harness proof instead.
-assert_contains "Manual names the harness proof and its repair round" "$(tr '\n' ' ' < "$REPO/DOCUMENTATION.md")" "runs the task's **Tests** as the harness proof and sends a failure back for one repair round"
-assert_contains "work help: each targeted check as its piece is built" "$(tr '\n' ' ' < "$REPO/docs/sprintbias/help/work.md")" "as soon as its piece is built"
+assert_contains "Manual names the harness proof and its repair round" "$(tr '\n' ' ' < "$SB_SRC/DOCUMENTATION.md")" "runs the task's **Tests** as the harness proof and sends a failure back for one repair round"
+assert_contains "work help: each targeted check as its piece is built" "$(tr '\n' ' ' < "$SB_SRC/docs/sprintbias/help/work.md")" "as soon as its piece is built"
 # Task 713: the manual's Test loop is one line that names the steps and
 # points at test.md, the one home of how each step runs.
-manual_loop="$(sed -n '/^\*\*Test loop\*\* (every worker)/,/^$/p' "$REPO/DOCUMENTATION.md" | tr '\n' ' ')"
+manual_loop="$(sed -n '/^\*\*Test loop\*\* (every worker)/,/^$/p' "$SB_SRC/DOCUMENTATION.md" | tr '\n' ' ')"
 assert_contains "Manual Test loop points at test.md" "$manual_loop" "docs/sprintbias/guides/test.md"
 assert_missing "Manual restates no loop step" "$manual_loop" "Build the smallest"
 fmt="**Proof**: YYYY-MM-DD · <targeted test commands> · pass"
@@ -217,10 +218,10 @@ printf '# Task 1: x\n\n## Notes\n\n%s` %s `%s about fences\n\n## Completed\n\n%s
 assert_true "Proof counts after a backticked fence quote in Notes (#554)" sprintbias_has_proof "$tmpf"
 printf '# Task 1: x\n\n## Completed\n\n%sbash\n%s\n%s\n' "$bt" "$filled" "$bt" > "$tmpf"
 assert_true "Proof inside a real fence still does not count (#554)" \
-    bash -c 'source "$1"; ! sprintbias_has_proof "$2"' _ "$REPO/docs/sprintbias/lib.sh" "$tmpf"
+    bash -c 'source "$1"; ! sprintbias_has_proof "$2"' _ "$SB_SRC/docs/sprintbias/lib.sh" "$tmpf"
 printf '# Task 1: x\n\n## Completed\n\n~~~ `x`\n%s\n~~~\n' "$filled" > "$tmpf"
 assert_true "A tilde fence's info string may hold a backtick (#554)" \
-    bash -c 'source "$1"; ! sprintbias_has_proof "$2"' _ "$REPO/docs/sprintbias/lib.sh" "$tmpf"
+    bash -c 'source "$1"; ! sprintbias_has_proof "$2"' _ "$SB_SRC/docs/sprintbias/lib.sh" "$tmpf"
 fence_kinds="$(printf '%s\n' "$bt" "  ${bt}bash" "~~~~" "${bt} \`x\`" "\`\` not" "text" \
     | awk "$SPRINTBIAS_AWK_FENCE"'{ printf "%d", sb_fence($0) }')"
 assert_true "sb_fence reads fence, indented fence, tildes, backtick info, short run, text (#554)" \
@@ -236,33 +237,33 @@ assert_true "An unclosed fence inside a longer fence leaves the proof counted (#
 printf '# Task 1: x\n\n## Completed\n\n%s\n%s\n%s\n%s\n%s\n' \
     "$bt4" "$bt" "$filled" "$bt" "$bt4" > "$tmpf"
 assert_true "A proof between inner fences of a longer fence does not count (#554 breaker)" \
-    bash -c 'source "$1"; ! sprintbias_has_proof "$2"' _ "$REPO/docs/sprintbias/lib.sh" "$tmpf"
+    bash -c 'source "$1"; ! sprintbias_has_proof "$2"' _ "$SB_SRC/docs/sprintbias/lib.sh" "$tmpf"
 printf '# Task 1: x\n\n## Completed\n\n~~~\n%s\n%s\n~~~\n' "$bt" "$filled" > "$tmpf"
 assert_true "A backtick line inside a tilde fence does not close it (#554 breaker)" \
-    bash -c 'source "$1"; ! sprintbias_has_proof "$2"' _ "$REPO/docs/sprintbias/lib.sh" "$tmpf"
+    bash -c 'source "$1"; ! sprintbias_has_proof "$2"' _ "$SB_SRC/docs/sprintbias/lib.sh" "$tmpf"
 printf '# Task 1: x\n\n## Completed\n\n%s\n%sbash\n%s\n%s\n' "$bt" "$bt" "$filled" "$bt" > "$tmpf"
 assert_true "An info-string line inside a fence does not close it (#554 breaker)" \
-    bash -c 'source "$1"; ! sprintbias_has_proof "$2"' _ "$REPO/docs/sprintbias/lib.sh" "$tmpf"
+    bash -c 'source "$1"; ! sprintbias_has_proof "$2"' _ "$SB_SRC/docs/sprintbias/lib.sh" "$tmpf"
 printf '# Task 1: x\r\n\r\n## Completed\r\n\r\n%s\r\nx\r\n%s  \r\n%s\r\n' "$bt" "$bt" "$filled" > "$tmpf"
 assert_true "A CRLF closing fence with trailing spaces closes (#554 breaker)" sprintbias_has_proof "$tmpf"
 # The task index reads proof the same way.
 idxd="$(mktemp -d)"; mkdir -p "$idxd/docs/tasks/review"
 printf '# Task 9: x\n\n## Notes\n\n%s` %s `%s about fences\n\n## Completed\n\n%s\n' \
     "$bt" "$bt" "$bt" "$filled" > "$idxd/docs/tasks/review/9-x.md"
-idx_proof="$(cd "$idxd" && bash -c 'source "$1" 2>/dev/null; sprintbias_task_index_build; echo "${SPRINTBIAS_IDX_PROOF[9]:-0}"' _ "$REPO/docs/sprintbias/lib.sh")"
+idx_proof="$(cd "$idxd" && bash -c 'source "$1" 2>/dev/null; sprintbias_task_index_build; echo "${SPRINTBIAS_IDX_PROOF[9]:-0}"' _ "$SB_SRC/docs/sprintbias/lib.sh")"
 assert_true "The task index counts that proof too (#554)" [ "$idx_proof" = 1 ]
 printf '# Task 9: x\r\n\r\n## Test log\r\n\r\n%s\r\n%s\r\n%s\r\n\r\n## Completed\r\n\r\n%s\r\n' \
     "$bt4" "$bt" "$bt4" "$filled" > "$idxd/docs/tasks/review/9-x.md"
-idx_proof="$(cd "$idxd" && bash -c 'source "$1" 2>/dev/null; sprintbias_task_index_build; echo "${SPRINTBIAS_IDX_PROOF[9]:-0}"' _ "$REPO/docs/sprintbias/lib.sh")"
+idx_proof="$(cd "$idxd" && bash -c 'source "$1" 2>/dev/null; sprintbias_task_index_build; echo "${SPRINTBIAS_IDX_PROOF[9]:-0}"' _ "$SB_SRC/docs/sprintbias/lib.sh")"
 assert_true "The task index reads a CRLF report fence holding an unclosed fence (#554 breaker)" [ "$idx_proof" = 1 ]
-cp -R "$REPO/docs/sprintbias" "$idxd/docs/sprintbias"
+cp -R "$SB_SRC/docs/sprintbias" "$idxd/docs/sprintbias"
 st_out="$(bash "$idxd/docs/sprintbias/scripts/status-task.sh" 9 2>&1 || true)"
 assert_contains "status <id> shows that proof (#554 breaker)" "$st_out" "2026-10-08"
 # Task 451: the result field (after the last ' · ') starts with the word
 # pass, and the line counts anywhere after ## Completed — through the live
 # reader, the task index and status <id> alike.
-no_proof() { bash -c 'source "$1"; ! sprintbias_has_proof "$2"' _ "$REPO/docs/sprintbias/lib.sh" "$1"; }
-idx_of() { (cd "$idxd" && bash -c 'source "$1" 2>/dev/null; sprintbias_task_index_build; echo "${SPRINTBIAS_IDX_PROOF[9]:-0}"' _ "$REPO/docs/sprintbias/lib.sh"); }
+no_proof() { bash -c 'source "$1"; ! sprintbias_has_proof "$2"' _ "$SB_SRC/docs/sprintbias/lib.sh" "$1"; }
+idx_of() { (cd "$idxd" && bash -c 'source "$1" 2>/dev/null; sprintbias_task_index_build; echo "${SPRINTBIAS_IDX_PROOF[9]:-0}"' _ "$SB_SRC/docs/sprintbias/lib.sh"); }
 t9="$idxd/docs/tasks/review/9-x.md"
 for res in 'pass' 'pass.' 'pass (90)' 'pass (76 passed)' 'pass. Re-ran after the fix.' 'PASS (breaker re-run)'; do
     line="**Proof**: 2026-10-11 · bash docs/tests/t.sh · $res"
@@ -344,7 +345,7 @@ assert_true "green proof: the suite ran once" [ "$(grep -c ran-ok "$SANDBOX/docs
 with_tests none
 out="$(run_exec)"
 assert_file "Tests none: lands in review/" "$SANDBOX/$R100"
-assert_true "Tests none: unproven" bash -c 'source "$1"; ! sprintbias_has_proof "$2"' _ "$REPO/docs/sprintbias/lib.sh" "$SANDBOX/$R100"
+assert_true "Tests none: unproven" bash -c 'source "$1"; ! sprintbias_has_proof "$2"' _ "$SB_SRC/docs/sprintbias/lib.sh" "$SANDBOX/$R100"
 assert_contains "Tests none: recap names the proof command with <cmd>" "$out" "#100 $SPRINTBIAS_UNPROVEN_LABEL → ./sprint.sh proof 100 \"<cmd>\""
 
 D100="docs/tasks/doing/100-original.md"
@@ -372,7 +373,7 @@ out="$(run_exec)"
 assert_contains "sent back: the stale proof is dropped" "$out" "dropped its earlier pass's **Proof**: line"
 assert_contains "sent back: the runner re-proves it" "$out" "▸ Proof: running"
 assert_file "sent back, failing Tests: held in doing/ (#888)" "$SANDBOX/$D100"
-assert_true "sent back, failing Tests: unproven" bash -c 'source "$1"; ! sprintbias_has_proof "$2"' _ "$REPO/docs/sprintbias/lib.sh" "$SANDBOX/$D100"
+assert_true "sent back, failing Tests: unproven" bash -c 'source "$1"; ! sprintbias_has_proof "$2"' _ "$SB_SRC/docs/sprintbias/lib.sh" "$SANDBOX/$D100"
 assert_contains "sent back: the recap names it" "$out" "Held: #100 its **Tests** failed"
 
 echo "Test 3c (#584): landing tidies ## Completed"
@@ -473,7 +474,7 @@ echo "Test 8 (#889): the harness proof leaves the whole-codebase suite to the pl
 # A board whose TEST_SUITE is docs/tests/suite.sh; suite.sh and ok.sh log each run and its arguments.
 PB="$(mktemp -d)"
 mkdir -p "$PB/docs/tasks"/{doing,review,done} "$PB/docs/tests" "$PB/docs/tmp"
-cp -R "$REPO/docs/sprintbias" "$PB/docs/sprintbias"; cp "$REPO/sprint.sh" "$PB/sprint.sh"
+cp -R "$SB_SRC/docs/sprintbias" "$PB/docs/sprintbias"; cp "$SB_SRC/sprint.sh" "$PB/sprint.sh"
 printf 'TEST_SUITE=bash docs/tests/suite.sh\n' > "$PB/docs/sprintbias.conf"
 printf '#!/usr/bin/env bash\necho "suite $*" >> docs/tmp/runs\n' > "$PB/docs/tests/suite.sh"
 printf '#!/usr/bin/env bash\necho "ok $*" >> docs/tmp/runs\n' > "$PB/docs/tests/ok.sh"

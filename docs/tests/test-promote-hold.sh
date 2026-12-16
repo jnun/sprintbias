@@ -8,6 +8,7 @@
 # (Split from test-promote.sh so each runs under a minute.)
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 # The breaker before sign-off has its own test (test-edge-cases.sh); these
 # fixtures check the shell gates, so it stays off here.
 export SPRINTBIAS_BREAK=off
@@ -24,8 +25,7 @@ export SPRINTBIAS_BREAK=off NO_COLOR=1
 
 PASS=0
 FAIL=0
-ROOT="$(cd "$SPRINTBIAS_SRC/../.." && pwd)"
-SB="$ROOT/docs/sprintbias"
+SB="$SB_SRC/docs/sprintbias"
 
 ok()  { echo "  PASS: $1"; PASS=$((PASS + 1)); }
 bad() { echo "  FAIL: $1"; FAIL=$((FAIL + 1)); }

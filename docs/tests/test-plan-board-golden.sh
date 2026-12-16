@@ -16,7 +16,7 @@ unset SPRINTBIAS_FAST
 
 echo "=== test-plan-board-golden.sh ==="
 
-FIXTURE="$SPRINTBIAS_SRC/../tests/fixtures/plan-board"
+FIXTURE="$(cd "$(dirname "$0")" && pwd)/fixtures/plan-board"
 GOLDEN="$FIXTURE/clean.golden"
 setup
 cp "$SPRINTBIAS_SRC/../../sprint.sh" "$TMPDIR/sprint.sh"

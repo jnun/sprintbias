@@ -162,7 +162,7 @@ on its own), `## Signoff (human)`, `## Test log` (command, failing
 test, error excerpt), and `## Completed`, which ends with the proof line.
 
 **Test loop** (every worker): check each piece as it is built, fix what fails,
-end the session; `work` then runs the task's **Tests** as the harness proof and sends a failure back for one repair round.
+end the session; `work` then runs the task's **Tests** as the harness proof and sends a failure back for one repair round; a failure on missing local setup (an unset variable, `command not found`) holds the task in doing/ with that line named, for you to set up and rerun with `./sprint.sh proof <id>`; a failure that names only files another member of its plan (in review/ or done/) changed files a fix on that member and holds the task in doing/ (`held: fix #N on #B`, the fix added to its **Depends on**) until the fix is in review. `work <id>` on a held task proves it first and starts a session only if it still fails.
 `docs/sprintbias/guides/test.md` (## Test loop, ## Edge cases) says how.
 
 ## The pipeline
@@ -235,7 +235,8 @@ Each run writes a journal, `docs/tmp/run-*.jsonl`, its events listed beside `spr
 ## Crew
 
 Crew is for members with different powers (production, credentials) or
-sessions you steer; `work plan:N` runs a plan of clear tasks in parallel. Each
+sessions you steer. A plan run (`work plan:N`) of clear tasks is
+parallel by default (2 jobs; `--steady` runs one task at a time). Each
 `docs/crew/<name>.md` holds a member's role, reads, lane and report (`help crew`).
 Every member works by these:
 
@@ -289,8 +290,9 @@ environments. Its **`## Policy`** lines (**Build:**, **Test:**, **Audit:**) name
 its rule docs, which win over the defaults in `docs/sprintbias/guides/`. Only a
 person changes a rule: a correction settled in chat becomes a line there.
 `Check:` lines name fast commands that `work` runs as each task lands and `ship`
-runs before Tests. `profile` refreshes the map; a new project's stack goes in
-its **Build:** guide.
+runs before Tests; `profile` offers each fast check the project already has as
+one, written once you confirm. `profile` refreshes the map; a new project's
+stack goes in its **Build:** guide.
 
 **Standards are a loop.** Every design call follows a written rule in
 `docs/guides/` or `docs/designs/`: follow it, improve it, or write one from

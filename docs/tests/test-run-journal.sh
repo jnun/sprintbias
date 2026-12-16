@@ -8,6 +8,7 @@
 # round trip).
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh" --stub  # the shared AI stub: stub_result, STUB_LIB
 
 PASS=0
@@ -79,8 +80,8 @@ cp "$BIN/claude" "$BIN/grok"
 
 B="$TMP/board"
 mkdir -p "$B/docs/sprintbias" "$B/docs/tasks"/{backlog,next,doing,review,done,blocked} "$B/docs/tmp" "$B/docs/plans"
-cp -R "$ROOT/docs/sprintbias/." "$B/docs/sprintbias/"
-cp "$ROOT/sprint.sh" "$B/sprint.sh"
+cp -R "$SB_SRC/docs/sprintbias/." "$B/docs/sprintbias/"
+cp "$SB_SRC/sprint.sh" "$B/sprint.sh"
 rm -f "$B/docs/sprintbias.local.conf"
 (cd "$B" && git init -q && echo 'echo hi' > app.sh)
 unset SPRINTBIAS_FAST SPRINTBIAS_CONFIG_FILE SPRINTBIAS_CONFIG_LOCAL_FILE SPRINTBIAS_BREAK SPRINTBIAS_PROVIDER \
@@ -333,9 +334,9 @@ check "…and journals skipped" \
 # ── 5. Round trip: every event the code writes is in the manual ──────
 echo "-- round trip: the event list beside sprintbias_journal names every event"
 # The schema lives beside the writer (task 713); the manual points at it.
-section="$(sed -n "/^: <<'EVENTS'/,/^_SB_JOURNAL=/p" "$ROOT/docs/sprintbias/lib.sh")"
-check "the manual points at the event list" 'grep -q "listed beside \`sprintbias_journal\`" "$ROOT/DOCUMENTATION.md"'
-events="$(grep -rhE 'sprintbias_journal [a-z_]+' "$ROOT/docs/sprintbias" | grep -vE '^[[:space:]]*#' \
+section="$(sed -n "/^: <<'EVENTS'/,/^_SB_JOURNAL=/p" "$SB_SRC/docs/sprintbias/lib.sh")"
+check "the manual points at the event list" 'grep -q "listed beside \`sprintbias_journal\`" "$SB_SRC/DOCUMENTATION.md"'
+events="$(grep -rhE 'sprintbias_journal [a-z_]+' "$SB_SRC/docs/sprintbias" | grep -vE '^[[:space:]]*#' \
     | grep -oE 'sprintbias_journal [a-z_]+' | awk '{print $2}' | sort -u)
 session_started
 session_ended"
@@ -349,7 +350,7 @@ done
 check "the event list names task_waiting's reasons" 'grep -q "files" <<<"$section" && grep -q "deps" <<<"$section"'
 check "the event list names the resume and repair steps" 'grep -q "resume" <<<"$section" && grep -q "repair" <<<"$section"'
 # Polish (#686, #694): every key a call writes is named too, not only the event.
-keys="$(grep -rhE 'sprintbias_journal [a-z_]+ ' "$ROOT/docs/sprintbias" | grep -vE '^[[:space:]]*#' \
+keys="$(grep -rhE 'sprintbias_journal [a-z_]+ ' "$SB_SRC/docs/sprintbias" | grep -vE '^[[:space:]]*#' \
     | grep -oE '(^|[ {:+])(task|mode|reason|batch|dest|outcome|rc|note|decision|folder|proof|log|parent|joined|age|question|pid|count|parallel|jobs|plan|step|result|seconds) ' \
     | tr -d ' {:+' | sort -u)"
 for key in $keys; do

@@ -16,6 +16,7 @@
 # Discovered by run-all.sh (test-*.sh). Dev-only (does not ship).
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 source "$(cd "$(dirname "$0")" && pwd)/lib-work-pipeline.sh"
 
 echo "=== test-work-cost-plan.sh ==="
@@ -120,7 +121,7 @@ set -euo pipefail
 PASS=0
 FAIL=0
 REPO="$ROOT"
-WORK="$REPO/docs/sprintbias/scripts/work.sh"
+WORK="$SB_SRC/docs/sprintbias/scripts/work.sh"
 
 BOARD=$(mktemp -d)
 trap 'rm -rf "$BOARD"' EXIT
@@ -148,7 +149,7 @@ echo "=== work plan N ==="
 
 # The queue helper, pulled verbatim from work.sh (and _routed_to from work-lib.sh): only plan 71's member queues.
 # shellcheck source=/dev/null
-source "$REPO/docs/sprintbias/lib.sh"
+source "$SB_SRC/docs/sprintbias/lib.sh"
 eval "$(awk '/^_queue_files\(\) \{/{g=1} g{print} g&&/^\}/{exit}' "$WORK")"
 eval "$(awk '/^_routed_to\(\) \{/{g=1} g{print} g&&/^\}/{exit}' "$(dirname "$WORK")/work-lib.sh")"
 NEXT_DIR=docs/tasks/next PLAN_ID=71 _PLAN_MEMBERS=" 7102 "

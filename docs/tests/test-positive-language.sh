@@ -12,11 +12,12 @@
 # Pure text checks; no live AI. Discovered by run-all.sh.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 PASS=0
 FAIL=0
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-SB="$ROOT/docs/sprintbias"
+SB="$SB_SRC/docs/sprintbias"
 
 ok()  { echo "  PASS: $1"; PASS=$((PASS + 1)); }
 bad() { echo "  FAIL: $1"; FAIL=$((FAIL + 1)); }
@@ -309,7 +310,7 @@ files=()
 while IFS= read -r p; do files+=("$p"); done < <(
     find "$SB/ai" "$SB/guides" "$SB/help" -type f -name '*.md' | sort
     find "$SB/scripts" -type f -name '*.sh' | sort
-    printf '%s\n' "$SB/lib.sh" "$ROOT/DOCUMENTATION.md" "$ROOT/GETSTARTED.md"
+    printf '%s\n' "$SB/lib.sh" "$SB_SRC/DOCUMENTATION.md" "$SB_SRC/GETSTARTED.md"
 )
 if [ "${#files[@]}" -gt 20 ]; then ok "scope found ${#files[@]} files"; else bad "scope found ${#files[@]} files"; fi
 if out="$(scan "${files[@]}")"; then

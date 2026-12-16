@@ -8,11 +8,12 @@
 # CLI, both in a temp project; no live AI. Discovered by run-all.sh.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 PASS=0
 FAIL=0
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-SB="$ROOT/docs/sprintbias"
+SB="$SB_SRC/docs/sprintbias"
 SCRIPT="$SB/scripts/plan-think.sh"
 
 ok()  { echo "  PASS: $1"; PASS=$((PASS + 1)); }
@@ -210,7 +211,7 @@ for f in "$SB/guides/build.md" "$ROOT/CLAUDE.md"; do
 done
 
 echo "Manual"
-has   "manual: correction becomes a policy line" "$(cat "$ROOT/DOCUMENTATION.md")" "a correction settled in chat becomes a line there"
+has   "manual: correction becomes a policy line" "$(cat "$SB_SRC/DOCUMENTATION.md")" "a correction settled in chat becomes a line there"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

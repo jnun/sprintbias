@@ -1499,11 +1499,44 @@ _sprintbias_plan_member_last() {
     return 0
 }
 
+# _sprintbias_plan_test_tests CMDS SUITE -> the test task's **Tests** value: each member command
+# (one per line in CMDS), then SUITE, comma-separated.
+_sprintbias_plan_test_tests() {
+    printf '%s\n' "$1" ${2:+"$2"} | awk 'NF' | paste -sd, - | sed 's/,/, /g'
+}
+
+# _sprintbias_proof_names FILE TESTS -> 0 when FILE's passing Proof line names every command in
+# TESTS (a **Tests** value, ", "-separated), compared as _sprintbias_cmd_key reads them.
+_sprintbias_proof_names() {
+    local line c nl=$'\n' have=$'\n' _sb_key
+    line=$(LC_ALL=C awk "$SPRINTBIAS_AWK_FENCE$SPRINTBIAS_AWK_PROOF"'
+        sb_fence($0, fence) { fence = !fence; next }
+        fence { next }
+        /^## Completed[[:space:]]*$/ { inc = 1; next }
+        inc && sb_proof($0) { print; exit }' "$1" 2>/dev/null)
+    [ -n "$line" ] || return 1
+    line="${line// · /; }"
+    while IFS= read -r c; do
+        _sprintbias_cmd_key_v "$c"; have="$have$_sb_key$nl"
+    done <<EOT
+${line//; /$nl}
+EOT
+    while IFS= read -r c; do
+        [ -n "$c" ] || continue
+        _sprintbias_cmd_key_v "$c"
+        case "$have" in *"$nl$_sb_key$nl"*) ;; *) return 1 ;; esac
+    done <<EOT
+${2//, /$nl}
+EOT
+    return 0
+}
+
 # sprintbias_plan_ensure_test_task PLAN_FILE -> create (next/, **Status: READY**, listed last)
 # or refresh the plan's test task, and print its path. Its **Depends on** names every other
 # member but person work; its **Tests**, each member's targeted **Tests** once in dependency
 # order (sprintbias_plan_test_cmds), then the full suite. A refresh that changes either sends a
-# landed test task back to next/ with its Proof line cleared. A plan with no targeted test and
+# landed test task back to next/ with its Proof line cleared, unless that Proof line already
+# names every command in the new **Tests**. A plan with no targeted test and
 # no suite gets none; a test task in done/ is left as it is.
 sprintbias_plan_ensure_test_task() {
     local plan="$1" pid title tt tid cmds suite tests deps today old changed=0 dw
@@ -1517,7 +1550,7 @@ sprintbias_plan_ensure_test_task() {
         [ -z "$tt" ] || printf '%s' "$tt"
         return 0
     fi
-    tests=$(printf '%s\n' "$cmds" ${suite:+"$suite"} | awk 'NF' | paste -sd, - | sed 's/,/, /g')
+    tests=$(_sprintbias_plan_test_tests "$cmds" "$suite")
     if [ -z "$tt" ]; then
         title=$(grep -m1 '^# ' "$plan" 2>/dev/null | sed 's/^# *//; s/^Plan [0-9]*: *//')
         tt=$(sprintbias_new_task "Tests for plan $pid: $title") || return 1
@@ -1564,11 +1597,13 @@ EOT
     old=$(sprintbias_meta_value "$tt" "Depends on")
     [ "$old" = "$deps" ] || { _sprintbias_write_field "$tt" "Depends on" "$deps"; changed=1; }
     # A reorder alone (a fix task landing moves its command in dependency order) writes the
-    # new order but leaves a landed test task where it is: the same commands passed.
+    # new order but leaves a landed test task where it is: the same commands passed. So does a
+    # new command its Proof line already names: the green run ran it.
     old=$(sprintbias_task_tests "$tt")
     if [ "$old" != "$tests" ]; then
         _sprintbias_write_field "$tt" "Tests" "$tests"
-        [ "$(printf '%s\n' "${old//, /$'\n'}" | sort)" = "$(printf '%s\n' "${tests//, /$'\n'}" | sort)" ] || changed=1
+        [ "$(printf '%s\n' "${old//, /$'\n'}" | sort)" = "$(printf '%s\n' "${tests//, /$'\n'}" | sort)" ] \
+            || _sprintbias_proof_names "$tt" "$tests" || changed=1
     fi
     _sprintbias_plan_member_last "$plan" "$tid"
     case "$tt" in docs/tasks/review/*)
@@ -1670,20 +1705,30 @@ _sprintbias_tick_done() {
          on { sub(/^- \[ \]/, "- [x]") } { print }' "$1" > "$1.tmp" && mv "$1.tmp" "$1"
 }
 
+# sprintbias_fix_to_next PATH -> move a backlog/ fix task the fix pass filed to next/, stamped
+# **Status: READY** (the fix pass wrote its Problem and Done when), and print its new path. A
+# plan run's fixes join the run this way: the test task's and the landing steps'.
+sprintbias_fix_to_next() {
+    local to="docs/tasks/next/${1##*/}"
+    grep -q '^\*\*Status: READY\*\*' "$1" || printf '\n## Questions\n\n**Status: READY**\n' >> "$1"
+    move_file "$1" "$to"
+    printf '%s' "$to"
+}
+
 # sprintbias_plan_test_run FILE -> run the plan's test task FILE, from the project root. Its
 # member commands run once each (sprintbias_plan_test_cmds), the commands that failed last round
 # first; a failure reruns alone once, and a pass on that rerun is flaky, which counts as a
 # failure. Each run stops at TEST_TIMEOUT. The full suite runs once, last, only when every member
 # command passed. All green: Done when ticked, ## Completed with the Proof line naming every
 # command run, and the plan's stamp (sprintbias_plan_test_stamp). Any failure: one fix-pass
-# round on the plan (sprintbias_fix_pass); each fix and research task joins **Depends on**, a fix
-# in backlog/ moves to next/ stamped READY, the failed commands are kept for the next run, and
-# FILE goes back to next/. Sets SB_PT_FIXES (fix task paths now in next/), SB_PT_RESEARCH (ids)
+# round on the plan (sprintbias_fix_pass); each fix and research task joins **Depends on**, each
+# fix's command joins **Tests**, a fix in backlog/ moves to next/ stamped READY, the failed
+# commands are kept for the next run, and FILE goes back to next/. Sets SB_PT_FIXES (fix task paths now in next/), SB_PT_RESEARCH (ids)
 # and SB_PT_FAILED (how many commands failed). Returns 0 green, 1 failures sent to the fix
 # pass, 3 when the fix pass passed round 10 (the run ends), 2 no plan or nothing to run.
 sprintbias_plan_test_run() {
     local file="$1" tid pid plan cmds suite skey failed_f order c n=0 how ran="" log
-    local fails=() among mid path fprc=0 id deps today ids="" moved entries="" _sb_key
+    local fails=() among mid path fprc=0 id deps today ids="" entries="" _sb_key
     SB_PT_FIXES=""; SB_PT_RESEARCH=""; SB_PT_FAILED=0
     tid=$(task_id "$file")
     pid=$(sprintbias_meta_value "$file" "From plan"); pid="${pid//[^0-9]/}"
@@ -1759,10 +1804,7 @@ EOT
         ids="$ids $id"
         case " $SB_PT_RESEARCH " in *" $id "*) continue ;; esac
         path=$(sprintbias_task_path "$id" 2>/dev/null) || continue
-        case "$path" in docs/tasks/backlog/*)
-            grep -q '^\*\*Status: READY\*\*' "$path" || printf '\n## Questions\n\n**Status: READY**\n' >> "$path"
-            moved="docs/tasks/next/${path##*/}"; move_file "$path" "$moved"; path="$moved" ;;
-        esac
+        case "$path" in docs/tasks/backlog/*) path=$(sprintbias_fix_to_next "$path") ;; esac
         case "$path" in docs/tasks/next/*) SB_PT_FIXES="${SB_PT_FIXES:+$SB_PT_FIXES }$path" ;; esac
     done
     deps=$(sprintbias_meta_value "$file" "Depends on")
@@ -1773,6 +1815,9 @@ EOT
         deps="${deps:+$deps, }$id"
     done
     [ -z "$deps" ] || _sprintbias_write_field "$file" "Depends on" "$deps"
+    # Each fix's command joins **Tests** in the same step, so the field names what the next run runs.
+    c=$(_sprintbias_plan_test_tests "$(sprintbias_plan_test_cmds "$plan")" "$suite")
+    [ "$c" = "$(sprintbias_task_tests "$file")" ] || _sprintbias_write_field "$file" "Tests" "$c"
     sprintbias_add_test_log "$file" "- $today · $SB_PT_FAILED command(s) failed: ${entries:-none filed}"
     sprintbias_write_proof "$file" clear
     case "$file" in docs/tasks/next/*) ;; *) move_file "$file" "docs/tasks/next/${file##*/}" ;; esac

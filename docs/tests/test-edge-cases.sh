@@ -31,7 +31,7 @@ has "round trips"                 "$F" "what the real tools people use emit"
 has "again and after"             "$F" "Again and after: run twice"
 has "empty, one, many, malformed" "$F" "Empty, one, many, malformed."
 has "neighbors"                   "$F" "Neighbors: other code that reads or writes the same data"
-GC="$(cd "$REPO" && bash -c 'source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/gate-lib.sh
+GC="$(cd "$REPO" && bash -c 'source src/docs/sprintbias/lib.sh; source src/docs/sprintbias/scripts/gate-lib.sh
     SPRINTBIAS_GATE_ORIENT=""; SPRINTBIAS_GATE_SPRINT_BLOCK=""; sprintbias_gate_contract T.md' 2>/dev/null)"
 is  "gate: no edge-case line" "$(count_of "$GC" "$FRAG_HEAD")" "0"
 is  "gate: test policy line once" "$(count_of "$GC" "$POLICY")" "1"

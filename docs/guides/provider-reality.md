@@ -4,7 +4,7 @@ Living list of **known knowns** and **known unknowns** for dual-provider
 SprintBias (Claude Code + Grok Build): tools, subagents, models, spine, and
 install. Later real-project work should not re-derive the same fog.
 
-**This guide lives in `docs/guides/` (repo-only, not mirrored into `src/`).**
+**This guide lives in `docs/guides/` (repo-only, never in `src/`).**
 It is maintainer / agent truth for *this* repo’s dual-provider edges. Installed
 projects never receive it.
 
@@ -55,7 +55,7 @@ the burn log; **this guide is the living home**.
 | KK-04 | Explicit `MODE=exec` / `MODE=emit` (or `SPRINTBIAS_MODE`) overrides auto-detect | RESOLVED — works | Operators can force path. #852: exec strips the agent-session markers (`SPRINTBIAS_AGENT_MARKERS` + `CLAUDE_CODE_ENTRYPOINT`) from the child CLI in `_sprintbias_session`, so a nested Claude Code starts fresh; `test-ai-stub.sh` |
 | KK-05 | Interactive chat needs profile + real TTY | RESOLVED — works | `claude` and `grok` only today |
 | KK-06 | Shipping AI pointers stay minimal; Grok loads `CLAUDE.md` / `AGENTS.md` | RESOLVED — works | No mandatory `GROK.md` |
-| KK-07 | Dual tree: edit `docs/` → `./release.sh` → `src/` | RESOLVED — works | Hand-copy is wrong |
+| KK-07 | Dual tree: edit `src/` → `./release.sh` → `docs/` (the installed copy) | RESOLVED — works | Hand-copy is wrong; a release stops on a hand change to the installed copy |
 | KK-08 | `sprintbias_load_profile` sources `cli/<CLI>.sh`, else `cli/default.sh`. The default profile passes `-p` and extra args only, folds `--append-system-prompt` into the `-p` turn (system prompt, blank line, turn), drops model, tools, budget, turn and output-format flags with one warning per shell, and has no interactive mode | RESOLVED — works | Tiers `cursor`, `openai` (`codex`) and `generic` run through it, sequentially |
 
 ### Tools (exec)
@@ -253,15 +253,15 @@ Format: `- YYYY-MM-DD — short description — disposition (NEW TASK / DEFER / 
 
 | Area | Path |
 |------|------|
-| Grok profile / tool map | `docs/sprintbias/cli/grok.sh` |
-| Claude profile | `docs/sprintbias/cli/claude.sh` |
-| Fallback profile | `docs/sprintbias/cli/default.sh` |
-| Shared helpers | `docs/sprintbias/lib.sh` |
-| Run-mark tool shell | `docs/sprintbias/scripts/tool-shell.sh` |
-| Session JSON result pick | `docs/sprintbias/scripts/result_pick.py` (`session_pick`, `emit`), `docs/sprintbias/scripts/session-result.py` |
-| Handoff hook | `docs/sprintbias/scripts/handoff.py` |
-| Capability matrix | `docs/sprintbias/guides/provider-capabilities.md` |
-| Model CLI | `docs/sprintbias/scripts/config.sh` |
+| Grok profile / tool map | `src/docs/sprintbias/cli/grok.sh` |
+| Claude profile | `src/docs/sprintbias/cli/claude.sh` |
+| Fallback profile | `src/docs/sprintbias/cli/default.sh` |
+| Shared helpers | `src/docs/sprintbias/lib.sh` |
+| Run-mark tool shell | `src/docs/sprintbias/scripts/tool-shell.sh` |
+| Session JSON result pick | `src/docs/sprintbias/scripts/result_pick.py` (`session_pick`, `emit`), `src/docs/sprintbias/scripts/session-result.py` |
+| Handoff hook | `src/docs/sprintbias/scripts/handoff.py` |
+| Capability matrix | `src/docs/sprintbias/guides/provider-capabilities.md` |
+| Model CLI | `src/docs/sprintbias/scripts/config.sh` |
 | Unit tests | `docs/tests/test-grok-provider.sh` |
 | Grok spine smoke (stub CLI) | `docs/tests/smoke-grok-spine.sh` |
 | Emit / matrix smoke | `docs/tests/test-command-matrix-smoke.sh` |

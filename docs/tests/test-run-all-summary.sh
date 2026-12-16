@@ -215,7 +215,7 @@ if [ "$RC" -eq 1 ] && [ "$(printf '%s\n' "$sum" | grep -n '^  Failed:' | cut -d:
     pass "the failures come first after the totals, the passing script is not listed, exit 1"
 else fail "the failures come first after the totals (rc=$RC)" "$sum"; fi
 printf '%s\n' "$OUT" > "$WORK/t15/suite.log"
-names="$(cd "$WORK/t15" && bash -c 'source docs/sprintbias/lib.sh && source docs/sprintbias/scripts/signoff-lib.sh && sprintbias_failing_tests "" suite.log')"
+names="$(cd "$WORK/t15" && bash -c 'source src/docs/sprintbias/lib.sh && source src/docs/sprintbias/scripts/signoff-lib.sh && sprintbias_failing_tests "" suite.log')"
 if [ "$names" = "docs/tests/test-01-hang-tree.sh, docs/tests/test-02-fail.sh, docs/tests/test-03-fail-case.sh, docs/tests/test-04-silent.sh" ]; then
     pass "sprintbias_failing_tests reads the same script FAIL names"
 else fail "sprintbias_failing_tests reads the same script FAIL names" "$names"; fi
@@ -291,10 +291,25 @@ if [ "$RC" -eq 0 ] && [ -n "$want" ] && [ "$(cat "$stamp" 2>/dev/null)" = "$want
 else fail "a green run writes the stamp holding sb_release_fingerprint (rc=$RC want=$want got=$(cat "$stamp" 2>/dev/null))" "$OUT"; fi
 run_suite "$ra" -- --list
 if [ -f "$stamp" ]; then pass "--list leaves the stamp alone"; else fail "--list leaves the stamp alone"; fi
-echo "# edit" >> "$sdir/docs/sprintbias/lib.sh"
-if [ "$(bash -c 'source "$1/docs/tests/lib-release-src.sh"; sb_release_fingerprint "$1"' _ "$sdir")" != "$want" ]; then
-    pass "a framework edit changes the fingerprint"
-else fail "a framework edit changes the fingerprint"; fi
+fp() { bash -c 'source "$1/docs/tests/lib-release-src.sh"; sb_release_fingerprint "$1"' _ "$sdir"; }
+# - fail: the suite tests src/, but an edit only to the installed copy voids a green stamp (or a src/ edit keeps it).
+mkdir -p "$sdir/docs/sprintbias"; echo "# installed" > "$sdir/docs/sprintbias/lib.sh"; echo "# installed" > "$sdir/sprint.sh"
+if [ "$(fp)" = "$want" ]; then pass "an edit only to the installed copy keeps the fingerprint"
+else fail "an edit only to the installed copy keeps the fingerprint"; fi
+echo "# edit" >> "$sdir/src/docs/sprintbias/lib.sh"
+if [ "$(fp)" != "$want" ]; then pass "a framework edit under src/ changes the fingerprint"
+else fail "a framework edit under src/ changes the fingerprint"; fi
+want1="$(fp)"; echo "# edit" >> "$sdir/src/sprint.sh"
+if [ "$(fp)" != "$want1" ]; then pass "an edit to src/sprint.sh changes the fingerprint"
+else fail "an edit to src/sprint.sh changes the fingerprint"; fi
+# - fail: a release build overlays the installed copy onto src/, so the gate's install tests the last release.
+# The real installer: sb_release_src writes the manifest through its sb_manifest_write.
+cp "$ROOT/setup.sh" "$sdir/setup.sh"
+sb="$(bash -c 'source "$1/docs/tests/lib-release-src.sh"; sb_release_src "$2"' _ "$sdir" "$WORK/relsrc" 2>&1; echo "rc=$?")"
+if [ "$sb" = "rc=0" ] && cmp -s "$WORK/relsrc/src/docs/sprintbias/lib.sh" "$sdir/src/docs/sprintbias/lib.sh" \
+   && cmp -s "$WORK/relsrc/src/sprint.sh" "$sdir/src/sprint.sh" && [ -s "$WORK/relsrc/src/.release-manifest" ]; then
+    pass "sb_release_src copies src/ as it stands, no overlay from the installed copy"
+else fail "sb_release_src copies src/ as it stands, no overlay from the installed copy" "$sb"; fi
 mkdir -p "$sdir/docs/tasks/backlog"; echo x > "$sdir/docs/tasks/backlog/1-x.md"
 want2="$(bash -c 'source "$1/docs/tests/lib-release-src.sh"; sb_release_fingerprint "$1"' _ "$sdir")"
 echo y >> "$sdir/docs/tasks/backlog/1-x.md"; echo "## Unreleased" > "$sdir/CHANGELOG.md"

@@ -7,11 +7,12 @@
 # their AI session (emit mode, so no AI runs).
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 PASS=0
 FAIL=0
-SPRINTBIAS_SRC="$(cd "$(dirname "$0")/../sprintbias" && pwd)"
-DOCS_SRC="$(cd "$(dirname "$0")/.." && pwd)"
+SPRINTBIAS_SRC="$SB_SRC/docs/sprintbias"
+DOCS_SRC="$SB_SRC/docs"
 TODAY=$(date +%Y-%m-%d)
 ROOT_TMP=$(mktemp -d)
 trap 'rm -rf "$ROOT_TMP"' EXIT

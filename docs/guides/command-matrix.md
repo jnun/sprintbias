@@ -12,7 +12,7 @@ flags, retirement), update its row in the same change; a retired name moves to
 the row is the spec: file a backlog task to bring the command back. Pure
 internals that never surface as a command need no row.
 
-**This guide lives in `docs/guides/` (repo-only, not mirrored into `src/`).**
+**This guide lives in `docs/guides/` (repo-only, never in `src/`).**
 Provider edges (tools, models, emit) live in
 [provider-reality.md](./provider-reality.md).
 
@@ -130,7 +130,7 @@ removes the file, never a stored DONE status.
 
 ### work — autonomous transform
 
-Implements only. Never `git commit`, never `./release.sh` / version bump / mirror —
+Implements only. Never `git commit`, never `./release.sh` / version bump / install —
 those stay with the developer (even when a task file names them).
 
 Command							Does
@@ -310,15 +310,15 @@ it has no registry row or help page. It is the maintainer's, run by hand. It
 differs from `./sprint.sh ship`, which takes a finished task to `done/`;
 `./release.sh` ships the framework itself to users.
 
-`./release.sh` bumps and mirrors offline; install the result with `./setup.sh
-<project>`. Publishing is optional: after the maintainer pushes `main`,
+`./release.sh` bumps and installs `src/` into this repo offline; install the
+result anywhere with `./setup.sh <project>`. Publishing is optional: after the maintainer pushes `main`,
 `./release.sh publish` reads and writes GitHub through `gh` (signed in), so
 only what is pushed to `main` can become a release. `release.sh` runs no git.
 
 Step						Who				Does
-./release.sh [patch|minor|major]	release.sh		Needs no git or GitHub. The suite gate, the mirror `docs/` → `src/`, the install gate, the bump of `src/VERSION`, and the CHANGELOG roll to `## <version> — <date>`. Ends naming `setup.sh` and the optional publish
+./release.sh [patch|minor|major]	release.sh		Needs no git or GitHub. The suite gate, the install gate, the bump of `src/VERSION`, the CHANGELOG roll to `## <version> — <date>`, and the install of `src/` into this repo's `docs/` and root files. Ends naming `setup.sh` and the optional publish
 commit and push `main`		the maintainer	Optional: review, commit the release, push `main`
-./release.sh publish		release.sh		Optional. Reads `main` on GitHub: its latest commit, `src/VERSION` and CHANGELOG. When that version has no tag yet, `gh` creates the tag `v<VERSION>` on that commit and the GitHub Release with that version's CHANGELOG section. Changes no file
+./release.sh publish		release.sh		Optional. Reads `main` on GitHub: its latest commit, `src/VERSION` and CHANGELOG. When that version has no tag yet and that commit's `src/` matches its `src/.release-manifest`, `gh` creates the tag `v<VERSION>` on that commit and the GitHub Release with that version's CHANGELOG section. Changes no file
 
 Flag / form					Does
 --dry-run					Shows what the run would do and what would block it; changes nothing. Works on both runs

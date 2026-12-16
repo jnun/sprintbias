@@ -16,18 +16,24 @@ commands also need Claude Code (`claude`) or Grok Build (`grok`).
 ## How a change reaches users
 
 ```
-docs/  ──./release.sh──▶  src/  ──./setup.sh──▶  user's project
-(edit + test here)     (distribution mirror)   (installed)
+src/  ──./release.sh──▶  docs/            (this repo: the installed copy that runs)
+src/  ──./setup.sh────▶  user's project   (installed)
+(edit + test here)
 ```
 
-- **`docs/`** is live: `./sprint.sh` runs `docs/sprintbias/scripts/` directly,
-  so a saved change works at once.
-- **`src/`** is the package `setup.sh` installs from, filled by `./release.sh`. It
-  mirrors `docs/sprintbias/` plus the root `sprint.sh`, `DOCUMENTATION.md`,
-  `GETSTARTED.md` and the `.TEMPLATE-*` files, bumps `src/VERSION`, rolls the
-  changelog, and byte-verifies the mirror. New files under `docs/sprintbias/`
-  ship automatically; edit `release.sh`'s manifest only for a new distributable
-  path elsewhere. Preview with `./release.sh --dry-run`.
+- **`src/`** is where you edit and what the tests exercise: the package
+  `setup.sh` installs from. New files under `src/docs/sprintbias/` ship
+  automatically; edit `release.sh`'s manifest only for a new distributable
+  path elsewhere.
+- **`./release.sh`** installs `src/` into this repo, exactly as `setup.sh`
+  installs a project: after its gates it bumps `src/VERSION`, rolls the
+  changelog, replaces `docs/sprintbias/`, the root `sprint.sh`,
+  `DOCUMENTATION.md`, `GETSTARTED.md` and the `.TEMPLATE-*` files from `src/`,
+  byte-checks them, and records the install in `docs/sprintbias.installed`. It
+  stops when the installed copy changed since the last release, naming each
+  file. Preview with `./release.sh --dry-run`.
+- **`docs/`** is the installed copy: `./sprint.sh` runs it, so the SprintBias
+  running a build is never the one being changed. Only a release changes it.
 - **`./setup.sh`** installs `src/` into a project. Re-running it updates the
   framework and keeps the user's work and ID counters.
 
@@ -38,14 +44,16 @@ it doesn't.
 
 | Path | Ships? | What it is |
 |------|--------|------------|
-| `docs/sprintbias/` | yes, via `release.sh` | The framework; `help/_registry` is the command catalog |
-| `sprint.sh`, `DOCUMENTATION.md`, `GETSTARTED.md` | yes, via `release.sh` | Launcher, user manual, onboarding guide |
-| `docs/*/.TEMPLATE-*` | yes, via `release.sh` | Work-item templates; `create-*.sh` reads the `docs/` copy |
-| `src/.github/` | yes, edit in `src/` | GitHub workflows and issue/PR templates; no `docs/` copy |
+| `src/docs/sprintbias/` | yes, via `setup.sh`; `release.sh` installs it here | The framework; `help/_registry` is the command catalog |
+| `src/sprint.sh`, `src/DOCUMENTATION.md`, `src/GETSTARTED.md` | yes, via `setup.sh`; `release.sh` installs it here | Launcher, user manual, onboarding guide |
+| `src/docs/*/.TEMPLATE-*` | yes, via `setup.sh`; `release.sh` installs it here | Work-item templates; `create-*.sh` reads the installed `docs/` copy |
+| `src/.github/` | yes, via `setup.sh` | GitHub workflows and issue/PR templates; no installed copy here |
+| `docs/sprintbias/`, root `sprint.sh`, `DOCUMENTATION.md`, `GETSTARTED.md`, `docs/*/.TEMPLATE-*` | no | The installed copy that runs this repo, changed only by `release.sh` |
 | `pointer_block` in `setup.sh` | yes, written at install | The one AI pointer text: `CLAUDE.md` and `AGENTS.md` (Cursor, Windsurf and Copilot read `AGENTS.md`) |
 | Everything else under `docs/` (`tasks/`, `plans/`, `bugs/`, `features/`, `ideas/`, `crew/`, `history/`, `tests/`, `guides/`, …) | folder only | Our own work, test suite, and maintainer guides; users get the folders empty |
 | `docs/sprintbias.conf`, `.local.conf`, `.state` | no | This repo's own settings and ID counters; `setup.sh` writes each project its own |
-| `setup.sh`, `install.sh`, `release.sh` | no | Installer, curl bootstrap, mirror tool |
+| `docs/sprintbias.installed` | no | What the last release installed here, so the next one finds hand edits |
+| `setup.sh`, `install.sh`, `release.sh` | no | Installer, curl bootstrap, release tool |
 | Root `CLAUDE.md`, `README.md`, `CONTRIBUTING.md`, `CHANGELOG.md` | no | Development support |
 
 The AI pointers stay a few lines pointing at `DOCUMENTATION.md`, because users
@@ -54,10 +62,11 @@ source; `src/` holds no copy.
 
 ## Making a change
 
-1. **Edit the live file**: under `docs/`, `setup.sh`, or `src/.github/`.
-   Guides follow [doc-style.md](docs/sprintbias/guides/doc-style.md).
-2. **Run it**: the real `./sprint.sh` command, `bash
-   docs/tests/test-commands.sh`, and the task's **Tests** until they pass (a neighbor
+1. **Edit in `src/`** (or `setup.sh`); the installed copy changes only at the
+   next `./release.sh`. Guides follow
+   [doc-style.md](src/docs/sprintbias/guides/doc-style.md).
+2. **Run it**: `bash docs/tests/test-commands.sh` and the task's **Tests**,
+   which exercise `src/`, until they pass (a neighbor
    script only when it answers a question about code you changed). The full suite (`bash docs/tests/run-all.sh`)
    runs once at plan close (`ship plan:N`) or by the maintainer before
    `./release.sh`; a task's worker leaves it to them. The full ladder is
@@ -74,18 +83,19 @@ source; `src/` holds no copy.
    - A prompt fragment in `lib.sh` → it carries the output contract the shell
      reads and a `sprintbias_policy` line; the judgment behind it lives once in
      the phase guide (`build.md`, `test.md`, `audit.md`). Write it by
-     [doc-style.md](docs/sprintbias/guides/doc-style.md) ## Instructions;
+     [doc-style.md](src/docs/sprintbias/guides/doc-style.md) ## Instructions;
      `bash docs/tests/test-policy.sh` checks it.
 4. **Log user-facing changes**: one plain-language bullet under `## Unreleased`
    in `CHANGELOG.md` (`### Added`, `### Changed`, or `### Fixed`). Internal
    refactors need none.
-5. **Ship** (maintainer): `./release.sh`, then `./setup.sh <project>` to try
-   the new version anywhere. It needs no git or GitHub. It runs two gates,
-   and either one failing stops the release before the version bump:
-   - **Suite gate**, before the mirror: a green `bash docs/tests/run-all.sh`
+5. **Ship** (maintainer): `./release.sh` installs `src/` here, then
+   `./setup.sh <project>` tries the new version anywhere. It needs no git or
+   GitHub. It runs two gates, and either one failing stops the release before
+   the version bump and the install:
+   - **Suite gate**, before any change: a green `bash docs/tests/run-all.sh`
      on these exact files leaves `docs/tmp/run-all.pass`, which counts as
      green; without a current one, `release.sh` runs the suite itself.
-   - **Install gate**, after the mirror: `setup.sh` installs the new `src/`
+   - **Install gate**, after the suite gate: `setup.sh` installs the new `src/`
      into a temp folder, then `./sprint.sh status` and `./sprint.sh --version`
      run there.
 
@@ -94,7 +104,9 @@ source; `src/` holds no copy.
 6. **Publish** (maintainer, optional). Commit the release and push `main`
    yourself, then run `./release.sh publish`. It reads `main` on GitHub, and
    `gh` (signed in) creates the tag `v<VERSION>` on its latest commit and the
-   GitHub Release with that commit's CHANGELOG section. Only what is pushed
+   GitHub Release with that commit's CHANGELOG section. It publishes only a
+   commit whose `src/` matches its `src/.release-manifest`, the code
+   `setup.sh` installs from a tag. Only what is pushed
    to `main` can publish; a branch never does. `release.sh` runs no git.
    Installs call the sync workflows at that tag when it exists, else `@main`.
 
@@ -123,8 +135,21 @@ framework moves and deletes through git when present (`git mv || mv`,
 `./sprint.sh status` shows where everything stands and ends with the next
 command; `./sprint.sh help <command>` covers each one.
 
-Here the framework builds itself, so give a `work` or `ship` run the
-checkout to itself. A run keeps the `work.sh` it started with, so framework
-changes that land mid-run take effect in the next run. A second queue `work`
+Here the framework builds itself: a `work` or `ship` run uses the installed
+copy, so changes in `src/` take effect after the next `./release.sh`, which
+waits while a run is live.
+
+A plan ends with one release, and only then:
+
+1. `work plan N` until its test task passes on `src/`.
+2. `./release.sh` installs the plan's `src/` here. The test task's green full
+   suite counts for the suite gate when no file changed since.
+3. Test the work on the installed copy: the plan's human test, and real
+   `./sprint.sh` runs.
+4. `./sprint.sh ship plan:N` closes it; each `- fail:` line becomes a fix task,
+   and the next release carries those fixes.
+
+Mid-plan, the installed copy stays the last release, so a run never uses code
+the plan is still changing. A second queue `work`
 or full `ship` in the same checkout stops and names the live one; run it in
 a separate clone.

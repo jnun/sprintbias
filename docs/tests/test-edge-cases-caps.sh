@@ -13,6 +13,7 @@
 # test-edge-cases-signoff.sh. Sandboxed with a stub CLI; no live AI.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh" --stub  # the shared AI stub: stub_result, STUB_LIB
 # shellcheck source=lib-edge-cases.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-edge-cases.sh"
@@ -120,7 +121,7 @@ is  "budget '5.00' reads as 5.00" "$(budget_of "'5.00'")" "[5.00]"
 has "budget -5 warns" "$(budget_of -5)" "not a dollar amount"
 # Child scripts re-source lib.sh; the typo warning shows once per run.
 printf 'BUDGET_WORK=five\n' > "$SANDBOX/docs/sprintbias.local.conf"
-cp "$REPO/sprint.sh" "$SANDBOX/"
+cp "$SB_SRC/sprint.sh" "$SANDBOX/"
 out="$(cd "$SANDBOX" && env -u SPRINTBIAS_BUDGET_WORK -u _SPRINTBIAS_BUDGET_WARNED NO_COLOR=1 ./sprint.sh status 2>&1 || true)"
 is  "budget typo warns once per run" "$(count_of "$out" "not a dollar amount")" "1"
 is  "empty env beats config.local" "$(cd "$SANDBOX" && SPRINTBIAS_BUDGET_WORK= bash -c 'source docs/sprintbias/lib.sh; echo "[$SPRINTBIAS_BUDGET_WORK]"')" "[]"
@@ -141,11 +142,11 @@ rm -f "$SANDBOX/docs/tasks/review/300-parse.md"
 printf '# Task 300: Parse input\n\n**Plan**: 9\n\n## Completed\n\n**Proof**: 2026-10-10 · bash t.sh · pass\n**Breaker**: 10 cases tried · 3 fixed · 1 filed — trims input · $2.00\n' > "$SANDBOX/docs/tasks/review/300-parse.md"
 is  "the Breaker line stays readable" "$(sprintbias_break_line "$SANDBOX/docs/tasks/review/300-parse.md")" '10 cases tried · 3 fixed · 1 filed — trims input · $2.00'
 for _args in "--edges" "--edges plan:9"; do
-  rc=0; _o="$(cd "$SANDBOX" && cp "$REPO/sprint.sh" . && NO_COLOR=1 bash sprint.sh status $_args 2>&1)" || rc=$?
+  rc=0; _o="$(cd "$SANDBOX" && cp "$SB_SRC/sprint.sh" . && NO_COLOR=1 bash sprint.sh status $_args 2>&1)" || rc=$?
   is  "status $_args: one retired line" "$_o" "status --edges is retired: use ./sprint.sh status"
   is  "status $_args: exits 1" "$rc" "1"
 done
-[ -e "$REPO/docs/sprintbias/scripts/edges.sh" ] && bad "edges.sh is deleted" || ok "edges.sh is deleted"
+[ -e "$SB_SRC/docs/sprintbias/scripts/edges.sh" ] && bad "edges.sh is deleted" || ok "edges.sh is deleted"
 has "status <id> shows one task beside --edges" "$(cd "$SANDBOX" && NO_COLOR=1 bash sprint.sh status 300 2>&1 || true)" "▸ Task 300"
 for _bad in foo -5 "12 extra"; do
   rc=0; _o="$(cd "$SANDBOX" && NO_COLOR=1 bash sprint.sh status $_bad 2>&1)" || rc=$?
@@ -206,7 +207,7 @@ out="$(cd "$BP" && "$B32" -c 'source "$1/lib.sh"; sprintbias_run() { printf "%s\
 has "kind build: build policy line joins the prompt" "$out" "We build by"
 rm -rf "$BP"
 # Static guard: no case statement inside a $(...) in a shipped script.
-scan="$(python3 - "$SRC" "$REPO/sprint.sh" <<'PY2'
+scan="$(python3 - "$SRC" "$SB_SRC/sprint.sh" <<'PY2'
 import os, re, sys
 paths = []
 for a in sys.argv[1:]:

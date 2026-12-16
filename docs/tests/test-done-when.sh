@@ -7,9 +7,10 @@
 #     the task returns to backlog/ with a Decided line
 #   - plan check counts the old heading as defined
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-SPRINTBIAS="$ROOT/docs/sprintbias"
+SPRINTBIAS="$SB_SRC/docs/sprintbias"
 # shellcheck source=/dev/null
 source "$SPRINTBIAS/lib.sh"
 # shellcheck source=/dev/null
@@ -108,7 +109,7 @@ printf '## Done when (automated)\n\n- [ ] Login works and is tested\n' > vague.m
 assert_false "no command → not testable" sprintbias_done_when_testable vague.md
 printf '## Done when (automated)\n\n- [ ] `## Problem` is filled\n' > headonly.md
 assert_false "backticked heading only → not testable" sprintbias_done_when_testable headonly.md
-cp "$ROOT/docs/tasks/.TEMPLATE-task.md" tpl.md
+cp "$SB_SRC/docs/tasks/.TEMPLATE-task.md" tpl.md
 assert_false "fresh template → not testable (hint example does not count)" sprintbias_done_when_testable tpl.md
 assert_eq "fresh template heading" "Done when (automated)" "$(sprintbias_done_when_heading tpl.md)"
 assert_true "template has ## Signoff (human)" grep -q '^## Signoff (human)$' tpl.md
@@ -149,7 +150,7 @@ cp -R "$SPRINTBIAS/." "$PC/docs/sprintbias/"
 printf '# Plan 1: p\n\n**Status:** DRAFT\n\n## Member tasks\n\n- #21\n- #22\n- #23\n' > "$PC/docs/plans/1-p.md"
 sed 's/^# Task 2: Old/# Task 21: Old/' "$TMP/old.md" > "$PC/docs/tasks/backlog/21-old.md"
 sed 's/^# Task 1: New/# Task 22: New/' "$TMP/new.md" > "$PC/docs/tasks/backlog/22-new.md"
-sed 's/^# Task \[ID\]/# Task 23/' "$ROOT/docs/tasks/.TEMPLATE-task.md" > "$PC/docs/tasks/backlog/23-blank.md"
+sed 's/^# Task \[ID\]/# Task 23/' "$SB_SRC/docs/tasks/.TEMPLATE-task.md" > "$PC/docs/tasks/backlog/23-blank.md"
 out="$(cd "$PC" && bash docs/sprintbias/scripts/plan-check.sh 1 </dev/null 2>&1 || true)"
 line21="$(printf '%s\n' "$out" | grep -E '#?21\b' | head -1)"
 line22="$(printf '%s\n' "$out" | grep -E '#?22\b' | head -1)"

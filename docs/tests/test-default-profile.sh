@@ -11,11 +11,12 @@
 # extra args kept, and the flag never reaching the CLI as a literal argument.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 PASS=0
 FAIL=0
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-SPRINTBIAS="$ROOT/docs/sprintbias"
+SPRINTBIAS="$SB_SRC/docs/sprintbias"
 
 assert_eq() {
   local desc="$1" expected="$2" actual="$3"

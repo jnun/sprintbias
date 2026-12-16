@@ -31,7 +31,7 @@ for fn in _strip_section _strip_outcome _stamp_outcome _outcome_brief _format_de
     eval "$(extract_fn "$fn" "$WORK")"
 done
 # _format_dep asks _routed_to (work-lib.sh) whether a crew member holds the task.
-eval "$(extract_fn _routed_to "$REPO/docs/sprintbias/scripts/work-lib.sh")"
+eval "$(extract_fn _routed_to "$SB_SRC/docs/sprintbias/scripts/work-lib.sh")"
 
 cd "$BOARD"
 
@@ -193,6 +193,7 @@ mkdir -p docs/tmp
 set +e
 out="$(SPRINTBIAS_MODE=emit bash "$WORK" 9006 2>&1)"; rc=$?
 set -e
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 assert_eq "a dead-run doing/ task runs without --force" "0" "$rc"
 assert_contains "…resuming it in place" "$out" "its last run is over — resuming it in place"
 _doing9006="$(basename "$(ls docs/tasks/doing/9006-*.md)")"
@@ -273,7 +274,7 @@ echo "work holds a task that stops short twice in one run"
 loop_setup() {
     rm -rf "$LOOPBOX"; mkdir -p "$LOOPBOX"
     mkdir -p "$LOOPBOX"/docs/tasks/{next,doing,review,backlog,done} "$LOOPBOX/docs/tmp" "$LOOPBOX/docs/plans"
-    cp -R "$REPO/docs/sprintbias" "$LOOPBOX/docs/sprintbias"
+    cp -R "$SB_SRC/docs/sprintbias" "$LOOPBOX/docs/sprintbias"
     rm -f "$LOOPBOX/docs/sprintbias.local.conf" "$LOOPBOX/docs/project.md"
     local id
     for id in "$@"; do
@@ -365,7 +366,7 @@ BOARD=$(mktemp -d)
 trap 'rm -rf "$BOARD"' EXIT
 bash "$SEED" "$BOARD" >/dev/null 2>&1
 # shellcheck source=/dev/null
-source "$REPO/docs/sprintbias/lib.sh"
+source "$SB_SRC/docs/sprintbias/lib.sh"
 cd "$BOARD"
 
 assert_eq() {

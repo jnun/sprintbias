@@ -69,10 +69,16 @@ fi
 
 # ── Scope ───────────────────────────────────────────────────────────
 # _in_scope NAME -> 0 when the task file NAME belongs to this run's scope.
+# _scope_plan_read -> _SCOPE_IDS from the plan's members, read again after each
+# round: plan start and fix passes add members (the test task, a fix task).
 _SCOPE_IDS=""
+_scope_plan_read() {
+  local pf
+  pf="$(sprintbias_find_plan "$SCOPE_PLAN")" || return 1
+  _SCOPE_IDS=" $(sprintbias_plan_member_ids "$pf" | tr '\n' ' ') "
+}
 if [ -n "$SCOPE_PLAN" ]; then
-  _pf="$(sprintbias_find_plan "$SCOPE_PLAN")" || { echo "✗ No plan $SCOPE_PLAN in $SPRINTBIAS_PLANS_DIR/" >&2; exit 1; }
-  _SCOPE_IDS=" $(sprintbias_plan_member_ids "$_pf" | tr '\n' ' ') "
+  _scope_plan_read || { echo "✗ No plan $SCOPE_PLAN in $SPRINTBIAS_PLANS_DIR/" >&2; exit 1; }
 elif [ -n "$SCOPE_TASK" ]; then
   # A repeat (12 after 012) runs once; each id keeps its spelling for lookups,
   # and _SCOPE_IDS holds the keys _in_scope compares.
@@ -181,6 +187,7 @@ while :; do
   done < <(cat "$_journal" 2>/dev/null || true)
   if [ "$CRASHES" -ge 2 ]; then STOP="the AI CLI crashed twice (is it installed, signed in and online?)"; break; fi
   [ "$_ran" -gt 0 ] || break
+  [ -z "$SCOPE_PLAN" ] || _scope_plan_read || true
   [ "$(_workable)" -gt 0 ] || break
   if [ "$ROUND" -ge 4 ]; then
     echo "▸ Still workable after 3 look-again rounds; the next ./sprint.sh work carries on."

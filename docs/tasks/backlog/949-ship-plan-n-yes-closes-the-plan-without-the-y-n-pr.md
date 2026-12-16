@@ -44,9 +44,9 @@
 
 <!-- sb:hint  Related docs or files, one path per line. -->
 
-docs/sprintbias/scripts/ship.sh (the close question)
-docs/sprintbias/help/ship.md
-docs/sprintbias/help/_registry
+src/docs/sprintbias/scripts/ship.sh (the close question)
+src/docs/sprintbias/help/ship.md
+src/docs/sprintbias/help/_registry
 docs/tests/test-promote-plan.sh
 
 <!-- sb:hint  The readiness check adds ## Grounding here. Keep one line in it

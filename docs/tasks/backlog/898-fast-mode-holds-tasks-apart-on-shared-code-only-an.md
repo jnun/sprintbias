@@ -37,10 +37,10 @@ In a client project's `--fast` run (4 jobs, 20 tasks), nearly every iOS task lis
 
 ## References
 
-docs/sprintbias/lib.sh (PARALLEL_SHARED_FILES, the shared-files lock)
-docs/sprintbias/help/work.md
+src/docs/sprintbias/lib.sh (PARALLEL_SHARED_FILES, the shared-files lock)
+src/docs/sprintbias/help/work.md
 docs/tests/test-work-parallel.sh
 
 ## Grounding
 
-**Touching:** docs/sprintbias/lib.sh, docs/sprintbias/scripts/work.sh, docs/sprintbias/guides/build.md, docs/sprintbias/help/work.md, docs/guides/provider-reality.md, docs/tests/lib-work-parallel.sh, docs/tests/test-policy.sh, CHANGELOG.md
+**Touching:** src/docs/sprintbias/lib.sh, src/docs/sprintbias/scripts/work.sh, src/docs/sprintbias/guides/build.md, src/docs/sprintbias/help/work.md, docs/guides/provider-reality.md, docs/tests/lib-work-parallel.sh, docs/tests/test-policy.sh, CHANGELOG.md

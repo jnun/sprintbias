@@ -5,11 +5,12 @@
 # script builds from its own before/after snapshot — no real AI provider runs.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 PASS=0
 FAIL=0
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-SCRIPT="$ROOT/docs/sprintbias/scripts/plan-think.sh"
+SCRIPT="$SB_SRC/docs/sprintbias/scripts/plan-think.sh"
 
 has() {
     local desc="$1" haystack="$2" needle="$3"
@@ -304,7 +305,7 @@ lacks "no split flag"                         "$PROMPT" "split, sweep:"
 echo "Shape helper fails or prints nothing"
 for _how in 'return 1' 'echo half-written; return 1' 'return 0'; do
     setup; shape_fixture
-    cp -R "$ROOT/docs/sprintbias" "$TMP/fw"
+    cp -R "$SB_SRC/docs/sprintbias" "$TMP/fw"
     printf '\nsprintbias_plan_shape() { %s; }\n' "$_how" >> "$TMP/fw/lib.sh"
     RUN_SCRIPT="$TMP/fw/scripts/plan-think.sh" run complete
     ok    "[$_how] run completes" [ "$RC" -eq 0 ]
@@ -318,7 +319,7 @@ done
 unset _how
 
 echo "Help"
-HELP="$(tr '\n' ' ' < "$ROOT/docs/sprintbias/help/plan.md")"
+HELP="$(tr '\n' ' ' < "$SB_SRC/docs/sprintbias/help/plan.md")"
 has   "plan think reads the Shape block"      "$HELP" "It reads \`plan check\`'s Shape block as facts"
 has   "split members become one-session tasks" "$HELP" "a \`split\` member becomes tasks that each fit one session"
 has   "sweep moves into its own task"         "$HELP" "a \`sweep\` moves into its own task after the change"
@@ -337,14 +338,14 @@ has   "clean-ups count as changes"            "$PROMPT_SRC" "Three clean-ups alw
 has   "an order note the shell computes goes" "$PROMPT_SRC" "an order or parallelism note restates what plan check computes"
 has   "a pass log is history"                 "$PROMPT_SRC" "a line about what a past pass found, folded or deleted is history git keeps"
 # guards #921: the architect questions live once, in lib.sh, read by plan think and plan start.
-ARCH="$(sed -n '/^sprintbias_architect_rule() {/,/^}/p' "$ROOT/docs/sprintbias/lib.sh")"
+ARCH="$(sed -n '/^sprintbias_architect_rule() {/,/^}/p' "$SB_SRC/docs/sprintbias/lib.sh")"
 has   "the architect questions are one lib.sh fragment" "$ARCH" "sprintbias_architect_rule()"
 has   "…carrying the build policy line"      "$ARCH" "sprintbias_policy build"
 for _q in "**Elegant?**" "**Efficient to build?**" "**Provable?**" "**More antifragile than before?**"; do
     has "…asking $_q" "$ARCH" "$_q"
 done
 has   "plan think reads the fragment"         "$PROMPT_SRC" '$(sprintbias_architect_rule)'
-has   "plan start's organize pass reads it too" "$(cat "$ROOT/docs/sprintbias/scripts/plan-start.sh")" '$(sprintbias_architect_rule)'
+has   "plan start's organize pass reads it too" "$(cat "$SB_SRC/docs/sprintbias/scripts/plan-start.sh")" '$(sprintbias_architect_rule)'
 lacks "plan think keeps no inline copy"       "$PROMPT_SRC" "**Efficient to build?**"
 has   "plan think's rendered prompt carries the questions" "$PROMPT" "**More antifragile than before?**"
 has   "efficient: each member names its edits on one Touching line" "$ARCH" "names the files it will edit on one **Touching:** line under its header fields"
@@ -354,14 +355,14 @@ lacks "no chain-shortening rule"              "$PROMPT_SRC" "shorten the chain"
 lacks "no dropping a false edge for speed"    "$PROMPT_SRC" "drop a false edge"
 lacks "no fixing order to fit the shape"      "$PROMPT_SRC" "when the computed shape is wrong"
 has   "a Depends on changes only to match real order" "$PROMPT_SRC" "Change a **Depends on** line only to match the real build order"
-has   "workers update the planned Touching line" "$(cat "$ROOT/docs/sprintbias/lib.sh")" "update the one it has, or add it to ## Grounding, since"
+has   "workers update the planned Touching line" "$(cat "$SB_SRC/docs/sprintbias/lib.sh")" "update the one it has, or add it to ## Grounding, since"
 PROMPT_BODY="$(awk '/^PROMPT="You think/,/marker cannot be confused/' "$SCRIPT")"
 has   "solve the problem before judging the plan" "$PROMPT_BODY" "Solve it before you judge the plan"
 has   "the agent checks its own analysis"     "$PROMPT_BODY" "**Check before you finish.**"
 for _w in "this repo" "release.sh" "src/" "CONTRIBUTING" "jnun"; do
     lacks "prompt is project-neutral: no '$_w'" "$PROMPT_BODY" "$_w"
 done
-CHAT_PLAN_SRC="$(cat "$ROOT/docs/sprintbias/scripts/chat-plan.sh")"
+CHAT_PLAN_SRC="$(cat "$SB_SRC/docs/sprintbias/scripts/chat-plan.sh")"
 has   "chat plan writes no order notes"       "$CHAT_PLAN_SRC" "write no order or parallelism notes"
 has   "chat plan puts order on Depends on"    "$CHAT_PLAN_SRC" "record each real one on the member's **Depends on** line"
 lacks "chat plan drops the sequential claim"  "$CHAT_PLAN_SRC" "V1 execution stays sequential"
@@ -373,7 +374,7 @@ has   "the review has five items"             "$PROMPT_SRC" "with five items:"
 lacks "no Final order item (the plan holds it)" "$PROMPT_SRC" "**Final order**"
 lacks "no Decided item (the files hold them)" "$PROMPT_SRC" "6. **Decided**"
 has   "emit mode asks for the lines as the final message" "$PROMPT_SRC" "Then print your **What changed** lines"
-has   "plan-think.sh defines the snapshot helper" "$(grep -n '^sprintbias_change_snapshot()' "$ROOT/docs/sprintbias/scripts/plan-think.sh")" "sprintbias_change_snapshot()"
+has   "plan-think.sh defines the snapshot helper" "$(grep -n '^sprintbias_change_snapshot()' "$SB_SRC/docs/sprintbias/scripts/plan-think.sh")" "sprintbias_change_snapshot()"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

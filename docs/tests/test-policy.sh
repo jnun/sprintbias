@@ -8,12 +8,13 @@
 # run-all.sh.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh" --stub  # the shared AI stub: stub_result, STUB_LIB
 
 PASS=0
 FAIL=0
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-SB="$ROOT/docs/sprintbias"
+SB="$SB_SRC/docs/sprintbias"
 
 ok()  { echo "  PASS: $1"; PASS=$((PASS + 1)); }
 bad() { echo "  FAIL: $1"; FAIL=$((FAIL + 1)); }
@@ -128,7 +129,7 @@ one_home() {   # one_home FILE… -> the code lines (comments skipped) holding a
     grep -HnE -- '(^|[[:space:]|])--model\)|sprintbias_meta_value[^|;]*[" ](Tests|Proven by)"?([[:space:]);|]|$)|\\\*\\\*(Tests|Proven by)\\\*\\\*:' "$@" 2>/dev/null \
         | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' || true
 }
-OH="$(one_home "$ROOT/sprint.sh" "$SB"/scripts/*.sh)"
+OH="$(one_home "$SB_SRC/sprint.sh" "$SB"/scripts/*.sh)"
 eq "one --model parse and one Tests reader, in lib.sh" "${OH:-none}" "none"
 printf '  --jobs|--model) shift ;;\n' > "$SBX/arm.sh"
 printf 'v=$(grep -m1 %s "$1")\n' "'^\\*\\*Tests\\*\\*:'" > "$SBX/grep.sh"
@@ -339,8 +340,8 @@ expect "gate contract" "$GC" 1 1 1
 # A sandbox project: the framework, a stub CLI that saves each prompt.
 P="$SBX/proj"
 mkdir -p "$P/docs/tasks"/{backlog,next,doing,review,done,blocked} "$P/docs/plans" "$P/docs/crew" "$P/docs/tmp"
-cp -R "$SB" "$P/docs/sprintbias"; cp "$ROOT/sprint.sh" "$P/"
-cp "$ROOT/docs/crew/.TEMPLATE-crew.md" "$P/docs/crew/"
+cp -R "$SB" "$P/docs/sprintbias"; cp "$SB_SRC/sprint.sh" "$P/"
+cp "$SB_SRC/docs/crew/.TEMPLATE-crew.md" "$P/docs/crew/"
 rm -f "$P/docs/sprintbias.local.conf"
 (cd "$P" && git init -q)
 cat > "$P/stub" <<'STUB'
@@ -496,7 +497,7 @@ out="$(prof)"
 eq "map with ## Policy and an adopted layer: offer once" "$(count "$out" "$OFFER")" "1"
 lacks "the offer carries no body (newtask writes it)" "$out" 'Adopted layers:'
 # Task 866: newtask files the baseline body from the map, for chat and profile alike.
-cp "$ROOT/docs/tasks/.TEMPLATE-task.md" "$BP/docs/tasks/"
+cp "$SB_SRC/docs/tasks/.TEMPLATE-task.md" "$BP/docs/tasks/"
 nt() { (cd "$BP" && NO_COLOR=1 /bin/bash docs/sprintbias/scripts/create-task.sh "$1" >/dev/null 2>&1) || true
        f="$(ls "$BP"/docs/tasks/backlog/*-"$2".md 2>/dev/null | head -1)"; [ -n "$f" ] && cat "$f"; rm -f "$f"; }
 t="$(nt "$OFFER_TITLE" audit-the-code-against-our-policy-docs)"
@@ -551,11 +552,11 @@ has "audit.md: layers come from Sources of truth" "$AUDIT" 'each layer `docs/pro
 has "audit.md: one newtask per gap, rule, source, choice, files, one plan" "$AUDIT" 'file one task per gap with `./sprint.sh newtask`, each naming the rule, its source, the current choice and the files, all grouped under one plan'
 has "audit.md: standard vs project guide is a team decision" "$AUDIT" "the gap is filed as a decision for the team naming both, and the project guide stays the rule until the team changes it"
 has "audit.md: no recorded layer offers adoption, files nothing" "$AUDIT" 'offer `./sprint.sh profile` or "adopt the <layer> standard" first, and file nothing'
-has "manual names how to ask for a standards audit" "$(cat "$ROOT/DOCUMENTATION.md")" '`./sprint.sh chat` → "audit us against our standards"'
+has "manual names how to ask for a standards audit" "$(cat "$SB_SRC/DOCUMENTATION.md")" '`./sprint.sh chat` → "audit us against our standards"'
 
 echo "Grounding gaps"
 GM="$SBX/gm"; mkdir -p "$GM"
-gm() { printf "$1" > "$GM/t.md"; (source "$ROOT/docs/sprintbias/lib.sh"; source "$ROOT/docs/sprintbias/scripts/gate-lib.sh"; sprintbias_grounding_missing "$GM/t.md"); }
+gm() { printf "$1" > "$GM/t.md"; (source "$SB_SRC/docs/sprintbias/lib.sh"; source "$SB_SRC/docs/sprintbias/scripts/gate-lib.sh"; sprintbias_grounding_missing "$GM/t.md"); }
 FULL='# T\n\n## Grounding\n\n**Touching:** x.sh\n**Uses:** none\n**Sources:** a\n**Standards:** b\n**Terms:** c\n**Conflicts:** d\n'
 eq "full section: nothing" "$(gm "$FULL")" ""
 eq "no section: names it" "$(gm '# T\n\n## Notes\n\nx\n')" "## Grounding"
@@ -692,7 +693,7 @@ rm -f "$GP/docs/sprintbias.conf"
 # A question with no suggestion is the person's decision (task 715): filed as
 # an Owner: human task the task Depends on, the verdict READY.
 mkdir -p "$GP/docs/tasks/backlog" "$GP/docs/sprintbias"
-cp "$ROOT/docs/tasks/.TEMPLATE-task.md" "$GP/docs/tasks/"
+cp "$SB_SRC/docs/tasks/.TEMPLATE-task.md" "$GP/docs/tasks/"
 printf 'TASK_ID=40\nPLAN_ID=1\n' > "$GP/docs/sprintbias.state"
 out="$(gate question)"
 has "resume adds a question: verdict READY" "$out" "verdict=READY"
@@ -770,8 +771,8 @@ done
 
 # One home: the Consequence rule's text lives in lib.sh alone; other files point.
 CR_LINE="A call is a Consequence when it adds, renames or changes the meaning of a"
-cr_homes="$(cd "$ROOT" && grep -rlF --exclude-dir=tmp -- "$CR_LINE" docs/sprintbias DOCUMENTATION.md GETSTARTED.md sprint.sh docs/*/.TEMPLATE-* 2>/dev/null | tr '\n' ' ')"
-eq "Consequence rule: one home (lib.sh)" "$cr_homes" "docs/sprintbias/lib.sh "
+cr_homes="$(cd "$ROOT" && grep -rlF --exclude-dir=tmp -- "$CR_LINE" src/docs/sprintbias src/DOCUMENTATION.md src/GETSTARTED.md src/sprint.sh src/docs/*/.TEMPLATE-* 2>/dev/null | tr '\n' ' ')"
+eq "Consequence rule: one home (lib.sh)" "$cr_homes" "src/docs/sprintbias/lib.sh "
 eq "Consequence rule: lib.sh states it once" "$(grep -cF -- "$CR_LINE" "$SB/lib.sh")" "1"
 # The doc-sync pointer reaches the work prompt once (orient carries it).
 eq "work prompt, no map: one build.md ## Docs in step pointer" "$(count "$W0" "build.md ## Docs in step")" "1"
@@ -907,7 +908,7 @@ done
 FRAGS=(work="$CX/work.txt" breaker="$CX/break.txt" attack="$CX/attack.txt" architect="$CX/architect.txt")
 GUIDES=(build.md="$SB/guides/build.md" test.md="$SB/guides/test.md" audit.md="$SB/guides/audit.md")
 [ -s "$CX/work.txt" ] && [ -s "$CX/break.txt" ] && ok "clarity: the fragments render" || bad "clarity: the fragments render"
-eq "clarity: each negation-led line says what to do instead" "$(neg_lines "${FRAGS[@]}" "${GUIDES[@]}" DOCUMENTATION.md="$ROOT/DOCUMENTATION.md")" ""
+eq "clarity: each negation-led line says what to do instead" "$(neg_lines "${FRAGS[@]}" "${GUIDES[@]}" DOCUMENTATION.md="$SB_SRC/DOCUMENTATION.md")" ""
 eq "clarity: each rule sentence lives in one fragment or guide" "$(dup_sentences "${FRAGS[@]}" --guides "${GUIDES[@]}")" ""
 
 echo ""

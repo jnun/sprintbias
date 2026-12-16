@@ -9,6 +9,22 @@ renames that section to the new version and date on each bump.
 
 ## Unreleased
 
+## 0.0.177 — 2026-12-16
+
+### Changed
+- `setup.sh` installs only released code: each release records its files in `src/.release-manifest`, and installing from a source folder changed since its last release stops with one line and writes nothing. `--unreleased` (also passed through `install.sh`) installs it anyway.
+- The curl one-liner installs the latest GitHub release instead of `main` (falling back to `main`, with one line, when the lookup fails); `SPRINT_REF` still pins a ref. A curl install that refuses unreleased code now names a release to install (`SPRINT_REF=<tag>`) or `--unreleased`, not `./release.sh`; one from a clone names a release tag to check out first (`git -C <clone> checkout <tag>`).
+
+### Fixed
+- A plan's test task that passed stays in review when plan check adds a command it already ran, and the run's summary no longer counts its first failed pass as skipped.
+- In a plan run, a fix the breaker or proof files on another member now joins the run, so tasks waiting on that member are no longer stranded.
+
+## 0.0.176 — 2026-12-15
+
+## 0.0.175 — 2026-12-15
+
+## 0.0.174 — 2026-12-15
+
 ### Added
 
 - `./sprint.sh profile` offers each fast check the project already has (a lint, a grep guard, a registry or contract test, a compile of about a minute) as a `Check:` line under the policy rule it enforces, so `work` runs it as every task lands. It writes the line once you confirm; a one-shot pass, or a map with no policy doc, lists the offers and writes none. The full suite and simulator or device runs stay with `TEST_SUITE`.

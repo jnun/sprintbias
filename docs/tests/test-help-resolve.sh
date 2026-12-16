@@ -10,6 +10,7 @@
 # Runs on a temp board that mirrors an install.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh" --stub  # the shared AI stub: stub_result, STUB_LIB
 
 PASS=0
@@ -25,8 +26,8 @@ check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 
 B="$TMP/board"
 mkdir -p "$B/docs/sprintbias" "$B/docs/tasks"/{backlog,next,doing,review,done,blocked}
-cp -R "$ROOT/docs/sprintbias/." "$B/docs/sprintbias/"
-cp "$ROOT/sprint.sh" "$B/sprint.sh"
+cp -R "$SB_SRC/docs/sprintbias/." "$B/docs/sprintbias/"
+cp "$SB_SRC/sprint.sh" "$B/sprint.sh"
 rm -f "$B/docs/sprintbias.local.conf"
 unset SPRINTBIAS_FAST SPRINTBIAS_HELP_TTY
 export NO_COLOR=1
@@ -40,8 +41,8 @@ tty_rc() { (cd "$B" && printf '%b' "$1" | SPRINTBIAS_HELP_TTY=1 ./sprint.sh help
 PROMPT="Choose 1, 2 or 3 (Enter to quit):"
 
 echo "Syntax"
-check "sprint.sh parses"   'bash -n "$ROOT/sprint.sh"'
-check "help-ask.sh parses" 'bash -n "$ROOT/docs/sprintbias/scripts/help-ask.sh"'
+check "sprint.sh parses"   'bash -n "$SB_SRC/sprint.sh"'
+check "help-ask.sh parses" 'bash -n "$SB_SRC/docs/sprintbias/scripts/help-ask.sh"'
 
 # ── Existing behavior ────────────────────────────────────────────────
 echo "Unchanged"
@@ -125,12 +126,12 @@ rm -f "$LEARNLOG"
 out="$(tty_help '3\n')"
 check "3 → learn starts"                   '[[ "$out" == *"LEARN-DEMO-STARTED"* ]] && [ -f "$LEARNLOG" ]'
 check "3 exits 0"                          '[ "$(tty_rc "3\\n")" = 0 ]'
-cp "$ROOT/docs/sprintbias/scripts/learn.sh" "$B/docs/sprintbias/scripts/learn.sh"
+cp "$SB_SRC/docs/sprintbias/scripts/learn.sh" "$B/docs/sprintbias/scripts/learn.sh"
 
 # ── AI fallback session (stubbed CLI) ────────────────────────────────
 echo "AI fallback"
-cp "$ROOT/docs/sprintbias/scripts/help-ask.sh" "$B/docs/sprintbias/scripts/help-ask.sh"
-GUIDE="$ROOT/docs/sprintbias/ai/help-ask.md"
+cp "$SB_SRC/docs/sprintbias/scripts/help-ask.sh" "$B/docs/sprintbias/scripts/help-ask.sh"
+GUIDE="$SB_SRC/docs/sprintbias/ai/help-ask.md"
 check "guidance grounds in the registry"   'grep -q "help/_registry" "$GUIDE"'
 check "guidance grounds in help pages"     'grep -q "help/<command>.md" "$GUIDE"'
 check "guidance grounds in the manual"     'grep -q "DOCUMENTATION.md" "$GUIDE"'

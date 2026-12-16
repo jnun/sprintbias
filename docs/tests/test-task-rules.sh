@@ -9,11 +9,12 @@
 # Pure text checks plus prompt renders; no live AI. Discovered by run-all.sh.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 PASS=0
 FAIL=0
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-SB="$ROOT/docs/sprintbias"
+SB="$SB_SRC/docs/sprintbias"
 TPL="docs/tasks/.TEMPLATE-task.md"
 
 ok()  { echo "  PASS: $1"; PASS=$((PASS + 1)); }
@@ -24,7 +25,7 @@ _found() { local n; n="$(_flat "$2")"; grep -qF -- "$n" <<<"$(_flat "$1")"; }
 has()   { if _found "$2" "$3"; then ok "$1"; else bad "$1 (missing: $3)"; fi; }
 lacks() { if _found "$2" "$3"; then bad "$1 (found: $3)"; else ok "$1"; fi; }
 
-lib() { (cd "$ROOT" && bash -c "source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/gate-lib.sh; $1"); }
+lib() { (cd "$ROOT" && bash -c "source src/docs/sprintbias/lib.sh; source src/docs/sprintbias/scripts/gate-lib.sh; $1"); }
 
 # Rule phrases as the template states them, plus the copies prompts used to carry.
 RULE_PHRASES=(

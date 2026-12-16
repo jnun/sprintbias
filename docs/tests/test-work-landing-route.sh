@@ -30,6 +30,7 @@
 # Discovered by run-all.sh.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-landing.sh"
 
 echo "=== test-work-landing-route.sh ==="
@@ -38,7 +39,7 @@ echo "11. Retired blocked/ (task 715): a decision, a budget stop and a new probl
 board715() {
     setup
     mkdir -p "$SANDBOX/docs/sprintbias" "$SANDBOX/docs/plans"
-    cp "$REPO/docs/tasks/.TEMPLATE-task.md" "$SANDBOX/docs/tasks/"
+    cp "$SB_SRC/docs/tasks/.TEMPLATE-task.md" "$SANDBOX/docs/tasks/"
     printf 'TASK_ID=900\nPLAN_ID=3\n' > "$SANDBOX/docs/sprintbias.state"
     printf '# Plan 3: P\n\n**Status:** STARTED\n\n## Member tasks\n\n- #200 — Item 200\n' > "$SANDBOX/docs/plans/3-p.md"
     task next 200
@@ -58,7 +59,7 @@ has "decision: one next step for the person" "$out" "./sprint.sh ship --accept 9
 : > "$SANDBOX/docs/tmp/stub-calls"
 out="$(run_work)"
 is "decision: work skips the held task" "$(calls)" ""
-pc="$( (cd "$SANDBOX" && bash "$REPO/docs/sprintbias/scripts/plan-check.sh" 3 </dev/null 2>&1); echo "rc=$?")"
+pc="$( (cd "$SANDBOX" && bash "$SB_SRC/docs/sprintbias/scripts/plan-check.sh" 3 </dev/null 2>&1); echo "rc=$?")"
 has "decision: plan check reads the plan held" "$pc" "Plan state:  next (held on #901: Which vendor, A or B?)"
 has "decision: plan check exits 3" "$pc" "rc=3"
 board715; claude_stub
@@ -170,7 +171,7 @@ held_board; held 200 "${reasons[0]}" open
 out="$(run_work)"
 is  "one Done when item open: resumed in a session" "$(calls | wc -l | tr -d ' ')" "1"
 held_board; held 200 "${reasons[1]}"
-pc="$( (cd "$SANDBOX" && bash "$REPO/docs/sprintbias/scripts/plan-check.sh" 3 </dev/null 2>&1) || true)"
+pc="$( (cd "$SANDBOX" && bash "$SB_SRC/docs/sprintbias/scripts/plan-check.sh" 3 </dev/null 2>&1) || true)"
 has "plan check names it proven, held in doing/" "$pc" "proven, held in doing/"
 has "…with the command that lands it" "$pc" "./sprint.sh work 200"
 lacks "…never abandoned" "$pc" "abandoned:"

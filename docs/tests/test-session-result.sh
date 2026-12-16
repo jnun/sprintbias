@@ -8,6 +8,7 @@
 # test-work-landing.sh).
 # Dev-only (does not ship).
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PASS=0; FAIL=0
@@ -73,7 +74,7 @@ eq "a NUL in the summary stays in the summary" "$(read_as claude 'PASS' '```json
 eq "a summary with line breaks and tabs reads as one line" "$(read_as claude 'PASS' '```json
 {"verdict": "PASS", "summary": "one\ntwo\r\n\tthree"}
 ```')" "PASS|one two three"
-eq "a non-string field reads as JSON, a null as empty" "$(printf '```json\n{"verdict":"PASS","summary":null,"cases":true,"fixed":3}\n```' | python3 "$ROOT/docs/sprintbias/scripts/session-result.py" PASS cases fixed | tr '\0' '|')" "PASS||true|3|"
+eq "a non-string field reads as JSON, a null as empty" "$(printf '```json\n{"verdict":"PASS","summary":null,"cases":true,"fixed":3}\n```' | python3 "$SB_SRC/docs/sprintbias/scripts/session-result.py" PASS cases fixed | tr '\0' '|')" "PASS||true|3|"
 
 # A stub CLI whose result text is $STUB_RESULT (a JSON string body).
 cat > "$TMP/cli" <<'STUB'
@@ -86,7 +87,7 @@ STUB
 chmod +x "$TMP/cli"
 B="$TMP/b"
 mkdir -p "$B/docs/tasks"/{backlog,next,doing,review,done,blocked} "$B/docs/tmp"
-cp -R "$ROOT/docs/sprintbias" "$B/docs/sprintbias"; cp "$ROOT/sprint.sh" "$B/"
+cp -R "$SB_SRC/docs/sprintbias" "$B/docs/sprintbias"; cp "$SB_SRC/sprint.sh" "$B/"
 rm -f "$B/docs/sprintbias.local.conf"
 (cd "$B" && git init -q)
 export SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$TMP/cli" NO_COLOR=1 STUB_PROMPT="$TMP/prompt" SPRINTBIAS_RUN_JOURNAL="$B/docs/tmp/journal.jsonl"

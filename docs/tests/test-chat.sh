@@ -24,7 +24,7 @@ board() {  # board NAME → a sandbox with a stub task (11) and a defined task (
     local b="$TMP/$1"
     mkdir -p "$b/docs/tasks"/{backlog,next,doing,review,done} "$b/docs/plans" "$b/docs/tmp"
     cp -R "$SB" "$b/docs/sprintbias"
-    cp "$ROOT/docs/tasks/.TEMPLATE-task.md" "$b/docs/tasks/"
+    cp "$SB_SRC/docs/tasks/.TEMPLATE-task.md" "$b/docs/tasks/"
     rm -f "$b/docs/sprintbias.local.conf"
     git -C "$b" init -q
     printf '# Task 11: export invoices\n\n## Problem\n\nThis task is not defined yet.\n' \
@@ -165,7 +165,7 @@ has  "emit: the agent raises it (no shell after an emitted prompt)" "$out" "rais
 lacks "the old Refine record is gone" "$out" "## Refine (round"
 
 echo "Test 9: real entry point — ./sprint.sh chat from a subfolder, task in next/"
-cp "$ROOT/sprint.sh" "$B/sprint.sh"; mkdir -p "$B/sub"
+cp "$SB_SRC/sprint.sh" "$B/sprint.sh"; mkdir -p "$B/sub"
 mv "$B/docs/tasks/backlog/11-export-invoices.md" "$B/docs/tasks/next/"
 out="$(cd "$B/sub" && $ENVS SPRINTBIAS_MODE=emit ../sprint.sh chat 11 </dev/null 2>&1)"
 has "features listed from subfolder" "$out" "- project features in docs/features/ (3 —"
@@ -181,7 +181,7 @@ board() {
     local b="$TMP/$1" id
     mkdir -p "$b/docs/tasks"/{backlog,next,doing,review,done} "$b/docs/bugs" "$b/docs/plans" "$b/docs/tmp"
     cp -R "$SB" "$b/docs/sprintbias"
-    cp "$ROOT/docs/tasks/.TEMPLATE-task.md" "$b/docs/tasks/"
+    cp "$SB_SRC/docs/tasks/.TEMPLATE-task.md" "$b/docs/tasks/"
     rm -f "$b/docs/sprintbias.local.conf"
     git -C "$b" init -q
     for id in 11 12 13; do
@@ -342,6 +342,7 @@ chmod +x "$TMP/stub-hang12"
 # python3 restores SIGINT first: a script started with & (four copies at once)
 # inherits it ignored, and bash cannot trap a signal ignored at its start.
 set -m
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 (cd "$B" && exec $ENVS SPRINTBIAS_CLI="$TMP/stub-hang12" SPRINTBIAS_MODE=exec \
       python3 -c 'import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp(sys.argv[1], sys.argv[1:])' \
       bash docs/sprintbias/scripts/chat.sh 11 12 13 --model m-4 </dev/null >"$TMP/int.out" 2>&1) &
@@ -430,7 +431,7 @@ board() {
     local b="$TMP/$1"
     mkdir -p "$b/docs/tasks"/{backlog,next,doing,review,done} "$b/docs/bugs" "$b/docs/tmp"
     cp -R "$SB" "$b/docs/sprintbias"
-    cp "$ROOT/docs/tasks/.TEMPLATE-task.md" "$b/docs/tasks/"
+    cp "$SB_SRC/docs/tasks/.TEMPLATE-task.md" "$b/docs/tasks/"
     rm -f "$b/docs/sprintbias.local.conf"
     git -C "$b" init -q
     printf '# Bug 3: buttons on dashboard are odd\n\n**Severity:** LOW\n\n## Problem\n\nThe buttons look inconsistent.\n\n## Steps to reproduce\n\n1.\n\n## Success criteria\n\n- [ ]\n\n## Notes\n\n' \
@@ -507,7 +508,7 @@ has "decide: lane shown" "$out" "DECIDE → backlog, waiting on your answer"
 t="$(ls "$B"/docs/tasks/backlog/*-fix-*.md 2>/dev/null | head -1)"
 [ -n "$t" ] && ok "decide: task in backlog/" || bad "decide: task in backlog/"
 [ ! -f "$B/$BUG" ] && ok "decide: report deleted" || bad "decide: report deleted"
-q="$(cd "$ROOT" && bash -c 'source docs/sprintbias/lib.sh; sprintbias_open_questions "$1"' _ "$t")"
+q="$(cd "$ROOT" && bash -c 'source src/docs/sprintbias/lib.sh; sprintbias_open_questions "$1"' _ "$t")"
 has "decide: question is open on the task" "$q" "Which card layout is right?"
 has "decide: summary lists it" "$out" "./sprint.sh chat $(basename "$t" | cut -d- -f1)    # waiting on you: Which card layout is right?"
 has "decide: tally" "$out" "Waiting on you:     1"

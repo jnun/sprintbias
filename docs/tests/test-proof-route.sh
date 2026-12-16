@@ -9,14 +9,15 @@
 # Sandboxed in a temp dir with a stub CLI; no live AI. Discovered by run-all.sh.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh" --stub  # the shared AI stub: stub_result, STUB_LIB
 
 PASS=0
 FAIL=0
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
-WORK="$REPO/docs/sprintbias/scripts/work.sh"
+WORK="$SB_SRC/docs/sprintbias/scripts/work.sh"
 # shellcheck source=/dev/null
-source "$REPO/docs/sprintbias/lib.sh"
+source "$SB_SRC/docs/sprintbias/lib.sh"
 
 assert_contains() {
     if grep -qF -- "$3" <<<"$2"; then
@@ -53,7 +54,7 @@ trap '[ -n "$SANDBOX" ] && rm -rf "$SANDBOX"' EXIT
 # decision_inputs: what create-task needs to file the person's decision task.
 decision_inputs() {
     mkdir -p "$SANDBOX/docs/sprintbias"
-    cp "$REPO/docs/tasks/.TEMPLATE-task.md" "$SANDBOX/docs/tasks/.TEMPLATE-task.md"
+    cp "$SB_SRC/docs/tasks/.TEMPLATE-task.md" "$SANDBOX/docs/tasks/.TEMPLATE-task.md"
     printf 'TASK_ID=200\nPLAN_ID=1\n' \
         > "$SANDBOX/docs/sprintbias.state"
 }

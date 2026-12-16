@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Test: the bump needs no git or GitHub; publish is optional; release.sh runs no git.
 #
-# ./release.sh bumps and mirrors offline, with gh signed out and the current
+# ./release.sh bumps and installs offline, with gh signed out and the current
 # version unpublished, so a maintainer can install the new src/ at once.
 # ./release.sh publish (optional) reads main on GitHub through gh (its commit,
 # src/VERSION and CHANGELOG.md), and gh creates the tag v<VERSION> on that
@@ -49,10 +49,12 @@ trap 'rm -rf "$W"' EXIT
 F="$W/repo"
 G="$W/github"
 sb_release_src "$F"
-cp release.sh .gitignore sprint.sh DOCUMENTATION.md GETSTARTED.md "$F/"
+# The fixture's installed copy is its own src/, as after a release.
+cp release.sh .gitignore "$F/"
+cp -p "$F/src/sprint.sh" "$F/src/DOCUMENTATION.md" "$F/src/GETSTARTED.md" "$F/"
 mkdir -p "$F/docs/tests"
-cp -R docs/sprintbias "$F/docs/sprintbias"; rm -rf "$F/docs/sprintbias/tmp"
-for t in docs/*/.TEMPLATE-*; do mkdir -p "$F/${t%/*}"; cp "$t" "$F/$t"; done
+cp -R "$F/src/docs/sprintbias" "$F/docs/sprintbias"
+for t in "$F"/src/docs/*/.TEMPLATE-*; do r="${t#"$F"/src/}"; mkdir -p "$F/${r%/*}"; cp -p "$t" "$F/$r"; done
 for d in src/docs/*/; do d="${d%/}"; mkdir -p "$F/docs/${d##*/}"; done
 cp docs/tests/lib-release-src.sh "$F/docs/tests/"
 printf '# Changelog\n\n## Unreleased\n\n- a note\n' > "$F/CHANGELOG.md"
@@ -91,6 +93,7 @@ if [ "\$1" = api ]; then
     while [ \$# -gt 0 ]; do case "\$1" in -H|--jq) shift 2 ;; *) ep="\$1"; shift ;; esac; done
     case "\$ep" in
         */commits/main)            cat "\$G/main_sha" ;;
+        */tarball/*)               [ "\${GH_STATE:-}" = no-tarball ] && exit 1; tar -czf - -C "\$G/tree" . ;;
         */contents/*)              p="\${ep#*/contents/}"; cat "\$G/files/\${p%%\?*}" ;;
         */git/matching-refs/tags/*) [ -e "\$G/tags/\${ep##*/}" ] && echo 1 || echo 0 ;;
         *) exit 1 ;;
@@ -112,8 +115,12 @@ exit 1
 SHIM
 chmod +x "$W/bin/gh"
 # gh_push LABEL — the maintainer's commit and push of main, played on $G.
+# The tarball is that commit's setup.sh and src/, under one top folder as
+# GitHub sends it.
 gh_push() {
     cp "$F/src/VERSION" "$G/files/src/VERSION"; cp "$F/CHANGELOG.md" "$G/files/CHANGELOG.md"
+    rm -rf "$G/tree"; mkdir -p "$G/tree/repo-$1"
+    cp "$F/setup.sh" "$G/tree/repo-$1/"; cp -R "$F/src" "$G/tree/repo-$1/src"
     printf 'sha-%s\n' "$1" > "$G/main_sha"
 }
 gh_push init
@@ -145,7 +152,7 @@ check "the dry run reports the install gate" "$(grep -c 'Install gate: would ins
 rel -- minor --dry-run
 check "a minor bump names its own tag" "$(grep -c "tags v$MA.$((MI + 1)).0" <<<"$OUT")" "1"
 rel -- --dry-run --no-bump
-check "--no-bump publishes nothing" "$(grep -c 'none (--no-bump mirrors only)' <<<"$OUT")" "1"
+check "--no-bump publishes nothing" "$(grep -c 'none (--no-bump installs only)' <<<"$OUT")" "1"
 check "a dry run changes no file" "$(fsnap)" "$before"
 
 echo "=== a bump needs no GitHub: signed out, offline, unpublished ==="
@@ -170,15 +177,15 @@ check "the dry run ran no suite" "$([ -e "$F/suite-ran" ] && echo ran || echo no
 check "the dry run left no temp install" "$(ls "$W/tmpd" | wc -l | tr -d ' ')" "0"
 check "the dry run changes no file" "$(fsnap)" "$before"
 
-echo "=== red suite: stops before the mirror, names the script ==="
-echo "new" > "$F/docs/sprintbias/release-gate-new.md"
+echo "=== red suite: stops before the install, names the script ==="
+echo "new" > "$F/src/docs/sprintbias/release-gate-new.md"
 before="$(fsnap)"
 rel STUB_SUITE=fail
 check "a red suite exits 1" "$RC" "1"
 check "the suite ran" "$([ -e "$F/suite-ran" ] && echo ran || echo none)" "ran"
 check "the failing script is named" "$(grep -c '^    - test-broken.sh$' <<<"$OUT")" "1"
 check "src/, src/VERSION and CHANGELOG.md are unchanged" "$(fsnap)" "$before"
-check "nothing was mirrored" "$([ -e "$F/src/docs/sprintbias/release-gate-new.md" ] && echo yes || echo no)" "no"
+check "nothing was installed" "$([ -e "$F/docs/sprintbias/release-gate-new.md" ] && echo yes || echo no)" "no"
 
 echo "=== stale stamp: the suite runs, goes green, the bump is ready ==="
 echo stale > "$F/docs/tmp/run-all.pass"
@@ -188,7 +195,7 @@ check "the suite ran" "$([ -e "$F/suite-ran" ] && echo ran || echo none)" "ran"
 check "the fresh install passed" "$(grep -c 'Fresh install works' <<<"$OUT")" "1"
 V1="$NEXT"
 check "the version was bumped" "$(cat "$F/src/VERSION")" "$V1"
-check "the new file was mirrored" "$([ -e "$F/src/docs/sprintbias/release-gate-new.md" ] && echo yes || echo no)" "yes"
+check "the new file was installed" "$([ -e "$F/docs/sprintbias/release-gate-new.md" ] && echo yes || echo no)" "yes"
 check "the temp install was removed" "$(ls "$W/tmpd" | wc -l | tr -d ' ')" "0"
 check "the bump makes no tag or Release" "$(gh_called)" "none"
 check "the bump names publish next" "$(grep -c './release.sh publish' <<<"$OUT")" "1"
@@ -217,6 +224,27 @@ check "publishing twice: exits 1" "$RC" "1"
 check "publishing twice: names it published" "$(grep -c "v$V1 is already published" <<<"$OUT")" "1"
 check "publishing twice: no Release" "$(gh_called)" "none"
 
+echo "=== publish: main moved past the release with src/ edits ==="
+# The curl one-liner installs the tag with that commit's setup.sh, which
+# refuses a src/ that no longer matches its .release-manifest (#1008).
+S0="$(cat "$F/src/VERSION")"; cp "$F/src/sprint.sh" "$W/sprint.keep"
+echo '# an edit after the release' >> "$F/src/sprint.sh"
+echo 9.9.9 > "$F/src/VERSION"
+gh_push after
+rel -- publish
+check "unreleased src/ on main: exits 1" "$RC" "1"
+check "unreleased src/ on main: names the manifest" "$(grep -c 'is not a release: its src/ does not match its src/.release-manifest' <<<"$OUT")" "1"
+check "unreleased src/ on main: names the edited file" "$(grep -cx '    sprint.sh' <<<"$OUT")" "1"
+check "unreleased src/ on main: names the step" "$(grep -c 'Run ./release.sh, commit and push the release to main, then ./release.sh publish' <<<"$OUT")" "1"
+check "unreleased src/ on main: no tag or Release" "$(gh_called)" "none"
+check "unreleased src/ on main: no tag v9.9.9" "$([ -e "$G/tags/v9.9.9" ] && echo tagged || echo none)" "none"
+rel GH_STATE=no-tarball -- publish
+check "the tarball cannot be read: exits 1" "$RC" "1"
+check "the tarball cannot be read: says so" "$(grep -c 'Could not download main at' <<<"$OUT")" "1"
+check "the tarball cannot be read: no Release" "$(gh_called)" "none"
+cp "$W/sprint.keep" "$F/src/sprint.sh"; echo "$S0" > "$F/src/VERSION"
+gh_push release
+
 echo "=== fresh stamp: taken as green with one line, the suite does not rerun ==="
 fresh_stamp; V0="$(cat "$F/src/VERSION")"
 rel -- --no-bump
@@ -227,8 +255,9 @@ check "--no-bump runs the install gate too" "$(grep -c 'Fresh install works' <<<
 check "--no-bump keeps the version" "$(cat "$F/src/VERSION")" "$V0"
 
 echo "=== broken install: stops before the bump, prints the output ==="
-{ head -1 sprint.sh; echo '[ "${1:-}" = status ] && { echo "broken status here"; exit 3; }'; tail -n +2 sprint.sh; } > "$F/sprint.sh"
-chmod +x "$F/sprint.sh"
+# After the first release the edit goes in src/, the copy that ships.
+{ head -1 src/sprint.sh; echo '[ "${1:-}" = status ] && { echo "broken status here"; exit 3; }'; tail -n +2 src/sprint.sh; } > "$F/src/sprint.sh"
+chmod +x "$F/src/sprint.sh"
 fresh_stamp; V0="$(cat "$F/src/VERSION")"; C0="$(cksum < "$F/CHANGELOG.md")"
 rel
 check "a broken install exits 1" "$RC" "1"

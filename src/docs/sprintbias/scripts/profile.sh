@@ -337,8 +337,37 @@ if [ -n "$_SUITE_NOW" ]; then
 else
   _SUITE_RULE="- TEST_SUITE (the full test command each plan's test task runs) is unset. Once the person
   confirms the full test command, run \`./sprint.sh config set TEST_SUITE \"<command>\"\`
-  (the one write outside the map you may make) and say so in one line."
+  (a write outside the map you may make) and say so in one line."
 fi
+
+# profile is a dialogue; with no live session possible it runs one pass
+# (exec mode, no interactive CLI or terminal). Emit mode keeps the dialogue:
+# the host agent that runs the printed prompt can ask the person.
+_ONE_SHOT=""
+[ "$(sprintbias_ai_mode)" = "exec" ] && ! sprintbias_interactive_ok && _ONE_SHOT=1
+
+# CHECKS: the project's fast checks become Check: lines under its policy rules,
+# which work runs as each task lands. Only a person changes a rule, so a live
+# session writes each once confirmed; a one-shot pass lists them and writes none.
+if [ -n "$_ONE_SHOT" ]; then
+  _CHECK_WRITE="This pass has no live person: list the offers in your
+  reply and write no \`Check:\` line."
+else
+  _CHECK_WRITE="Only a person changes a rule: write each one once the person
+  confirms it."
+  _ADOPT_RULE="$_ADOPT_RULE
+- Beyond that rule, add each \`Check:\` line the person confirmed, with the one-line rule
+  it needs, under its rule in a policy doc the map's ## Policy names outside docs/sprintbias/
+  (setup.sh replaces that folder), inside the section its line names when it names one,
+  and nothing else."
+fi
+_CHECK_RULE="- CHECKS: find the project's fast checks (a lint, a grep guard, a registry or contract
+  test, a compile that runs in about a minute or less). Offer each as a \`Check:\` line
+  indented under the policy rule it enforces, the command as its first backticked span;
+  give a check that enforces no written rule a one-line rule of its own. The full suite
+  and simulator or device runs stay with TEST_SUITE, so every \`Check:\` line stays fast.
+  $_CHECK_WRITE When the map's ## Policy names no policy doc outside docs/sprintbias/,
+  list the offers with one line that no policy doc holds them yet, and write none."
 
 APPEND_PROMPT="You are helping a developer build the project map: the one place every AI
 session reads to know where this project's knowledge lives. Agents jump
@@ -356,7 +385,8 @@ HOW TO CONDUCT THE SESSION:
 $(sprintbias_map_format "$_CHECKED_LINE")
 - Write every backticked path in full from the project root (\`docs/sprintbias/ai/\`, not \`ai/\`): profile check tests each one from the root.
 $_WRITE_RULE$_ADOPT_RULE
-$_SUITE_RULE${_BASELINE_OFFER:+
+$_SUITE_RULE
+$_CHECK_RULE${_BASELINE_OFFER:+
 $_BASELINE_OFFER}
 - After writing the file, tell the user it's done: every AI command now orients from it, and \`./sprint.sh profile check\` (run automatically by work and plan start) flags when it drifts. Then name the next step: \`./sprint.sh start \"what you want\"\` to say what to build next."
 
@@ -364,7 +394,7 @@ $_BASELINE_OFFER}
 # CLI attached to the terminal so the user sees live activity and can answer.
 # When a live session is not possible, degrade to one-shot and say so (same
 # guard and wording pattern as chat.sh).
-if [ "$(sprintbias_ai_mode)" = "exec" ] && ! sprintbias_interactive_ok; then
+if [ -n "$_ONE_SHOT" ]; then
   echo -e "${YELLOW}Note: a live back-and-forth needs an interactive-capable AI CLI (claude or grok) in a real terminal.${NC}"
   echo -e "${YELLOW}Doing a single profile pass instead. To wire up the full interactive experience,${NC}"
   echo -e "${YELLOW}see ./sprint.sh help chat${NC}"

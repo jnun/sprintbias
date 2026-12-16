@@ -11,15 +11,16 @@
 # alone: bash docs/tests/test-commands.sh
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-source "$PROJECT_ROOT/docs/sprintbias/lib.sh"
+source "$SB_SRC/docs/sprintbias/lib.sh"
 
-REGISTRY="$PROJECT_ROOT/docs/sprintbias/help/_registry"
-DISPATCH="$PROJECT_ROOT/sprint.sh"
-HELP_DIR="$PROJECT_ROOT/docs/sprintbias/help"
-MANUAL="$PROJECT_ROOT/DOCUMENTATION.md"
+REGISTRY="$SB_SRC/docs/sprintbias/help/_registry"
+DISPATCH="$SB_SRC/sprint.sh"
+HELP_DIR="$SB_SRC/docs/sprintbias/help"
+MANUAL="$SB_SRC/DOCUMENTATION.md"
 
 # Commands that intentionally live in dispatch but are NOT catalogued —
 # only the help command itself. Keep this list tiny; every entry is a

@@ -12,6 +12,7 @@
 # --since notes reading tasks records.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 PASS=0
 FAIL=0
@@ -27,8 +28,8 @@ check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 # ── A temp board that mirrors an install ─────────────────────────────
 B="$TMP/board"
 mkdir -p "$B/docs/sprintbias" "$B/docs/tasks"/{backlog,next,doing,review,done,blocked} "$B/docs/history"
-cp -R "$ROOT/docs/sprintbias/." "$B/docs/sprintbias/"
-cp "$ROOT/sprint.sh" "$B/sprint.sh"
+cp -R "$SB_SRC/docs/sprintbias/." "$B/docs/sprintbias/"
+cp "$SB_SRC/sprint.sh" "$B/sprint.sh"
 export NO_COLOR=1
 sb() { (cd "$B" && ./sprint.sh "$@" 2>&1); }
 g()  { git -C "$B" -c user.name=t -c user.email=t@t "$@"; }
@@ -62,7 +63,7 @@ EOF
 }
 
 echo "Syntax"
-check "history.sh parses" 'bash -n "$ROOT/docs/sprintbias/scripts/history.sh"'
+check "history.sh parses" 'bash -n "$SB_SRC/docs/sprintbias/scripts/history.sh"'
 
 echo "Empty"
 out="$(sb history)"; rc=$?
@@ -125,8 +126,8 @@ check "run twice: same notes"               '[ "$out2" = "$(sb history --since 2
 echo "Breaker"
 P="$TMP/pboard"
 mkdir -p "$P/docs/sprintbias" "$P/docs/tasks"/{backlog,next,doing,review,done,blocked} "$P/docs/plans"
-cp -R "$ROOT/docs/sprintbias/." "$P/docs/sprintbias/"
-cp "$ROOT/sprint.sh" "$P/sprint.sh"
+cp -R "$SB_SRC/docs/sprintbias/." "$P/docs/sprintbias/"
+cp "$SB_SRC/sprint.sh" "$P/sprint.sh"
 pb() { (cd "$P" && ./sprint.sh "$@" 2>&1); }
 printf '# Plan 5: Ship it\n\n## Goal\n\nUsers get faster installs, e.g. one command instead of three. More later.\n\n## Tasks\n\n- [x] #1 — one\n' > "$P/docs/plans/5-ship-it.md"
 printf '# Task 1: Fast install\n\n**Plan**: 5\n\n## Completed\n\n**Summary**: Installs run in one step.\n' > "$P/docs/tasks/done/1-fast.md"
@@ -160,8 +161,8 @@ check "subfolder install: date picks only new" '[ "$(grep -c "^###" <<<"$out")" 
 # ── history record ───────────────────────────────────────────────────
 R="$TMP/rboard"
 mkdir -p "$R/docs/sprintbias" "$R/docs/tasks"/{backlog,next,doing,review,done,blocked} "$R/docs/plans"
-cp -R "$ROOT/docs/sprintbias/." "$R/docs/sprintbias/"
-cp "$ROOT/sprint.sh" "$R/sprint.sh"
+cp -R "$SB_SRC/docs/sprintbias/." "$R/docs/sprintbias/"
+cp "$SB_SRC/sprint.sh" "$R/sprint.sh"
 rb() { (cd "$R" && ./sprint.sh "$@" 2>&1); }
 rg() { git -C "$R" -c user.name=t -c user.email=t@t "$@"; }
 
@@ -252,8 +253,8 @@ echo "Record breaker"
 # Subfolder install: the title comes from the board's own record, not git.
 M2="$TMP/mono2"
 mkdir -p "$M2/app/docs/sprintbias" "$M2/app/docs/tasks/done" "$M2/app/docs/plans"
-cp -R "$ROOT/docs/sprintbias/." "$M2/app/docs/sprintbias/"
-cp "$ROOT/sprint.sh" "$M2/app/sprint.sh"
+cp -R "$SB_SRC/docs/sprintbias/." "$M2/app/docs/sprintbias/"
+cp "$SB_SRC/sprint.sh" "$M2/app/sprint.sh"
 m2() { git -C "$M2" -c user.name=t -c user.email=t@t "$@"; }
 printf '# Plan 4: Nested retired\n\n## Goal\n\nG.\n' > "$M2/app/docs/plans/4-n.md"
 printf '# Plan 6: Nested uncommitted\n\n## Goal\n\nG.\n' > "$M2/app/docs/plans/6-u.md"
@@ -273,8 +274,8 @@ check "subfolder install: nothing staged"   '[ -z "$(m2 diff --cached --name-onl
 # No git, no docs/history yet, CRLF task, zero-padded and #-prefixed plan ids.
 N="$TMP/nogit"
 mkdir -p "$N/docs/sprintbias" "$N/docs/tasks/done" "$N/docs/plans"
-cp -R "$ROOT/docs/sprintbias/." "$N/docs/sprintbias/"
-cp "$ROOT/sprint.sh" "$N/sprint.sh"
+cp -R "$SB_SRC/docs/sprintbias/." "$N/docs/sprintbias/"
+cp "$SB_SRC/sprint.sh" "$N/sprint.sh"
 nb() { (cd "$N" && ./sprint.sh "$@" 2>&1); }
 printf '# Plan 7: Open\n\n## Goal\n\nG.\n' > "$N/docs/plans/7-open.md"
 printf '# Task 1: Crlf title\r\n\r\n**Plan**: none\r\n\r\n## Completed\r\n\r\n**Summary**: Windows works.\r\n' > "$N/docs/tasks/done/1-crlf.md"

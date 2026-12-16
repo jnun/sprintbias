@@ -26,4 +26,4 @@ The failing run exited 1. Its failing output:
 ## Notes
 
 - 2026-12-11 04:58 · polish · 1 of 2 runs failed · 1 script failed in the run
-
+- Closed by #987: section 18's waits for the run to end cap at 300 s, and the wake check's 30 s poll became 120 s with a 120 s bound; the checks assert event order.

@@ -4,10 +4,11 @@
 # per document (15 items each), splits mixed trackers and drops stale items.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 PASS=0
 FAIL=0
-SPRINTBIAS_SRC="$(cd "$(dirname "$0")/../sprintbias" && pwd)"
+SPRINTBIAS_SRC="$SB_SRC/docs/sprintbias"
 TMPDIR=$(mktemp -d)
 trap 'rm -rf "$TMPDIR"' EXIT
 

@@ -30,6 +30,7 @@
 # throwaway prompt, no files move.
 
 set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 # ── Opt-in gate ──────────────────────────────────────────────────────
 LIVE="${LIVE_SMOKE:-}"
@@ -50,7 +51,7 @@ if [ -z "$LIVE" ] || [ "$LIVE" = 0 ]; then
 fi
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-SPRINTBIAS="$ROOT/docs/sprintbias"
+SPRINTBIAS="$SB_SRC/docs/sprintbias"
 
 # ── Log (optional) ───────────────────────────────────────────────────
 LOG=""
@@ -168,10 +169,10 @@ provider_suite() {
 work_leg() {
   local label="$1" cli="$2" provider="$3" box rc=0 wlog
   box="$(mktemp -d)"; wlog="$box/work.log"
-  cp "$ROOT/sprint.sh" "$ROOT/DOCUMENTATION.md" "$box/"
+  cp "$SB_SRC/sprint.sh" "$SB_SRC/DOCUMENTATION.md" "$box/"
   mkdir -p "$box/docs/tasks"/{backlog,next,doing,review,done,blocked} "$box/docs/tests" "$box/docs/plans"
   cp -R "$SPRINTBIAS" "$box/docs/sprintbias"
-  cp "$ROOT/docs/tasks/.TEMPLATE-task.md" "$box/docs/tasks/" 2>/dev/null || true
+  cp "$SB_SRC/docs/tasks/.TEMPLATE-task.md" "$box/docs/tasks/" 2>/dev/null || true
   printf '#!/usr/bin/env bash\ngrep -qx "smoke ok" hello.txt\n' > "$box/docs/tests/test-hello.sh"
   cat > "$box/docs/tasks/next/1-hello.md" <<'TASK'
 # Task 1: hello.txt says smoke ok

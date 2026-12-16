@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# release.sh — DEV-ONLY release tool. Mirrors the live development tree into the
-# distributable src/ and bumps the version. Run from the repo root:
+# release.sh — DEV-ONLY release tool. Gates src/, bumps the version, and
+# installs src/ into this repo. Run from the repo root:
 #
-#     ./release.sh            # bump patch  (X.Y.Z -> X.Y.Z+1) and mirror
-#     ./release.sh minor      # bump minor  (X.Y.Z -> X.Y+1.0) and mirror
-#     ./release.sh major      # bump major  (X.Y.Z -> X+1.0.0) and mirror
-#     ./release.sh --dry-run  # show exactly what would change, touch nothing
-#     ./release.sh --no-bump  # mirror only, leave the version alone
+#     ./release.sh            # bump patch  (X.Y.Z -> X.Y.Z+1) and install
+#     ./release.sh minor      # bump minor  (X.Y.Z -> X.Y+1.0) and install
+#     ./release.sh major      # bump major  (X.Y.Z -> X+1.0.0) and install
+#     ./release.sh --dry-run  # list what the install would replace, touch nothing
+#     ./release.sh --no-bump  # install only, leave the version alone
 #     ./release.sh publish    # optional: tag main on GitHub, make the GitHub Release
 #
 # The bump works offline and needs no git or GitHub: run it, then install src/
@@ -19,16 +19,20 @@
 # Do not move it into src/ or docs/sprintbias/.
 #
 # ── Why this exists ──────────────────────────────────────────────────
-# This repo has two trees: docs/ (the live dev environment we edit and test)
-# and src/ (the distributable setup.sh installs). Every framework change must
-# be mirrored docs/ -> src/ or it never reaches users. Doing that by hand, file
-# by file, is the single most error-prone step in this repo. release.sh makes it
-# one command, and — because it mirrors whole trees, not enumerated files — a
-# NEW script/help/ai/cli/guide file under docs/sprintbias/ is picked up automatically.
-# You only edit release.sh when a NEW distributable path appears OUTSIDE the trees
-# already listed below (a new root file, a brand-new docs/ subtree to ship, or a
-# new work-item template — see TEMPLATE_FILES, which lists templates by name
-# because their parent dirs hold dev-only work items that must never ship).
+# This repo runs SprintBias exactly as an installed project does: docs/sprintbias/
+# and the root shipped files are the installed copy, and all editing happens in
+# src/, the package setup.sh installs everywhere. release.sh is the one thing
+# that changes what runs here: after its gates it installs src/ into this repo
+# through setup.sh's one named entry (sb_release_install), so the SprintBias
+# running a build is never the one being changed. It records what it installed
+# (docs/sprintbias.installed) and stops when the installed copy changed since,
+# so an edit made in the wrong copy is never overwritten.
+# Each release also writes src/.release-manifest (every src/ file's cksum), and
+# ./setup.sh <project> installs only a src/ that still matches it. A release
+# never writes into src/ beyond src/VERSION and that manifest: with no record,
+# it installs only when the installed copy already matches src/.
+# You only edit release.sh's manifest when a NEW distributable path appears
+# OUTSIDE the trees listed below (a new root file or work-item template).
 
 set -euo pipefail
 
@@ -44,24 +48,20 @@ else
 fi
 
 # ── Distribution manifest ────────────────────────────────────────────
-# Everything that must exist in src/ for a working install. Keep this in sync
-# with reality: if you design a new distributable file that does NOT already
-# sit under one of the TREE_MIRRORS below, add it here (or add its tree).
+# Everything that must exist in src/ for a working install: a release stops
+# when one is missing. The install itself lays down whatever src/ ships
+# (setup.sh sb_release_files).
 
-# Single files copied from the repo root into src/ (SRC = "src/<same name>").
+# Single files at the repo root and in src/ (SRC = "src/<same name>").
 ROOT_FILES=(
     "sprint.sh"
     "DOCUMENTATION.md"
     "GETSTARTED.md"
 )
 
-# Work-item templates: an EXPLICIT file-level copy list, docs/ -> src/docs/.
-# These live OUTSIDE docs/sprintbias/ (under docs/tasks/, docs/bugs/, …), so no
-# TREE_MIRROR picks them up — yet the docs/ copy is what create-*.sh reads at
-# runtime, so docs/ is the edit source and src/ must mirror it. We list each
-# .TEMPLATE-* file by name and do NOT add its parent dir to TREE_MIRRORS: those
-# dirs hold our dev-only work items (tasks/bugs/features/ideas/plans/crew) that must
-# never ship. Entry X maps to src/X (docs/tasks/.TEMPLATE-task.md -> src/docs/…).
+# Work-item templates, listed by name: their parent dirs hold this repo's own
+# work items (tasks/bugs/features/ideas/plans/crew), which never ship and which
+# the install never touches. Entry X maps to src/X.
 TEMPLATE_FILES=(
     "docs/tasks/.TEMPLATE-task.md"
     "docs/bugs/.TEMPLATE-bug.md"
@@ -71,14 +71,13 @@ TEMPLATE_FILES=(
     "docs/crew/.TEMPLATE-crew.md"
 )
 
-# Whole directory trees mirrored live -> distributable, "LIVE_DIR:SRC_DIR".
-# rsync --delete keeps src/ an exact copy: a file deleted from the live tree is
-# removed from src/ too. New files under a live tree ship with no edit here.
+# Whole trees, "INSTALLED_DIR:SRC_DIR". The install replaces the installed tree
+# whole.
 TREE_MIRRORS=(
     "docs/sprintbias:src/docs/sprintbias"
 )
 
-# Paths (relative to a mirrored tree's root) that are DEV-ONLY and must never
+# Paths (relative to a shipped tree's root) that are DEV-ONLY and must never
 # ship: tmp/ is scratch/logs. A project's own files (sprintbias.conf,
 # sprintbias.local.conf, sprintbias.state) live outside the tree, so it holds
 # nothing per-project to exclude.
@@ -115,7 +114,7 @@ LEGACY_RE='5DayDocs|Five Day Docs|5 Day Docs|docs/5day|5day\.sh|sprintmd|(^|[^m]
 # honored .gitignore is precisely how the stale brand slipped through before.
 scan_legacy() {
     local p ex
-    # Prune the same dev-only paths the mirror excludes (tmp/, bytecode):
+    # Prune the dev-only paths (tmp/, bytecode):
     # they never ship, so a legacy string in an old tmp log must not block a ship.
     local -a prunes=()
     for ex in "${TREE_EXCLUDES[@]}"; do
@@ -160,12 +159,18 @@ find_orphan_frameworks() {
 # so it can never drift with the comment's line numbers.
 usage() {
     cat <<'EOF'
-release.sh — DEV-ONLY release tool. Mirrors the live development tree (docs/) into
-the distributable src/, verifies the mirror, gates the distribution, and bumps
-the version. Run from the repository root.
+release.sh — DEV-ONLY release tool. Gates src/, bumps the version, and installs
+src/ into this repo (docs/sprintbias/, sprint.sh, DOCUMENTATION.md, GETSTARTED.md
+and the .TEMPLATE-* files) the way setup.sh installs a project, then checks the
+installed copy byte for byte. Run from the repository root.
+
+It stops before changing a file while a work or ship run holds docs/tmp/run.lock,
+and when the installed copy changed since the last release (an edit belongs in
+src/). With no docs/sprintbias.installed it installs only when the installed
+copy already matches src/; it never copies the installed copy into src/.
 
 Two gates guard every real run (--no-bump too):
-  suite    before the mirror: a docs/tmp/run-all.pass stamp from a green
+  suite    before any change: a docs/tmp/run-all.pass stamp from a green
            bash docs/tests/run-all.sh on these exact files counts as green;
            otherwise release.sh runs the suite, and a red suite stops here
   install  before the bump: setup.sh installs the new src/ into a temp folder,
@@ -181,12 +186,13 @@ Publishing is optional and separate:
 Usage: ./release.sh [major|minor|patch] [--dry-run] [--no-bump]
        ./release.sh publish [--dry-run]
 
-  patch         bump patch (X.Y.Z -> X.Y.Z+1) and mirror   [default]
-  minor         bump minor (X.Y.Z -> X.Y+1.0) and mirror
-  major         bump major (X.Y.Z -> X+1.0.0) and mirror
-  --dry-run     show exactly what would change (incl. gate + version preview),
-                run neither the suite nor the install, touch nothing
-  --no-bump     mirror only, leave src/VERSION unchanged
+  patch         bump patch (X.Y.Z -> X.Y.Z+1) and install   [default]
+  minor         bump minor (X.Y.Z -> X.Y+1.0) and install
+  major         bump major (X.Y.Z -> X+1.0.0) and install
+  --dry-run     list what the install would replace (with gate + version
+                preview), run neither the suite nor the install, touch nothing
+  --no-bump     install with no version change (updates the running copy
+                between versions)
   publish       optional: tag main on GitHub and create the GitHub Release
   -h, --help    show this help and exit
 
@@ -269,6 +275,37 @@ changelog_section() {
     '
 }
 
+# gh_released SHA — 0 when the commit's src/ matches its src/.release-manifest,
+# checked by that commit's own setup.sh, the one the curl one-liner runs. A tag
+# on any other commit installs code setup.sh refuses as unreleased; on a
+# mismatch it names the differing files and the step that fixes it.
+gh_released() {
+    local sha="$1" t d rc=0 diffs
+    t="$(mktemp -d "${TMPDIR:-/tmp}/sb-publish.XXXXXX")" || return 1
+    if ! gh api "repos/$RELEASE_REPO/tarball/$sha" > "$t/main.tgz" 2>/dev/null \
+        || ! tar -xzf "$t/main.tgz" -C "$t" 2>/dev/null; then
+        rm -rf "$t"
+        echo -e "${RED}✗ Could not download $RELEASE_BRANCH at ${sha:0:7} from github.com/$RELEASE_REPO to check its src/${NC}" >&2
+        return 1
+    fi
+    d="$(find "$t" -mindepth 1 -maxdepth 1 -type d | head -1)"
+    diffs="$( cd "$d" 2>/dev/null && ( set +e +u +o pipefail
+        source ./setup.sh >/dev/null 2>&1 && declare -F sb_manifest_released >/dev/null || exit 2
+        sb_manifest_released "$d/src" && exit 0
+        [ -f src/.release-manifest ] || { echo "    src/.release-manifest is missing"; exit 1; }
+        LC_ALL=C comm -3 <(tail -n +2 src/.release-manifest | LC_ALL=C sort) \
+             <(sb_manifest_sums "$d/src" | LC_ALL=C sort) | awk '{print "    " $3}' | LC_ALL=C sort -u | head -10
+        exit 1 ) )" || rc=$?
+    rm -rf "$t"
+    [ "$rc" -eq 0 ] && return 0
+    echo -e "${RED}✗ $RELEASE_BRANCH on GitHub at ${sha:0:7} is not a release: its src/ does not match its src/.release-manifest${NC}" >&2
+    [ "$rc" -eq 2 ] && echo "    its setup.sh has no release manifest check" >&2
+    [ -n "$diffs" ] && printf '%s\n' "$diffs" >&2
+    echo "  setup.sh refuses this commit as unreleased, so its tag would not install." >&2
+    echo "  Run ./release.sh, commit and push the release to $RELEASE_BRANCH, then ./release.sh publish." >&2
+    return 1
+}
+
 # run_publish DRY — read main on GitHub, then gh creates tag v<VERSION> on its
 # commit and the GitHub Release with that version's CHANGELOG section.
 run_publish() {
@@ -285,6 +322,7 @@ run_publish() {
            echo "  Commit and push the bump from ./release.sh first."; return 1 ;;
         1) echo -e "${RED}✗ Could not list tags on github.com/$RELEASE_REPO${NC}" >&2; return 1 ;;
     esac
+    gh_released "$sha" || return 1
     notes="$(mktemp "${TMPDIR:-/tmp}/sb-notes.XXXXXX")"
     gh_file "$sha" CHANGELOG.md | changelog_section "$ver" > "$notes"
     if [ "$dry" -eq 1 ]; then
@@ -339,7 +377,7 @@ roll_changelog() {
 }
 
 # ── Suite and install gates ──────────────────────────────────────────
-# A release ships only from a green full suite on the files it mirrors and a
+# A release ships only from a green full suite on the files it installs and a
 # working fresh install (0.0.169 shipped with four red suite scripts). There is
 # no bypass: the gates are the release.
 SUITE_STAMP="docs/tmp/run-all.pass"
@@ -373,9 +411,11 @@ INSTALL_TMP=""
 install_gate() {
     local out step
     INSTALL_TMP="$(mktemp -d "${TMPDIR:-/tmp}/sprintbias-release.XXXXXX")"
-    trap 'rc=$?; rm -rf "$INSTALL_TMP"; exit $rc' EXIT
-    trap 'rm -rf "$INSTALL_TMP"; exit 130' INT
-    trap 'rm -rf "$INSTALL_TMP"; exit 143' TERM
+    # A stop here also puts the previous release manifest back (MANIFEST_PENDING),
+    # so an interrupted release never leaves unreleased src/ reading as released.
+    trap 'rc=$?; rm -rf "$INSTALL_TMP"; [ "$rc" -eq 0 ] || manifest_pending_restore; exit $rc' EXIT
+    trap 'rm -rf "$INSTALL_TMP"; manifest_pending_restore; exit 130' INT
+    trap 'rm -rf "$INSTALL_TMP"; manifest_pending_restore; exit 143' TERM
     for step in setup status version; do
         case "$step" in
             setup)   out="$(clean_env bash ./setup.sh "$INSTALL_TMP" </dev/null 2>&1)" ;;
@@ -411,7 +451,7 @@ if [ "$PUBLISH" -eq 1 ]; then
 fi
 
 # Fail fast on a malformed version BEFORE any files are touched — a bump we
-# can't compute must not leave a half-mirrored src/ behind. (Skipped when
+# can't compute must not leave a half-done release behind. (Skipped when
 # --no-bump, since the version is then irrelevant.)
 if [ "$NO_BUMP" -eq 0 ] && ! bump_version "$(cat src/VERSION)" "$BUMP" >/dev/null 2>&1; then
     echo -e "${RED}✗ src/VERSION is not X.Y.Z: '$(cat src/VERSION)' — fix it or use --no-bump${NC}" >&2
@@ -421,73 +461,137 @@ fi
 # shellcheck source=docs/tests/lib-release-src.sh
 source docs/tests/lib-release-src.sh
 
+# sb_setup FN [ARG…] — run one of setup.sh's release-install functions (its
+# one named entry and the helpers it shares) in a subshell. Sourced, setup.sh
+# defines its functions and installs nothing; src/VERSION is read then, so a
+# call after the bump installs the new version.
+sb_setup() { ( set +e +u +o pipefail; source ./setup.sh >/dev/null 2>&1 || exit 1; "$@" ); }
+RECORD="$(sb_setup eval 'printf %s "$SB_RELEASE_RECORD"')"
+[ -n "$RECORD" ] || { echo -e "${RED}✗ setup.sh has no release install (sb_release_install)${NC}" >&2; exit 1; }
+
+# run_holder — "PID KIND START [SCOPE]" of a live work or ship run holding
+# docs/tmp/run.lock, read the way status reads it (a dead pid is no holder).
+run_holder() {
+    [ -f docs/tmp/run.lock ] && [ -f docs/sprintbias/lib.sh ] || return 1
+    ( set +e +u +o pipefail; . docs/sprintbias/lib.sh >/dev/null 2>&1 && sprintbias_run_holder 2>/dev/null )
+}
+
+# installed_changes — each installed file changed since the last release: it
+# differs from the record and from src/, so the install would overwrite an
+# edit. A file equal to src/ loses nothing, and a re-run after an install that
+# stopped midway finds only such files. A recorded file src/ no longer ships
+# (a retired template) is summed too, so an unchanged one is no edit. With no
+# record, every installed file that differs from src/ counts: nothing says
+# which copy is newer, so neither is overwritten. One path per line.
+installed_changes() {
+    {
+        sb_setup sb_release_sums
+        if [ -f "$RECORD" ]; then
+            sed -n 's/^[^#][^ ]* [^ ]* //p' "$RECORD" | while IFS= read -r p; do
+                [ -f "$p" ] && cksum "$p" || true
+            done
+        fi
+    } | LC_ALL=C sort -u | awk -v rec="$RECORD" '
+        function path(l) { sub(/^[^ ]* [^ ]* /, "", l); return l }
+        BEGIN { while ((getline l < rec) > 0) if (l !~ /^#/) { split(l, a, " "); want[path(l)] = a[1] " " a[2] } }
+        { p = path($0); have[p] = 1; if (!(p in want) || want[p] != $1 " " $2) print p }
+        END { for (p in want) if (!(p in have)) print p }
+    ' | while IFS= read -r p; do
+        if [ -f "$p" ]; then
+            [ -f "src/$p" ] && cmp -s "$p" "src/$p" && continue
+        else
+            [ -f "src/$p" ] || continue
+        fi
+        printf '%s\n' "$p"
+    done | LC_ALL=C sort -u
+}
+
+# install_preview — what installing src/ here replaces, one "~ + -" line per
+# file; prints nothing when the installed copy already matches src/.
+install_preview() {
+    local list rel
+    list="$(sb_setup sb_release_files src)"
+    while IFS= read -r rel; do
+        [ -n "$rel" ] || continue
+        if [ ! -f "$rel" ]; then echo "  + $rel (new)"
+        elif ! cmp -s "src/$rel" "$rel"; then echo "  ~ $rel (edited)"
+        fi
+    done <<< "$list"
+    {
+        sb_setup sb_release_files .
+        if [ -f "$RECORD" ]; then
+            sed -n 's/^[^#][^ ]* [^ ]* //p' "$RECORD" | while IFS= read -r rel; do
+                [ -f "$rel" ] && printf '%s\n' "$rel" || true
+            done
+        fi
+    } | LC_ALL=C sort -u | LC_ALL=C comm -23 - <(printf '%s\n' "$list") | sed 's/^\(.*\)$/  - \1 (removed: src\/ no longer ships it)/'
+}
+
+# verify_installed — the byte check: every file src/ ships equals its
+# installed copy, and docs/sprintbias/ holds nothing src/ lacks.
+verify_installed() {
+    local list rel bad=0
+    list="$(sb_setup sb_release_files src)"
+    while IFS= read -r rel; do
+        cmp -s "src/$rel" "$rel" || { echo -e "  ${RED}MISMATCH: $rel != src/$rel${NC}"; bad=1; }
+    done <<< "$list"
+    while IFS= read -r rel; do
+        [ -n "$rel" ] && { echo -e "  ${RED}EXTRA: $rel is not in src/${NC}"; bad=1; }
+    done < <(sb_setup sb_release_files . | LC_ALL=C comm -23 - <(printf '%s\n' "$list"))
+    return "$bad"
+}
+
+# ── A live run keeps its framework ───────────────────────────────────
+# The SprintBias running a build is never the one being replaced: a work or
+# ship run holding docs/tmp/run.lock stops the release before it changes a file.
+LIVE_NOTE=""
+if holder="$(run_holder)" && [ -n "$holder" ]; then
+    read -r h_pid h_kind h_started h_scope <<< "$holder"
+    if [ "$DRY_RUN" -eq 1 ]; then
+        LIVE_NOTE="▸ A real release would stop now: a $h_kind${h_scope:+ $h_scope} run (pid $h_pid, started $h_started) is live in this checkout."
+    else
+        echo -e "${RED}✗ A $h_kind${h_scope:+ $h_scope} run (pid $h_pid, started $h_started) is live in this checkout; nothing was released. Let it finish, then re-run ./release.sh.${NC}" >&2
+        exit 1
+    fi
+fi
+
 echo -e "${BOLD}SprintBias — release${NC}"
 [ "$DRY_RUN" -eq 1 ] && echo -e "${YELLOW}(dry run — no files will change)${NC}"
+[ -n "$LIVE_NOTE" ] && echo -e "${YELLOW}$LIVE_NOTE${NC}"
 echo ""
 
 [ "$NO_BUMP" -eq 0 ] && NEXT_VERSION="$(bump_version "$(cat src/VERSION)" "$BUMP")"
 
-# Exclude flags, built once and reused by rsync (mirror) and diff (preview +
-# verify). Keeping both in lockstep is what lets the preview, the copy, and the
-# verification all agree on which paths are dev-only.
-_rsync_excludes=()
-_diff_excludes=()
-for ex in "${TREE_EXCLUDES[@]}"; do
-    _rsync_excludes+=(--exclude "$ex")
-    _diff_excludes+=(--exclude="$ex")
-done
-
-# ── Step 1: show pending changes (what this run will mirror) ─────────
-# Content-based (diff), NOT timestamp-based: rsync -a resyncs mtimes on every
-# run, so an rsync itemize would flag identical files as "changed". git ignores
-# mtimes, so the only changes worth reporting are real content adds/edits/prunes.
-echo -e "${BLUE}▸ Changes to mirror into src/:${NC}"
-CHANGES=0
-
+# Every file the release manifest names must be in src/.
 for f in "${ROOT_FILES[@]}" "${TEMPLATE_FILES[@]}"; do
-    if [ ! -f "$f" ]; then
-        echo -e "  ${RED}missing live file: $f${NC}"; continue
-    fi
-    if ! diff -q "$f" "src/$f" >/dev/null 2>&1; then
-        marker="~"; [ -f "src/$f" ] || marker="+"
-        echo "  $marker $f -> src/$f"; CHANGES=$((CHANGES + 1))
-    fi
+    [ -f "src/$f" ] || { echo -e "${RED}✗ src/$f is missing; nothing was installed. Restore it in src/, then re-run ./release.sh.${NC}" >&2; exit 1; }
 done
-
-for pair in "${TREE_MIRRORS[@]}"; do
-    live="${pair%%:*}"; dist="${pair#*:}"
-    # A brand-new tree (dist absent) can't be diffed, so `diff -rq` would print
-    # only a stderr error and the preview would silently report ZERO changes —
-    # the exact reason an earlier run claimed "2 paths" while creating 62 files.
-    # Count the whole tree explicitly instead.
-    if [ ! -d "$dist" ]; then
-        n=$(find "$live" -type f -not -path "*/tmp/*" 2>/dev/null | wc -l | tr -d ' ')
-        echo "  + $dist (NEW tree — $n files will ship)"; CHANGES=$((CHANGES + n))
-        continue
-    fi
-    while IFS= read -r line; do
-        [ -n "$line" ] || continue
-        echo "  $line"; CHANGES=$((CHANGES + 1))
-    done < <(diff -rq "${_diff_excludes[@]}" "$live" "$dist" 2>/dev/null \
-        | sed -E \
-            -e "s|^Files (.*) and .* differ|~ \1 (edited)|" \
-            -e "s|^Only in ($live[^:]*): (.*)|+ \1/\2 (new — will ship)|" \
-            -e "s|^Only in ($dist[^:]*): (.*)|- \1/\2 (stale — will be pruned)|")
-done
-
-if [ "$CHANGES" -eq 0 ]; then
-    echo "  (none — src/ already matches the live tree)"
+[ -f src/docs/sprintbias/lib.sh ] || { echo -e "${RED}✗ src/docs/sprintbias/lib.sh is missing; nothing was installed. Restore it in src/, then re-run ./release.sh.${NC}" >&2; exit 1; }
+# An edit made in the installed copy, not in src/, is never overwritten.
+changed="$(installed_changes)"
+if [ -n "$changed" ] && [ ! -f "$RECORD" ]; then
+    echo -e "${RED}✗ $RECORD is missing, and the installed copy differs from src/ in the files below, so a release cannot tell which copy is newer; nothing was released. Restore $RECORD from git, or make each file match in both copies, then re-run ./release.sh:${NC}" >&2
+    printf '%s\n' "$changed" | sed 's/^/    /' >&2
+    exit 1
+elif [ -n "$changed" ]; then
+    echo -e "${RED}✗ The installed copy changed since the last release; nothing was released. Move each edit into src/ (or drop it), then re-run ./release.sh:${NC}" >&2
+    printf '%s\n' "$changed" | sed 's/^/    /' >&2
+    exit 1
+fi
+echo -e "${BLUE}▸ Install src/ into this repo:${NC}"
+preview="$(install_preview)"
+if [ -n "$preview" ]; then
+    printf '%s\n' "$preview"
+    echo -e "  ${YELLOW}$(printf '%s\n' "$preview" | wc -l | tr -d ' ') path(s) will change${NC}"
 else
-    echo -e "  ${YELLOW}$CHANGES path(s) will change${NC}"
+    echo "  (none — the installed copy already matches src/)"
 fi
 echo ""
 
 if [ "$DRY_RUN" -eq 1 ]; then
-    # Preview the release gates read-only so a dry run is a FULL preview. Scan
-    # the live mirror sources (which will become src/) plus the current src/
-    # (its hand-maintained files ship unchanged) — that is the distribution the
-    # real run would gate.
-    gate_preview="$(scan_legacy docs/sprintbias "${ROOT_FILES[@]}" src | sort -u)"
+    # Preview the release gates read-only so a dry run is a FULL preview: the
+    # distribution the real run would gate is src/.
+    gate_preview="$(scan_legacy src | sort -u)"
     orphan_preview="$(find_orphan_frameworks)"
     if [ -n "$gate_preview" ] || [ -n "$orphan_preview" ]; then
         echo -e "${YELLOW}▸ Release gates would BLOCK this release:${NC}"
@@ -503,9 +607,8 @@ if [ "$DRY_RUN" -eq 1 ]; then
     else
         echo -e "${YELLOW}▸ Suite gate: would run bash docs/tests/run-all.sh ($suite_state)${NC}"
     fi
-    echo -e "${BLUE}▸ Install gate:${NC} would install src/ into a temp folder and run ./sprint.sh status and --version"
+    echo -e "${BLUE}▸ Install gate:${NC} would install src/ into a temp folder (after writing src/.release-manifest) and run ./sprint.sh status and --version"
     echo ""
-    # Also preview the version bump so a dry run is a full preview.
     CUR="$(cat src/VERSION)"
     if [ "$NO_BUMP" -eq 0 ]; then
         echo -e "${BLUE}▸ Version:${NC} $CUR -> $(bump_version "$CUR" "$BUMP" 2>/dev/null || echo '?')"
@@ -519,7 +622,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
     if [ "$NO_BUMP" -eq 0 ]; then
         echo -e "${BLUE}▸ Then:${NC} install with ./setup.sh <project>; optional: push main, then ./release.sh publish (tags v${NEXT_VERSION}, creates the GitHub Release)"
     else
-        echo -e "${BLUE}▸ Publish:${NC} none (--no-bump mirrors only)"
+        echo -e "${BLUE}▸ Publish:${NC} none (--no-bump installs only)"
     fi
     echo ""
     echo -e "${YELLOW}Dry run complete. Re-run without --dry-run to apply.${NC}"
@@ -527,7 +630,8 @@ if [ "$DRY_RUN" -eq 1 ]; then
 fi
 
 # ── Suite gate: a green full suite on the files about to ship ────────
-# Before the mirror, so a red suite leaves src/ and src/VERSION as they were.
+# Before any change, so a red suite leaves src/, src/VERSION and the installed
+# copy as they were.
 echo -e "${BLUE}▸ Suite gate…${NC}"
 suite_state="$(suite_stamp_state)"
 if [ "$suite_state" = green ]; then
@@ -544,73 +648,18 @@ else
         else
             tail -15 "$SUITE_LOG" | sed 's/^/    /' >&2
         fi
-        echo -e "${YELLOW}  (src/ and src/VERSION are unchanged. Full output: $SUITE_LOG)${NC}" >&2
+        echo -e "${YELLOW}  (src/, src/VERSION and the installed copy are unchanged. Full output: $SUITE_LOG)${NC}" >&2
         exit 1
     fi
     echo -e "  ${GREEN}✓ Full suite green${NC}"
 fi
 echo ""
 
-# ── Step 2: mirror live -> src/ ──────────────────────────────────────
-echo -e "${BLUE}▸ Mirroring live tree into src/…${NC}"
-
-for f in "${ROOT_FILES[@]}" "${TEMPLATE_FILES[@]}"; do
-    mkdir -p "$(dirname "src/$f")"
-    cp -p "$f" "src/$f"
-    echo "  copied $f -> src/$f"
-done
-
-for pair in "${TREE_MIRRORS[@]}"; do
-    live="${pair%%:*}"; dist="${pair#*:}"
-    mkdir -p "$dist"
-    rsync -a --delete "${_rsync_excludes[@]}" "$live/" "$dist/"
-    echo "  synced $live/ -> $dist/ (excluding: ${TREE_EXCLUDES[*]})"
-done
-
-# NB: we deliberately do NOT chmod the shipped files. rsync -a and cp -p mirror
-# the live file's exact mode, so an executable script (755) stays executable and
-# a *sourced* profile like cli/*.sh (644) stays non-executable. Forcing +x here
-# would flip those 644 files to 755 and show up as spurious git mode changes.
-# setup.sh runs its own chmod +x on install, so runnability is covered there.
-echo ""
-
-# ── Step 3: verify src/ is an exact mirror of the live tree ──────────
-# The mirror above is only trustworthy if the trees are provably identical
-# afterward. Any residual difference (other than the dev-only excludes) means
-# something is wrong — fail loudly rather than ship a broken package. Runs
-# BEFORE the version bump so a bad mirror never bumps the version.
-echo -e "${BLUE}▸ Verifying src/ matches the live tree…${NC}"
-VERIFY_FAIL=0
-
-for f in "${ROOT_FILES[@]}" "${TEMPLATE_FILES[@]}"; do
-    if ! diff -q "$f" "src/$f" >/dev/null 2>&1; then
-        echo -e "  ${RED}MISMATCH: $f != src/$f${NC}"; VERIFY_FAIL=1
-    fi
-done
-
-for pair in "${TREE_MIRRORS[@]}"; do
-    live="${pair%%:*}"; dist="${pair#*:}"
-    if ! out="$(diff -rq "${_diff_excludes[@]}" "$live" "$dist" 2>&1)"; then
-        echo -e "  ${RED}Tree differs: $live vs $dist${NC}"
-        echo "$out" | sed 's/^/    /'
-        VERIFY_FAIL=1
-    fi
-done
-
-if [ "$VERIFY_FAIL" -ne 0 ]; then
-    echo -e "${RED}✗ Verification failed — src/ is NOT a clean mirror. Investigate above.${NC}" >&2
-    exit 1
-fi
-echo -e "  ${GREEN}✓ src/ is a clean mirror of the live tree${NC}"
-echo ""
-
-# ── Step 4: release gates over the WHOLE distribution ────────────────
-# A clean mirror only proves src == live for the mirrored paths. These gates
-# prove the thing the mirror can't: that the ENTIRE shipped src/ — including the
-# hand-maintained files ship never mirrors (templates, .github, pointer stubs)
-# and any sibling the mirror can't prune — is actually correct. This is the
-# check that would have caught both bugs this tool once shipped: stale "5DayDocs"
-# brand in gitignored pointer files, and an orphaned src/docs/5day/ tree.
+# ── Release gates over the WHOLE distribution ────────────────────────
+# These prove the ENTIRE shipped src/ is correct — including the files only
+# src/ holds (.github, .gitignore.template) and any sibling a rename left
+# behind. They would have caught both bugs this tool once shipped: a stale
+# "5DayDocs" brand in gitignored pointer files, and an orphaned src/docs/5day/.
 echo -e "${BLUE}▸ Gating the distribution (legacy refs, orphan dirs)…${NC}"
 GATE_FAIL=0
 
@@ -629,17 +678,14 @@ if [ -n "$orphans" ]; then
     GATE_FAIL=1
 fi
 
-# Gate: every hand-maintained distributable must be git-TRACKABLE, not just
-# present on disk. The mirror check proves src == live on the filesystem, but
-# the distribution ships via git — a file the repo's .gitignore silently
-# ignores is missing from any clone, so setup.sh installs a broken tree. This
-# is how the src/ AI-pointer files (since retired: setup.sh writes every
-# pointer from pointer_block) once got eaten by an unanchored AI-file pattern:
-# on disk they looked perfect, but they were never committable.
-# git check-ignore prints (and exits 0 for) any path that IS ignored.
+# Every file only src/ holds must be git-TRACKABLE, not just present on disk:
+# a file the repo's .gitignore silently ignores is missing from any clone, so
+# setup.sh installs a broken tree (how the src/ AI-pointer files once got
+# eaten by an unanchored pattern). git check-ignore prints any ignored path.
 SHIP_MUST_TRACK=(
     src/.github
     src/.gitignore.template
+    src/.release-manifest
 )
 if command -v git >/dev/null 2>&1 && git rev-parse --git-dir >/dev/null 2>&1; then
     ignored_shipped="$(git check-ignore "${SHIP_MUST_TRACK[@]}" 2>/dev/null || true)"
@@ -653,7 +699,7 @@ fi
 
 if [ "$GATE_FAIL" -ne 0 ]; then
     echo -e "${RED}✗ Distribution gate failed — refusing to ship. Fix the above, then re-run.${NC}" >&2
-    echo -e "${YELLOW}  (src/ was mirrored but the version was NOT bumped.)${NC}" >&2
+    echo -e "${YELLOW}  (the version was NOT bumped and nothing was installed.)${NC}" >&2
     exit 1
 fi
 echo -e "  ${GREEN}✓ No legacy references, no orphan framework dirs${NC}"
@@ -661,34 +707,81 @@ echo ""
 
 # ── Install gate: the new src/ installs and runs ─────────────────────
 # After every distribution gate, before the bump: a broken install leaves the
-# version and CHANGELOG.md alone.
+# version, CHANGELOG.md and the installed copy alone.
+# The release manifest is written first, so the gate installs the way a
+# project does: setup.sh installs only a src/ that matches it. A stop before
+# the bump puts the previous manifest back.
+MANIFEST="src/.release-manifest"
+MANIFEST_PREV=""
+[ -f "$MANIFEST" ] && MANIFEST_PREV="$(cat "$MANIFEST")"
+manifest_restore() {
+    MANIFEST_PENDING=0
+    if [ -n "$MANIFEST_PREV" ]; then printf '%s\n' "$MANIFEST_PREV" > "$MANIFEST"; else rm -f "$MANIFEST"; fi
+}
+# Ctrl-C or a kill between this write and the bump restores it too (install_gate's traps).
+manifest_pending_restore() { [ "${MANIFEST_PENDING:-0}" != 1 ] || manifest_restore; }
+MANIFEST_PENDING=1
+if ! sb_setup sb_manifest_write; then
+    echo -e "${RED}✗ Could not write $MANIFEST — refusing to ship.${NC}" >&2
+    manifest_restore
+    exit 1
+fi
 echo -e "${BLUE}▸ Install gate (setup.sh into a temp folder)…${NC}"
 INSTALL_VERSION=""
 if ! install_gate; then
+    manifest_restore
     echo -e "${RED}✗ Install gate failed — refusing to ship. Fix the above, then re-run.${NC}" >&2
-    echo -e "${YELLOW}  (src/ was mirrored but the version was NOT bumped.)${NC}" >&2
+    echo -e "${YELLOW}  (the version was NOT bumped and nothing was installed.)${NC}" >&2
     exit 1
 fi
 echo -e "  ${GREEN}✓ Fresh install works: ./sprint.sh status and --version (${INSTALL_VERSION})${NC}"
 echo ""
 
-# ── Step 5: bump the version (only after every gate has passed) ──────
+# ── A live run keeps its framework, again ────────────────────────────
+# The suite gate can run for minutes: a work or ship run started meanwhile
+# stops the release here, before the bump and the install change a file.
+if holder="$(run_holder)" && [ -n "$holder" ]; then
+    read -r h_pid h_kind h_started h_scope <<< "$holder"
+    manifest_restore
+    echo -e "${RED}✗ A $h_kind${h_scope:+ $h_scope} run (pid $h_pid, started $h_started) started during the gates and is live in this checkout; nothing was released. Let it finish, then re-run ./release.sh.${NC}" >&2
+    exit 1
+fi
+
+# ── Bump the version (only after every gate has passed) ──────────────
+MANIFEST_PENDING=0
 CUR_VERSION="$(cat src/VERSION)"
 if [ "$NO_BUMP" -eq 1 ]; then
     echo -e "${BLUE}▸ Version:${NC} $CUR_VERSION (unchanged — --no-bump)"
 else
     NEW_VERSION="$(bump_version "$CUR_VERSION" "$BUMP")"
     printf '%s' "$NEW_VERSION" > src/VERSION
+    sb_setup sb_manifest_write || { echo -e "${RED}✗ Could not write $MANIFEST after the bump; re-run ./release.sh --no-bump.${NC}" >&2; exit 1; }
     echo -e "${BLUE}▸ Version:${NC} $CUR_VERSION -> ${GREEN}$NEW_VERSION${NC} ($BUMP)"
     roll_changelog "$NEW_VERSION"
 fi
 echo ""
 
+# ── Install src/ into this repo, then the byte check ─────────────────
+# setup.sh's one named entry: the way an install lays down a project's
+# framework, minus everything the project owns. A failure names the file and
+# leaves the previous install whole; ./release.sh --no-bump finishes it.
+echo -e "${BLUE}▸ Installing src/ into this repo (setup.sh sb_release_install)…${NC}"
+if ! sb_setup sb_release_install; then
+    echo -e "${YELLOW}  (src/VERSION is $(cat src/VERSION); re-run ./release.sh --no-bump to install it.)${NC}" >&2
+    exit 1
+fi
+if ! verify_installed; then
+    echo -e "${RED}✗ The installed copy does not match src/. Re-run ./release.sh --no-bump.${NC}" >&2
+    exit 1
+fi
+echo -e "  ${GREEN}✓ The installed copy matches src/ byte for byte${NC}"
+echo ""
+
 # ── Done ─────────────────────────────────────────────────────────────
 if [ "$NO_BUMP" -eq 1 ]; then
-    echo -e "${GREEN}${BOLD}✓ Mirrored.${NC} --no-bump publishes nothing."
+    echo -e "${GREEN}${BOLD}✓ Installed v$(cat src/VERSION).${NC} --no-bump publishes nothing."
     exit 0
 fi
-echo -e "${GREEN}${BOLD}✓ v${NEW_VERSION} is ready.${NC} Next:"
+echo -e "${GREEN}${BOLD}✓ v${NEW_VERSION} is installed here and ready.${NC} Next:"
 echo "  Test it:  ./setup.sh <project>"
 echo "  Publish (optional): push main, then ./release.sh publish   (tags v${NEW_VERSION}, creates the GitHub Release)"

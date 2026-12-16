@@ -32,11 +32,11 @@ The profile prompt already asks for one ## Sources of truth line per layer on th
 
 ## References
 
-docs/sprintbias/scripts/baseline-lib.sh (sprintbias_standards_layers)
-docs/sprintbias/scripts/profile.sh (sprintbias_stale_standards, the STANDARDS prompt)
-docs/sprintbias/standards/_index.md
+src/docs/sprintbias/scripts/baseline-lib.sh (sprintbias_standards_layers)
+src/docs/sprintbias/scripts/profile.sh (sprintbias_stale_standards, the STANDARDS prompt)
+src/docs/sprintbias/standards/_index.md
 docs/tests/test-standards.sh
 
 ## Grounding
 
-**Touching:** docs/sprintbias/scripts/profile.sh, docs/sprintbias/scripts/baseline-lib.sh, docs/sprintbias/lib.sh, docs/tests/test-standards.sh, CHANGELOG.md
+**Touching:** src/docs/sprintbias/scripts/profile.sh, src/docs/sprintbias/scripts/baseline-lib.sh, src/docs/sprintbias/lib.sh, docs/tests/test-standards.sh, CHANGELOG.md

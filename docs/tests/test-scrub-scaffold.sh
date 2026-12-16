@@ -15,13 +15,14 @@
 # Discovered by run-all.sh (test-*.sh). Pure shell, no live AI.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 PASS=0
 FAIL=0
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 # shellcheck source=/dev/null
-source "$REPO/docs/sprintbias/lib.sh"
-eval "$(sed -n '/^sprintbias_scrub_template_scaffold() {/,/^}/p' "$REPO/docs/sprintbias/scripts/work.sh")"
+source "$SB_SRC/docs/sprintbias/lib.sh"
+eval "$(sed -n '/^sprintbias_scrub_template_scaffold() {/,/^}/p' "$SB_SRC/docs/sprintbias/scripts/work.sh")"
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -122,7 +123,7 @@ assert "G: unmarked author comment preserved" 'grep -q "plain author aside" "$WO
 assert "G: real content intact" 'grep -q "Real content" "$WORK/m.md"'
 
 # ── The real shipped template: every markered hint strips, structure remains. ──
-TPL="$REPO/docs/tasks/.TEMPLATE-task.md"
+TPL="$SB_SRC/docs/tasks/.TEMPLATE-task.md"
 if [ -f "$TPL" ]; then
     cp "$TPL" "$WORK/tpl.md"
     sprintbias_scrub_template_scaffold "$WORK/tpl.md"

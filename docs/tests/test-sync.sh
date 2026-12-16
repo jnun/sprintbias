@@ -15,10 +15,11 @@
 # never against this repo.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 PASS=0
 FAIL=0
-SPRINTBIAS_SRC="$(cd "$(dirname "$0")/../sprintbias" && pwd)"
+SPRINTBIAS_SRC="$SB_SRC/docs/sprintbias"
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 SYNC_WF=".github/workflows/sync-tasks-to-issues.yml"
 BASE_TMP="${TMPDIR:-/tmp}"

@@ -258,11 +258,46 @@ _sprintbias_fail_files() {
     rm -f "$tmp"
 }
 
+# _sprintbias_files_overlap A B -> how many paths in list A (one per line) match one in list B:
+# the same path, or one a folder-suffix of the other (src/a.swift matches App/src/a.swift).
+_sprintbias_files_overlap() {
+    SB_A="$1" SB_B="$2" awk 'BEGIN {
+        na = split(ENVIRON["SB_A"], a, "\n"); nb = split(ENVIRON["SB_B"], b, "\n")
+        for (i = 1; i <= na; i++) for (j = 1; j <= nb; j++) {
+            if (a[i] == "" || b[j] == "") continue
+            if (a[i] == b[j] || substr(a[i], length(a[i]) - length(b[j])) == "/" b[j] \
+                || substr(b[j], length(b[j]) - length(a[i])) == "/" a[i]) { n++; break }
+        }
+        print n + 0 }'
+}
+
+# _sprintbias_changed_files FILE -> the paths FILE's ### Files changed lists, one per line.
+_sprintbias_changed_files() {
+    sprintbias_declared_files "$1" all | awk -F'\t' '$1 == "F" { print $2 }'
+}
+
+# _sprintbias_files_owner LINES IDS -> "ID<TAB>reason" for the member of IDS whose ### Files
+# changed share the most files with what LINES name (ties: list order); nothing when none does.
+# The files half of _sprintbias_fix_owner; work's proof step blames by this alone.
+_sprintbias_files_owner() {
+    local named id path files n best="" bestn=0
+    named=$(_sprintbias_fail_files "$1")
+    [ -n "$named" ] || return 0
+    for id in $2; do
+        path=$(sprintbias_task_path "$id" 2>/dev/null) || continue
+        files=$(_sprintbias_changed_files "$path")
+        [ -n "$files" ] || continue
+        n=$(_sprintbias_files_overlap "$named" "$files")
+        [ "$n" -gt "$bestn" ] && { best="$id"; bestn="$n"; }
+    done
+    [ -n "$best" ] && printf '%s\tthe failure names files it changed' "$best"
+    return 0
+}
+
 # _sprintbias_fix_owner CMD LINES IDS -> "ID<TAB>reason" for the member that owns a failing
-# command: the first whose **Tests** runs CMD, else the one whose ### Files changed share the
-# most files with what LINES name (ties: list order); nothing when none does.
+# command: the first whose **Tests** runs CMD, else _sprintbias_files_owner; nothing when none does.
 _sprintbias_fix_owner() {
-    local cmd="$1" lines="$2" id path k p a c key named files n best="" bestn=0 _sb_key
+    local cmd="$1" id path k p a c key _sb_key
     _sprintbias_cmd_key_v "$cmd"; key="$_sb_key"
     for id in $3; do
         path=$(sprintbias_task_path "$id" 2>/dev/null) || continue
@@ -275,23 +310,44 @@ _sprintbias_fix_owner() {
 $(sprintbias_tests_entries "$(sprintbias_task_tests "$path")")
 EOT
     done
-    named=$(_sprintbias_fail_files "$lines")
-    [ -n "$named" ] || return 0
-    for id in $3; do
-        path=$(sprintbias_task_path "$id" 2>/dev/null) || continue
-        files=$(sprintbias_declared_files "$path" all | awk -F'\t' '$1 == "F" { print $2 }')
-        [ -n "$files" ] || continue
-        n=$(SB_A="$named" SB_B="$files" awk 'BEGIN {
-                na = split(ENVIRON["SB_A"], a, "\n"); nb = split(ENVIRON["SB_B"], b, "\n")
-                for (i = 1; i <= na; i++) for (j = 1; j <= nb; j++) {
-                    if (a[i] == "" || b[j] == "") continue
-                    if (a[i] == b[j] || substr(a[i], length(a[i]) - length(b[j])) == "/" b[j] \
-                        || substr(b[j], length(b[j]) - length(a[i])) == "/" a[i]) { n++; break }
-                }
-                print n + 0 }')
-        [ "$n" -gt "$bestn" ] && { best="$id"; bestn="$n"; }
+    _sprintbias_files_owner "$2" "$3"
+}
+
+# sprintbias_proof_blame FILE PROOF_FAIL -> when the failure in PROOF_FAIL ("Failing command:
+# CMD (exit N)", then its lines) names files another member of FILE's plan, in review/ or done/,
+# changed (### Files changed) and FILE changed none of them, file the fix on that member
+# (sprintbias_fix_pass --among, so the plan's round cap holds) and add it to FILE's **Depends on**
+# (and FILE to its **Dependents**). Blamed by files alone: members often share a test script.
+# Sets SPRINTBIAS_BLAME_OWNER and SPRINTBIAS_FIX_ID; 0 filed, 1 not filed, 2 no such owner.
+sprintbias_proof_blame() {
+    local file="$1" plan pfile id self ids="" named own lines cmd how deps
+    SPRINTBIAS_BLAME_OWNER=""
+    plan=$(sprintbias_meta_value "$file" Plan); plan="${plan//[^0-9]/}"
+    [ -n "$plan" ] && pfile=$(sprintbias_find_plan "$plan" 2>/dev/null) && [ -f "$pfile" ] || return 2
+    # The harness's own rerun lines (↻ rerun …: CMD, ■ same failure) name the test, not the code.
+    lines=$(tail -n +2 "$2" 2>/dev/null | grep -vE '^[[:space:]]*(↻|■) ' || true)
+    named=$(_sprintbias_fail_files "$lines"); [ -n "$named" ] || return 2
+    own=$(_sprintbias_changed_files "$file")
+    [ -z "$own" ] || [ "$(_sprintbias_files_overlap "$named" "$own")" -eq 0 ] || return 2
+    self=$(task_id "$file"); self=$((10#$self))
+    for id in $(sprintbias_plan_member_ids "$pfile"); do
+        [ "$id" = "$self" ] && continue
+        case "$(sprintbias_task_stage "$id" 2>/dev/null)" in review|done) ids="$ids $id" ;; esac
     done
-    [ -n "$best" ] && printf '%s\tthe failure names files it changed' "$best"
+    SPRINTBIAS_BLAME_OWNER=$(_sprintbias_files_owner "$lines" "$ids")
+    SPRINTBIAS_BLAME_OWNER="${SPRINTBIAS_BLAME_OWNER%%$'\t'*}"
+    [ -n "$SPRINTBIAS_BLAME_OWNER" ] || return 2
+    cmd=$(head -n 1 "$2" | sed -E 's/^Failing command: //; s/ \(exit [0-9]+\)$//')
+    how=$(head -n 1 "$2" | sed -nE 's/.* \(exit ([0-9]+)\)$/\1/p')
+    # FILE is itself the open fix for CMD: the fix pass would note on it, and it would wait on itself.
+    [ "$(_sprintbias_open_fix_for "$cmd")" != "$file" ] || return 2
+    sprintbias_fix_pass --plan "$pfile" --among "$SPRINTBIAS_BLAME_OWNER" -- "$cmd" "${how:-1}" \
+        "$(tail -n +2 "$2")" || return 1
+    [ -n "$SPRINTBIAS_FIX_ID" ] || return 1
+    deps=$(sprintbias_meta_value "$file" "Depends on" | tr -d '\r')
+    case "$deps" in ""|[Nn][Oo][Nn][Ee]) deps="$SPRINTBIAS_FIX_ID" ;; *) deps="$deps, $SPRINTBIAS_FIX_ID" ;; esac
+    _sprintbias_write_field "$file" "Depends on" "$deps" || true
+    sprintbias_ensure_reciprocal "$SPRINTBIAS_FIX_ID" "$self" > /dev/null || true
     return 0
 }
 
@@ -605,6 +661,71 @@ sprintbias_plan_live_member() {
     return 1
 }
 
+# sprintbias_break_lanes FILE… -> one line per lane (longest first) of 0-based FILE indexes run in
+# order; tasks sharing a ### Files changed code path, or with no list, share a lane.
+sprintbias_break_lanes() {
+    python3 - "$@" <<'PY' 2>/dev/null || { local i=0 f; for f in "$@"; do echo "$i"; i=$((i + 1)); done; }
+import re, sys
+files = sys.argv[1:]
+paths = []
+for f in files:
+    try:
+        text = open(f, errors="replace").read()
+    except OSError:
+        text = ""
+    m = re.search(r"^### Files changed[ \t]*\n(.*?)(?=^#|\Z)", text, re.M | re.S)
+    if not m:
+        paths.append(None)
+        continue
+    # List items or bare path lines, up to the first blank line after a path.
+    # A stray match only joins two lanes (safe); a missed path runs two
+    # breakers on one file at once, so read every line.
+    got = set()
+    for line in m.group(1).splitlines():
+        if not line.strip():
+            if got:
+                break
+            continue
+        for p in re.findall(r"[A-Za-z0-9_()./-]+", line.split(" (")[0]):
+            p = p.rstrip(".")
+            if ("/" in p or re.search(r"\.[A-Za-z0-9]{1,6}$", p)) and not p.lower().endswith(".md"):
+                got.add(p)
+    paths.append(got)
+parent = list(range(len(files)))
+def find(i):
+    while parent[i] != i:
+        parent[i] = parent[parent[i]]
+        i = parent[i]
+    return i
+unknown = [i for i, p in enumerate(paths) if p is None]
+for i in range(len(files)):
+    for j in range(i):
+        if (paths[i] is not None and paths[j] is not None and paths[i] & paths[j]) \
+           or (i in unknown and j in unknown):
+            parent[find(i)] = find(j)
+lanes = {}
+for i in range(len(files)):
+    lanes.setdefault(find(i), []).append(str(i))
+# Longest lane first, so it starts while the short ones fill the other slots.
+import os
+for n, lane in enumerate(sorted(lanes.values(), key=lambda l: (-len(l), int(l[0]))), 1):
+    if not os.environ.get("SB_AREAS"):
+        print(" ".join(lane))
+        continue
+    # The area: the deepest folder the lane's code paths share.
+    dirs = [os.path.dirname(p) for i in lane for p in (paths[int(i)] or ())]
+    if all(paths[int(i)] is None for i in lane):
+        area = "unlisted"
+    else:
+        try:
+            area = os.path.commonpath(dirs) if dirs else ""
+        except ValueError:
+            area = ""
+        area = area or "lane %d" % n
+    print(" ".join(lane) + "\t" + area)
+PY
+}
+
 # sprintbias_break_signoff JOBS DRY FILE… — breaker before sign-off on each FILE with no
 # **Breaker**: line or a not-run one (so ship <id> re-runs it by hand); never blocks. First, each
 # FILE's ### Outside failures go to the fix pass (an emit-mode breaker's). Sets
@@ -639,15 +760,24 @@ sprintbias_break_signoff() {
         return 0
     fi
     mkdir -p docs/tmp
-    local tmp lane l=0 k pids=() held=() slot; tmp="$(mktemp -d "${TMPDIR:-/tmp}/sb-break.XXXXXX")"
+    local tmp lane l=0 k ps pids=() held=() live=() slot lanes; tmp="$(mktemp -d "${TMPDIR:-/tmp}/sb-break.XXXXXX")"
     [ "${jobs:-1}" -ge 1 ] 2>/dev/null || jobs=1
+    lanes="$(sprintbias_break_lanes "${todo[@]}")"
     # Tasks that changed a common file share a lane and run one after another,
-    # so two breakers never edit the same file at once; lanes run in parallel,
-    # each with its own SPRINTBIAS_SLOT so their tests keep data apart.
+    # so two breakers never edit the same file at once. Lanes run in parallel,
+    # each on its own claimed SPRINTBIAS_SLOT so their tests keep data apart;
+    # one lane at a time runs on this run's own slot.
+    [ "$(printf '%s\n' "$lanes" | grep -c .)" -gt 1 ] || jobs=1
     while IFS= read -r lane; do
         [ -n "$lane" ] || continue
-        slot=$(sprintbias_lane_slot "$jobs" ${held[@]+"${held[@]}"})
-        ( if [ -n "$slot" ]; then export SPRINTBIAS_SLOT="$slot"; else unset SPRINTBIAS_SLOT; fi
+        # A lane that ended frees its slot (its "pid:slot" leaves held).
+        live=()
+        for ps in ${held[@]+"${held[@]}"}; do
+            if kill -0 "${ps%%:*}" 2>/dev/null; then live+=("$ps"); else sprintbias_slot_release "${ps#*:}"; fi
+        done
+        held=(${live[@]+"${live[@]}"})
+        slot=""; [ "$jobs" -eq 1 ] || { sprintbias_slot_claim job; slot="$_sb_slot"; }
+        ( [ "$jobs" -eq 1 ] || sprintbias_slot_env "$slot"
           for k in $lane; do
             f="${todo[$k]}"
             had=0; sprintbias_has_proof "$f" && had=1
@@ -659,7 +789,7 @@ sprintbias_break_signoff() {
                 "$(sprintbias_log_path break "$(basename "$f")")" audit </dev/null >/dev/null 2>&1 || rc=$?
             printf '%s %s\n' "$had" "$rc" > "$tmp/$k"
           done ) &
-        pids+=("$!"); held+=("$!:$slot")
+        pids+=("$!"); [ "$jobs" -eq 1 ] || held+=("$!:$slot")
         # A free slot: wait until fewer than JOBS lanes run (bash 3.2 has no wait -n).
         while :; do
             l=0
@@ -668,9 +798,10 @@ sprintbias_break_signoff() {
             sleep 1
         done
     done <<EOT
-$(sprintbias_break_lanes "${todo[@]}")
+$lanes
 EOT
     wait
+    for ps in ${held[@]+"${held[@]}"}; do sprintbias_slot_release "${ps#*:}"; done
     today="${SPRINTBIAS_TODAY:-$(date +%Y-%m-%d)}"
     i=0
     for f in "${todo[@]}"; do
@@ -1321,16 +1452,18 @@ EOT
 }
 
 # _sprintbias_plan_test_deps PLAN_FILE TT_PATH -> the test task's **Depends on**: every other
-# member but person work, in list order, then the ids it already waits on that are no member
-# (a research task), comma-separated; none when empty.
+# member but person work, in list order (a member with no task file kept, so plan check names it
+# missing), then the ids it already waits on that are no member (a research task),
+# comma-separated; none when empty.
 _sprintbias_plan_test_deps() {
     local mid path tid out="" members=" " id _sb_list_ids _sb_list_bad
     tid=$(task_id "$2")
     for mid in $(sprintbias_plan_member_ids "$1"); do
         members="$members$mid "
         [ "$mid" = "$tid" ] && continue
-        path=$(sprintbias_task_path "$mid" 2>/dev/null) || continue
-        sprintbias_is_human_task "$path" && continue
+        if path=$(sprintbias_task_path "$mid" 2>/dev/null); then
+            sprintbias_is_human_task "$path" && continue
+        fi
         out="${out:+$out, }$mid"
     done
     sprintbias_id_list "$(sprintbias_meta_value "$2" "Depends on")"
@@ -1366,11 +1499,44 @@ _sprintbias_plan_member_last() {
     return 0
 }
 
+# _sprintbias_plan_test_tests CMDS SUITE -> the test task's **Tests** value: each member command
+# (one per line in CMDS), then SUITE, comma-separated.
+_sprintbias_plan_test_tests() {
+    printf '%s\n' "$1" ${2:+"$2"} | awk 'NF' | paste -sd, - | sed 's/,/, /g'
+}
+
+# _sprintbias_proof_names FILE TESTS -> 0 when FILE's passing Proof line names every command in
+# TESTS (a **Tests** value, ", "-separated), compared as _sprintbias_cmd_key reads them.
+_sprintbias_proof_names() {
+    local line c nl=$'\n' have=$'\n' _sb_key
+    line=$(LC_ALL=C awk "$SPRINTBIAS_AWK_FENCE$SPRINTBIAS_AWK_PROOF"'
+        sb_fence($0, fence) { fence = !fence; next }
+        fence { next }
+        /^## Completed[[:space:]]*$/ { inc = 1; next }
+        inc && sb_proof($0) { print; exit }' "$1" 2>/dev/null)
+    [ -n "$line" ] || return 1
+    line="${line// · /; }"
+    while IFS= read -r c; do
+        _sprintbias_cmd_key_v "$c"; have="$have$_sb_key$nl"
+    done <<EOT
+${line//; /$nl}
+EOT
+    while IFS= read -r c; do
+        [ -n "$c" ] || continue
+        _sprintbias_cmd_key_v "$c"
+        case "$have" in *"$nl$_sb_key$nl"*) ;; *) return 1 ;; esac
+    done <<EOT
+${2//, /$nl}
+EOT
+    return 0
+}
+
 # sprintbias_plan_ensure_test_task PLAN_FILE -> create (next/, **Status: READY**, listed last)
 # or refresh the plan's test task, and print its path. Its **Depends on** names every other
 # member but person work; its **Tests**, each member's targeted **Tests** once in dependency
 # order (sprintbias_plan_test_cmds), then the full suite. A refresh that changes either sends a
-# landed test task back to next/ with its Proof line cleared. A plan with no targeted test and
+# landed test task back to next/ with its Proof line cleared, unless that Proof line already
+# names every command in the new **Tests**. A plan with no targeted test and
 # no suite gets none; a test task in done/ is left as it is.
 sprintbias_plan_ensure_test_task() {
     local plan="$1" pid title tt tid cmds suite tests deps today old changed=0 dw
@@ -1384,7 +1550,7 @@ sprintbias_plan_ensure_test_task() {
         [ -z "$tt" ] || printf '%s' "$tt"
         return 0
     fi
-    tests=$(printf '%s\n' "$cmds" ${suite:+"$suite"} | awk 'NF' | paste -sd, - | sed 's/,/, /g')
+    tests=$(_sprintbias_plan_test_tests "$cmds" "$suite")
     if [ -z "$tt" ]; then
         title=$(grep -m1 '^# ' "$plan" 2>/dev/null | sed 's/^# *//; s/^Plan [0-9]*: *//')
         tt=$(sprintbias_new_task "Tests for plan $pid: $title") || return 1
@@ -1431,11 +1597,13 @@ EOT
     old=$(sprintbias_meta_value "$tt" "Depends on")
     [ "$old" = "$deps" ] || { _sprintbias_write_field "$tt" "Depends on" "$deps"; changed=1; }
     # A reorder alone (a fix task landing moves its command in dependency order) writes the
-    # new order but leaves a landed test task where it is: the same commands passed.
+    # new order but leaves a landed test task where it is: the same commands passed. So does a
+    # new command its Proof line already names: the green run ran it.
     old=$(sprintbias_task_tests "$tt")
     if [ "$old" != "$tests" ]; then
         _sprintbias_write_field "$tt" "Tests" "$tests"
-        [ "$(printf '%s\n' "${old//, /$'\n'}" | sort)" = "$(printf '%s\n' "${tests//, /$'\n'}" | sort)" ] || changed=1
+        [ "$(printf '%s\n' "${old//, /$'\n'}" | sort)" = "$(printf '%s\n' "${tests//, /$'\n'}" | sort)" ] \
+            || _sprintbias_proof_names "$tt" "$tests" || changed=1
     fi
     _sprintbias_plan_member_last "$plan" "$tid"
     case "$tt" in docs/tasks/review/*)
@@ -1537,20 +1705,30 @@ _sprintbias_tick_done() {
          on { sub(/^- \[ \]/, "- [x]") } { print }' "$1" > "$1.tmp" && mv "$1.tmp" "$1"
 }
 
+# sprintbias_fix_to_next PATH -> move a backlog/ fix task the fix pass filed to next/, stamped
+# **Status: READY** (the fix pass wrote its Problem and Done when), and print its new path. A
+# plan run's fixes join the run this way: the test task's and the landing steps'.
+sprintbias_fix_to_next() {
+    local to="docs/tasks/next/${1##*/}"
+    grep -q '^\*\*Status: READY\*\*' "$1" || printf '\n## Questions\n\n**Status: READY**\n' >> "$1"
+    move_file "$1" "$to"
+    printf '%s' "$to"
+}
+
 # sprintbias_plan_test_run FILE -> run the plan's test task FILE, from the project root. Its
 # member commands run once each (sprintbias_plan_test_cmds), the commands that failed last round
 # first; a failure reruns alone once, and a pass on that rerun is flaky, which counts as a
 # failure. Each run stops at TEST_TIMEOUT. The full suite runs once, last, only when every member
 # command passed. All green: Done when ticked, ## Completed with the Proof line naming every
 # command run, and the plan's stamp (sprintbias_plan_test_stamp). Any failure: one fix-pass
-# round on the plan (sprintbias_fix_pass); each fix and research task joins **Depends on**, a fix
-# in backlog/ moves to next/ stamped READY, the failed commands are kept for the next run, and
-# FILE goes back to next/. Sets SB_PT_FIXES (fix task paths now in next/), SB_PT_RESEARCH (ids)
+# round on the plan (sprintbias_fix_pass); each fix and research task joins **Depends on**, each
+# fix's command joins **Tests**, a fix in backlog/ moves to next/ stamped READY, the failed
+# commands are kept for the next run, and FILE goes back to next/. Sets SB_PT_FIXES (fix task paths now in next/), SB_PT_RESEARCH (ids)
 # and SB_PT_FAILED (how many commands failed). Returns 0 green, 1 failures sent to the fix
 # pass, 3 when the fix pass passed round 10 (the run ends), 2 no plan or nothing to run.
 sprintbias_plan_test_run() {
     local file="$1" tid pid plan cmds suite skey failed_f order c n=0 how ran="" log
-    local fails=() among mid path fprc=0 id deps today ids="" moved entries="" _sb_key
+    local fails=() among mid path fprc=0 id deps today ids="" entries="" _sb_key
     SB_PT_FIXES=""; SB_PT_RESEARCH=""; SB_PT_FAILED=0
     tid=$(task_id "$file")
     pid=$(sprintbias_meta_value "$file" "From plan"); pid="${pid//[^0-9]/}"
@@ -1626,10 +1804,7 @@ EOT
         ids="$ids $id"
         case " $SB_PT_RESEARCH " in *" $id "*) continue ;; esac
         path=$(sprintbias_task_path "$id" 2>/dev/null) || continue
-        case "$path" in docs/tasks/backlog/*)
-            grep -q '^\*\*Status: READY\*\*' "$path" || printf '\n## Questions\n\n**Status: READY**\n' >> "$path"
-            moved="docs/tasks/next/${path##*/}"; move_file "$path" "$moved"; path="$moved" ;;
-        esac
+        case "$path" in docs/tasks/backlog/*) path=$(sprintbias_fix_to_next "$path") ;; esac
         case "$path" in docs/tasks/next/*) SB_PT_FIXES="${SB_PT_FIXES:+$SB_PT_FIXES }$path" ;; esac
     done
     deps=$(sprintbias_meta_value "$file" "Depends on")
@@ -1640,6 +1815,9 @@ EOT
         deps="${deps:+$deps, }$id"
     done
     [ -z "$deps" ] || _sprintbias_write_field "$file" "Depends on" "$deps"
+    # Each fix's command joins **Tests** in the same step, so the field names what the next run runs.
+    c=$(_sprintbias_plan_test_tests "$(sprintbias_plan_test_cmds "$plan")" "$suite")
+    [ "$c" = "$(sprintbias_task_tests "$file")" ] || _sprintbias_write_field "$file" "Tests" "$c"
     sprintbias_add_test_log "$file" "- $today · $SB_PT_FAILED command(s) failed: ${entries:-none filed}"
     sprintbias_write_proof "$file" clear
     case "$file" in docs/tasks/next/*) ;; *) move_file "$file" "docs/tasks/next/${file##*/}" ;; esac

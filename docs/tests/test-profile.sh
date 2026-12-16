@@ -3,11 +3,12 @@
 # Non-AI paths: show, --help, unknown arg. (Interactive create/update needs a TTY + provider.)
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 PASS=0
 FAIL=0
-SCRIPT_UNDER_TEST="$(cd "$(dirname "$0")/../sprintbias/scripts" && pwd)/profile.sh"
-SPRINTBIAS_SRC="$(cd "$(dirname "$0")/../sprintbias" && pwd)"
+SCRIPT_UNDER_TEST="$SB_SRC/docs/sprintbias/scripts/profile.sh"
+SPRINTBIAS_SRC="$SB_SRC/docs/sprintbias"
 # The map method (scan, format, rules) lives in lib.sh, shared with crew setup.
 MAP_SRC="$SPRINTBIAS_SRC/lib.sh"
 
@@ -682,7 +683,7 @@ rm -rf "$DP"
 # This repo's own crew files and Policy docs: silent, and fast (under 1s).
 _REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 TIMEFORMAT=%R
-_t=$( { time (cd "$_REPO" && bash -c 'source docs/sprintbias/lib.sh >/dev/null 2>&1; sprintbias_dead_pointers' > "$TMPDIR/dp.out" 2>&1); } 2>&1 )
+_t=$( { time (cd "$_REPO" && bash -c 'source src/docs/sprintbias/lib.sh >/dev/null 2>&1; sprintbias_dead_pointers' > "$TMPDIR/dp.out" 2>&1); } 2>&1 )
 assert_exit_code "This repo: no dead pointers" "" "$(cat "$TMPDIR/dp.out")"
 if awk -v t="$_t" 'BEGIN { exit !(t < 1) }'; then echo "  PASS: pointer scan under 1s (${_t}s)"; PASS=$((PASS + 1)); else echo "  FAIL: pointer scan took ${_t}s"; FAIL=$((FAIL + 1)); fi
 rm -f "$TMPDIR/dp.out"

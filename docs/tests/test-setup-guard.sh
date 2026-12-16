@@ -22,6 +22,7 @@
 # Every setup.sh run targets a mktemp folder. No AI.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-setup-guard.sh"
 

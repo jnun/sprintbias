@@ -10,15 +10,16 @@
 
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 # A run's mode (a --fast session, or a --fast work run proving this task)
 # must not reach the stubs this file drives; each case sets its own.
 unset SPRINTBIAS_FAST
 
 PASS=0
 FAIL=0
-SCRIPT_UNDER_TEST="$(cd "$(dirname "$0")/../sprintbias/scripts" && pwd)/crew.sh"
-SPRINTBIAS_SRC="$(cd "$(dirname "$0")/../sprintbias" && pwd)"
-DOCS_SRC="$(cd "$(dirname "$0")/.." && pwd)"
+SCRIPT_UNDER_TEST="$SB_SRC/docs/sprintbias/scripts/crew.sh"
+SPRINTBIAS_SRC="$SB_SRC/docs/sprintbias"
+DOCS_SRC="$SB_SRC/docs"
 # A test run inside tmux must not reach the cases that run without it; 6f sets it.
 
 assert_contains() {
@@ -401,7 +402,7 @@ echo "Test 22: the docs name the crew start hold and work leaving routed tasks (
 claim_rows="$(sed -n '/^## Claiming and collisions/,/^In fast mode/p' "$SPRINTBIAS_SRC/guides/crew.md")"
 assert_contains "Claiming names the crew <name> <id> hold" "$claim_rows" "crew <name> <id> waits while a doing/ task held by a live member or work run"
 assert_contains "help work names the routed-task skip" "$(cat "$SPRINTBIAS_SRC/help/work.md")" "A task whose **Crew**"
-assert_contains "command matrix crew row names the start hold" "$(grep '^crew \[' "$SPRINTBIAS_SRC/../guides/command-matrix.md")" "sprintbias_doing_hold"
+assert_contains "command matrix crew row names the start hold" "$(grep '^crew \[' "$SB_SRC/../docs/guides/command-matrix.md")" "sprintbias_doing_hold"
 
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

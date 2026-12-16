@@ -108,6 +108,7 @@
 # to wait on and a check to compare order against.
 #
 # Discovered by run-all.sh (test-*.sh). Stub CLI, no live AI.
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 
 LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh"
@@ -317,7 +318,7 @@ s17() {
     wait_for 30 grep -qF "#291 waits" "$out17" || true
     mv "$B/docs/tasks/doing/290-thing-290.md" "$B/docs/tasks/review/"
     echo "moved 290 $(date +%s)" >> "$STUB_EVENTS"
-    wait_for 120 eval '! kill -0 "$wpid" 2>/dev/null' || true
+    wait_for 300 eval '! kill -0 "$wpid" 2>/dev/null' || true
     out="$(cat "$out17")"
     check "the wait line names the task and the member (one line)" \
         '[ "$(printf "%s\n" "$out" | grep -cF "#291 waits: shares src/hold.sh with #290 (crew: dill)")" -eq 1 ]'
@@ -400,7 +401,7 @@ s18() {
     mv "$B/docs/tasks/next/411-thing-411.md" "$B/docs/tasks/review/"
     echo "moved 411 $(date +%s)" >> "$STUB_EVENTS"
     # The cap only bounds a hung run: the wait ends when the run does.
-    wait_for 120 eval '! kill -0 "$wpid" 2>/dev/null' || true
+    wait_for 300 eval '! kill -0 "$wpid" 2>/dev/null' || true
     out="$(cat "$out18")"
     check "plan run: 412 starts only once 411 lands, and the run ends" \
         '[ -n "$(at work-end 412)" ] && [ "$(at work-start 412)" -gt "$(at moved 411)" ] && ! kill -0 "$wpid" 2>/dev/null && [ -f "$B/docs/tasks/review/412-thing-412.md" ]'
@@ -417,9 +418,9 @@ s3() {
     fns="$(awk '/^(_declared_files|_uses_files)\(\) \{/{g=1} g{print} g&&/^\}/{g=0}' "$WORK")"
     eval "$fns"
     # Task 554: _declared_files uses lib.sh's shared fence function; take its one definition.
-    eval "$(awk '/^SPRINTBIAS_AWK_FENCE=/{g=1} g{print} g&&/^'\''$/{exit}' "$ROOT/docs/sprintbias/lib.sh")"
+    eval "$(awk '/^SPRINTBIAS_AWK_FENCE=/{g=1} g{print} g&&/^'\''$/{exit}' "$SB_SRC/docs/sprintbias/lib.sh")"
     # Task 591: the path reader lives once in lib.sh (sprintbias_declared_files).
-    eval "$(awk '/^(sprintbias_shared_files_init|sprintbias_declared_files|sprintbias_paths_overlap|sprintbias_files_overlap)\(\) \{/{g=1} g{print} g&&/^\}/{g=0}' "$ROOT/docs/sprintbias/lib.sh")"
+    eval "$(awk '/^(sprintbias_shared_files_init|sprintbias_declared_files|sprintbias_paths_overlap|sprintbias_files_overlap)\(\) \{/{g=1} g{print} g&&/^\}/{g=0}' "$SB_SRC/docs/sprintbias/lib.sh")"
     _paths_overlap() { sprintbias_paths_overlap "$@"; }; _files_overlap() { sprintbias_files_overlap "$@"; }
     SPRINTBIAS_SHARED_SET=1 SPRINTBIAS_SHARED_FILES="CHANGELOG.md"
     # touching LINE -> the paths _declared_files reads from a **Touching:** LINE, space-joined
@@ -447,7 +448,7 @@ s3() {
     check "a Uses directory holds against a file changed under it" '_files_overlap "docs/tests/" "docs/tests/test-x.sh" >/dev/null'
     # Polish (#757): the manual and help keep telling agents to write Uses beside Touching.
     check "manual rule 8 and help/work.md name **Uses:** beside **Touching:**" \
-        'grep -qF "**Uses:**" "$ROOT/DOCUMENTATION.md" && grep -qF "**Touching:**" "$ROOT/DOCUMENTATION.md" && grep -qF "**Uses:**" "$ROOT/docs/sprintbias/help/work.md"'
+        'grep -qF "**Uses:**" "$SB_SRC/DOCUMENTATION.md" && grep -qF "**Touching:**" "$SB_SRC/DOCUMENTATION.md" && grep -qF "**Uses:**" "$SB_SRC/docs/sprintbias/help/work.md"'
     printf '## Grounding\n\n**Touching**: `./lib/x.sh` (helpers), lib/y.sh.\n' > "$TMP/alt.md"
     check "**Touching**: form, backticks, ./ and trailing dot" '[ "$(_declared_files "$TMP/alt.md" | tr "\n" " ")" = "lib/x.sh lib/y.sh " ]'
     check "a markdown link keeps its target"     '[ "$(touching "[the loop](src/loop.sh) and [x](docs/a.md)")" = "src/loop.sh docs/a.md " ]'
@@ -627,22 +628,22 @@ s8() {
     check "two jobs that run at once never share a slot${clash:+:$clash}" '[ -z "$clash" ]'
     rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
     task 811; task 812 811; task 813 812; task 814 813
-    # The chain's pool polls every 30 s, not 3 s, so a pool that is never woken
-    # loses ~29 s a handoff, which no machine load can hide.
+    # The chain's pool polls every 120 s, not 3 s, so a pool that is never
+    # woken loses ~2 minutes a handoff, which no machine load can hide.
     cp "$B/docs/sprintbias/scripts/work.sh" "$TMP/work.sh.orig"
-    sed 's/&& _wait_wake 3$/\&\& _wait_wake 30/' "$TMP/work.sh.orig" > "$B/docs/sprintbias/scripts/work.sh"
-    check "the chain's pool falls back to a 30 s poll" \
-        'grep -q "&& _wait_wake 30$" "$B/docs/sprintbias/scripts/work.sh"'
+    sed 's/&& _wait_wake 3$/\&\& _wait_wake 120/' "$TMP/work.sh.orig" > "$B/docs/sprintbias/scripts/work.sh"
+    check "the chain's pool falls back to a 120 s poll" \
+        'grep -q "&& _wait_wake 120$" "$B/docs/sprintbias/scripts/work.sh"'
     t0="$(date +%s)"
     out="$(work --jobs 2 --no-break)"
     cp "$TMP/work.sh.orig" "$B/docs/sprintbias/scripts/work.sh"
     check "a chain of 4 all lands" \
         '[[ "$out" == *"▸ Done: 4 completed, 0 failed, 0 incomplete"* ]]'
     # The wake itself: each prerequisite's end to its dependent's start, on the
-    # stub's clock, against a fixed 45 s. Woken, the three handoffs took 2-5 s,
+    # stub's clock, against a fixed 120 s. Woken, the three handoffs took 2-5 s,
     # and 11-17 s under heavy load; jobs that never wake the pool wait out the
-    # 30 s poll each time (~87 s), so 45 s sits between the two whatever the
-    # load. Start-up (work called → first worker started) shows in the line
+    # 120 s poll each time (~6 minutes), so 120 s sits far from both whatever
+    # the load (#987). Start-up (work called → first worker started) shows in the line
     # for reading a failure; load can leave it at 2 s. The breaker's landing
     # steps would add to the gaps, so this chain runs --no-break (section 1
     # proves a dependent waits on its breaker).
@@ -653,7 +654,7 @@ s8() {
     done
     [ -n "$(sec work-start 811)" ] && up=$(( $(sec work-start 811) - t0 ))
     check "each handoff in the chain wakes the pool (3 handoffs ${gaps}s, start-up ${up}s)" \
-        '[ "$gaps" -lt 45 ]'
+        '[ "$gaps" -lt 120 ]'
     rm -f "$B"/docs/tasks/*/[0-9]*.md; : > "$STUB_EVENTS"
     for i in 1 2 3 4 5 6; do task 82$i none src/app.sh; done
     out="$(work --jobs 4 --no-break)"
@@ -814,7 +815,7 @@ s11_plain() {
 # ── 12. A plan member gets its own breaker at landing (task 911) ─────
 s12() {
     echo "A plan member gets its own breaker at landing; BREAK=plan reads as on"
-    mkdir -p "$B/docs/plans"; cp "$ROOT/docs/tasks/.TEMPLATE-task.md" "$B/docs/tasks/"
+    mkdir -p "$B/docs/plans"; cp "$SB_SRC/docs/tasks/.TEMPLATE-task.md" "$B/docs/tasks/"
     rm -f "$B"/docs/tasks/*/[0-9]*.md "$B"/docs/plans/*.md; : > "$STUB_EVENTS"
     plantask 401; plantask 402 401; plantask 403 402; task 404; plan 401 402 403
     out="$(STUB_WORK_FILES=1 work --jobs 3)"

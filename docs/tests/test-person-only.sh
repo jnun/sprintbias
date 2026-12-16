@@ -21,12 +21,13 @@
 # Sandboxed: real scripts, stub CLI, no live AI. Discovered by run-all.sh.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh" --stub  # the shared AI stub: stub_result, STUB_LIB
 
 PASS=0
 FAIL=0
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
-SRC="$REPO/docs/sprintbias"
+SRC="$SB_SRC/docs/sprintbias"
 export NO_COLOR=1
 
 ok()  { echo "  PASS: $1"; PASS=$((PASS + 1)); }
@@ -84,8 +85,8 @@ board() {
     mkdir -p "$B"/docs/tasks/{backlog,next,doing,review,done} "$B/docs/tmp" "$B/docs/plans" "$B/docs/tests"
     cp -R "$SRC" "$B/docs/sprintbias"
     rm -f "$B/docs/sprintbias.local.conf" "$B/docs/project.md"
-    cp "$REPO/docs/tasks/.TEMPLATE-task.md" "$B/docs/tasks/"
-    cp "$REPO/sprint.sh" "$B/sprint.sh"
+    cp "$SB_SRC/docs/tasks/.TEMPLATE-task.md" "$B/docs/tasks/"
+    cp "$SB_SRC/sprint.sh" "$B/sprint.sh"
 }
 # agent ID [DIR] — a READY task an agent can work.
 agent() {
@@ -348,7 +349,7 @@ is    "ship --accept closes one an earlier run left in doing/" "$(in_dir done 12
 echo "8. help and manual"
 has "help work names the rule" "$(cat "$SRC/help/work.md")" "**Owner**: human"
 has "help crew names the rule" "$(cat "$SRC/help/crew.md")" "**Owner**: human"
-has "manual Words used here"   "$(cat "$REPO/DOCUMENTATION.md")" "**person-only task**"
+has "manual Words used here"   "$(cat "$SB_SRC/DOCUMENTATION.md")" "**person-only task**"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

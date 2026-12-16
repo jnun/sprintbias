@@ -47,13 +47,13 @@ None — the scripts prove it.
 
 ## References
 
-docs/sprintbias/scripts/work.sh (`_work_batch`, `_post_land`, `_step_breaker`, `_break_this`)
-docs/sprintbias/lib.sh (`sprintbias_break_run`, `sprintbias_break_rule`)
+src/docs/sprintbias/scripts/work.sh (`_work_batch`, `_post_land`, `_step_breaker`, `_break_this`)
+src/docs/sprintbias/lib.sh (`sprintbias_break_run`, `sprintbias_break_rule`)
 docs/tests/lib-work-parallel.sh (s15: batch landing in both modes)
 
 ## Grounding
 
-**Touching:** docs/sprintbias/scripts/work.sh, docs/sprintbias/lib.sh, docs/sprintbias/scripts/signoff-lib.sh, docs/tests/lib-work-parallel.sh, docs/tests/test-run-journal.sh, CHANGELOG.md
+**Touching:** src/docs/sprintbias/scripts/work.sh, src/docs/sprintbias/lib.sh, src/docs/sprintbias/scripts/signoff-lib.sh, docs/tests/lib-work-parallel.sh, docs/tests/test-run-journal.sh, CHANGELOG.md
 
 <!-- sb:hint  After work only: copy these headings to column 0 (indented so an
      unworked task reads unfinished), then run ./sprint.sh proof <id> "<test>".

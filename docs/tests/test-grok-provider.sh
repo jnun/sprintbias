@@ -6,11 +6,12 @@
 # Does not launch a live Grok TUI or call the network.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 PASS=0
 FAIL=0
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-SPRINTBIAS="$ROOT/docs/sprintbias"
+SPRINTBIAS="$SB_SRC/docs/sprintbias"
 
 assert_eq() {
   local desc="$1" expected="$2" actual="$3"
@@ -403,7 +404,7 @@ echo "Test 16: a config that still sets the retired MODEL_SPLIT / MODEL_DEPS rea
 _t16="$(mktemp -d)"
 mkdir -p "$_t16/docs"
 cp -R "$SPRINTBIAS" "$_t16/docs/sprintbias"
-cp "$ROOT/sprint.sh" "$_t16/sprint.sh"
+cp "$SB_SRC/sprint.sh" "$_t16/sprint.sh"
 printf 'MODEL_SPLIT=opus\nMODEL_DEPS=opus\n' >> "$_t16/docs/sprintbias.conf"
 _rc16=0
 _out16="$( (cd "$_t16" && SPRINTBIAS_PROVIDER=claude-code bash sprint.sh config show </dev/null 2>&1) )" || _rc16=$?
@@ -460,7 +461,7 @@ echo "Test 18: work and the breaker send their rules at system level; headless C
 _t18="$(mktemp -d)"
 export STUB_LIB="$ROOT/docs/tests/lib-work-stub.sh"
 mkdir -p "$_t18/p/docs/tasks"/{backlog,next,doing,review,done,blocked} "$_t18/p/docs/plans" "$_t18/p/docs/tmp" "$_t18/bin"
-cp -R "$SPRINTBIAS" "$_t18/p/docs/sprintbias"; cp "$ROOT/sprint.sh" "$_t18/p/"
+cp -R "$SPRINTBIAS" "$_t18/p/docs/sprintbias"; cp "$SB_SRC/sprint.sh" "$_t18/p/"
 rm -f "$_t18/p/docs/sprintbias.local.conf"
 (cd "$_t18/p" && git init -q)
 # The fake CLI keeps each call: its -p, its system prompt, its argv, its memory env.

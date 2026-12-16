@@ -28,10 +28,11 @@
 #       terminal, so this paces keys without a fixed sleep.
 #   pty_tally             — add the timeouts so far to the caller's FAIL count;
 #       call it once, before the Results line.
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 _PTY_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 for _pty_f in sprintbias_now _sprintbias_squeeze sprintbias_kill_tree sprintbias_run_mark _sprintbias_since _sprintbias_young_procs _sprintbias_marked_pids; do
-    eval "$(sed -n "/^$_pty_f()/,/^}/p" "$_PTY_ROOT/docs/sprintbias/lib.sh")"
+    eval "$(sed -n "/^$_pty_f()/,/^}/p" "$SB_SRC/docs/sprintbias/lib.sh")"
 done
 PTY_TIMEOUTS="$(mktemp "${TMPDIR:-/tmp}/pty-timeouts.XXXXXX")"
 export PTY_TIMEOUTS

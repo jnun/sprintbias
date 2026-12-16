@@ -7,11 +7,12 @@
 # Source it after set -euo pipefail and lib-work-stub.sh --stub (the stub
 # reads STUB_LIB). Dev-only (does not ship).
 # shellcheck disable=SC2034  # PASS, FAIL, FRAG_HEAD, POLICY and STUB are read by the caller
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 PASS=0
 FAIL=0
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-SRC="$REPO/docs/sprintbias"
+SRC="$SB_SRC/docs/sprintbias"
 # shellcheck source=/dev/null
 source "$SRC/lib.sh"
 for _fn in sprintbias_lift_edges sprintbias_add_known_edge sprintbias_edge_text; do
@@ -44,7 +45,7 @@ setup() {
     mkdir -p "$SANDBOX"/docs/tasks/{next,doing,review,blocked,backlog,done} "$SANDBOX/docs/tmp" "$SANDBOX/docs/plans"
     cp -R "$SRC" "$SANDBOX/docs/sprintbias"
     rm -f "$SANDBOX/docs/sprintbias.local.conf" "$SANDBOX/docs/project.md"
-    cp "$REPO/docs/tasks/.TEMPLATE-task.md" "$SANDBOX/docs/tasks/"
+    cp "$SB_SRC/docs/tasks/.TEMPLATE-task.md" "$SANDBOX/docs/tasks/"
     printf '# Task 100: Import contacts\n\nDo the thing.\n\n## Done when (automated)\n\n- [ ] `bash t.sh`\n\n## Questions\n\n**Status: READY**\n' \
         > "$SANDBOX/docs/tasks/next/100-import.md"
     STUB="$SANDBOX/stub-cli"

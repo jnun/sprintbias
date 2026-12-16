@@ -7,6 +7,7 @@
 # documents.
 # Dev-only (does not ship).
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 T="$ROOT/docs/tests"
@@ -120,7 +121,7 @@ echo "=== exec: ./sprint.sh work from an agent session (#852) ==="
 # SPRINTBIAS_MODE=exec alone runs the CLI headless.
 W="$TMP/w"
 mkdir -p "$W/docs/sprintbias" "$W/docs/tasks"/{backlog,next,doing,review,done,blocked} "$W/docs/tmp"
-cp -R "$ROOT/docs/sprintbias/." "$W/docs/sprintbias/"; cp "$ROOT/sprint.sh" "$W/"
+cp -R "$SB_SRC/docs/sprintbias/." "$W/docs/sprintbias/"; cp "$SB_SRC/sprint.sh" "$W/"
 rm -f "$W/docs/sprintbias.local.conf"; (cd "$W" && git init -q)
 printf '# Task 1: Thing\n\n## Done when (automated)\n\n- [ ] `true`\n\n## Questions\n\n**Status: READY**\n' > "$W/docs/tasks/next/1-thing.md"
 printf 'env > "%s"\n' "$TMP/work.env" > "$TMP/envhook"
@@ -138,7 +139,7 @@ echo "=== the guard: every AI launch goes through the provider profiles ==="
 # start a CLI with the parent's markers. `command -v` checks, messages and the grok
 # models listing (no AI session) are the allowed uses.
 launches="$(grep -rnE '(^|[;&|({]|then|do|else|&&|\|\|)[[:space:]]*"?\$\{?SPRINTBIAS_CLI\}?"?[[:space:]]' \
-    "$ROOT/docs/sprintbias/scripts" "$ROOT/docs/sprintbias/lib.sh" | grep -vE 'command -v|"\$SPRINTBIAS_CLI" models|^[^:]*:[0-9]+:[[:space:]]*(echo|printf) ' || true)"
+    "$SB_SRC/docs/sprintbias/scripts" "$SB_SRC/docs/sprintbias/lib.sh" | grep -vE 'command -v|"\$SPRINTBIAS_CLI" models|^[^:]*:[0-9]+:[[:space:]]*(echo|printf) ' || true)"
 if [ -z "$launches" ]; then ok "no direct CLI launch in scripts/ or lib.sh"
 else bad "these lines launch the CLI outside _sprintbias_session:"; printf '%s\n' "$launches" | sed 's/^/      /'; fi
 printf '  "$SPRINTBIAS_CLI" -p hi\n' | grep -qE '(^|[;&|({]|then|do|else|&&|\|\|)[[:space:]]*"?\$\{?SPRINTBIAS_CLI\}?"?[[:space:]]' \

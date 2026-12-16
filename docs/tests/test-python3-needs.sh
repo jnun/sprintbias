@@ -3,19 +3,22 @@
 # Builds a PATH with every tool except python3, then checks that each command
 # the manual names stops with a "needs python3" message, that python3-free
 # commands still run, and that the manual and GETSTARTED name each one.
-# Read-only on the repo. Written for bash 3.2.
+# Runs on a copy of src/; read-only on the repo. Written for bash 3.2.
 
 set -uo pipefail
 
-ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-cd "$ROOT"
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 PASS=0
 FAIL=0
 ok()   { echo "  PASS: $1"; PASS=$((PASS + 1)); }
 bad()  { echo "  FAIL: $1"; FAIL=$((FAIL + 1)); }
 
 NP="$(mktemp -d "${TMPDIR:-/tmp}/sb-nopy.XXXXXX")"
-trap 'rm -rf "$NP"' EXIT
+BOX="$(mktemp -d "${TMPDIR:-/tmp}/sb-nopy-box.XXXXXX")"
+trap 'rm -rf "$NP" "$BOX"' EXIT
+# The commands run on a copy of src/, so the release tree gets no run files.
+cp -R "$SB_SRC/." "$BOX/"
+cd "$BOX"
 IFS=: read -r -a dirs <<<"$PATH"
 for d in "${dirs[@]}" /usr/bin /bin; do
     [ -d "$d" ] || continue

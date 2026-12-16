@@ -20,15 +20,16 @@
 #     per-command doc, so it is intentionally out of scope here.
 
 set -eu
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
-source "$PROJECT_ROOT/docs/sprintbias/lib.sh"
+source "$SB_SRC/docs/sprintbias/lib.sh"
 
-DISPATCH="$PROJECT_ROOT/sprint.sh"
-HELP_DIR="$PROJECT_ROOT/docs/sprintbias/help"
-SCRIPTS_DIR="$PROJECT_ROOT/docs/sprintbias/scripts"
+DISPATCH="$SB_SRC/sprint.sh"
+HELP_DIR="$SB_SRC/docs/sprintbias/help"
+SCRIPTS_DIR="$SB_SRC/docs/sprintbias/scripts"
 
 if [ ! -f "$DISPATCH" ] || [ ! -d "$HELP_DIR" ]; then
     echo -e "${RED}ERROR: Cannot find dispatcher (sprint.sh) or help/ dir.${NC}"
@@ -101,7 +102,7 @@ help_flags() {
 # if NO script parses it — otherwise it is a flag forwarded to a downstream
 # command (e.g. `work` forwards --fast to work.sh), which is legitimate.
 ALL_FLAGS=$(
-    for s in "$SCRIPTS_DIR"/*.sh "$PROJECT_ROOT/docs/sprintbias/lib.sh"; do
+    for s in "$SCRIPTS_DIR"/*.sh "$SB_SRC/docs/sprintbias/lib.sh"; do
         [ -f "$s" ] && script_flags "$s"
     done | sort -u
 )
@@ -156,7 +157,7 @@ done
 
 # guards (task 929): the philosophy ships at the top of the manual, word for
 # word, and the Decided: rule is said there once (rule 6 points at point 1).
-MAN="$PROJECT_ROOT/DOCUMENTATION.md"
+MAN="$SB_SRC/DOCUMENTATION.md"
 for want in "**Agents finish it. People judge it. Every change leaves it smaller.**" \
             "1. Act on what you know. Record each assumption as \`Decided:\` and keep moving." \
             "2. Build it right the first time: follow the project's rules, then published best practice." \

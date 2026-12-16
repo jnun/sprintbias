@@ -17,12 +17,13 @@
 # Sandboxed in temp dirs with stub CLIs; no live AI. Discovered by run-all.sh.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh" --stub  # the shared AI stub: stub_result, STUB_LIB
 
 PASS=0
 FAIL=0
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
-SB="$REPO/docs/sprintbias"
+SB="$SB_SRC/docs/sprintbias"
 # shellcheck source=/dev/null
 source "$SB/lib.sh"
 # _task_calls (work.sh) reads the grounding conflicts through gate-lib.sh.

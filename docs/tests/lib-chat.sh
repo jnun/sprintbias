@@ -4,8 +4,9 @@
 # Source it first. Dev-only (does not ship).
 
 set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-SB="$ROOT/docs/sprintbias"
+SB="$SB_SRC/docs/sprintbias"
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS + 1)); echo "  PASS: $1"; }
 bad() { FAIL=$((FAIL + 1)); echo "  FAIL: $1"; }

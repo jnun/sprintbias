@@ -213,31 +213,28 @@ EOF
     return 0
 }
 
-# check_suite_cites FILE SUITE_KEY — whole-suite citations (report-only). Each Done when
+# check_suite_cites FILE SUITE_KEY [PARTS] — whole-suite citations (report-only). Each Done when
 # line and **Tests** entry names the targeted test that proves it; the whole-codebase
 # suite (sprintbias_is_suite) runs on its own, outside the task. One line per citation
-# of the suite with no filter arguments. A human test (**Owner**: human), a plan's test task
-# and a task whose only **Tests** entry is the suite are exempt. Pure shell, no AI.
+# of the suite with no filter arguments; a **Tests** line naming only the suite, or only
+# scripts the suite runs (PARTS, sprintbias_suite_parts), gets sprintbias_suite_only's finding. A human test (**Owner**: human) and a plan's test task
+# are exempt. Pure shell, no AI.
 check_suite_cites() {
-    local file="$1" key="$2" kind p args n=0 suite="" line span rest ln body="" _sb_meta _sb_meta_found _sb_tests
+    local file="$1" key="$2" parts="${3- }" part named="" line span rest ln body="" _sb_meta _sb_meta_found _sb_sn=0 _sb_ss=0 _sb_sp=""
     [ -n "$key" ] || return 0
-    # A file that never spells the suite's key cites it nowhere: most tasks stop here.
+    # A file that never spells the suite's key, its script path or a part cites it nowhere: most
+    # tasks stop here. A last word that is no path (`npm test` → test) would match every task.
     IFS= read -rd '' body < "$file" || true
-    [[ "$body" == *"$key"* ]] || return 0
+    for part in $parts; do [[ "$body" == *"$part"* ]] && { named=1; break; }; done
+    case "${key##* }" in */*|*.*) [[ "$body" == *"${key##* }"* ]] && named=1 ;; esac
+    [[ -n "$named" || "$body" == *"$key"* ]] || return 0
     sprintbias_meta_get "$file" Owner
     case "$_sb_meta" in *[Hh][Uu][Mm][Aa][Nn]*) return 0 ;; esac
     # The full suite is the plan's test task's own job.
     sprintbias_is_plan_test_task "$file" && return 0
-    sprintbias_tests_get "$file"
-    while IFS=$'\t' read -r kind p args; do
-        [ "$kind" = check ] || continue
-        n=$((n + 1))
-        if [ -z "$args" ] && { sprintbias_is_suite "$p" "$key" || sprintbias_is_suite "$(sprintbias_test_cmd "$p")" "$key"; }; then suite="$p"; fi
-    done <<EOF
-$(sprintbias_tests_entries "$_sb_tests")
-EOF
-    [ -n "$suite" ] && [ "$n" -eq 1 ] && return 0
-    [ -z "$suite" ] || printf 'Tests: %s is the whole suite → name the targeted tests that prove the task; the platform suite runs on its own\n' "$suite"
+    sprintbias_suite_only "$file" "$key" "$parts"
+    [ -z "$_sb_sp" ] || [ "$_sb_ss" -eq "$_sb_sn" ] \
+        || printf 'Tests: %s is the whole suite → name the targeted tests that prove the task; the platform suite runs on its own\n' "$_sb_sp"
     while IFS= read -r line; do
         rest="$line"
         while [[ "$rest" =~ \`([^\`]+)\` ]]; do
@@ -750,10 +747,11 @@ fi
 SUITE_CITES=0
 SUITE_REPORT=""
 SUITE_KEY="$(cd "$PROJECT_ROOT" && _sprintbias_cmd_key "$(sprintbias_suite_cmd)")"
+SUITE_PARTS=" $(cd "$PROJECT_ROOT" && sprintbias_suite_parts | tr '\n' ' ')"
 if [ -n "$SUITE_KEY" ]; then
     for file in "${TASK_FILES[@]+"${TASK_FILES[@]}"}"; do
         case "$file" in */tasks/done/*) continue ;; esac
-        _tnotes=$(check_suite_cites "$file" "$SUITE_KEY")
+        _tnotes=$(check_suite_cites "$file" "$SUITE_KEY" "$SUITE_PARTS")
         [ -n "$_tnotes" ] || continue
         _tid=$(task_id "$(basename "$file")")
         while IFS= read -r _tn; do

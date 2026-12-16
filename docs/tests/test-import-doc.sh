@@ -14,6 +14,7 @@
 # Sandboxed board, no AI. Discovered by run-all.sh.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 PASS=0
 FAIL=0
@@ -32,9 +33,9 @@ trap 'rm -rf "$TMP"' EXIT
 
 B="$TMP/board"
 mkdir -p "$B/docs/tasks"/{backlog,next,doing,review,done,blocked} "$B/docs/plans" "$B/docs/ideas"
-cp -R "$ROOT/docs/sprintbias" "$B/docs/sprintbias"
+cp -R "$SB_SRC/docs/sprintbias" "$B/docs/sprintbias"
 rm -f "$B/docs/sprintbias.local.conf"
-cp "$ROOT/sprint.sh" "$B/sprint.sh"
+cp "$SB_SRC/sprint.sh" "$B/sprint.sh"
 printf '# Idea: one\n' > "$B/docs/ideas/one.md"
 git -C "$B" init -q
 
@@ -162,7 +163,7 @@ lacks ".html no title"  "$h" "Ignore me"
 
 # loose lists (task 624): Markdown renderers, Notion and Confluence put blocks in <li>
 html_md() {
-    python3 - "$ROOT/docs/sprintbias/scripts/import-doc.py" "$1" <<'PY'
+    python3 - "$SB_SRC/docs/sprintbias/scripts/import-doc.py" "$1" <<'PY'
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("import_doc", sys.argv[1])
 m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)

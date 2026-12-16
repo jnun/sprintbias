@@ -17,6 +17,7 @@
 # lib-work-landing.sh. Discovered by run-all.sh.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-landing.sh"
 
 echo "=== test-work-landing-tools.sh ==="
@@ -66,7 +67,7 @@ spc="$(mktemp -d)/my dir"; mkdir -p "$spc"
 printf '#!/bin/bash\necho "pfx:$#"\nexec /bin/bash -c "$1"\n' > "$spc/pfx"
 chmod +x "$spc/pfx"
 rc=0; out="$(SPRINTBIAS_USER_SHELL_PREFIX="$spc/pfx" SPRINTBIAS_RUN_GROUPS="" \
-    bash "$REPO/docs/sprintbias/scripts/tool-shell.sh" 'echo "a  b"; exit 4' 2>&1)" || rc=$?
+    bash "$SB_SRC/docs/sprintbias/scripts/tool-shell.sh" 'echo "a  b"; exit 4' 2>&1)" || rc=$?
 is "tool shell, own prefix at a path with a space runs the command" "$out" "pfx:1
 a  b"
 is "tool shell, own prefix at a path with a space keeps the exit code" "$rc" "4"
@@ -99,12 +100,12 @@ NEST="600.665$$"
 for how in same other own; do
     setup
     lbl="tool shell, nested ($how)"
-    inner="$REPO/docs/sprintbias"
+    inner="$SB_SRC/docs/sprintbias"
     if [ "$how" != same ]; then
         inner="$SANDBOX/copy/docs/sprintbias"
         mkdir -p "$inner/scripts"
-        cp "$REPO/docs/sprintbias/lib.sh" "$inner/"
-        cp "$REPO/docs/sprintbias/scripts/tool-shell.sh" "$inner/scripts/"
+        cp "$SB_SRC/docs/sprintbias/lib.sh" "$inner/"
+        cp "$SB_SRC/docs/sprintbias/scripts/tool-shell.sh" "$inner/scripts/"
     fi
     pfx=""
     if [ "$how" = own ]; then

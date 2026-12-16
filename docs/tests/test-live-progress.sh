@@ -11,23 +11,38 @@
 #   4. work with one task runs it on the live sequential path, even with --jobs.
 #   (The parallel pulse is in test-live-progress-pulse.sh; the heartbeat's own
 #   checks are in test-heartbeat.sh.)
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-live-progress.sh"
 
 # ── 1. Live pass-through in the Claude profile ───────────────────────
 echo "Claude profile streams stream-json live"
 LOG="$TMP/live.json"
+# Event order (#987, bug 23): this stub streams its first step, then holds
+# until the test has read the log, so the result cannot be in the log yet and
+# a pass-through that buffered to the CLI's exit shows nothing by then.
+HOLD="$TMP/stub-hold"
+cat > "$HOLD" <<HOLDEOF
+#!/usr/bin/env bash
+printf '{"type":"system","subtype":"init","model":"stub"}\n'
+printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Edit","input":{"file_path":"app/src/CheckoutForm.tsx"}}]}}\n'
+. "\$STUB_LIB" --stub
+wait_for 120 test -f "$TMP/release" || true
+stub_end
+HOLDEOF
+chmod +x "$HOLD"
 (
     # shellcheck source=/dev/null
-    source "$ROOT/docs/sprintbias/lib.sh"
+    source "$SB_SRC/docs/sprintbias/lib.sh"
     # shellcheck source=/dev/null
-    source "$ROOT/docs/sprintbias/cli/claude.sh"
-    SPRINTBIAS_CLI="$STUB" SPRINTBIAS_ATTEMPT_TIMEOUT=0 SPRINTBIAS_RETRIES=0 \
+    source "$SB_SRC/docs/sprintbias/cli/claude.sh"
+    SPRINTBIAS_CLI="$HOLD" SPRINTBIAS_ATTEMPT_TIMEOUT=0 SPRINTBIAS_RETRIES=0 \
         sprintbias_provider_exec -p "x" --output-format stream-json > "$LOG" 2>/dev/null
 ) &
 pid=$!
-sleep 1.5
+wait_for 60 grep -qF CheckoutForm.tsx "$LOG" || true
 mid="$(cat "$LOG" 2>/dev/null || true)"
+: > "$TMP/release"
 wait "$pid" && rc=0 || rc=$?
 check "first step is in the log before the CLI exits" '[[ "$mid" == *"CheckoutForm.tsx"* && "$mid" != *"\"type\":\"result\""* ]]'
 check "run exits 0"                                    '[ "$rc" -eq 0 ]'
@@ -36,7 +51,7 @@ check "stream-json caller still gets the whole stream" '[ "$(grep -c "\"type\":"
 
 # ── 2. Plain words from Claude and Grok streams ──────────────────────
 echo "sprintbias_stream_filter"
-plain() { (source "$ROOT/docs/sprintbias/lib.sh"; sprintbias_stream_filter) 2>/dev/null; }
+plain() { (source "$SB_SRC/docs/sprintbias/lib.sh"; sprintbias_stream_filter) 2>/dev/null; }
 ev() { printf '{"type":"assistant","message":{"content":[%s]}}\n' "$1"; }
 out="$(ev '{"type":"tool_use","name":"Edit","input":{"file_path":"app/src/CheckoutForm.tsx"}}' | plain)"
 check "Claude edit reads as edited <basename>"   '[ "$out" = "  edited CheckoutForm.tsx" ]'
@@ -58,7 +73,7 @@ odd="$( { printf '%s\n' '{"type":"assistant","message":"x"}' \
     '{"type":"assistant","message":{"content":[{"type":"text","text":null}]}}' \
     '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":"ls"}]}}' \
     "$(stub_result --drop num_turns --set duration_ms=null --set 'total_cost_usd="0.5"')"
-    ev '{"type":"text","text":"after"}'; } | (source "$ROOT/docs/sprintbias/lib.sh"; sprintbias_stream_filter) 2>&1)"
+    ev '{"type":"text","text":"after"}'; } | (source "$SB_SRC/docs/sprintbias/lib.sh"; sprintbias_stream_filter) 2>&1)"
 check "odd events skip themselves, later lines still show" '[ "$odd" = "$(printf "  == success: ? turns, 0m 00s, \$0.50\n  after")" ]'
 out="$(ev '{"type":"tool_use","name":"Bash","input":{"command":"ls","description":"   "}}' | plain)"
 check "a blank description stays in the log"     '[ -z "$out" ]'
@@ -66,7 +81,7 @@ check "a blank description stays in the log"     '[ -z "$out" ]'
 # ── 3. Whole new lines only ──────────────────────────────────────────
 echo "pulse read (sprintbias_stream_filter LOG OFFSET PREFIX)"
 # pread LOG OFFSET [PREFIX] -> the lines after the offset line; the offset to $TMP/off.
-pread() { local o; o="$( (source "$ROOT/docs/sprintbias/lib.sh"; sprintbias_stream_filter "$1" "$2" "${3:-}") 2>/dev/null)"
+pread() { local o; o="$( (source "$SB_SRC/docs/sprintbias/lib.sh"; sprintbias_stream_filter "$1" "$2" "${3:-}") 2>/dev/null)"
     printf '%s' "${o%%$'\n'*}" > "$TMP/off"; [ "$o" = "${o#*$'\n'}" ] || printf '%s' "${o#*$'\n'}"; }
 P="$TMP/pulse.json"
 printf 'one\ntwo\nthr' > "$P"
@@ -112,8 +127,8 @@ check "Landing steps done shows own time and labelled run clock" \
 # attempt: own time from its last launch, AI time from sessions since its
 # last task_started; a batch member counts the shared session (its lead's).
 echo "A task's time is its last attempt's"
-tt() { (eval "$(sed -n '/^_task_time() {/,/^}/p' "$ROOT/docs/sprintbias/scripts/work.sh")"
-    source "$ROOT/docs/sprintbias/lib.sh" >/dev/null 2>&1
+tt() { (eval "$(sed -n '/^_task_time() {/,/^}/p' "$SB_SRC/docs/sprintbias/scripts/work.sh")"
+    source "$SB_SRC/docs/sprintbias/lib.sh" >/dev/null 2>&1
     RUN_JOURNAL="${RUN_JOURNAL-$TMP/j.jsonl}"; _SB_JOURNAL="${RUN_JOURNAL:--}"; TASK_FILES=(x/5-a.md x/6-b.md)
     SECONDS=1000; TOTAL_START=-18620; STARTS=(700 700); _task_time "$@"); }
 ev2() { printf '{"ts":"2026-01-01T00:00:00Z","event":"%s","task":"%s"%s}\n' "$1" "$2" "${3:+,\"seconds\":\"$3\"}"; }

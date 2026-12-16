@@ -5,14 +5,15 @@
 # run_work / run_pipe / calls / ncalls / where, and the mid-run stall fixtures
 # (stall / mid / mkstall_lib). Source it after set -euo pipefail. Dev-only
 # (does not ship).
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh" --stub  # the shared AI stub: stub_result, STUB_LIB
 
 PASS=0
 FAIL=0
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-WORK="$REPO/docs/sprintbias/scripts/work.sh"
-PIPE="$REPO/docs/sprintbias/scripts/pipeline.sh"
+WORK="$SB_SRC/docs/sprintbias/scripts/work.sh"
+PIPE="$SB_SRC/docs/sprintbias/scripts/pipeline.sh"
 
 ok()  { echo "  PASS: $1"; PASS=$((PASS + 1)); }
 bad() { echo "  FAIL: $1"; FAIL=$((FAIL + 1)); }

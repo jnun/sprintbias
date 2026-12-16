@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 # install.sh — one-breath bootstrap for SprintBias
 #
-# From *your* project:
+# From *your* project, install the latest release:
 #   curl -fsSL https://raw.githubusercontent.com/jnun/sprintbias/main/install.sh | bash
 #
-# Or pin a ref / target:
+# Or pin a ref (a release tag, or main) / target:
 #   curl -fsSL .../install.sh | bash -s -- .
-#   SPRINT_REF=v0.0.58 curl -fsSL .../install.sh | bash
+#   curl -fsSL .../install.sh | SPRINT_REF=v0.0.58 bash
 #   ./install.sh /path/to/project
 #   curl -fsSL .../install.sh | bash -s -- --force .   # update over a live run
 #
-# Fetches the SprintBias source tree, then runs setup.sh into the target.
+# With no SPRINT_REF it asks GitHub for the latest release (main when that
+# lookup fails), fetches that source tree, then runs setup.sh into the target.
 
 if [ -z "${BASH_VERSION:-}" ]; then
     echo "Error: install.sh must be run with bash." >&2
@@ -26,16 +27,28 @@ fi
 main() {
 set -euo pipefail
 
-# --force (anywhere) goes to setup.sh: update even while a run is live.
+# --force (anywhere) goes to setup.sh: update even while a run is live;
+# --unreleased too: install a ref whose src/ changed since its last release.
 FORCE=()
 TARGET=
 for a in "$@"; do
-    case "$a" in --force) FORCE=(--force) ;; *) [ -n "$TARGET" ] || TARGET="$a" ;; esac
+    case "$a" in --force|--unreleased) FORCE+=("$a") ;; *) [ -n "$TARGET" ] || TARGET="$a" ;; esac
 done
 TARGET="${TARGET:-.}"
 REPO="${SPRINT_REPO:-jnun/sprintbias}"
-REF="${SPRINT_REF:-main}"
 BASE="https://github.com/${REPO}"
+# Users get released code: main can carry unreleased src/, which setup.sh
+# refuses. A lookup that fails or answers no plain tag installs main.
+REF="${SPRINT_REF:-}"
+if [ -z "$REF" ]; then
+    REF="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null \
+        | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)" || REF=
+    case "$REF" in *[!A-Za-z0-9._-]*) REF= ;; esac
+    if [ -z "$REF" ]; then
+        echo "Could not find the latest release of ${REPO}; installing main."
+        REF=main
+    fi
+fi
 
 TMP=
 cleanup() {

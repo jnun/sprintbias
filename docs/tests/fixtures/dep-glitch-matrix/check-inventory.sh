@@ -25,14 +25,15 @@ if [ ! -d "$BOARD/docs/tasks/next" ]; then
   exit 1
 fi
 
+. "$HERE/../../lib-src.sh"  # SB_SRC: src/, the framework under test
 # shellcheck source=/dev/null
-source "$REPO/docs/sprintbias/lib.sh"
+source "$SB_SRC/docs/sprintbias/lib.sh"
 
 cd "$BOARD"
 
 echo "=== dep-glitch-matrix inventory ==="
 echo "board: $BOARD"
-echo "lib:   $REPO/docs/sprintbias/lib.sh"
+echo "lib:   $SB_SRC/docs/sprintbias/lib.sh"
 echo ""
 
 stage_of() {

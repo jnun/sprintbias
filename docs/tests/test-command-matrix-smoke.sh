@@ -23,6 +23,7 @@
 #      docs/tests/test-grok-provider.sh, docs/sprintbias/lib.sh.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 PASS=0
 FAIL=0
@@ -39,8 +40,8 @@ trap 'rm -rf "$TMPDIR"' EXIT
 
 build_framework() {
     mkdir -p "$TMPDIR/docs/sprintbias"
-    cp -R "$ROOT/docs/sprintbias/." "$TMPDIR/docs/sprintbias/"
-    cp "$ROOT/sprint.sh" "$TMPDIR/sprint.sh"
+    cp -R "$SB_SRC/docs/sprintbias/." "$TMPDIR/docs/sprintbias/"
+    cp "$SB_SRC/sprint.sh" "$TMPDIR/sprint.sh"
 
     mkdir -p "$TMPDIR/docs/tasks/backlog" "$TMPDIR/docs/tasks/next" \
              "$TMPDIR/docs/tasks/doing" "$TMPDIR/docs/tasks/review" \
@@ -49,11 +50,11 @@ build_framework() {
              "$TMPDIR/docs/features" "$TMPDIR/docs/tmp"
 
     # Templates the create-*.sh scripts read at runtime.
-    cp "$ROOT/docs/tasks/.TEMPLATE-task.md"       "$TMPDIR/docs/tasks/.TEMPLATE-task.md"
-    cp "$ROOT/docs/bugs/.TEMPLATE-bug.md"         "$TMPDIR/docs/bugs/.TEMPLATE-bug.md"
-    cp "$ROOT/docs/ideas/.TEMPLATE-idea.md"       "$TMPDIR/docs/ideas/.TEMPLATE-idea.md"
-    cp "$ROOT/docs/features/.TEMPLATE-feature.md" "$TMPDIR/docs/features/.TEMPLATE-feature.md"
-    cp "$ROOT/docs/plans/.TEMPLATE-plan.md"       "$TMPDIR/docs/plans/.TEMPLATE-plan.md"
+    cp "$SB_SRC/docs/tasks/.TEMPLATE-task.md"       "$TMPDIR/docs/tasks/.TEMPLATE-task.md"
+    cp "$SB_SRC/docs/bugs/.TEMPLATE-bug.md"         "$TMPDIR/docs/bugs/.TEMPLATE-bug.md"
+    cp "$SB_SRC/docs/ideas/.TEMPLATE-idea.md"       "$TMPDIR/docs/ideas/.TEMPLATE-idea.md"
+    cp "$SB_SRC/docs/features/.TEMPLATE-feature.md" "$TMPDIR/docs/features/.TEMPLATE-feature.md"
+    cp "$SB_SRC/docs/plans/.TEMPLATE-plan.md"       "$TMPDIR/docs/plans/.TEMPLATE-plan.md"
 
     cat > "$TMPDIR/docs/sprintbias.state" << 'EOF'
 # SprintBias Documentation State

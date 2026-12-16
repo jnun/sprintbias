@@ -4,6 +4,7 @@
 # CLI, board / mk / run (a throwaway board per section), and the cost readers
 # (cost / costline / jsessions / runcost / rcval). Source it after
 # set -euo pipefail. Dev-only (does not ship).
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PASS=0; FAIL=0
@@ -32,8 +33,8 @@ N=0
 board() {
   N=$((N + 1)); B="$TMP/b$N"
   mkdir -p "$B/docs/tasks"/{backlog,next,doing,review,done,blocked} "$B/docs/plans" "$B/docs/tmp" "$B/src" "$B/t"
-  cp -R "$ROOT/docs/sprintbias" "$B/docs/"
-  cp "$ROOT/sprint.sh" "$B/"; cp "$ROOT/docs/tasks/.TEMPLATE-task.md" "$B/docs/tasks/"
+  cp -R "$SB_SRC/docs/sprintbias" "$B/docs/"
+  cp "$SB_SRC/sprint.sh" "$B/"; cp "$SB_SRC/docs/tasks/.TEMPLATE-task.md" "$B/docs/tasks/"
   rm -f "$B/docs/sprintbias.local.conf"
   printf 'TASK_ID=400\nBUG_ID=1\n' > "$B/docs/sprintbias.state"
   echo 'echo BUG' > "$B/src/bug.sh"

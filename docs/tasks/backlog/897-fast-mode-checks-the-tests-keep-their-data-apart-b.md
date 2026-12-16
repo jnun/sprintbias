@@ -39,11 +39,11 @@ In a client project's `--fast` run (4 jobs), two tasks ran the API tests at once
 
 ## References
 
-docs/sprintbias/lib.sh (sprintbias_lane_slot, the lane grouping near PARALLEL_SHARED_FILES)
-docs/sprintbias/scripts/work.sh
-docs/sprintbias/help/work.md
+src/docs/sprintbias/lib.sh (sprintbias_lane_slot, the lane grouping near PARALLEL_SHARED_FILES)
+src/docs/sprintbias/scripts/work.sh
+src/docs/sprintbias/help/work.md
 docs/tests/test-work-parallel.sh
 
 ## Grounding
 
-**Touching:** docs/sprintbias/lib.sh, docs/sprintbias/scripts/work.sh, docs/sprintbias/scripts/work-lib.sh, docs/sprintbias/scripts/turn.sh (new), docs/sprintbias/help/work.md, docs/tests/lib-work-parallel.sh, CHANGELOG.md
+**Touching:** src/docs/sprintbias/lib.sh, src/docs/sprintbias/scripts/work.sh, src/docs/sprintbias/scripts/work-lib.sh, src/docs/sprintbias/scripts/turn.sh (new), src/docs/sprintbias/help/work.md, docs/tests/lib-work-parallel.sh, CHANGELOG.md

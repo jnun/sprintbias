@@ -13,6 +13,7 @@
 # lib-work-landing.sh. Discovered by run-all.sh.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-landing.sh"
 
 echo "=== test-work-landing-silence.sh ==="
@@ -65,7 +66,7 @@ fi
 # Break: a live multibyte mark bracket in product code fails under C the same
 # way the old STEPRE did. Comments may name the bad form; patterns may not.
 if grep -RInF --include='*.sh' -e '[✓⚠·]' -e '[✓⚠?]' -e '[✗⚠?]' \
-    "$REPO/docs/sprintbias/scripts" "$REPO/docs/sprintbias/lib.sh" 2>/dev/null \
+    "$SB_SRC/docs/sprintbias/scripts" "$SB_SRC/docs/sprintbias/lib.sh" 2>/dev/null \
     | grep -vE ':[0-9]+:[[:space:]]*#' >/dev/null; then
   bad "C: product has no live multibyte mark bracket"
 else

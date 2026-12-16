@@ -10,6 +10,7 @@
 # Runs on a temp board so the real config.local is never touched.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh" --stub  # the shared AI stub: stub_result, STUB_LIB
 
 PASS=0
@@ -26,14 +27,14 @@ check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 # ── A temp board that mirrors an install ─────────────────────────────
 B="$TMP/board"
 mkdir -p "$B/docs/sprintbias" "$B/docs/tasks"/{backlog,next,doing,review,done,blocked}
-cp -R "$ROOT/docs/sprintbias/." "$B/docs/sprintbias/"
-cp "$ROOT/sprint.sh" "$B/sprint.sh"
+cp -R "$SB_SRC/docs/sprintbias/." "$B/docs/sprintbias/"
+cp "$SB_SRC/sprint.sh" "$B/sprint.sh"
 rm -f "$B/docs/sprintbias.local.conf"
 unset SPRINTBIAS_FAST SPRINTBIAS_CONFIG_FILE SPRINTBIAS_CONFIG_LOCAL_FILE
 export NO_COLOR=1
 LOCAL="$B/docs/sprintbias.local.conf"
 TRACKED="$B/docs/sprintbias.conf"
-cp "$ROOT/docs/sprintbias/default.conf" "$TRACKED"
+cp "$SB_SRC/docs/sprintbias/default.conf" "$TRACKED"
 tracked_sum() { cksum < "$TRACKED"; }
 SUM0="$(tracked_sum)"
 
@@ -43,7 +44,7 @@ fast_on() {  # fast_on [ENV=val] → prints on|off via the lib.sh reader
 }
 
 echo "Syntax"
-check "config.sh parses" 'bash -n "$ROOT/docs/sprintbias/scripts/config.sh"'
+check "config.sh parses" 'bash -n "$SB_SRC/docs/sprintbias/scripts/config.sh"'
 
 # ── Default ──────────────────────────────────────────────────────────
 echo "Default"
@@ -55,7 +56,7 @@ check "config show: FAST off from config"  '[[ "$out" =~ FAST\ +off\ +sprintbias
 check "config show writes nothing"        '[ ! -f "$LOCAL" ]'
 out="$(grep -v '^FAST=' "$TRACKED" > "$TMP/nofast"; cp "$TMP/nofast" "$TRACKED"; fast_on)"
 check "no FAST key anywhere → off"        '[ "$out" = off ]'
-cp "$ROOT/docs/sprintbias/default.conf" "$TRACKED"
+cp "$SB_SRC/docs/sprintbias/default.conf" "$TRACKED"
 
 # ── config set FAST on / off writes config.local ─────────────────────
 echo "Switch"
@@ -81,11 +82,11 @@ check "env on beats config.local off"     '[ "$(fast_on SPRINTBIAS_FAST=on)" = o
 sb config set FAST on >/dev/null
 check "env off beats config.local on"     '[ "$(fast_on SPRINTBIAS_FAST=off)" = off ]'
 rm -f "$LOCAL"
-sed 's/^FAST=off$/FAST=on/' "$ROOT/docs/sprintbias/default.conf" > "$TRACKED"
+sed 's/^FAST=off$/FAST=on/' "$SB_SRC/docs/sprintbias/default.conf" > "$TRACKED"
 check "tracked config read when no local" '[ "$(fast_on)" = on ]'
 echo "FAST=off" > "$LOCAL"
 check "config.local beats tracked config" '[ "$(fast_on)" = off ]'
-cp "$ROOT/docs/sprintbias/default.conf" "$TRACKED"; SUM0="$(tracked_sum)"
+cp "$SB_SRC/docs/sprintbias/default.conf" "$TRACKED"; SUM0="$(tracked_sum)"
 
 # ── Per-run leading flags ────────────────────────────────────────────
 echo "Per-run flags"
@@ -101,7 +102,7 @@ out="$(sb --steady -c config show | grep -E '^  FAST ')"
 check "--steady combines with -c"         '[[ "$out" == *" off "* && "$out" == *"environment"* ]]'
 
 # work --fast keeps 4 jobs and export fast on for the run (one parse arm: --assist is retired, #634).
-W="$ROOT/docs/sprintbias/scripts/work.sh"
+W="$SB_SRC/docs/sprintbias/scripts/work.sh"
 check "work --fast: 4 jobs + fast on"     '[ "$(grep -cE -- "--fast\)[[:space:]]+PARALLEL=1; MAX_JOBS=4; export SPRINTBIAS_FAST=on" "$W")" = 1 ]'
 check "work --steady: fast off"           'grep -qE -- "--steady\)[[:space:]]+export SPRINTBIAS_FAST=off" "$W"'
 
@@ -159,9 +160,9 @@ check "plain queue or work <id>, fast off → sequential" '[ "$(par off 0 2 0 ""
 check "work settles via sprintbias_fast_parallel with the plan id"   'grep -q "sprintbias_fast_parallel \"\$_STEADY\" \"\$PLAN_ID\"" "$W"'
 # guards #960: the manual promised a parallel plan run the command did not keep.
 check "help work: a plan run is parallel by default, --steady runs one at a time" \
-    'grep -q "plan run.*parallel by default" "$ROOT/docs/sprintbias/help/work.md" && grep -q -- "--steady" "$ROOT/docs/sprintbias/help/work.md"'
+    'grep -q "plan run.*parallel by default" "$SB_SRC/docs/sprintbias/help/work.md" && grep -q -- "--steady" "$SB_SRC/docs/sprintbias/help/work.md"'
 check "the manual: a plan run is parallel by default, --steady runs one at a time" \
-    'grep -q "parallel by default.*--steady\|--steady.*parallel by default" "$ROOT/DOCUMENTATION.md"'
+    'grep -q "parallel by default.*--steady\|--steady.*parallel by default" "$SB_SRC/DOCUMENTATION.md"'
 check "work --jobs sets the count after flags" 'grep -q "\[ -n \"\$_JOBS\" \] && MAX_JOBS=\"\$_JOBS\"" "$W"'
 out="$(sb work --jobs abc)" || true
 check "work --jobs still validates"        '[[ "$out" == *"--jobs needs a number"* ]]'
@@ -204,7 +205,7 @@ done
 check "rules: empty when off"             '[ -z "$(rules off)" ]'
 
 mkdir -p "$B/docs/plans" "$B/docs/crew" "$B/docs/tmp"
-cp "$ROOT/docs/crew/.TEMPLATE-crew.md" "$B/docs/crew/"
+cp "$SB_SRC/docs/crew/.TEMPLATE-crew.md" "$B/docs/crew/"
 printf '# Task 100: Thing\n\n**Plan**: 1\n\n## Problem\n\nX\n\n## Questions\n\n**Status: READY**\n' \
     > "$B/docs/tasks/backlog/100-thing.md"
 printf '# Plan 1: P\n\n**Status:** DRAFT\n\n## Goal\n\nG\n\n## Member tasks\n\n- #100 — Thing\n' \
@@ -309,7 +310,7 @@ check "lead (off): no takeover or build text"  '[[ "$out" != *"Takeover"* && "$o
 # and the human-owned line. Fast adds Agent to --tools plus plan start / work /
 # build-to-review; steady keeps the base toolset and building out of reach.
 echo "Plan chat reach"
-CP="$ROOT/docs/sprintbias/scripts/chat-plan.sh"
+CP="$SB_SRC/docs/sprintbias/scripts/chat-plan.sh"
 plan_tools() {  # plan_tools on|off → the toolset chat plan hands claude (--allowedTools)
     rm -f "$TMP/argv"
     (cd "$B" && env -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID -u AI_AGENT -u SPRINTBIAS_IN_AGENT \
@@ -340,10 +341,10 @@ done
 
 # ── Question format and the manual ───────────────────────────────────
 echo "Docs"
-CONV="$ROOT/docs/sprintbias/ai/conversation.md"
+CONV="$SB_SRC/docs/sprintbias/ai/conversation.md"
 check "conversation.md: numbered options + (suggested)" 'grep -q "numbered list of options" "$CONV" && grep -q "(suggested)" "$CONV"'
-check "DOCUMENTATION.md: Fast mode section"  'grep -q "^### Fast mode" "$ROOT/DOCUMENTATION.md"'
-check "DOCUMENTATION.md: Decided: line"      'grep -q "Decided: X, because Y" "$ROOT/DOCUMENTATION.md"'
+check "DOCUMENTATION.md: Fast mode section"  'grep -q "^### Fast mode" "$SB_SRC/DOCUMENTATION.md"'
+check "DOCUMENTATION.md: Decided: line"      'grep -q "Decided: X, because Y" "$SB_SRC/DOCUMENTATION.md"'
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

@@ -6,11 +6,12 @@
 # suite at the [y/N] prompt.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 PASS=0
 FAIL=0
-SCRIPT_UNDER_TEST="$(cd "$(dirname "$0")/../sprintbias/scripts" && pwd)/cleanup-tmp.sh"
-SPRINTBIAS_SRC="$(cd "$(dirname "$0")/../sprintbias" && pwd)"
+SCRIPT_UNDER_TEST="$SB_SRC/docs/sprintbias/scripts/cleanup-tmp.sh"
+SPRINTBIAS_SRC="$SB_SRC/docs/sprintbias"
 
 # TMPDIR is reassigned per test and mktemp reads it, so anchor to the base.
 BASE_TMP="${TMPDIR:-/tmp}"

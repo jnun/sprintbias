@@ -5,10 +5,11 @@
 # crew's own watcher and subagent notes) are gone. No AI.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 PASS=0
 FAIL=0
-SCRIPTS="$(cd "$(dirname "$0")/../sprintbias/scripts" && pwd)"
+SCRIPTS="$SB_SRC/docs/sprintbias/scripts"
 
 assert_contains() {
     local desc="$1" haystack="$2" needle="$3"

@@ -7,6 +7,7 @@
 # script's counted ( … ) section. fixes / nfix read the fix tasks the fix pass
 # files. Dev-only (does not ship).
 # shellcheck disable=SC2034  # PASS, FAIL and TODAY are read by the caller
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 
 ROOT="$REPO"
@@ -23,16 +24,16 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 B="$TMP/board"
 mkdir -p "$B/docs/tasks"/{backlog,next,doing,review,done} "$B/docs/plans" "$B/docs/tests" "$B/sub/dir"
-cp -R "$ROOT/docs/sprintbias" "$B/docs/sprintbias"
+cp -R "$SB_SRC/docs/sprintbias" "$B/docs/sprintbias"
 rm -f "$B/docs/sprintbias.local.conf"
-cp "$ROOT/sprint.sh" "$B/sprint.sh"
+cp "$SB_SRC/sprint.sh" "$B/sprint.sh"
 git -C "$B" init -q
 printf '#!/usr/bin/env bash\necho green "$@"\n' > "$B/docs/tests/ok.sh"
 printf '#!/usr/bin/env bash\nfor i in $(seq 1 30); do echo line$i; done\necho "\\`\\`\\`"\nexit 7\n' > "$B/docs/tests/bad.sh"
 TODAY="$(date +%Y-%m-%d)"
-mkdir -p "$B/docs/bugs"; cp "$ROOT/docs/bugs/.TEMPLATE-bug.md" "$B/docs/bugs/"
+mkdir -p "$B/docs/bugs"; cp "$SB_SRC/docs/bugs/.TEMPLATE-bug.md" "$B/docs/bugs/"
 # Fix tasks the fix pass files take ids far above the fixtures' own.
-cp "$ROOT/docs/tasks/.TEMPLATE-task.md" "$B/docs/tasks/"; printf 'TASK_ID=900\n' > "$B/docs/sprintbias.state"
+cp "$SB_SRC/docs/tasks/.TEMPLATE-task.md" "$B/docs/tasks/"; printf 'TASK_ID=900\n' > "$B/docs/sprintbias.state"
 # flaky.sh NAME N [vary]: fails (exit 4) its first N runs, counted in docs/tmp/NAME, with the
 # same failure lines each run; vary adds the run number, so each failure differs.
 printf '#!/usr/bin/env bash\nmkdir -p docs/tmp; n=$(cat docs/tmp/$1 2>/dev/null || echo 0); echo $((n+1)) > docs/tmp/$1\nif [ "$n" -lt "$2" ]; then for i in $(seq 1 25); do echo "flake$i"; done; [ -n "${3:-}" ] && echo "run $n"; exit 4; fi\necho steady\n' > "$B/docs/tests/flaky.sh"

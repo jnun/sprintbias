@@ -23,6 +23,7 @@
 #   bash docs/tests/smoke-live-plan-think.sh --live --keep   # keep the project
 
 set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 LIVE="${LIVE_SMOKE:-}"
 KEEP=0
@@ -50,8 +51,8 @@ trap cleanup EXIT
 
 # ── The project: the framework from docs/, a tiny CLI, a flawed plan ──
 mkdir -p "$P/docs/tasks"/{backlog,next,doing,review,done,blocked} "$P/docs/plans" "$P/docs/tmp" "$P/src" "$P/tests"
-cp -R "$ROOT/docs/sprintbias" "$P/docs/sprintbias"
-cp "$ROOT/sprint.sh" "$ROOT/DOCUMENTATION.md" "$P/"
+cp -R "$SB_SRC/docs/sprintbias" "$P/docs/sprintbias"
+cp "$SB_SRC/sprint.sh" "$SB_SRC/DOCUMENTATION.md" "$P/"
 for d in tasks plans bugs features ideas; do
   mkdir -p "$P/docs/$d"
   for t in "$ROOT/docs/$d"/.TEMPLATE-*; do [ -f "$t" ] && cp "$t" "$P/docs/$d/"; done

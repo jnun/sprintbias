@@ -10,12 +10,16 @@
 #      member that breaks another's check gets a fix task, and the rerun lands it.
 #      (#911) The run ends there, with no polish stage: its sign-off names the test
 #      task's result and the fix tasks it filed; ship plan:N reads the test task alone.
+#  12b. (#996) The red pass writes each fix's command into the test task's Tests; a refresh
+#      whose new command the Proof names keeps the test task in review/.
 #  13. Every fan-out worker, the breaker's emit prompt included, carries the no-nesting rule.
 #  14. A spawned chain worker reports the next id back; the top level launches it.
 #  15. (#969) work plan N that starts its own plan runs the test task plan start
 #      added in the same run, and queues each id once.
 #  16. (#976) The test task runs after a follow-on that joined mid-run lands; a member
 #      with no task file holds it, named in the run's wait line and in plan check.
+#  16b. (#1004) In a plan run, a fix #102's breaker files on #101 joins the run and lands, so
+#      #101's dependents run; a run with no plan leaves it in backlog/.
 #  17. (#971) Emit mode hands the test task back to the harness as one command, last; the
 #      command holds on unlanded members, files fixes red, and starts no AI session.
 #
@@ -24,6 +28,7 @@
 # Discovered by run-all.sh (test-*.sh). Dev-only (does not ship).
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 source "$(cd "$(dirname "$0")" && pwd)/lib-work-pipeline.sh"
 
 echo "=== test-work-plan-close.sh ==="
@@ -35,7 +40,7 @@ fp() { (cd "$B" && source docs/sprintbias/lib.sh && source docs/sprintbias/scrip
 # fixof ID -> the path of the task with that id.
 fixof() { ls "$B"/docs/tasks/*/"$1"-*.md 2>/dev/null | head -1; }
 board
-mkdir -p "$B/docs/bugs"; cp "$ROOT/docs/bugs/.TEMPLATE-bug.md" "$B/docs/bugs/"
+mkdir -p "$B/docs/bugs"; cp "$SB_SRC/docs/bugs/.TEMPLATE-bug.md" "$B/docs/bugs/"
 for id in 101 102; do mv "$B/docs/tasks/next/$id-thing-$id.md" "$B/docs/tasks/review/"; done
 sed -i.b 's/^\*\*Depends on\*\*: none/&\
 **Tests**: docs\/tests\/test-a.sh/' "$B/docs/tasks/review/101-thing-101.md"
@@ -163,6 +168,8 @@ hasnt "…no left-to-the-platform-suite part" "$(cat "$tf")" "left to the platfo
 hasnt "the run ends once the test task lands: no polish stage" "$out" "olish"
 has "the sign-off names the test task's result and the fix tasks it filed" "$out" "plan 1: test task #$TT passed after fix tasks #$FX"
 has "…and the plan is ready to sign off" "$out" "plan 1: test task #$TT passed → ./sprint.sh ship plan:1"
+# guards (#996): the Done line counted the test task's red first pass as a skipped task.
+has "(#996) the Done line counts the test task once, as completed, and skips none" "$out" "▸ Done: 4 completed, 0 failed, 0 incomplete, 0 skipped"
 # guards: the rerun paid for every command again before the one that failed.
 (cd "$B" && bash -c 'source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/signoff-lib.sh; sprintbias_plan_test_fresh "$1"' _ "${tf#$B/}") \
   && ok "…stamped green on the files as they are" || bad "…stamped green on the files as they are"
@@ -197,13 +204,49 @@ sed -i.b '/^TEST_SUITE=/d' "$B/docs/sprintbias.conf"; rm -f "$B/docs/sprintbias.
 run plan start 1 --commit-only >/dev/null
 eq  "no targeted tests and no suite: no test task" "$(ls "$B"/docs/tasks/*/ | grep -c 'tests-for-plan-' || true)" "0"
 
+echo "Test 12b: (#996) the test task's Tests follow its fixes; a refresh its Proof already covers keeps it in review/"
+# A suite failure names test-c.sh, which no member runs: the fix pass files a plan-level fix
+# whose command is new to the test task.
+tt_board
+printf '[ ! -f src/c-bad ] || { echo "FAIL: src/c-bad"; exit 1; }\n' > "$B/docs/tests/test-c.sh"
+printf '[ ! -f src/c-bad ] || { echo "script FAIL (test-c.sh) exit=1"; exit 1; }\n' > "$B/docs/tests/suite.sh"
+: > "$B/src/c-bad"
+run plan start 1 --commit-only >/dev/null
+tt="$(ls "$B"/docs/tasks/next/*-tests-for-plan-1-*.md | head -1)"; tt="${tt#$B/}"; TT="$(basename "$tt" | cut -d- -f1)"
+# ptr FN FILE -> run signoff-lib's FN on FILE in the board.
+ptr() { (cd "$B" && bash -c 'source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/signoff-lib.sh; "$1" "$2"' _ "$@" 2>&1 </dev/null) || true; }
+ptr sprintbias_plan_test_run "$tt" >/dev/null
+fix="$(ls "$B"/docs/tasks/*/*-fix-plan-1-*test-c-sh*.md 2>/dev/null | head -1 || true)"
+FX="$(basename "${fix:-x-}" | cut -d- -f1)"
+[ -n "$fix" ] && ok "the suite's failure is filed as a plan fix" || bad "the suite's failure is filed as a plan fix ($(ls "$B"/docs/tasks/*/))"
+# guards: the red pass added the fix to Depends on but left Tests without its command.
+has "the red pass writes the fix's command into Tests, with Depends on" "$(cat "$B/$tt")" "**Tests**: bash docs/tests/test-a.sh, bash docs/tests/test-c.sh, bash docs/tests/test-b.sh, bash docs/tests/suite.sh"
+has "…and the fix joins Depends on" "$(cat "$B/$tt")" "**Depends on**: 101, 102, $FX"
+rm -f "$B/src/c-bad"
+ptr sprintbias_plan_test_run "$tt" >/dev/null
+mv "$B/$tt" "$B/docs/tasks/review/"; tt="docs/tasks/review/${tt##*/}"
+has "the green pass's Proof names the fix's command" "$(grep '^\*\*Proof\*\*' "$B/$tt")" "bash docs/tests/test-c.sh"
+# The incident: Tests lacks a command the green run already ran.
+sed -i.b 's|^\*\*Tests\*\*: .*|**Tests**: bash docs/tests/test-a.sh, bash docs/tests/test-b.sh, bash docs/tests/suite.sh|' "$B/$tt"; rm -f "$B/$tt.b"
+_tt="$(ptr sprintbias_plan_ensure_test_task docs/plans/1-one.md)"
+# guards (#996): plan check sent a green test task back to next/ for a command its Proof names.
+eq  "a refresh that adds a command the Proof names keeps the test task in review/" "$_tt" "$tt"
+has "…with its Proof line" "$(cat "$B/$tt")" "**Proof**: "
+has "…and only the field rewritten" "$(cat "$B/$tt")" "**Tests**: bash docs/tests/test-a.sh, bash docs/tests/test-c.sh, bash docs/tests/test-b.sh, bash docs/tests/suite.sh"
+printf 'true\n' > "$B/docs/tests/test-d.sh"
+sed -i.b 's|^\*\*Tests\*\*: bash docs/tests/test-a.sh$|&, bash docs/tests/test-d.sh|' "$B"/docs/tasks/next/101-thing-101.md; rm -f "$B"/docs/tasks/next/*.b
+_tt="$(ptr sprintbias_plan_ensure_test_task docs/plans/1-one.md)"
+# guards: a new command the green run never ran left the test task in review/ unproven.
+eq  "a refresh that adds a command the Proof does not name moves it to next/" "$_tt" "docs/tasks/next/${tt##*/}"
+hasnt "…with its Proof cleared" "$(cat "$B/$_tt")" "**Proof**: "
+
 echo "Test 13: every fan-out worker carries the no-nesting rule (moved from test-polish-lanes.sh)"
 # guards (task 800): the breaker in emit mode (now ship <id>) launched one subagent per task
 # with no no-nesting line (Grok nesting depth is one), and the chat chain and
 # the dependency handoff spawned through sprintbias_subagent_spawn_phrase without it.
 K="$TMP/k"
 mkdir -p "$K/docs/tasks"/{backlog,next,doing,review,done,blocked} "$K/docs/plans" "$K/docs/tmp"
-cp -R "$ROOT/docs/sprintbias" "$K/docs/"; cp "$ROOT/sprint.sh" "$K/"; rm -f "$K/docs/sprintbias.local.conf"
+cp -R "$SB_SRC/docs/sprintbias" "$K/docs/"; cp "$SB_SRC/sprint.sh" "$K/"; rm -f "$K/docs/sprintbias.local.conf"
 mkdir -p "$K/docs/tests"; printf 'exit 0\n' > "$K/docs/tests/test-41.sh"
 printf '# Task 41: Thing 41\n\n**Plan**: none\n**Tests**: bash docs/tests/test-41.sh\n\n## Done when (automated)\n\n- [ ] `true`\n\n**Proof**: 2026-12-07 · true · pass\n' > "$K/docs/tasks/review/41-thing-41.md"
 (cd "$K" && git init -q)
@@ -300,11 +343,11 @@ while IFS= read -r site; do
     *:1) ok "spawn site ${site%:*} carries the no-nesting rule" ;;
     *)   bad "spawn site ${site%:*} has no sprintbias_subagent_no_nest in its prompt string" ;;
   esac
-done < <(cd "$ROOT" && sites docs/sprintbias/lib.sh docs/sprintbias/scripts/*.sh)
-n="$(cd "$ROOT" && sites docs/sprintbias/lib.sh docs/sprintbias/scripts/*.sh | wc -l | tr -d ' ')"
+done < <(cd "$ROOT" && sites src/docs/sprintbias/lib.sh src/docs/sprintbias/scripts/*.sh)
+n="$(cd "$ROOT" && sites src/docs/sprintbias/lib.sh src/docs/sprintbias/scripts/*.sh | wc -l | tr -d ' ')"
 [ "$n" -ge 8 ] && ok "the guard finds every spawn site ($n)" || bad "the guard found only $n spawn sites"
 # A planted second site without the rule, in a file that already has one, fails.
-cp "$ROOT/docs/sprintbias/scripts/chat.sh" "$TMP/planted.sh"
+cp "$SB_SRC/docs/sprintbias/scripts/chat.sh" "$TMP/planted.sh"
 printf '%s\n' '_X="$(sprintbias_subagent_spawn_phrase "<x>" chain) and build it."' \
   '_Y="Split the work with subagents."' >> "$TMP/planted.sh"
 out="$(sites "$TMP/planted.sh")"
@@ -431,6 +474,43 @@ eq  "…and never starts" "$(first_start "$TT")" ""
 # guards: the run's close called the held test task runnable ("launch cap reached. Run again").
 has "…the run's close lists it on hold, naming the missing member" "$out" "$TT-tests-for-plan-1-one.md  (needs: #499 (missing/))"
 hasnt "…not as a launch-cap leftover" "$out" "launch cap reached"
+
+echo "Test 16b: (#1004) a fix a landing step files on another member joins the plan run"
+# fx_board -> plan 1: #101 (proved by test-a.sh), #102 on 101, #103 on 101 and 102. #102's
+# breaker reports test-a.sh failing: the fix pass files a fix on #101 and holds it.
+fx_board() {
+  board
+  echo 'echo ok' > "$B/src/bug.sh"; mkdir -p "$B/docs/tests"; printf 'true\n' > "$B/docs/tests/test-a.sh"
+  mk 103 next 1; printf -- '- #103 — c\n' >> "$B/docs/plans/1-one.md"
+  sed -i.b 's/^\*\*Depends on\*\*: none/&\
+**Tests**: bash docs\/tests\/test-a.sh/' "$B/docs/tasks/next/101-thing-101.md"
+  sed -i.b 's/^\*\*Depends on\*\*: none/**Depends on**: 101/' "$B/docs/tasks/next/102-thing-102.md"
+  sed -i.b 's/^\*\*Depends on\*\*: none/**Depends on**: 101, 102/' "$B/docs/tasks/next/103-thing-103.md"
+  rm -f "$B"/docs/tasks/next/*.b
+  (cd "$B" && git add -A && git -c user.email=t@t -c user.name=t commit -qm fx)
+  cat > "$TMP/hook-$N.sh" <<'HOOK'
+if [ "$step" = breaker ] && [ "$id" = 102 ]; then
+  printf '\n### Outside failures\n- `bash docs/tests/test-a.sh` — expected: exit 0; actual: exit 1\n' >> "$f"
+fi
+HOOK
+  stub_cli "$TMP/stubx-$N" "$TMP/hook-$N.sh"
+}
+fx_board
+STUB0="$STUB"; STUB="$TMP/stubx-$N"
+out="$(run work plan 1)"
+fix="$(ls "$B"/docs/tasks/*/*-fix-101-*.md 2>/dev/null | head -1 || true)"; FX="$(basename "${fix:-x-}" | cut -d- -f1)"
+[ -n "$fix" ] && ok "#102's breaker files a fix on #101" || bad "#102's breaker files a fix on #101 ($(ls "$B"/docs/tasks/*/))"
+# guards (#1004): the breaker's fix stayed in backlog/ and #101's dependents waited on it all run.
+has "…the fix joins the live run" "$out" "↳ fix #$FX on #101 joins this run"
+has "…and lands in review/" "$fix" "/docs/tasks/review/"
+has "#101's dependent runs once the fix lands" "$(ls "$B"/docs/tasks/review/)" "103-thing-103.md"
+fx_board
+out="$(run work)"
+STUB="$STUB0"
+fix="$(ls "$B"/docs/tasks/*/*-fix-101-*.md 2>/dev/null | head -1 || true)"
+# guards: a run with no plan pulled fix tasks out of backlog/ unasked.
+has "a run with no plan leaves the fix in backlog/" "$fix" "/docs/tasks/backlog/"
+hasnt "…and says nothing joined" "$out" "joins this run (#101"
 
 echo "Test 17: (#971) emit mode hands the plan's test task back to the harness as one command"
 # A CLI that records each call: the test task's command must start no AI session.

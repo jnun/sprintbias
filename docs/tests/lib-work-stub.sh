@@ -61,6 +61,7 @@
 # (gate|breaker|done|worker), fs (the Task files), f and id (the
 # first) and g (the gate's file) set. A hook plays a test's own behavior and
 # ends with stub_end, or returns to let the default step run.
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 STUB_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh"
 export STUB_LIB
@@ -281,7 +282,7 @@ wait_for() {
 PASS=0
 FAIL=0
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-WORK="$ROOT/docs/sprintbias/scripts/work.sh"
+WORK="$SB_SRC/docs/sprintbias/scripts/work.sh"
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -295,8 +296,8 @@ stub_cli "$STUB"
 
 B="$TMP/board"
 mkdir -p "$B/docs/sprintbias" "$B/docs/tasks"/{backlog,next,doing,review,done,blocked} "$B/docs/tmp"
-cp -R "$ROOT/docs/sprintbias/." "$B/docs/sprintbias/"
-cp "$ROOT/sprint.sh" "$B/sprint.sh"
+cp -R "$SB_SRC/docs/sprintbias/." "$B/docs/sprintbias/"
+cp "$SB_SRC/sprint.sh" "$B/sprint.sh"
 rm -f "$B/docs/sprintbias.local.conf"
 (cd "$B" && git init -q)
 unset SPRINTBIAS_FAST SPRINTBIAS_CONFIG_FILE SPRINTBIAS_CONFIG_LOCAL_FILE SPRINTBIAS_BREAK SPRINTBIAS_RUN_LOCK \

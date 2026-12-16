@@ -259,7 +259,7 @@ printf '**Fixes**: none\n**Found by**: agent\n' > "$_ft/docs/tasks/backlog/3-pla
 printf '**Fixes**: #1\n**Found by**: person\n' > "$_ft/docs/tasks/done/4-person.md"
 printf '**Fixes**: #1\n' > "$_ft/docs/tasks/done/5-legacy.md"
 printf '**Fixes**: none\n' > "$_ft/docs/tasks/done/6-plain.md"
-_ftcount() { (cd "$_ft" && bash -c "$(grep -E "# $1([: ]|$)" "$SPRINTBIAS_SRC/../guides/field-trial.md" | sed -E 's/[[:space:]]*# (caught|escaped).*$//')" | tr -d ' '); }
+_ftcount() { (cd "$_ft" && bash -c "$(grep -E "# $1([: ]|$)" "$SB_SRC/../docs/guides/field-trial.md" | sed -E 's/[[:space:]]*# (caught|escaped).*$//')" | tr -d ' '); }
 assert_eq "field-trial caught count: agent-filed fixes" "2" "$(_ftcount caught)"
 assert_eq "field-trial escaped count: person and unfielded fixes" "2" "$(_ftcount escaped)"
 rm -rf "$_ft"

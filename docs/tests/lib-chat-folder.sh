@@ -3,6 +3,7 @@
 # (test-chat-folder*.sh): the scratch board, task and plan helpers, the stub
 # CLI, sweep and the typist steps. Source it after lib-chat.sh, on a terminal
 # (HAVE_PTY=1). Dev-only (does not ship).
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 TMP="$ROOT_TMP/folder"; mkdir -p "$TMP"
 
@@ -115,8 +116,8 @@ plan() {  # plan BOARD ID NAME STATUS [MEMBER...] -> docs/plans/ID-plan-ID.md
 planboard() {  # planboard NAME -> a board that can run ./sprint.sh newplan
     local b; b="$(board "$1")"
     mkdir -p "$b/docs/plans" "$b/docs/crew"
-    cp "$ROOT/sprint.sh" "$b/"
-    cp "$ROOT/docs/plans/.TEMPLATE-plan.md" "$b/docs/plans/"
+    cp "$SB_SRC/sprint.sh" "$b/"
+    cp "$SB_SRC/docs/plans/.TEMPLATE-plan.md" "$b/docs/plans/"
     printf '%s' "$b"
 }
 inlib() { (cd "$1" && shift && source docs/sprintbias/lib.sh >/dev/null 2>&1 && "$@"); }

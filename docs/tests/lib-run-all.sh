@@ -6,6 +6,7 @@
 # of run-all.sh), stub_reader, marker checks, a kill guard and run_suite. Source it after
 # set -euo pipefail. Dev-only (does not ship).
 # shellcheck disable=SC2034  # PASS, FAIL, ROOT, FIX, OUT and RC are read by the caller
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 PASS=0
 FAIL=0
@@ -32,9 +33,9 @@ fail() { FAIL=$((FAIL + 1)); echo "  FAIL: $1"; [ -n "${2:-}" ] && printf '%s\n'
 # copied in order as test-01-<fixture>, test-02-…; prints its run-all.sh path.
 suite() {
     local dir="$WORK/$1" n=0 f; shift
-    mkdir -p "$dir/docs/tests" "$dir/docs/sprintbias"
-    cp "$ROOT/docs/tests/run-all.sh" "$ROOT/docs/tests/lib-release-src.sh" "$dir/docs/tests/"
-    cp -R "$ROOT/docs/sprintbias/." "$dir/docs/sprintbias/"
+    mkdir -p "$dir/docs/tests" "$dir/src/docs"
+    cp "$ROOT/docs/tests/run-all.sh" "$ROOT/docs/tests/lib-release-src.sh" "$ROOT/docs/tests/lib-src.sh" "$dir/docs/tests/"
+    cp -R "$SB_SRC/docs/sprintbias" "$dir/src/docs/"; cp "$SB_SRC/sprint.sh" "$dir/src/"
     for f in "$@"; do
         n=$((n + 1))
         cp "$FIX/$f.sh" "$dir/docs/tests/test-0$n-$f.sh"

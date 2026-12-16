@@ -15,6 +15,16 @@ The harness runs only the `.sh` scripts. `lib-*.sh` files are shared setup the
 scripts source, and `user-testing.md` is the manual check on a real project.
 They stay here: `docs/tests/` ships to a user's project as an empty folder.
 
+The suite tests `src/`, the code being built. Every script sources
+`lib-src.sh`, whose `SB_SRC` is this repo's `src/` (`src/sprint.sh`,
+`src/docs/sprintbias/`, `src/DOCUMENTATION.md`, `src/GETSTARTED.md` and the
+`src/docs/*/.TEMPLATE-*` files), and builds each board or sandbox from it; a
+`src/` missing a piece stops the script in one line. `docs/sprintbias/` and the
+root `sprint.sh` are the installed copy that runs this repo, changed only by
+`./release.sh`, so a script reads them only when it tests the installed copy
+itself and says so in a `# sb:tests-installed-copy <why>` line.
+`test-tests-use-src.sh` guards the rule.
+
 ## The Tests Field
 
 A task names the suite scripts that prove it. `./sprint.sh proof <id>` runs
@@ -126,6 +136,7 @@ Rule		Do
 Shell		Bash 3.2 safe; run touched scripts under /bin/bash on macOS
 Counters	PASS and FAIL, final line Results: N passed, M failed, exit 1 on any fail
 Sandbox		A mktemp -d project with a trap cleanup; never the live board
+Framework	Copy, source or run the framework from $SB_SRC (lib-src.sh); the installed copy only in a script marked sb:tests-installed-copy
 AI			A stub CLI on PATH or emit mode; no network in tiers 0-2; a faked AI step prints its result with stub_result from docs/tests/lib-work-stub.sh (test-ai-stub.sh guards it)
 Terminal	Drive a pseudo-terminal only through docs/tests/lib-pty.sh: pty_run, then pty_tally before Results
 Env		Unset inherited SPRINTBIAS_* at the start
@@ -155,17 +166,19 @@ docker run --rm -v "$PWD":/src:ro debian:bookworm-slim bash -c '
 
 ## Fresh Install
 
-`setup.sh` installs from `src/`, which only `./release.sh` fills. Running `release.sh`
-is the maintainer's step; an agent stops after tier 2 and reports.
+Edit and test in `src/`; `setup.sh` installs from it into a project, and
+`./release.sh` installs it into this repo (`docs/sprintbias/`, the root
+`sprint.sh`, `DOCUMENTATION.md`, `GETSTARTED.md` and the templates). Running
+`release.sh` is the maintainer's step; an agent stops after tier 2 and reports.
 `release.sh` runs two gates, and either one failing stops the release before
-the version bump:
+the version bump and the install:
 
-- **Suite gate**, before the mirror: a green full `bash docs/tests/run-all.sh`
-  (unit or `--emit`) writes `run-all.pass` under `docs/tmp/`, a fingerprint of the
-  files that ship and the tests; a stamp matching the files now counts as
+- **Suite gate**, before any change: a green full `bash docs/tests/run-all.sh`
+  (unit or `--emit`) writes `run-all.pass` under `docs/tmp/`, a fingerprint of
+  `src/`, the tests and `setup.sh`; a stamp matching the files now counts as
   green, and without one `release.sh` runs the suite itself. A red suite
-  names the failing scripts and leaves `src/` unchanged.
-- **Install gate**, after the mirror: `setup.sh` installs the new `src/` into
+  names the failing scripts and changes nothing.
+- **Install gate**, after the suite gate: `setup.sh` installs the new `src/` into
   a temp folder, then `./sprint.sh status` and `./sprint.sh --version` run
   there. A failure prints the install output.
 

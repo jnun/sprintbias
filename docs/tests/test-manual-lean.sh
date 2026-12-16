@@ -19,12 +19,13 @@
 # Read-only on the repo. Discovered by run-all.sh.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 PASS=0
 FAIL=0
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
-SRC="$REPO/docs/sprintbias"
-MAN="$REPO/DOCUMENTATION.md"
+SRC="$SB_SRC/docs/sprintbias"
+MAN="$SB_SRC/DOCUMENTATION.md"
 
 ok()  { echo "  PASS: $1"; PASS=$((PASS + 1)); }
 bad() { echo "  FAIL: $1"; FAIL=$((FAIL + 1)); }
@@ -121,8 +122,8 @@ file_has "guide build: Consequence calls"    "$SRC/guides/build.md" 'Consequence
 file_has "guide test: loop steps"            "$SRC/guides/test.md"  'Build each Done when item and run its targeted check'
 file_has "guide test: edge classes"          "$SRC/guides/test.md"  'Empty, one, many, malformed'
 file_has "lib.sh: run journal events"        "$SRC/lib.sh"          "^  \`session_started\`"
-file_has "GETSTARTED: install and update"    "$REPO/GETSTARTED.md"  'Run it again any time to update'
-file_has "GETSTARTED: status line backup"    "$REPO/GETSTARTED.md"  'sprintbias-bak'
+file_has "GETSTARTED: install and update"    "$SB_SRC/GETSTARTED.md"  'Run it again any time to update'
+file_has "GETSTARTED: status line backup"    "$SB_SRC/GETSTARTED.md"  'sprintbias-bak'
 file_has "help crew: emit"                  "$SRC/help/crew.md"    'emit mode'
 file_has "help newplan: from: and backlog"   "$SRC/help/newplan.md" 'from:'
 

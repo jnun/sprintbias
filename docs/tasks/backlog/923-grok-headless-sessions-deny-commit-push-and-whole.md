@@ -31,7 +31,7 @@ On Claude Code, every headless pass denies `git commit` and `git push`, and ever
 
 ## References
 
-docs/sprintbias/cli/grok.sh (sprintbias_provider_exec)
-docs/sprintbias/cli/claude.sh (the --disallowedTools list)
+src/docs/sprintbias/cli/grok.sh (sprintbias_provider_exec)
+src/docs/sprintbias/cli/claude.sh (the --disallowedTools list)
 docs/guides/provider-reality.md (KK-37)
 docs/tests/test-grok-provider.sh (Test 19)

@@ -19,6 +19,7 @@
 # reporters stubbed — the same inputs the installer supplies, minus the UI.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 PASS=0
 FAIL=0
@@ -889,7 +890,7 @@ d="$TMP/twice"; mkdir -p "$d/docs/sprintbias"; printf 'CREW_HANDOFF_TOKENS=10000
 if [ "$(cat "$d/docs/sprintbias/config")" = "CREW_HANDOFF_TOKENS=" ]; then ok "twice: still empty"; else bad "twice: still empty"; fi
 
 echo "The shipped config carries the empty default"
-if grep -qx 'CREW_HANDOFF_TOKENS=' "$ROOT/docs/sprintbias/default.conf"; then ok "default.conf: CREW_HANDOFF_TOKENS="
+if grep -qx 'CREW_HANDOFF_TOKENS=' "$SB_SRC/docs/sprintbias/default.conf"; then ok "default.conf: CREW_HANDOFF_TOKENS="
 else bad "default.conf: CREW_HANDOFF_TOKENS="; fi
 echo "$PASS $FAIL" > "$_counts"
 ) || _rc=$?

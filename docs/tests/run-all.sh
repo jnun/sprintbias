@@ -30,6 +30,7 @@
 # Exit 0 only if every selected script exits 0; 2 on a bad option.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 TESTS="$(cd "$(dirname "$0")" && pwd)"
@@ -195,7 +196,7 @@ echo ""
 # runs (tests that send Ctrl-C to what they start rely on it), and the trap
 # below stops every running slot's tree on Ctrl-C or TERM to the suite.
 # shellcheck source=../sprintbias/lib.sh
-source "$ROOT/docs/sprintbias/lib.sh"
+source "$SB_SRC/docs/sprintbias/lib.sh"
 sig_default=()
 if command -v perl >/dev/null 2>&1; then
   sig_default=(perl -e '$SIG{INT}=$SIG{QUIT}="DEFAULT"; exec @ARGV or die "exec: $!\n"')

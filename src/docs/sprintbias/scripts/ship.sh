@@ -192,10 +192,6 @@ EOT
     printf '%s' "$n"
 }
 
-# ship and its plan-wide break pass test with the project's default setup:
-# SPRINTBIAS_SLOT belongs to work's parallel jobs only.
-unset SPRINTBIAS_SLOT
-
 REVIEW_DIR="docs/tasks/review"
 DONE_DIR="docs/tasks/done"
 NEXT_DIR="docs/tasks/next"
@@ -267,6 +263,8 @@ if [ -z "$BREAK_JOBS" ]; then
 fi
 [ "$NO_BREAK" -eq 1 ] && export SPRINTBIAS_BREAK=off
 unset _STEADY _next_is_jobs
+# ship tests on the default slot when no other live run holds it (sprintbias_slot_claim).
+if [ "$DRY_RUN" -eq 0 ]; then sprintbias_slot_claim default; trap 'sprintbias_slot_release' EXIT; fi
 
 if [ "$TEST_LATER" -eq 1 ] && [ -z "$PLAN_ID" ]; then
   echo "✗ --test-later applies to plan:N only: ./sprint.sh ship plan:N --test-later" >&2
@@ -464,7 +462,7 @@ mkdir -p "$DONE_DIR"
 # checkout; one task's sign-off beside a live run needs no lock.
 if [ "$DRY_RUN" -eq 0 ] && { [ -n "$PLAN_ID" ] || [ -z "$ONLY_ID" ]; }; then
   sprintbias_run_lock ship "${PLAN_ID:+plan $PLAN_ID}"
-  trap '[ "$(cut -d" " -f1 docs/tmp/run.lock 2>/dev/null)" = "$$" ] && rm -f docs/tmp/run.lock || true' EXIT
+  trap 'sprintbias_slot_release; [ "$(cut -d" " -f1 docs/tmp/run.lock 2>/dev/null)" = "$$" ] && rm -f docs/tmp/run.lock || true' EXIT
 fi
 
 # Doc follow-ups recorded in finished work file into one backlog task per document before
@@ -794,6 +792,9 @@ if [ -n "$PLAN_ID" ]; then
     # An open fix task is usually also a plan member; list it once, as a fix.
     OPEN_FIXES=$(sprintbias_plan_open_fixes "$PLAN_FILE")
     FIX_IDS=" $(printf '%s\n' "$OPEN_FIXES" | awk '{print $1}' | tr '\n' ' ') "
+    # AGENT_WORK: an open member or fix in backlog/, next/ or doing/, which
+    # `work plan N` lands; the rest wait on the step their own line names.
+    AGENT_WORK=""
     for mid in $(sprintbias_plan_member_ids "$PLAN_FILE"); do
       st=$(sprintbias_member_standing "$mid")
       case "$st" in
@@ -801,17 +802,29 @@ if [ -n "$PLAN_ID" ]; then
         held)     echo "    #$mid  $(sprintbias_held_label "$mid")" ;;
         unproven) echo "    #$mid  $SPRINTBIAS_UNPROVEN_LABEL — add its **Proof**: line" ;;
         missing)  echo "    #$mid  missing — no task file" ;;
-        *)        case "$FIX_IDS" in *" $mid "*) continue ;; esac
+        *)        AGENT_WORK=1   # open reads backlog/, next/ or doing/
+                  case "$FIX_IDS" in *" $mid "*) continue ;; esac
                   echo "    #$mid  open — $(sprintbias_task_stage "$mid")/  $(task_title "$(sprintbias_task_path "$mid")")" ;;
       esac
     done
     while read -r fid target; do
-      [ -n "$fid" ] && echo "    fix #$fid for #$target  open — $(sprintbias_task_stage "$fid")/"
+      [ -n "$fid" ] || continue
+      stage=$(sprintbias_task_stage "$fid")
+      # A person's fix (**Owner**: human) is one work skips, so it keeps the rerun line.
+      case "$stage" in
+        backlog|next|doing) sprintbias_is_human_task "$(sprintbias_task_path "$fid")" || AGENT_WORK=1 ;;
+      esac
+      echo "    fix #$fid for #$target  open — $stage/"
     done <<EOF
 $OPEN_FIXES
 EOF
     echo ""
-    echo "  Nothing ran and nothing moved. Re-run once they land:  ./sprint.sh ship plan:$PLAN_ID"
+    if [ -n "$AGENT_WORK" ]; then
+      echo "  Nothing ran and nothing moved."
+      echo "  Next: ./sprint.sh work plan $PLAN_ID, then ./sprint.sh ship plan:$PLAN_ID"
+    else
+      echo "  Nothing ran and nothing moved. Re-run once they land:  ./sprint.sh ship plan:$PLAN_ID"
+    fi
     exit 0
   fi
 

@@ -8,15 +8,15 @@
 **Patterns:** shared helpers in `docs/sprintbias/lib.sh`; the files are the source of truth: folder = status, moved and deleted through git when present (`git mv || mv`, `git rm || rm`), staging and commits left to the person; commands defined once in `docs/sprintbias/help/_registry`
 
 ## Code
-**Structure:** `docs/sprintbias/` live framework (scripts/, ai/ prompts, help/, cli/, guides/, standards/ library, learning/ demo, shell/ AI status line) · `sprint.sh` launcher · `src/` ship mirror filled by `release.sh` · `setup.sh` / `install.sh` installer · `docs/tests/` suite · `docs/guides/` maintainer guides · `docs/tasks/`, `docs/plans/`, `docs/bugs/`, `docs/ideas/`, `docs/features/`, `docs/crew/`, `docs/history/` our own work (never ships)
-**New code goes:** command scripts in `docs/sprintbias/scripts/`, helpers in `docs/sprintbias/lib.sh` or a topic `*-lib.sh` in `docs/sprintbias/scripts/` that every caller sources, prompts in `docs/sprintbias/ai/`, help in `docs/sprintbias/help/`, tests as test-*.sh in `docs/tests/`; edit `src/` only for `src/.github/` (the AI pointer text is the pointer_block function in `setup.sh`)
+**Structure:** `src/` the product, edited and tested here: `src/docs/sprintbias/` framework (scripts/, ai/ prompts, help/, cli/, guides/, standards/ library, learning/ demo, shell/ AI status line), `src/sprint.sh` launcher, manual and templates · `docs/sprintbias/` and root `sprint.sh` the installed copy that runs this repo, changed only by `release.sh` · `setup.sh` / `install.sh` installer · `docs/tests/` suite · `docs/guides/` maintainer guides · `docs/tasks/`, `docs/plans/`, `docs/bugs/`, `docs/ideas/`, `docs/features/`, `docs/crew/`, `docs/history/` our own work (never ships)
+**New code goes:** command scripts in `src/docs/sprintbias/scripts/`, helpers in `src/docs/sprintbias/lib.sh` or a topic `*-lib.sh` in `src/docs/sprintbias/scripts/` that every caller sources, prompts in `src/docs/sprintbias/ai/`, help in `src/docs/sprintbias/help/`, workflows in `src/.github/`, tests as test-*.sh in `docs/tests/` (they exercise `src/`); the AI pointer text is the pointer_block function in `setup.sh`
 
 ## Commands
 **Run:** `./sprint.sh status`
 **Test:** `bash docs/tests/run-all.sh` — the full suite (tier 1; `--emit` adds the smoke tier 2); the same command is TEST_SUITE in `docs/sprintbias.conf`
 **Test one:** `bash docs/tests/test-<name>.sh` — each test script runs alone
 **Lint:** `./sprint.sh validate && bash docs/tests/test-commands.sh` (tier 0; `bash docs/tests/test-docs.sh` for help flags)
-**Build:** `./release.sh` fills `src/` (`./release.sh --dry-run` previews)
+**Build:** `./release.sh` installs `src/` into this repo (`./release.sh --dry-run` previews)
 
 ## Sources of truth
 **Contributing:** `CONTRIBUTING.md` — repo map (what ships) and change steps

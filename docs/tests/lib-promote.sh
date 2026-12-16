@@ -3,10 +3,11 @@
 # counters, a throwaway board, task and plan fixtures, and the asserts.
 # Source it after set -euo pipefail. Dev-only (does not ship).
 # shellcheck disable=SC2034  # PASS, FAIL and the fixture paths are read by the caller
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 PASS=0
 FAIL=0
-SPRINTBIAS_SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/../sprintbias" && pwd)"
+SPRINTBIAS_SRC="$SB_SRC/docs/sprintbias"
 
 # Fresh throwaway project carrying the whole sprintbias tree (promote.sh sources
 # lib.sh, which loads a cli/ provider profile on demand). Copying the tree gives

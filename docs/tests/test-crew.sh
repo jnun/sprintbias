@@ -9,18 +9,19 @@
 # test-crew-up.sh.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 # A run's mode (a --fast session, or a --fast work run proving this task)
 # must not reach the stubs this file drives; each case sets its own.
 unset SPRINTBIAS_FAST
 
 PASS=0
 FAIL=0
-SCRIPT_UNDER_TEST="$(cd "$(dirname "$0")/../sprintbias/scripts" && pwd)/crew.sh"
-SPRINTBIAS_SRC="$(cd "$(dirname "$0")/../sprintbias" && pwd)"
-DOCS_SRC="$(cd "$(dirname "$0")/.." && pwd)"
+SCRIPT_UNDER_TEST="$SB_SRC/docs/sprintbias/scripts/crew.sh"
+SPRINTBIAS_SRC="$SB_SRC/docs/sprintbias"
+DOCS_SRC="$SB_SRC/docs"
 # A test run inside tmux must not reach the cases that run without it; 6f sets it.
 unset TMUX TMUX_PANE
-source "$DOCS_SRC/tests/lib-pty.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/lib-pty.sh"
 
 setup() {
     TMPDIR=$(mktemp -d)

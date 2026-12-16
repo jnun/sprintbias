@@ -2380,7 +2380,7 @@ _stall_check() {
 # One dependency-aware job pool runs every queue (_LIVE: one job, each step shown live).
 # A task launches once its prerequisites land, in _rank_tasks order; its landing steps
 # run as a job holding the slot; tasks sharing **Touching:** files never run at once.
-NTASK=${#TASK_FILES[@]}
+NTASK=${#TASK_FILES[@]}; _REJOINED=0  # _REJOINED: test-task red passes that rejoined the pool
 STATE=(); PIDS=()                       # STATE[i]: 0 pending, 1 running, 3 post-landing, 2 done
 LOGS=(); STARTS=(); OUTCOMES=(); RCS=()  # each task's live log, launch time, run outcome, exit code
 POST_OUT=(); WAIT_NOTE=()               # post-landing output file; last shared path noted
@@ -2692,6 +2692,8 @@ while [ "$RUNNING" -gt 0 ] || [ "$_HELD_OUT" -eq 1 ]; do
   done
   _stall_check "$_busy"
   for _sf in ${_STALL_NEW[@]+"${_STALL_NEW[@]}"}; do _pool_add "$_sf"; _progressed=1; done
+  # A fix a landing step filed on a plan member joins this run (plan runs).
+  [ "$_progressed" -eq 0 ] || _take_plan_fixes
   { [ "$_progressed" -eq 1 ] || [ "$_HELD_OUT" -eq 1 ]; } && _try_launch
   if [ "$RUNNING" -gt 0 ] && [ "$_PROGRESS_SECS" -gt 0 ] && [ "$SECONDS" -ge "$_next_progress" ]; then
     _pulse=""
@@ -2748,10 +2750,11 @@ _named_recap
 # One plain result line, then the one next command. "skipped" = tasks left in
 # next/ this pass (held on deps, or beyond the launch cap) = defined tasks minus
 # those that executed. Uses the full defined set, not COUNT, so held dependents
-# are counted even when the cap was not the limiter.
+# are counted even when the cap was not the limiter; a test task's red pass that
+# rejoined (_REJOINED) is one task, counted by its rejoined entry.
 _done_extra=""
 [ "${_PREREQ_ROUTED:-0}" -gt 0 ] && _done_extra=" (${_PREREQ_ROUTED} finished task(s) routed from doing/)"
-echo "▸ Done: $COMPLETED completed, $FAILED failed, $INCOMPLETE incomplete, $(( ${#TASK_FILES[@]} - COMPLETED - FAILED - INCOMPLETE )) skipped — total $((TOTAL_ELAPSED / 60))m $((TOTAL_ELAPSED % 60))s${_done_extra}"
+echo "▸ Done: $COMPLETED completed, $FAILED failed, $INCOMPLETE incomplete, $(( ${#TASK_FILES[@]} - ${_REJOINED:-0} - COMPLETED - FAILED - INCOMPLETE )) skipped — total $((TOTAL_ELAPSED / 60))m $((TOTAL_ELAPSED % 60))s${_done_extra}"
 unset _done_extra
 # Inside the pipeline, it prints and journals the cost of the whole run.
 [ -n "$_IN_PIPELINE" ] || [ "$_SB_JOURNAL" = "-" ] || sprintbias_cost_report "$TOTAL_ELAPSED" "$PLAN_ID" "$RUN_JOURNAL"

@@ -43,7 +43,8 @@ line="$(wait_for 1 test -f "$d/never" 2>&1)" || rc=$?
 rmdir "$d"
 is  "cap: the wait returns non-zero" "$rc" "1"
 is  "cap: one line names the event" "$line" "  wait_for: no event after 1s: test -f $d/never"
-[ $((SECONDS - t0)) -lt 10 ] && ok "cap: ends at its cap, never a hang" || bad "cap: took $((SECONDS - t0))s"
+# A hang never ends; 60 s past a 1 s cap is a margin a loaded machine meets (#987).
+[ $((SECONDS - t0)) -lt 60 ] && ok "cap: ends at its cap, never a hang" || bad "cap: took $((SECONDS - t0))s"
 rc=0; wait_for 1 true || rc=$?
 is  "an event already there returns at once, 0" "$rc" "0"
 # own_waits FILE -> each line of FILE that waits on its own: a sleep the shell
@@ -294,11 +295,15 @@ is  "wait: the command was left to finish, nothing outlives the run" "$(jobs_lef
 setup; mktests
 task next 200
 printf '\n**Tests**: docs/tests/t-pass.sh\n' >> "$SANDBOX/docs/tasks/next/200-item.md"
+# The CLI stays up 600 s here, so a run that waited it out ends minutes late
+# and 120 s is a margin a loaded machine meets (#987).
+sed 's/sleep 30$/sleep 600/' "$SANDBOX/stub-cli" > "$SANDBOX/stub-cli.t" && mv "$SANDBOX/stub-cli.t" "$SANDBOX/stub-cli" && chmod +x "$SANDBOX/stub-cli"
+is  "wait, CLI stays up: it stays 600 s" "$(grep -c 'STUB_STAY.*sleep 600$' "$SANDBOX/stub-cli")" "1"
 t0=$SECONDS
 out="$(STUB_200=wait:1:0 STUB_STAY=1 run_work)"
 is  "wait, CLI stays up: lands in review/" "$(where 200)" "review"
 has "wait, CLI stays up: the resume gets the exit code" "$(cat "$SANDBOX/docs/tmp/stub-prompt-200-2" 2>/dev/null)" "Exit code: 0"
-[ $((SECONDS - t0)) -lt 25 ] && ok "wait, CLI stays up: the CLI was stopped, not waited out" || bad "wait, CLI stays up: took $((SECONDS - t0))s"
+[ $((SECONDS - t0)) -lt 120 ] && ok "wait, CLI stays up: the CLI was stopped, not waited out" || bad "wait, CLI stays up: took $((SECONDS - t0))s"
 is  "wait, CLI stays up: nothing outlives the run" "$(jobs_left)" ""
 
 # Guards: every other end still stops what the session started.
@@ -313,11 +318,12 @@ is  "job:crash: stamped failed" "$(grep -c '\*\*Result\*\*: failed' "$SANDBOX/do
 setup
 task next 200
 t0=$SECONDS
-out="$(STUB_200=waitall:30 SPRINTBIAS_WORK_TIMEOUT=4 run_work)"
+# The job runs 600 s, so a run that waited it out ends minutes late (#987).
+out="$(STUB_200=waitall:600 SPRINTBIAS_WORK_TIMEOUT=4 run_work)"
 is  "WORK_TIMEOUT: a wait stops at the time limit" "$(where 200)" "doing"
 has "WORK_TIMEOUT: named as timed out" "$out" "timed out (WORK_TIMEOUT 4s)"
 is  "WORK_TIMEOUT: no stub job outlives the run" "$(jobs_left)" ""
-[ $((SECONDS - t0)) -lt 25 ] && ok "WORK_TIMEOUT: the run did not wait out the job" || bad "WORK_TIMEOUT: took $((SECONDS - t0))s"
+[ $((SECONDS - t0)) -lt 120 ] && ok "WORK_TIMEOUT: the run did not wait out the job" || bad "WORK_TIMEOUT: took $((SECONDS - t0))s"
 setup
 task next 200
 out="$(STUB_200=fgjob run_work)"
@@ -326,15 +332,20 @@ is  "nothing running: the one nudge resume" "$(ncalls 200)" "2"
 has "nothing running: the resume is the nudge" "$(cat "$SANDBOX/docs/tmp/stub-prompt-200-2")" "ended without ## Completed or its JSON result"
 has "nothing running: the nudge carries the wait rule" "$(cat "$SANDBOX/docs/tmp/stub-prompt-200-2")" "Ending the turn ends the session and stops every job it started."
 is  "nothing running: no stub job outlives the run" "$(jobs_left)" ""
-# Ctrl-C: the terminal sends INT to work's whole foreground group.
+# Ctrl-C: the terminal sends INT to work's whole foreground group. Job
+# control gives the run its own group; python3 restores SIGINT first, because
+# a copy of this script started with & (run beside another, #1005) inherits
+# SIGINT ignored, and bash cannot trap a signal ignored at its start.
 setup
 task next 200
 set -m
 (cd "$SANDBOX" && exec env SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$SANDBOX/stub-cli" NO_COLOR=1 \
-    SPRINTBIAS_BREAK=off STUB_200=job:hang bash "$WORK" </dev/null > "$SANDBOX/ctrl-c.out" 2>&1) &
+    SPRINTBIAS_BREAK=off STUB_200=job:hang \
+    python3 -c 'import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp(sys.argv[1], sys.argv[1:])' \
+    bash "$WORK" </dev/null > "$SANDBOX/ctrl-c.out" 2>&1) &
 wp=$!
 set +m
-wait_for 10 test -f "$SANDBOX/docs/tmp/stub-hang" || true
+wait_for 60 test -f "$SANDBOX/docs/tmp/stub-hang" || true
 kill -INT -- -"$wp" 2>/dev/null || true
 wait "$wp" 2>/dev/null || true
 has "Ctrl-C: work says it was interrupted" "$(cat "$SANDBOX/ctrl-c.out")" "▸ Interrupted"

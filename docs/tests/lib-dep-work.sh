@@ -9,13 +9,14 @@
 # shellcheck disable=SC2034  # PASS, FAIL and the box paths are read by the caller
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh" --stub  # the shared AI stub: stub_result, STUB_LIB
 
 PASS=0
 FAIL=0
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 SEED="$REPO/docs/tests/fixtures/dep-glitch-matrix/seed.sh"
-WORK="$REPO/docs/sprintbias/scripts/work.sh"
+WORK="$SB_SRC/docs/sprintbias/scripts/work.sh"
 
 export SPRINTBIAS_TODAY=2026-08-01
 
@@ -25,8 +26,8 @@ BOARD="$DW_TMP/board"; LOOPBOX="$DW_TMP/loop"; ORDERBOX="$DW_TMP/order"
 mkdir -p "$BOARD"
 seed_board() { bash "$SEED" "$BOARD" >/dev/null 2>&1; }
 # shellcheck source=/dev/null
-source "$REPO/docs/sprintbias/lib.sh"
-eval "$(sed -n '/^sprintbias_held_fixes() {/,/^}/p' "$REPO/docs/sprintbias/scripts/ship.sh")"
+source "$SB_SRC/docs/sprintbias/lib.sh"
+eval "$(sed -n '/^sprintbias_held_fixes() {/,/^}/p' "$SB_SRC/docs/sprintbias/scripts/ship.sh")"
 
 # Pull one function verbatim from a script: its `name() {` line to the first
 # column-0 `}`. Keeps the assert bound to the real source instead of a paste —
@@ -61,7 +62,7 @@ assert_eq() {
 # stub-calls, so the file is the launch order. otask ID [DEPENDS] [TOUCHING].
 order_setup() {
     rm -rf "$ORDERBOX"; mkdir -p "$ORDERBOX"/docs/tasks/{next,doing,review,backlog,done} "$ORDERBOX/docs/tmp"
-    cp -R "$REPO/docs/sprintbias" "$ORDERBOX/docs/sprintbias"
+    cp -R "$SB_SRC/docs/sprintbias" "$ORDERBOX/docs/sprintbias"
     rm -f "$ORDERBOX/docs/sprintbias.local.conf" "$ORDERBOX/docs/project.md"
     cat > "$ORDERBOX/stub-cli" <<'STUBEOF'
 #!/usr/bin/env bash

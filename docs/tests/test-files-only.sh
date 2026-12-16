@@ -13,6 +13,7 @@
 # Dev-only (does not ship).
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh" --stub  # the shared AI stub: stub_result, STUB_LIB
 
 PASS=0
@@ -34,8 +35,8 @@ setup() {
     P="$ROOT_TMP/$1"
     mkdir -p "$P"/docs/tasks/{backlog,next,doing,review,done} \
              "$P"/docs/{plans,bugs,history,tests,tmp}
-    cp -R "$REPO/docs/sprintbias" "$P/docs/sprintbias"
-    cp "$REPO/sprint.sh" "$P/sprint.sh"
+    cp -R "$SB_SRC/docs/sprintbias" "$P/docs/sprintbias"
+    cp "$SB_SRC/sprint.sh" "$P/sprint.sh"
     local t
     for t in tasks/.TEMPLATE-task.md bugs/.TEMPLATE-bug.md plans/.TEMPLATE-plan.md; do
         cp "$REPO/docs/$t" "$P/docs/$t"
@@ -141,6 +142,7 @@ setup.sh	git ls-files --error-unmatch "$old"	asks whether the old project map is
 docs/sprintbias/scripts/work-lib.sh	git ls-files --others --exclude-standard	lists the untracked files, read-only, so the New files landing step finds what a session added
 docs/sprintbias/cli/claude.sh	deny="$deny,Bash(git commit:*),Bash(git push:*)"	deny patterns that keep commit and push out of a headless session; they run no git
 setup.sh	git ls-remote --exit-code --tags https://github.com/jnun/sprintbias.git	reads whether the installed release tag is on GitHub, to pin the sync workflows; touches no local repo
+setup.sh	git -C $_sb_src checkout <tag> (git -C $_sb_src tag lists them)	the unreleased-src stop names the person's own step to pick a release; it runs no git
 LIST
 
 # scan ROOT → "path:line: text" for each git call the rules above do not allow.
@@ -184,7 +186,7 @@ for ln in open(allow_file):
     allow.append([f, phrase, 0])
 SKIP = {"docs/sprintbias/scripts/sync.sh", "docs/sprintbias/help/sync.md"}
 def files():
-    for top in ("docs/sprintbias", "src/.github"):
+    for top in ("docs/sprintbias", ".github"):
         for d, dirs, names in os.walk(os.path.join(root, top)):
             dirs[:] = sorted(x for x in dirs if x not in ("tmp", "__pycache__"))
             for n in sorted(names):
@@ -234,16 +236,27 @@ PY
 echo "=== test-files-only.sh ==="
 
 echo "The guard: shipped files use git only to move and delete"
-is "no git call outside sync, moves, deletes, the listers and the allow-list" "$(scan "$REPO")" ""
+# What ships: src/ as setup.sh installs it (src/.github lands at .github),
+# plus setup.sh itself. The installed docs/ copy changes only by a release.
+SHIP="$ROOT_TMP/ship"
+mkdir -p "$SHIP"
+cp -R "$SB_SRC/." "$SHIP/"
+cp "$REPO/setup.sh" "$SHIP/"
+is "no git call outside sync, moves, deletes, the listers and the allow-list" "$(scan "$SHIP")" ""
+# Breaker 1009: the scan read the installed docs/ copy, so a git call new in src/ passed until a release shipped it.
+cp -R "$SHIP" "$ROOT_TMP/ship-planted"
+echo 'git push origin main' >> "$ROOT_TMP/ship-planted/docs/sprintbias/lib.sh"
+is "a git call new in src/ is reported before a release ships it" \
+   "$(scan "$ROOT_TMP/ship-planted" | grep -c 'git push origin main')" "1"
 
 echo "The guard reports a planted call by file and line"
 S="$ROOT_TMP/scan"
 mkdir -p "$S/docs/sprintbias/scripts" "$S/docs/sprintbias/learning" "$S/docs/tasks"
-cp "$REPO/docs/sprintbias/lib.sh" "$S/docs/sprintbias/lib.sh"
-cp "$REPO/docs/sprintbias/learning/example.py" "$S/docs/sprintbias/learning/example.py"
-cp "$REPO/docs/sprintbias/scripts/sync.sh" "$S/docs/sprintbias/scripts/sync.sh"
-cp "$REPO/docs/tasks/.TEMPLATE-task.md" "$S/docs/tasks/"
-cp "$REPO/GETSTARTED.md" "$REPO/setup.sh" "$S/"
+cp "$SB_SRC/docs/sprintbias/lib.sh" "$S/docs/sprintbias/lib.sh"
+cp "$SB_SRC/docs/sprintbias/learning/example.py" "$S/docs/sprintbias/learning/example.py"
+cp "$SB_SRC/docs/sprintbias/scripts/sync.sh" "$S/docs/sprintbias/scripts/sync.sh"
+cp "$SB_SRC/docs/tasks/.TEMPLATE-task.md" "$S/docs/tasks/"
+cp "$SB_SRC/GETSTARTED.md" "$REPO/setup.sh" "$S/"
 is "a clean scratch copy scans clean" "$(scan "$S")" ""
 planted() {  # FILE LINE-TEXT → the guard names FILE and the new line's number
     local n hits

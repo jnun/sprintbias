@@ -10,12 +10,13 @@
 # run-all.sh. Later plan-32 tasks add their surfaces below.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh" --stub  # the shared AI stub: stub_result, STUB_LIB
 
 PASS=0
 FAIL=0
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-SB="$ROOT/docs/sprintbias"
+SB="$SB_SRC/docs/sprintbias"
 
 ok()  { echo "  PASS: $1"; PASS=$((PASS + 1)); }
 bad() { echo "  FAIL: $1"; FAIL=$((FAIL + 1)); }
@@ -28,8 +29,8 @@ _found() { local n; n="$(_flat "$2")"; grep -qF -- "$n" <<<"$(_flat "$1")"; }
 has()  { if _found "$2" "$3"; then ok "$1"; else bad "$1 (missing: $3)"; fi; }
 lacks() { if _found "$2" "$3"; then bad "$1 (found: $3)"; else ok "$1"; fi; }
 
-rule()  { (cd "$ROOT" && bash -c 'source docs/sprintbias/lib.sh; sprintbias_assume_rule'); }
-fastr() { (cd "$ROOT" && SPRINTBIAS_FAST="$1" bash -c 'source docs/sprintbias/lib.sh; sprintbias_fast_rules'); }
+rule()  { (cd "$ROOT" && bash -c 'source src/docs/sprintbias/lib.sh; sprintbias_assume_rule'); }
+fastr() { (cd "$ROOT" && SPRINTBIAS_FAST="$1" bash -c 'source src/docs/sprintbias/lib.sh; sprintbias_fast_rules'); }
 
 # ── 424: one finishing rule; fast adds reach only ────────────────────
 echo "Finishing rule (lib.sh)"
@@ -63,13 +64,13 @@ for gone in "goal-shaping item waits" "write the question into the task file" \
             "product/scope fork for the human"; do
     lacks "lib.sh: no \"$gone\"" "$LIB" "$gone"
 done
-G="$(cd "$ROOT" && bash -c 'source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/gate-lib.sh; sprintbias_grounding_rule')"
+G="$(cd "$ROOT" && bash -c 'source src/docs/sprintbias/lib.sh; source src/docs/sprintbias/scripts/gate-lib.sh; sprintbias_grounding_rule')"
 has   "grounding: scope conflict is decided" "$G" "decided like any call"
-BG="$(cat "$ROOT/docs/sprintbias/guides/build.md")"
+BG="$(cat "$SB_SRC/docs/sprintbias/guides/build.md")"
 has   "build.md: follows a standard"      "$BG" "A rule exists: follow it."
 has   "build.md: improves an unclear one" "$BG" "leaves the case out: improve it."
 has   "build.md: writes a missing one"    "$BG" "No rule exists, or the map leaves the layer out: name docs/sprintbias/standards/<layer>/"
-D="$(cd "$ROOT" && bash -c 'source docs/sprintbias/lib.sh; p="/^sprintbias_doc_sync_rule() {/,/^}/p"; eval "$(sed -n "$p" docs/sprintbias/scripts/work.sh)"; sprintbias_doc_sync_rule')"
+D="$(cd "$ROOT" && bash -c 'source src/docs/sprintbias/lib.sh; p="/^sprintbias_doc_sync_rule() {/,/^}/p"; eval "$(sed -n "$p" src/docs/sprintbias/scripts/work.sh)"; sprintbias_doc_sync_rule')"
 has   "doc sync: a written standard ships with the task" "$D" "under **Standards:** is part of this task"
 CB="$(cat "$SB/scripts/chat-bugs.sh")"
 has   "chat bugs: verdict names the standard"   "$CB" "STANDARD: <"
@@ -77,9 +78,9 @@ has   "chat bugs: a decision waits as an open question" "$CB" "### Questions for
 has   "chat bugs: convert carries the standard" "$CB" "**Standard:** %s"
 has   "chat bugs: a fixed report names evidence" "$CB" "for FIXED, the evidence"
 
-DOC="$(cat "$ROOT/DOCUMENTATION.md")"
+DOC="$(cat "$SB_SRC/DOCUMENTATION.md")"
 has   "manual: chat asks, work finishes"  "$DOC" "**Chat asks; work finishes.**"
-FASTSEC="$(awk '/^### Fast mode/{f=1;next} f&&/^## /{exit} f' "$ROOT/DOCUMENTATION.md")"
+FASTSEC="$(awk '/^### Fast mode/{f=1;next} f&&/^## /{exit} f' "$SB_SRC/DOCUMENTATION.md")"
 has   "manual: fast adds reach"            "$FASTSEC" "Fast mode adds reach"
 lacks "manual: fast section has no second question rule" "$FASTSEC" "Ask only goal questions"
 lacks "manual: no one-at-a-time rule"      "$DOC" "Raise decisions one at a time"
@@ -88,7 +89,7 @@ lacks "manual: no one-at-a-time rule"      "$DOC" "Raise decisions one at a time
 # ── 425: the gate's question procedure is the finishing rule ─────────
 echo "Gate contract (gate-lib.sh)"
 gate_contract() {
-    (cd "$ROOT" && bash -c 'source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/gate-lib.sh
+    (cd "$ROOT" && bash -c 'source src/docs/sprintbias/lib.sh; source src/docs/sprintbias/scripts/gate-lib.sh
         SPRINTBIAS_GATE_ORIENT=""; SPRINTBIAS_GATE_SPRINT_BLOCK=""; sprintbias_gate_contract T.md')
 }
 GC_ERR="$(gate_contract 2>&1 >/dev/null)"
@@ -144,7 +145,7 @@ for pair in "exec:$WX" "orchestrated emit:$WO" "sequential emit:$WS"; do
 done
 lacks "work nudge: no person's-decision stop" "$(sed -n '/^_NUDGE=/,/"$/p' "$SB/scripts/work.sh")" "person's decision"
 has   "work emit: stopped short stays in doing/" "$WO" "leave it in docs/tasks/doing/"
-has   "proof rule: a person-only call ends in a decision Outcome" "$(cd "$ROOT" && bash -c 'source docs/sprintbias/lib.sh; sprintbias_proof_rule')" "A call only the person can make: ## Outcome, **Result**: decision, **Reason**: <the question>. Stop."
+has   "proof rule: a person-only call ends in a decision Outcome" "$(cd "$ROOT" && bash -c 'source src/docs/sprintbias/lib.sh; sprintbias_proof_rule')" "A call only the person can make: ## Outcome, **Result**: decision, **Reason**: <the question>. Stop."
 
 # Breaker (426): many tasks and fast mode still carry the rule and its one
 # stop once; no spelling of a person-decision stop in any work prompt,
@@ -203,8 +204,8 @@ echo "Interactive prompts (chat, chat plan, chat sprint, plan think, crew)"
 IB="$(mktemp -d)"
 trap 'rm -rf "$W_SB" "$IB"' EXIT
 mkdir -p "$IB/docs/tasks"/{backlog,next,doing,review,done} "$IB/docs/plans" "$IB/docs/crew" "$IB/docs/tmp"
-cp -R "$SB" "$IB/docs/sprintbias"; cp "$ROOT/sprint.sh" "$IB/"
-cp "$ROOT/docs/crew/.TEMPLATE-crew.md" "$IB/docs/crew/"
+cp -R "$SB" "$IB/docs/sprintbias"; cp "$SB_SRC/sprint.sh" "$IB/"
+cp "$SB_SRC/docs/crew/.TEMPLATE-crew.md" "$IB/docs/crew/"
 rm -f "$IB/docs/sprintbias.local.conf"
 printf '# Task 100: Thing\n\n**Plan**: 1\n\n## Problem\n\nX\n' > "$IB/docs/tasks/backlog/100-thing.md"
 printf '# Task 101: Queued\n\n**Plan**: none\n\n## Problem\n\nY\n' > "$IB/docs/tasks/next/101-queued.md"
@@ -275,8 +276,8 @@ has   "sweep [w]: records the Decided line" "$(cat "$_rd")" "- Decided: use the 
 has   "sweep [w]: line sits in ## Notes"    "$(awk '/^## Notes/{f=1} /^## Questions/{f=0} f' "$_rd")" "- Decided: use the blue"
 record_decided "$_rd" "Move it to next/ via the gate." >/dev/null
 has   "sweep [w]: no Decided, file unchanged" "$(grep -c 'Decided' "$_rd")" "1"
-has   "status: next counts the held tasks"  "$(cat "$ROOT/sprint.sh")" 'ready to work (%s held on your decision)'
-lacks "status: no Blocked row"              "$(cat "$ROOT/sprint.sh")" 'Blocked (cannot start):'
+has   "status: next counts the held tasks"  "$(cat "$SB_SRC/sprint.sh")" 'ready to work (%s held on your decision)'
+lacks "status: no Blocked row"              "$(cat "$SB_SRC/sprint.sh")" 'Blocked (cannot start):'
 GT="$(cat "$SB/scripts/gate-lib.sh")"
 has   "gate: held label names the decision and its sign-off" "$GT" '— held on #$SPRINTBIAS_GATE_HELD, a decision only you can make → answer it, then ./sprint.sh ship --accept $SPRINTBIAS_GATE_HELD'
 has   "gate: no test → backlog/ names chat <id>" "$GT" '⊘ backlog/: $name — Done when names no test or command → ./sprint.sh chat ${name%%-*}'
@@ -292,7 +293,7 @@ has   "help/chat: piped run is one pass"     "$(cat "$SB/help/chat.md")" "Piped,
 # Guard: the old meaning of blocked/ stays gone from every shipped surface.
 # Each file is read with whitespace collapsed, so a phrase wrapped across lines
 # is caught too.
-_old="$(cd "$ROOT" && find docs/sprintbias sprint.sh DOCUMENTATION.md GETSTARTED.md docs/guides/command-matrix.md \
+_old="$(cd "$ROOT" && find src/docs/sprintbias src/sprint.sh src/DOCUMENTATION.md src/GETSTARTED.md docs/guides/command-matrix.md \
     -type f ! -path '*/tests/*' ! -path '*/__pycache__/*' ! -name '*.pyc' -print0 \
   | xargs -0 perl -0ne 's/\s+/ /g; while (/(decisions? ?(?:or|\/) ?clarifications?|needs? (?:a |a person.s |your )?decision|waiting on a decision|owes a decision|scope fork|not defined well enough)/gi) { print "$ARGV: $1\n" }' || true)"
 if [ -z "$_old" ]; then ok "no old blocked/ meaning in docs/sprintbias, sprint.sh, DOCUMENTATION.md, GETSTARTED.md, command-matrix"

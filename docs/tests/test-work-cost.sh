@@ -13,6 +13,7 @@
 # Discovered by run-all.sh (test-*.sh). Dev-only (does not ship).
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 source "$(cd "$(dirname "$0")" && pwd)/lib-work-pipeline.sh"
 
 echo "=== test-work-cost.sh ==="
@@ -66,7 +67,7 @@ eq  "over an hour the split still adds up" "$(costline 60 0 0 0 0 3659 59 | sed 
 # Polish (plan 52): help work's sample read "… · 3m waiting · 1 fix task", a line the
 # runner never prints (waiting above zero always carries its split).
 eq  "help work's sample Cost line is one the runner prints" \
-  "$(sed -n 's/^ *▸ Cost: //p' "$ROOT/docs/sprintbias/help/work.md")" \
+  "$(sed -n 's/^ *▸ Cost: //p' "$SB_SRC/docs/sprintbias/help/work.md")" \
   "$(costline 720 1080 5 1 0 60 120 1)"
 
 board

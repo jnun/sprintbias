@@ -58,6 +58,7 @@
 # mktemp folder; a fake gh on PATH stands in for GitHub. No GitHub call, no AI.
 
 set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 REUSABLE="$ROOT/.github/workflows/sync-tasks-reusable.yml"
@@ -145,7 +146,10 @@ check "the Validate structure step was found" "$([ -n "$validate" ] && echo yes)
 export HOME="$TMP/home" CLAUDE_CONFIG_DIR="$TMP/home/.claude" GROK_HOME="$TMP/home/.grok"
 mkdir -p "$HOME" "$TMP/proj"
 unset SPRINT_TARGET
-rc=0; bash "$ROOT/setup.sh" "$TMP/proj" </dev/null >"$TMP/setup.log" 2>&1 || rc=$?
+# Installed the way a release ships it (sb_release_src carries the release
+# manifest), so an unreleased src/ here still installs.
+. "$ROOT/docs/tests/lib-release-src.sh"; sb_release_src "$TMP/rel"
+rc=0; bash "$TMP/rel/setup.sh" "$TMP/proj" </dev/null >"$TMP/setup.log" 2>&1 || rc=$?
 check "setup.sh installs into the temp project" "$rc" "0"
 [ "$rc" = 0 ] || tail -5 "$TMP/setup.log"
 rc=0
@@ -173,7 +177,7 @@ rc=0; RUNNER_TEMP="$TMP" bash -c "$(step_run "$REUSABLE" "Write helpers")" || rc
 check "the Write helpers step writes the helper file" "$rc$([ -f "$TMP/sprintbias-sync.sh" ] && echo ok)" "0ok"
 task="$TMP/tasks/doing/42-sync-me.md"
 mkdir -p "$(dirname "$task")"
-python3 -I - "$ROOT/docs/tasks/.TEMPLATE-task.md" "$task" <<'PY2'
+python3 -I - "$SB_SRC/docs/tasks/.TEMPLATE-task.md" "$task" <<'PY2'
 import sys
 t = open(sys.argv[1]).read()
 t = t.replace("Task [ID]: [Brief Description]", "Task 42: Sync me")

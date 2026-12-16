@@ -31,6 +31,7 @@
 # lib-work-landing.sh. Discovered by run-all.sh.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-landing.sh"
 
 echo "=== test-work-landing.sh ==="
@@ -52,14 +53,25 @@ else
     # Ctrl-C: the terminal sends INT to work's whole foreground group.
     setup
     task next 200
+    # This case's hang lasts 600 s, so a work that waited the session out
+    # ends minutes late and the 120 s bound below is a margin a loaded
+    # machine meets (#987).
+    sed 's/^  hang)   python3 -c .import time; time.sleep(60)./  hang)   python3 -c '"'"'import time; time.sleep(600)'"'"'/' \
+        "$SANDBOX/stub-cli" > "$SANDBOX/stub-cli.t" && mv "$SANDBOX/stub-cli.t" "$SANDBOX/stub-cli" && chmod +x "$SANDBOX/stub-cli"
+    is  "Ctrl-C: the session's hang lasts 600 s" "$(grep -c 'time.sleep(600)' "$SANDBOX/stub-cli")" "1"
+    # Job control gives the run its own group; python3 restores SIGINT first:
+    # a copy of this script started with & inherits SIGINT ignored, and bash
+    # cannot trap a signal ignored at its start (#1005).
     set -m
     (cd "$SANDBOX" && exec env SPRINTBIAS_MODE=exec SPRINTBIAS_CLI="$SANDBOX/stub-cli" NO_COLOR=1 \
-        SPRINTBIAS_BREAK=off STUB_BG="$BG" STUB_200=hang bash "$WORK" </dev/null > "$SANDBOX/ctrl-c.out" 2>&1) &
+        SPRINTBIAS_BREAK=off STUB_BG="$BG" STUB_200=hang \
+        python3 -c 'import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp(sys.argv[1], sys.argv[1:])' \
+        bash "$WORK" </dev/null > "$SANDBOX/ctrl-c.out" 2>&1) &
     wp=$!
     set +m
     # INT lands once the session runs its hang (the stub's -fg command), so
     # it always meets a live session, however slow the machine (#957).
-    for _i in $(seq 1 300); do pgrep -f "$BG-fg" >/dev/null 2>&1 && break; sleep 0.1; done
+    wait_for 60 eval 'pgrep -f "$BG-fg" >/dev/null 2>&1' || true
     t0=$SECONDS
     kill -INT -- -"$wp" 2>/dev/null || true
     wait "$wp" 2>/dev/null || true
@@ -68,9 +80,9 @@ else
     has "Ctrl-C: work says it was interrupted" "$out" "▸ Interrupted"
     is  "Ctrl-C: no background child left, the session's own command included" "$(left)" ""
     is  "Ctrl-C: the stub CLI is gone" "$(pgrep -f "$SANDBOX/stub-cli" || true)" ""
-    # The session would hang 60 s; ending in under half that proves work
+    # The session would hang 600 s; ending in under 120 s proves work
     # stopped it. The clock stops at work's exit, before the scans above.
-    [ "$took" -lt 30 ] && ok "Ctrl-C: work ends at once, not when the session would" \
+    [ "$took" -lt 120 ] && ok "Ctrl-C: work ends at once, not when the session would (${took}s)" \
         || bad "Ctrl-C: work took ${took}s to end"
     is  "Ctrl-C: the task stays in doing/" "$(where 200)" "doing"
     pkill -KILL -f "$BG" 2>/dev/null || true
@@ -371,7 +383,7 @@ out="$(run_work 200)"
 lacks "a Done when box open: no proof first" "$out" "running its proof first"
 is  "…a session resumes it" "$(calls | grep -c '^200 ')" "3"
 held200; : > "$SANDBOX/docs/tmp/ok"
-mkdir -p "$SANDBOX/fw"; cp -R "$REPO/docs/sprintbias" "$SANDBOX/fw/"; rm -f "$SANDBOX/fw/sprintbias/scripts/proof.sh"
+mkdir -p "$SANDBOX/fw"; cp -R "$SB_SRC/docs/sprintbias" "$SANDBOX/fw/"; rm -f "$SANDBOX/fw/sprintbias/scripts/proof.sh"
 WORK0="$WORK"; WORK="$SANDBOX/fw/sprintbias/scripts/work.sh"
 out="$(run_work 200)"
 WORK="$WORK0"
@@ -384,7 +396,7 @@ echo "Test 12: a proof failing in another member's files files a fix on it, with
 # t-model.sh fails naming App/TwoFactorModel.swift until docs/tmp/fixed exists.
 plan76() {  # [PLAN] — plan 9 with #200 (to work) and landed #201 (changed App/TwoFactorModel.swift)
     setup; mkdir -p "$SANDBOX/docs/tests" "$SANDBOX/docs/plans"
-    cp "$REPO/docs/tasks/.TEMPLATE-task.md" "$SANDBOX/docs/tasks/"
+    cp "$SB_SRC/docs/tasks/.TEMPLATE-task.md" "$SANDBOX/docs/tasks/"
     printf '#!/usr/bin/env bash\n[ -f docs/tmp/fixed ] && exit 0\necho "App/TwoFactorModel.swift:12:5: error: no member named code"\nexit 1\n' \
         > "$SANDBOX/docs/tests/t-model.sh"
     printf '# Plan 9: Two factor\n\n## Member tasks\n\n- #200 — Item 200\n- #201 — Item 201\n- #202 — Item 202\n' \

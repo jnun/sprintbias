@@ -11,11 +11,12 @@
 # Pure text checks plus one python3 render; no live AI. Discovered by run-all.sh.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 PASS=0
 FAIL=0
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-SB="$ROOT/docs/sprintbias"
+SB="$SB_SRC/docs/sprintbias"
 
 ok()  { echo "  PASS: $1"; PASS=$((PASS + 1)); }
 bad() { echo "  FAIL: $1"; FAIL=$((FAIL + 1)); }
@@ -103,7 +104,7 @@ check "cli/grok.sh passes" "$GR" pass
 check "scripts/crew.sh extra args pass" "$CR" pass
 # Every other framework shell file: any script can reach the CLI through
 # sprintbias_run's passthrough args.
-for f in "$ROOT/sprint.sh" "$SB/lib.sh" "$SB"/cli/*.sh "$SB"/scripts/*.sh; do
+for f in "$SB_SRC/sprint.sh" "$SB/lib.sh" "$SB"/cli/*.sh "$SB"/scripts/*.sh; do
     case "$f" in "$CL"|"$GR"|"$CR") continue ;; esac
     check "${f#$ROOT/} passes" "$f" pass
 done

@@ -43,12 +43,12 @@ None — the scripts prove it.
 
 ## References
 
-docs/sprintbias/scripts/work-lib.sh (`_new_strays`, `_new_step`, `_new_nudge`, `_TEST_RUNS_PY`)
-docs/sprintbias/scripts/work.sh (`_hold_strays`)
+src/docs/sprintbias/scripts/work-lib.sh (`_new_strays`, `_new_step`, `_new_nudge`, `_TEST_RUNS_PY`)
+src/docs/sprintbias/scripts/work.sh (`_hold_strays`)
 
 ## Grounding
 
-**Touching:** docs/sprintbias/scripts/work-lib.sh, docs/tests/test-work-landing.sh, CHANGELOG.md
+**Touching:** src/docs/sprintbias/scripts/work-lib.sh, docs/tests/test-work-landing.sh, CHANGELOG.md
 
 <!-- sb:hint  After work only: copy these headings to column 0 (indented so an
      unworked task reads unfinished), then run ./sprint.sh proof <id> "<test>".

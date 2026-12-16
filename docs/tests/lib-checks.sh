@@ -4,16 +4,17 @@
 # stub CLI (setup), add_task, guide, checks, run_exec and calls. Source it
 # after set -euo pipefail. Dev-only (does not ship).
 # shellcheck disable=SC2034  # PASS, FAIL, PROMOTE and TAB are read by the caller
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh" --stub  # the shared AI stub: stub_result, STUB_LIB
 
 PASS=0
 FAIL=0
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-WORK="$REPO/docs/sprintbias/scripts/work.sh"
-PROMOTE="$REPO/docs/sprintbias/scripts/ship.sh"
+WORK="$SB_SRC/docs/sprintbias/scripts/work.sh"
+PROMOTE="$SB_SRC/docs/sprintbias/scripts/ship.sh"
 # shellcheck source=/dev/null
-source "$REPO/docs/sprintbias/lib.sh"
+source "$SB_SRC/docs/sprintbias/lib.sh"
 TAB=$'\t'
 
 assert_eq() {
@@ -48,7 +49,7 @@ setup() {
         "$SANDBOX/docs/tmp" "$SANDBOX/docs/sprintbias/guides"
     # Fix-task filing runs create-task.sh: it needs the counter and template.
     printf 'TASK_ID=0\n' > "$SANDBOX/docs/sprintbias.state"
-    cp "$REPO/docs/tasks/.TEMPLATE-task.md" "$SANDBOX/docs/tasks/.TEMPLATE-task.md"
+    cp "$SB_SRC/docs/tasks/.TEMPLATE-task.md" "$SANDBOX/docs/tasks/.TEMPLATE-task.md"
     STUB="$SANDBOX/stub-cli"
     cat > "$STUB" <<'STUBEOF'
 #!/usr/bin/env bash

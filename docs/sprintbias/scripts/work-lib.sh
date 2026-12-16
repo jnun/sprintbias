@@ -1096,7 +1096,8 @@ _plan_test_joined() {
     return 0
   fi
   if [ "$added" -gt 0 ]; then
-    _pool_add "$NEXT_DIR/$name"
+    # The rejoin is a second entry for one task: the Done line counts the task once.
+    _pool_add "$NEXT_DIR/$name"; _REJOINED=$((${_REJOINED:-0} + 1))
     COUNT=$((COUNT + added + 1))
     echo "  ↻ #$id: $nf command(s) failed. Fix task(s) $ids join this run;"
     echo "    the plan's tests run again once they land, starting with what failed."
@@ -1138,6 +1139,32 @@ _plan_test_hold() {
   [ -n "$w" ] || return 1
   [ "${WAIT_NOTE[$1]}" = "members $w" ] || { WAIT_NOTE[$1]="members $w"
     echo "  ⏸ #$(task_id "$f") waits: the plan's tests run once every member lands — $(sprintbias_dep_list "$w")"; }
+  return 0
+}
+
+# _take_plan_fixes -> in a plan run, each fix the fix pass filed from a landing step (the
+# breaker, the proof) on a member of the run's plan joins the pool, as the test task's fixes do
+# (sprintbias_fix_to_next): a plan member that joined since the run started, in backlog/, with
+# **Found by** and **Fixes** naming a member. The member it holds releases its dependents once
+# the fix lands with a proof. Prints one line per fix that joins.
+_take_plan_fixes() {
+  local pf id path fx
+  [ -n "$PLAN_ID" ] && [ -z "${_SPRINTBIAS_PLAN_TESTS:-}" ] || return 0
+  pf="$(sprintbias_find_plan "$PLAN_ID" 2>/dev/null)" || return 0
+  for id in $(sprintbias_plan_member_ids "$pf"); do
+    case "$_PLAN_MEMBERS" in *" $id "*) continue ;; esac
+    [ "$(sprintbias_task_stage "$id" 2>/dev/null || true)" = backlog ] || continue
+    path="$(sprintbias_task_path "$id" 2>/dev/null)" || continue
+    [ -n "$(sprintbias_meta_value "$path" "Found by")" ] || continue
+    fx="$(sprintbias_meta_value "$path" Fixes)"; fx="${fx#\#}"; fx="${fx%%[!0-9]*}"
+    [ -n "$fx" ] || continue
+    case "$_PLAN_MEMBERS" in *" $fx "*) ;; *) continue ;; esac
+    path="$(sprintbias_fix_to_next "$path")"
+    _PLAN_MEMBERS="$_PLAN_MEMBERS$id "
+    _STALL_SCOPE="${_STALL_SCOPE:- }$id "
+    _pool_add "$path"; COUNT=$((COUNT + 1))
+    echo "  ↳ fix #$id on #$fx joins this run (#$fx's dependents wait on it)"
+  done
   return 0
 }
 

@@ -26,3 +26,4 @@ The failing run exited 1. Its failing output:
 - 2026-12-11 11:27 · polish · 1 of 2 runs failed · 2 scripts failed in the run
 - 2026-12-11 13:17 · polish · 1 of 2 runs failed · 1 script failed in the run
 - 2026-12-11 13:27 · polish · 1 of 2 runs failed · 1 script failed in the run
+- Closed by #987: the count leaves out every start whose number depends on timing (sleep, the marked-pid ps, sprintbias_kill_tree's poll) and pins the result watch's grace past the run.

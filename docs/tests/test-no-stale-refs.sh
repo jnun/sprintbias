@@ -9,10 +9,13 @@
 #
 # Scope: functional + distributable surfaces only. The file list comes from git
 # (tracked + untracked-but-not-ignored), which excludes .git, the SprintBias
-# submodule's internals, and gitignored paths (docs/tmp) for free. We further
-# drop the src/ mirror (release.sh regenerates it from docs/sprintbias and verifies
-# it) and dev-internal work-item narratives (tasks/ideas/features/bugs/plans)
-# that legitimately discuss project history.
+# submodule's internals, and gitignored paths (docs/tmp) for free. src/ is the
+# product people edit, so it is scanned; the installed copy release.sh lays down
+# from it (docs/sprintbias/, the root sprint.sh, DOCUMENTATION.md, GETSTARTED.md)
+# is dropped, as are dev-internal work-item narratives (tasks/ideas/features/
+# bugs/plans) that legitimately discuss project history.
+#
+# sb:tests-installed-copy it names the installed copy's paths only as text: to drop them from its scan and in the old dev-doc lines its edit-place probes quote; each shipped-file check reads src/
 #
 # Allowlist rule: checks for retired *config keys* are anchored to an assignment
 # form (^\s*KEY=) rather than a bare name, so intentional migration blocks that
@@ -37,7 +40,7 @@ while IFS= read -r f; do
 done < <(
     { git ls-files; git ls-files --others --exclude-standard; } 2>/dev/null \
         | grep -E '\.(sh|md|yml|template)$|(^|/)config$' \
-        | grep -vE '^(src/|docs/(tasks|ideas|features|bugs|plans)/)' \
+        | grep -vE '^(docs/sprintbias/|sprint\.sh$|DOCUMENTATION\.md$|GETSTARTED\.md$|(src/)?docs/(tasks|ideas|features|bugs|plans)/)' \
         | sort -u
 )
 
@@ -161,11 +164,93 @@ check 'setup\.sh[[:space:]]+\.' "no 'setup.sh .' sync claims"
 # leading 'VERSION' so ordinary prose ("the VERSION was bumped") is not matched.
 check '(^|[^A-Za-z])/VERSION([^A-Za-z]|$)' "no root /VERSION claims"
 
-# Reversed source-of-truth model. docs/ is authored and src/ is the generated
-# mirror; any text claiming the reverse ("src/ is source of truth", "edit in
-# src") teaches the exact inversion that corrupts the ship workflow.
-check -i 'src/ is (the )?source of truth|edit in src' \
-    "no reversed src/-is-source-of-truth phrasing"
+# The edit place (plan 78). src/ is edited and tested; release.sh installs it
+# into docs/, the installed copy that runs this repo. A dev doc that names
+# docs/ or docs/sprintbias/ as the place to edit (or calls src/ a mirror of
+# docs/) sends a worker to change the running copy, the failure plan 78 ends.
+# Each pattern is proved first on a probe line that trips it. The edit branch
+# reads a Perl regex: an edit/change verb that reaches docs/ with no src/ in
+# between and no "don't"/"not"/"never" before it, so "Edit `src/`, then release
+# into `docs/`" and "Don't edit `docs/sprintbias/`" pass.
+# guards (breaker, 992): both correct lines failed the check, and "Make your
+# change in `docs/sprintbias/scripts/`" passed it.
+export EDIT_PLACE_RE='(?<!n.t )(?<!not )(?<!never )\b(?:edit[a-z]*|chang(?:e[sd]?|ing)\b|modif[a-z]*)(?:(?!src/)[^.;]){0,40}(?<![/A-Za-z])docs/(?:sprintbias/|`|\s|$)|product source you edit|docs/`?\**\s*is live|docs/sprintbias/`?\s+live|(?:ship|distribution) mirror|mirrors? `?docs/|docs/`?\s*(?:→|──)[^|]{0,40}src/|New code goes:.*(?:^|[^/])docs/sprintbias/'
+# edit_place_hits FILE... -> FILE:LINE:text of each line naming docs/ as the edit place
+edit_place_hits() {
+    perl -ne 'print "$ARGV:$.:$_" if /$ENV{EDIT_PLACE_RE}/i; close ARGV if eof' "$@" 2>/dev/null
+}
+edit_place_line() { printf '%s\n' "$1" | perl -ne '$h = 1 if /$ENV{EDIT_PLACE_RE}/i; END { exit($h ? 0 : 1) }'; }
+_edit_probes=(
+    '1. **Edit the live file**: under `docs/`, `setup.sh`, or `src/.github/`.'
+    'here, those files are the product source you edit.'
+    '- **`docs/`** is live: `./sprint.sh` runs `docs/sprintbias/scripts/` directly'
+    '**Structure:** `docs/sprintbias/` live framework'
+    '`src/` ship mirror filled by `release.sh`'
+    'It mirrors `docs/sprintbias/` plus the root `sprint.sh`'
+    '| KK-07 | Dual tree: edit `docs/` → `./release.sh` → `src/` |'
+    'docs/  ──./release.sh──▶  src/'
+    '**New code goes:** command scripts in `docs/sprintbias/scripts/`'
+    'Make your change in `docs/sprintbias/scripts/`; it runs at once.'
+    'Edit files in `docs/sprintbias/` directly.'
+)
+_probe_miss=""
+for _p in "${_edit_probes[@]}"; do
+    edit_place_line "$_p" || _probe_miss="${_probe_miss}${_p}
+"
+done
+for _ok in 'Edit the product in `src/`; `./release.sh` installs it.' \
+           'command scripts in `src/docs/sprintbias/scripts/`' \
+           'edit `docs/sprintbias.local.conf`' \
+           'Edit in `src/`, then release into `docs/`.' \
+           "Don't edit \`docs/sprintbias/\`: it is the installed copy." \
+           'After an edit, run `docs/tests/test-commands.sh`.'; do
+    edit_place_line "$_ok" && _probe_miss="${_probe_miss}(false hit) ${_ok}
+"
+done
+if [ -z "$_probe_miss" ]; then
+    echo "  PASS: the edit-place check trips on each old phrasing and passes the src/ forms"
+    PASS=$((PASS + 1))
+else
+    echo "  FAIL: the edit-place check misreads its probes:"
+    printf '%s' "$_probe_miss" | sed 's/^/        /'
+    FAIL=$((FAIL + 1))
+fi
+DEV_DOCS=(CLAUDE.md CONTRIBUTING.md docs/project.md)
+for _g in docs/guides/*.md; do [ -f "$_g" ] && DEV_DOCS+=("$_g"); done
+# CLAUDE.md ## Human-owned actions is human-owned policy: its "edited and
+# tested under `docs/`" line waits on the person (#992 ### Doc follow-ups).
+_edit_hits="$(edit_place_hits "${DEV_DOCS[@]}" \
+    | grep -vE '^CLAUDE\.md:[0-9]+:ask\. Your part ends once you have edited and tested under `docs/` and updated$')"
+if [ -z "$_edit_hits" ]; then
+    echo "  PASS: dev docs name src/ as the place to edit, not docs/ or docs/sprintbias/"
+    PASS=$((PASS + 1))
+else
+    echo "  FAIL: dev docs name docs/ or docs/sprintbias/ as the place to edit (edit src/; release.sh installs it):"
+    printf '%s\n' "$_edit_hits" | sed 's/^/        /'
+    FAIL=$((FAIL + 1))
+fi
+
+# Open tasks' paths (plan 78, #992): the one-time rewrite maps docs/sprintbias/
+# to src/docs/sprintbias/; a second run of a prefix rewrite doubles it. No open
+# task names a src/src/ path. Proved on a probe line first.
+SRCSRC_RE='(^|[^A-Za-z0-9_])src/src/[A-Za-z0-9._-]'
+if printf '%s\n' '**Touching:** src/src/docs/sprintbias/lib.sh' | grep -qE -- "$SRCSRC_RE" \
+   && ! printf '%s\n' '**Touching:** src/docs/sprintbias/lib.sh' | grep -qE -- "$SRCSRC_RE"; then
+    echo "  PASS: the src/src/ check trips on a doubled prefix and passes a single one"
+    PASS=$((PASS + 1))
+else
+    echo "  FAIL: the src/src/ check misreads its probes"
+    FAIL=$((FAIL + 1))
+fi
+_srcsrc_hits="$(grep -nHE -- "$SRCSRC_RE" docs/tasks/backlog/*.md docs/tasks/next/*.md docs/tasks/doing/*.md 2>/dev/null)"
+if [ -z "$_srcsrc_hits" ]; then
+    echo "  PASS: no open task names a src/src/ path"
+    PASS=$((PASS + 1))
+else
+    echo "  FAIL: open tasks name a src/src/ path (a path rewrite ran twice):"
+    printf '%s\n' "$_srcsrc_hits" | sed 's/^/        /'
+    FAIL=$((FAIL + 1))
+fi
 
 # Distribution AI-pointer files ship to users but are gitignored, so they are
 # absent from the git-based FILES list above. A stale brand here reaches every
@@ -239,8 +324,8 @@ _retired_ok=1
 for _f in scripts/check-alignment.sh help/align.md scripts/create-test.sh help/newtest.md \
           scripts/deps.sh help/deps.md scripts/split.sh help/split.md \
           scripts/shell.sh shell/prompt.bash shell/prompt.zsh shell/tmux.conf help/shell.md; do
-    grep -qF "\"docs/sprintbias/$_f\"" setup.sh || { echo "        not in setup.sh retired list: $_f"; _retired_ok=0; }
-    [ -e "docs/sprintbias/$_f" ] && { echo "        still present: docs/sprintbias/$_f"; _retired_ok=0; }
+    grep -qF "sprintbias/$_f\"" setup.sh || { echo "        not in setup.sh retired list: $_f"; _retired_ok=0; }
+    [ -e "src/docs/sprintbias/$_f" ] && { echo "        still present: src/docs/sprintbias/$_f"; _retired_ok=0; }
 done
 if [ "$_retired_ok" -eq 1 ]; then
     echo "  PASS: align/newtest/deps/split/shell files are gone and in setup.sh's retired list"
@@ -289,11 +374,11 @@ fi
 # too (task 716): a plan's state reads from its members' folders, so no
 # STARTED form is allowed.
 PLAN_WORD_FILES=()
-for f in docs/sprintbias/scripts/* docs/sprintbias/help/* docs/sprintbias/guides/* \
-         docs/sprintbias/ai/* docs/sprintbias/learning/*.py docs/sprintbias/*.sh \
-         docs/sprintbias/cli/* docs/sprintbias/shell/* docs/sprintbias/default.conf \
-         docs/sprintbias/*.md sprint.sh DOCUMENTATION.md GETSTARTED.md \
-         docs/*/.TEMPLATE-* docs/guides/command-matrix.md; do
+for f in src/docs/sprintbias/scripts/* src/docs/sprintbias/help/* src/docs/sprintbias/guides/* \
+         src/docs/sprintbias/ai/* src/docs/sprintbias/learning/*.py src/docs/sprintbias/*.sh \
+         src/docs/sprintbias/cli/* src/docs/sprintbias/shell/* src/docs/sprintbias/default.conf \
+         src/docs/sprintbias/*.md src/sprint.sh src/DOCUMENTATION.md src/GETSTARTED.md \
+         src/docs/*/.TEMPLATE-* docs/guides/command-matrix.md; do
     [ -f "$f" ] && PLAN_WORD_FILES+=("$f")
 done
 _latch_strip=''
@@ -324,10 +409,10 @@ not_started_hits() {
     [ "$_gone" -eq 1 ] && return 0
     grep -nH 'not started' "$@" | grep -v 'planned, not started' || true
 }
-_not_started_hits=$(not_started_hits DOCUMENTATION.md \
-        docs/sprintbias/help/{plan,status,ship,crew,chat,newplan}.md docs/sprintbias/help/_registry \
-        docs/sprintbias/guides/crew.md docs/sprintbias/ai/crew-setup.md docs/guides/command-matrix.md \
-        docs/sprintbias/scripts/{ship,plan-check,crew,chat-folder,signoff-lib}.sh docs/sprintbias/lib.sh)
+_not_started_hits=$(not_started_hits src/DOCUMENTATION.md \
+        src/docs/sprintbias/help/{plan,status,ship,crew,chat,newplan}.md src/docs/sprintbias/help/_registry \
+        src/docs/sprintbias/guides/crew.md src/docs/sprintbias/ai/crew-setup.md docs/guides/command-matrix.md \
+        src/docs/sprintbias/scripts/{ship,plan-check,crew,chat-folder,signoff-lib}.sh src/docs/sprintbias/lib.sh)
 if [ -z "$_not_started_hits" ]; then
     echo "  PASS: no \"not started\" plan state in the manual, help, guides, scripts or demos"
     PASS=$((PASS + 1))
@@ -357,13 +442,13 @@ fi
 # waits (task 715; help work carries the resume).
 # Matched on the manual joined into one line, whitespace squeezed, so a
 # rewrap of the prose never fails it.
-_manual_flat=$(tr '\n' ' ' < DOCUMENTATION.md | tr -s '[:space:]' ' ')
+_manual_flat=$(tr '\n' ' ' < src/DOCUMENTATION.md | tr -s '[:space:]' ' ')
 _manual_ok=1
 for want in "A plan in \`backlog/\` waits for \`work plan N\`" \
             "A plan that needs you keeps its word" "\`next (held on #N: <question>)\`" \
             "\`plan check\` exits 3" \
             "or paused at its budget cap"; do
-    case "$_manual_flat" in *"$want"*) ;; *) false ;; esac || { echo "  FAIL: DOCUMENTATION.md says: $want"; _manual_ok=0; }
+    case "$_manual_flat" in *"$want"*) ;; *) false ;; esac || { echo "  FAIL: src/DOCUMENTATION.md says: $want"; _manual_ok=0; }
 done
 if [ "$_manual_ok" -eq 1 ]; then
     echo "  PASS: the manual reads plan state from the members' folders and reads a held plan and a budget stop in folder words"
@@ -375,21 +460,21 @@ fi
 # guards (plan 54 polish): help work said bare `work` "runs only doing/ and
 # next/" while its Dependencies paragraph and work.sh pull READY backlog/
 # prerequisites into the run; the two lines must agree.
-_work_flat=$(tr '\n' ' ' < docs/sprintbias/help/work.md | tr -s '[:space:]' ' ')
+_work_flat=$(tr '\n' ' ' < src/docs/sprintbias/help/work.md | tr -s '[:space:]' ' ')
 case "$_work_flat" in
     *"runs only doing/ and next/"*) echo "  FAIL: help work says bare work runs only doing/ and next/ (it also pulls backlog/ prerequisites)"; FAIL=$((FAIL + 1)) ;;
     *"plus the backlog/ prerequisites they wait on"*"starts no plan from backlog/"*)
         echo "  PASS: help work names the backlog/ prerequisites a bare run pulls in, and starts no plan"; PASS=$((PASS + 1)) ;;
     *) echo "  FAIL: help work no longer says what bare work takes from backlog/"; FAIL=$((FAIL + 1)) ;;
 esac
-grep -q 'sprintbias_pull_backlog_prereqs' docs/sprintbias/scripts/work.sh \
+grep -q 'sprintbias_pull_backlog_prereqs' src/docs/sprintbias/scripts/work.sh \
     && { echo "  PASS: work.sh still pulls backlog/ prerequisites (the help line's promise)"; PASS=$((PASS + 1)); } \
     || { echo "  FAIL: work.sh no longer pulls backlog/ prerequisites; update help work"; FAIL=$((FAIL + 1)); }
 
 # Five task states (task 715): blocked/ is retired. A shipped file names it
 # only on a migration line (validate --fix / setup moving old files to
 # backlog/): the line says retired or old, or is the move loop itself.
-_blocked_hits=$(grep -rn 'blocked/' docs/sprintbias DOCUMENTATION.md GETSTARTED.md sprint.sh 2>/dev/null \
+_blocked_hits=$(grep -rn 'blocked/' src/docs/sprintbias src/DOCUMENTATION.md src/GETSTARTED.md src/sprint.sh 2>/dev/null \
     | grep -vE 'retire|[Oo]ld (`docs/tasks/)?blocked/|blocked/ (files )?(→|to) backlog/|for f in docs/tasks/blocked/\*' || true)
 if [ -z "$_blocked_hits" ]; then
     echo "  PASS: blocked/ appears on the shipped surface only in migration lines"
@@ -399,8 +484,8 @@ else
     printf '%s\n' "$_blocked_hits" | sed 's/^/        /'
     FAIL=$((FAIL + 1))
 fi
-_mig_hits=$(grep -c 'docs/tasks/blocked' docs/sprintbias/scripts/validate-tasks.sh || true)
-if [ "${_mig_hits:-0}" -gt 0 ] && grep -q 'sprintbias_retire_blocked' docs/sprintbias/lib.sh; then
+_mig_hits=$(grep -c 'docs/tasks/blocked' src/docs/sprintbias/scripts/validate-tasks.sh || true)
+if [ "${_mig_hits:-0}" -gt 0 ] && grep -q 'sprintbias_retire_blocked' src/docs/sprintbias/lib.sh; then
     echo "  PASS: validate --fix still migrates an old blocked/ folder"
     PASS=$((PASS + 1))
 else
@@ -450,9 +535,9 @@ printf 'polish is retired; ship <id> runs the breaker.\n' > "$_pfix/docs/guides/
 _pf_live="$(cd "$_pfix" && polish_hits docs/guides/live.md)"
 _pf_note="$(cd "$_pfix" && polish_hits docs/guides/note.md)"
 rm -rf "$_pfix"
-_pf_want="docs/guides/live.md:2:Run ./sprint.sh polish plan:3 after the plan lands.
-docs/guides/live.md:3:Polish the plan before ship.
-docs/guides/live.md:4:Run ./sprint.sh polish to retire stale tasks."
+_pf_want="$(printf '%s\n' 'docs/guides/live.md:2:Run ./sprint.sh polish plan:3 after the plan lands.' \
+    'docs/guides/live.md:3:Polish the plan before ship.' \
+    'docs/guides/live.md:4:Run ./sprint.sh polish to retire stale tasks.')"
 # guards (breaker, 928): a capitalized "Polish the plan" and a live line that
 # only happens to say "retire" both passed the check.
 if [ "$_pf_live" = "$_pf_want" ] && [ -z "$_pf_note" ]; then
@@ -469,10 +554,10 @@ fi
 # and no `<cmd> --demo`. Prose that uses the verb ("learn the most") passes:
 # only `sprint.sh learn <name>` and a backticked `learn <name>` count.
 DEMO_FILES=()
-for f in docs/sprintbias/scripts/* docs/sprintbias/help/* docs/sprintbias/guides/* \
-         docs/sprintbias/ai/* docs/sprintbias/learning/* docs/sprintbias/*.sh \
-         docs/sprintbias/cli/* docs/sprintbias/default.conf docs/sprintbias/*.md \
-         sprint.sh DOCUMENTATION.md GETSTARTED.md README.md docs/*/.TEMPLATE-* \
+for f in src/docs/sprintbias/scripts/* src/docs/sprintbias/help/* src/docs/sprintbias/guides/* \
+         src/docs/sprintbias/ai/* src/docs/sprintbias/learning/* src/docs/sprintbias/*.sh \
+         src/docs/sprintbias/cli/* src/docs/sprintbias/default.conf src/docs/sprintbias/*.md \
+         src/sprint.sh src/DOCUMENTATION.md src/GETSTARTED.md README.md src/docs/*/.TEMPLATE-* \
          src/CLAUDE.md src/AGENTS.md; do
     [ -f "$f" ] && DEMO_FILES+=("$f")
 done
@@ -494,13 +579,13 @@ fi
 # sprintbias_dep_landed) keep their names. The policy docs (build, test,
 # audit) change only by a person, so they sit outside the scan.
 VOCAB_DOCS=()
-for f in DOCUMENTATION.md GETSTARTED.md docs/sprintbias/help/* docs/sprintbias/ai/* \
-         docs/sprintbias/guides/* docs/*/.TEMPLATE-*; do
-    case "$f" in docs/sprintbias/guides/build.md|docs/sprintbias/guides/test.md|docs/sprintbias/guides/audit.md) continue ;; esac
+for f in src/DOCUMENTATION.md src/GETSTARTED.md src/docs/sprintbias/help/* src/docs/sprintbias/ai/* \
+         src/docs/sprintbias/guides/* src/docs/*/.TEMPLATE-*; do
+    case "$f" in src/docs/sprintbias/guides/build.md|src/docs/sprintbias/guides/test.md|src/docs/sprintbias/guides/audit.md) continue ;; esac
     [ -f "$f" ] && VOCAB_DOCS+=("$f")
 done
 VOCAB_CODE=()
-for f in sprint.sh docs/sprintbias/lib.sh docs/sprintbias/scripts/*.sh docs/sprintbias/cli/*.sh; do
+for f in src/sprint.sh src/docs/sprintbias/lib.sh src/docs/sprintbias/scripts/*.sh src/docs/sprintbias/cli/*.sh; do
     [ -f "$f" ] && VOCAB_CODE+=("$f")
 done
 # vocab_hits <regex> -> matching lines: every doc line, and each code line
@@ -528,7 +613,7 @@ _ready_hits="$(vocab_hits 'stamps it READY|READY plan|READY-gate' | grep -E 'sta
 vocab_check 'no READY-stamp wording for a task in next/ (say "in next/")' "$_ready_hits"
 # The manual's word list is the one place "the sprint" is defined.
 _sprint_hits="$(vocab_hits '\bthe sprint\b' | grep -viE 'the sprint\.sh' \
-    | grep -vE '^DOCUMENTATION\.md:[0-9]+:- \*\*the sprint\*\*:')"
+    | grep -vE '^src/DOCUMENTATION\.md:[0-9]+:- \*\*the sprint\*\*:')"
 vocab_check '"the sprint" only in the manual'"'"'s word list (elsewhere: next/)' "$_sprint_hits"
 
 # Crew and step words (task 722): the coordinating member is the lead, the AI
@@ -537,7 +622,7 @@ vocab_check '"the sprint" only in the manual'"'"'s word list (elsewhere: next/)'
 # the one line naming the old forms still read for one release ("for one
 # release"), and the uppercase config role GATE (MODEL_GATE). Names in code
 # (gate-lib.sh, sprintbias_gate_*) are outside this scan.
-_word_hits="$(grep -rnwi 'orcha\|spine\|gate' docs/sprintbias/help DOCUMENTATION.md GETSTARTED.md 2>/dev/null \
+_word_hits="$(grep -rnwi 'orcha\|spine\|gate' src/docs/sprintbias/help src/DOCUMENTATION.md src/GETSTARTED.md 2>/dev/null \
     | grep -vi 'for one release' \
     | perl -pe 's/\bGATE\b//g' | grep -wi 'orcha\|spine\|gate')"
 if [ -z "$_word_hits" ]; then
@@ -548,7 +633,7 @@ else
     printf '%s\n' "$_word_hits" | sed 's/^/        /'
     FAIL=$((FAIL + 1))
 fi
-_alias_lines="$(grep -rnwi 'orcha' docs/sprintbias/help DOCUMENTATION.md GETSTARTED.md 2>/dev/null | grep -ci 'for one release' || true)"
+_alias_lines="$(grep -rnwi 'orcha' src/docs/sprintbias/help src/DOCUMENTATION.md src/GETSTARTED.md 2>/dev/null | grep -ci 'for one release' || true)"
 if [ "${_alias_lines:-0}" -le 1 ]; then
     echo "  PASS: the old orcha forms are named on at most one alias line per surface"
     PASS=$((PASS + 1))

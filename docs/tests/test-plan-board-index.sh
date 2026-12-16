@@ -18,7 +18,7 @@ unset SPRINTBIAS_FAST
 
 
 echo "=== test-plan-board-index.sh ==="
-FIXTURE="$SPRINTBIAS_SRC/../tests/fixtures/plan-board"
+FIXTURE="$(cd "$(dirname "$0")" && pwd)/fixtures/plan-board"
 
 # --- Task 510: a budget stop is the plan paused (P3) ---
 echo "Test: a budget-stamped next/ member reads doing (paused); held on a decision, it names it"

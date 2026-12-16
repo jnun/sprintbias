@@ -47,12 +47,12 @@ None — the scripts prove it.
 
 ## References
 
-docs/sprintbias/scripts/plan-start.sh (the gate loop over MOVE_PATHS)
-docs/sprintbias/scripts/gate-lib.sh (`sprintbias_gate_review`, `sprintbias_gate_parallel`)
+src/docs/sprintbias/scripts/plan-start.sh (the gate loop over MOVE_PATHS)
+src/docs/sprintbias/scripts/gate-lib.sh (`sprintbias_gate_review`, `sprintbias_gate_parallel`)
 
 ## Grounding
 
-**Touching:** docs/sprintbias/scripts/plan-start.sh, docs/sprintbias/scripts/gate-lib.sh, docs/tests/test-human-test.sh, CHANGELOG.md
+**Touching:** src/docs/sprintbias/scripts/plan-start.sh, src/docs/sprintbias/scripts/gate-lib.sh, docs/tests/test-human-test.sh, CHANGELOG.md
 
 <!-- sb:hint  After work only: copy these headings to column 0 (indented so an
      unworked task reads unfinished), then run ./sprint.sh proof <id> "<test>".

@@ -15,6 +15,7 @@
 # Sandboxed boards with a stub CLI; no live AI. Discovered by run-all.sh.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-work-stub.sh" --stub  # the shared AI stub: stub_result, STUB_LIB
 # The breaker before sign-off has its own test (test-edge-cases.sh); these
 # fixtures check the shell gates, so it stays off here.
@@ -23,7 +24,7 @@ export SPRINTBIAS_BREAK=off
 PASS=0
 FAIL=0
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-SB="$ROOT/docs/sprintbias"
+SB="$SB_SRC/docs/sprintbias"
 
 ok()  { echo "  PASS: $1"; PASS=$((PASS + 1)); }
 bad() { echo "  FAIL: $1"; FAIL=$((FAIL + 1)); }
@@ -43,7 +44,7 @@ board() {  # board NAME → a fresh board that mirrors an install
     local b="$TMP/$1"
     mkdir -p "$b/docs/tasks"/{backlog,next,doing,review,done} "$b/docs/plans" "$b/docs/tests" "$b/docs/tmp"
     cp -R "$SB" "$b/docs/sprintbias"
-    cp "$ROOT/docs/tasks/.TEMPLATE-task.md" "$b/docs/tasks/"
+    cp "$SB_SRC/docs/tasks/.TEMPLATE-task.md" "$b/docs/tasks/"
     rm -f "$b/docs/sprintbias.local.conf"
     git -C "$b" init -q
     printf '%s' "$b"
@@ -144,13 +145,13 @@ lacks "work: no conditional close prose" "$WK" "promote when **Tests** is set"
 
 # ── gate ─────────────────────────────────────────────────────────────
 echo "gate"
-GS="$(cd "$ROOT" && bash -c 'source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/gate-lib.sh
+GS="$(cd "$ROOT" && bash -c 'source src/docs/sprintbias/lib.sh; source src/docs/sprintbias/scripts/gate-lib.sh
     SPRINTBIAS_GATE_VERDICT=BACKLOG; sprintbias_promote_summary 9-x.md')"
 has   "promote_summary: BACKLOG names chat <id>" "$GS" "→ ./sprint.sh chat 9"
-GS="$(cd "$ROOT" && bash -c 'source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/gate-lib.sh
+GS="$(cd "$ROOT" && bash -c 'source src/docs/sprintbias/lib.sh; source src/docs/sprintbias/scripts/gate-lib.sh
     SPRINTBIAS_GATE_VERDICT=READY SPRINTBIAS_GATE_HELD=40; sprintbias_promote_summary 9-x.md')"
 has   "promote_summary: READY held names ship --accept <decision>" "$GS" "held on #40, a decision only you can make → answer it, then ./sprint.sh ship --accept 40"
-GE="$(cd "$ROOT" && env -u CLAUDECODE SPRINTBIAS_MODE=emit bash -c 'source docs/sprintbias/lib.sh; source docs/sprintbias/scripts/gate-lib.sh
+GE="$(cd "$ROOT" && env -u CLAUDECODE SPRINTBIAS_MODE=emit bash -c 'source src/docs/sprintbias/lib.sh; source src/docs/sprintbias/scripts/gate-lib.sh
     sprintbias_gate_init gate; printf "%s" "$SPRINTBIAS_GATE_MOVE_INSTR"' 2>/dev/null)"
 has   "gate emit: conflict print ends in newtask" "$GE" 'Disagree? → ./sprint.sh newtask "<the change you want>"'
 

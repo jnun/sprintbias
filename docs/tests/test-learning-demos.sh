@@ -8,12 +8,13 @@
 # No live AI. Discovered by run-all.sh.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib-src.sh"  # SB_SRC: src/, the framework under test
 
 PASS=0
 FAIL=0
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-LEARN="$ROOT/docs/sprintbias/learning"
-REGISTRY="$ROOT/docs/sprintbias/help/_registry"
+LEARN="$SB_SRC/docs/sprintbias/learning"
+REGISTRY="$SB_SRC/docs/sprintbias/help/_registry"
 
 ok()  { echo "  PASS: $1"; PASS=$((PASS + 1)); }
 bad() { echo "  FAIL: $1"; FAIL=$((FAIL + 1)); }
@@ -56,8 +57,8 @@ done
 echo "learn through the launcher leaves a sandbox project as it is"
 S="$TMP/project"
 mkdir -p "$S/docs"
-cp "$ROOT/sprint.sh" "$S/"
-cp -R "$ROOT/docs/sprintbias" "$S/docs/"
+cp "$SB_SRC/sprint.sh" "$S/"
+cp -R "$SB_SRC/docs/sprintbias" "$S/docs/"
 (cd "$S" && git init -q && git add -A && git -c user.email=t@t -c user.name=t commit -qm init)
 before="$(cd "$S" && git status --porcelain --untracked-files=all)"
 if L1="$(cd "$S" && ./sprint.sh learn --fast --no-color </dev/null 2>&1)"; then ok "learn exits 0"; else bad "learn exits 0"; fi

@@ -46,15 +46,15 @@ None — the scripts prove it.
 
 ## References
 
-docs/sprintbias/scripts/signoff-lib.sh (`sprintbias_plan_test_run`, `sprintbias_fix_pass`, `_sprintbias_fix_owner`, `sprintbias_suite_failures`)
-docs/sprintbias/scripts/work-lib.sh (`_plan_test_task`, `_plan_test_joined`)
-docs/sprintbias/scripts/flaky-lib.sh (reruns)
-docs/sprintbias/guides/test.md (flaky tests and the fix pass)
-DOCUMENTATION.md (the plan's test task)
+src/docs/sprintbias/scripts/signoff-lib.sh (`sprintbias_plan_test_run`, `sprintbias_fix_pass`, `_sprintbias_fix_owner`, `sprintbias_suite_failures`)
+src/docs/sprintbias/scripts/work-lib.sh (`_plan_test_task`, `_plan_test_joined`)
+src/docs/sprintbias/scripts/flaky-lib.sh (reruns)
+src/docs/sprintbias/guides/test.md (flaky tests and the fix pass)
+src/DOCUMENTATION.md (the plan's test task)
 
 ## Grounding
 
-**Touching:** docs/sprintbias/scripts/signoff-lib.sh, docs/sprintbias/scripts/work-lib.sh, docs/sprintbias/guides/test.md, DOCUMENTATION.md, docs/tests/test-work-plan-close.sh, CHANGELOG.md
+**Touching:** src/docs/sprintbias/scripts/signoff-lib.sh, src/docs/sprintbias/scripts/work-lib.sh, src/docs/sprintbias/guides/test.md, src/DOCUMENTATION.md, docs/tests/test-work-plan-close.sh, CHANGELOG.md
 
 <!-- sb:hint  After work only: copy these headings to column 0 (indented so an
      unworked task reads unfinished), then run ./sprint.sh proof <id> "<test>".

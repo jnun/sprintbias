@@ -44,12 +44,12 @@ None — the scripts prove it.
 
 ## References
 
-docs/sprintbias/lib.sh (`sprintbias_break_rule`, `sprintbias_break_attack`, `sprintbias_test_roots`)
-docs/sprintbias/guides/audit.md, docs/sprintbias/guides/test.md (## Proving work)
+src/docs/sprintbias/lib.sh (`sprintbias_break_rule`, `sprintbias_break_attack`, `sprintbias_test_roots`)
+src/docs/sprintbias/guides/audit.md, src/docs/sprintbias/guides/test.md (## Proving work)
 
 ## Grounding
 
-**Touching:** docs/sprintbias/lib.sh, docs/tests/test-policy.sh, CHANGELOG.md
+**Touching:** src/docs/sprintbias/lib.sh, docs/tests/test-policy.sh, CHANGELOG.md
 
 <!-- sb:hint  After work only: copy these headings to column 0 (indented so an
      unworked task reads unfinished), then run ./sprint.sh proof <id> "<test>".
